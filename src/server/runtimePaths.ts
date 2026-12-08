@@ -9,7 +9,7 @@ const MODULE_DIR = (() => {
       return path.dirname(fileURLToPath(import.meta.url));
     }
   } catch {
-    // Fallback for CJS bundles (e.g. Netlify Functions esbuild) where import.meta.url is undefined
+    // Fallback for bundled runtimes where import.meta.url is unavailable
   }
   try {
     if (typeof __dirname === 'string' && __dirname) {
@@ -22,16 +22,7 @@ const MODULE_DIR = (() => {
 })();
 
 export const IS_SERVERLESS_RUNTIME = Boolean(
-  process.env.VERCEL === '1' ||
-    process.env.VERCEL_ENV ||
-    process.env.NOW_REGION ||
-    process.env.NETLIFY === 'true' ||
-    process.env.NETLIFY_LOCAL === 'true' ||
-    process.env.CONTEXT ||
-    process.env.DEPLOY_ID ||
-    process.env.SITE_ID ||
-    process.env.AWS_LAMBDA_FUNCTION_NAME ||
-    process.env.K_SERVICE
+  process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.K_SERVICE
 );
 
 export function resolveProjectRoot(): string {
@@ -74,15 +65,7 @@ export function getWritableUploadsDir(): string {
   if (cachedUploadsDir) return cachedUploadsDir;
 
   const isReadOnlyServerlessRoot = Boolean(
-    process.env.VERCEL === '1' ||
-      process.env.VERCEL_ENV ||
-      process.env.NOW_REGION ||
-      process.env.NETLIFY === 'true' ||
-      process.env.NETLIFY_LOCAL === 'true' ||
-      process.env.CONTEXT ||
-      process.env.DEPLOY_ID ||
-      process.env.SITE_ID ||
-      process.env.AWS_LAMBDA_FUNCTION_NAME
+    process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.K_SERVICE
   );
 
   const primary = path.join(PROJECT_ROOT, 'uploads');
@@ -97,7 +80,7 @@ export function getWritableUploadsDir(): string {
       cachedUploadsDir = primary;
       return cachedUploadsDir;
     } catch {
-      // Fall through to tmpdir when bundle root is read-only
+      // Fall through to tmpdir when the application directory is read-only
     }
   }
 
