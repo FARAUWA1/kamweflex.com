@@ -1,0 +1,953 @@
+package com.kamweflex.app
+
+import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.google.firebase.auth.UserProfileChangeRequest
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+
+enum class ToastTone { INFO, SUCCESS, WARNING, ERROR }
+
+data class AppToastMessage(
+    val id: Long = System.currentTimeMillis(),
+    val text: String,
+    val tone: ToastTone = ToastTone.INFO
+)
+
+class KamweflexViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val visitorId = "and_${Build.MODEL.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(24)}_${android.provider.Settings.Secure.getString(application.contentResolver, android.provider.Settings.Secure.ANDROID_ID).orEmpty().take(12)}"
+    val apiClient = KamweflexApiClient()
+    val realtimeSync = KamweflexRealtimeSync()
+    val repository = KamweflexRepository(application, realtimeSync, apiClient)
+    val paymentEngine = KamweflexPaymentEngine(apiClient, repository)
+
+    val currentUser = repository.currentUser
+    val currentProfile = repository.currentProfile
+    val privateInfo = repository.privateInfo
+    val allTracks = repository.tracks
+    val allUsers = repository.allUsers
+    val songLyricsMap = repository.songLyricsMap
+    val favoriteIds = repository.favoriteIds
+    val followedArtistIds = repository.followedArtistIds
+    val playlists = repository.playlists
+    val streamCharges = repository.streamCharges
+    val transactions = repository.transactions
+    val liveBroadcasts = repository.liveBroadcasts
+    val inactiveLiveBroadcasts = repository.inactiveLiveBroadcasts
+    val activeBroadcastComments = repository.activeBroadcastComments
+    val repairRequests = repository.repairRequests
+    val karaokeRequireApproval = repository.karaokeRequireApproval
+    val giftCatalog = repository.giftCatalog
+    val notifications = repository.notifications
+    val socialPosts = repository.socialPosts
+    val themeSettings = repository.themeSettings
+    val distributionReleases = repository.distributionReleases
+    val masterControls = repository.masterControls
+    val coinEconomy = repository.coinEconomy
+    val loadingCatalog = repository.loadingCatalog
+    val onlineUsers = realtimeSync.onlineUsers
+    val wsConnected = realtimeSync.connected
+    val playerSnapshot = KamweflexPlaybackBus.snapshot
+    val sleepTimerMinutes = KamweflexPlaybackBus.sleepTimerMinutes
+    val offlineTracks = KamweflexMediaCache.offlineTracks
+
+    val approvedAudioTracks: StateFlow<List<Track>> = allTracks.map { list ->
+        list.filter { it.status == "approved" && !it.isVideo }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val approvedVideos: StateFlow<List<Track>> = allTracks.map { list ->
+        list.filter { it.status == "approved" && it.isVideo }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private data class NavHistoryEntry(
+        val page: KamweflexPage,
+        val artistTarget: Pair<String, String>? = null,
+        val albumName: String? = null
+    )
+
+    private val navHistory = ArrayDeque<NavHistoryEntry>()
+
+    private val _activePage = MutableStateFlow(KamweflexPage.HOME)
+    val activePage: StateFlow<KamweflexPage> = _activePage.asStateFlow()
+
+    private val _soundstageViewAllOpen = MutableStateFlow(false)
+    val soundstageViewAllOpen: StateFlow<Boolean> = _soundstageViewAllOpen.asStateFlow()
+
+    private val _darkThemeOverride = MutableStateFlow<Boolean?>(null)
+    val darkThemeOverride: StateFlow<Boolean?> = _darkThemeOverride.asStateFlow()
+
+    private val _playerExpanded = MutableStateFlow(false)
+    val playerExpanded: StateFlow<Boolean> = _playerExpanded.asStateFlow()
+
+    private val _selectedVideo = MutableStateFlow<Track?>(null)
+    val selectedVideo: StateFlow<Track?> = _selectedVideo.asStateFlow()
+
+    private val _selectedArtistTarget = MutableStateFlow<Pair<String, String>?>(null)
+    val selectedArtistTarget: StateFlow<Pair<String, String>?> = _selectedArtistTarget.asStateFlow()
+
+    private val _selectedBroadcastId = MutableStateFlow<String?>(null)
+    val selectedBroadcastId: StateFlow<String?> = _selectedBroadcastId.asStateFlow()
+
+    private val _selectedAlbumName = MutableStateFlow<String?>(null)
+    val selectedAlbumName: StateFlow<String?> = _selectedAlbumName.asStateFlow()
+
+    private val _showAuthModal = MutableStateFlow(false)
+    val showAuthModal: StateFlow<Boolean> = _showAuthModal.asStateFlow()
+
+    private val _showWalletModal = MutableStateFlow(false)
+    val showWalletModal: StateFlow<Boolean> = _showWalletModal.asStateFlow()
+
+    private val _walletInitialTab = MutableStateFlow("deposit")
+    val walletInitialTab: StateFlow<String> = _walletInitialTab.asStateFlow()
+
+    private val _playlistPickerTrack = MutableStateFlow<Track?>(null)
+    val playlistPickerTrack: StateFlow<Track?> = _playlistPickerTrack.asStateFlow()
+
+    private val _toastMessage = MutableStateFlow<AppToastMessage?>(null)
+    val toastMessage: StateFlow<AppToastMessage?> = _toastMessage.asStateFlow()
+
+    private val _pendingPaystackRef = MutableStateFlow<String?>(null)
+    val pendingPaystackRef: StateFlow<String?> = _pendingPaystackRef.asStateFlow()
+
+    private val _banksList = MutableStateFlow<List<PaystackBankItem>>(emptyList())
+    val banksList: StateFlow<List<PaystackBankItem>> = _banksList.asStateFlow()
+
+    private val freeCreditedSessionTracks = mutableSetOf<String>()
+
+    init {
+        KamweflexPlaybackBus.connect(application)
+        repository.start()
+        realtimeSync.start()
+
+        viewModelScope.launch {
+            KamweflexPlaybackBus.playbackTicks.collectLatest { tick ->
+                // WebView-owned sessions are billed only by the website verifier.
+                if (tick.owner != PlaybackSessionOwner.COMPOSE) return@collectLatest
+                val (_, unlocked25) = apiClient.reportPlaybackProgress(
+                    trackId = tick.track.id,
+                    deltaPlayedSec = tick.deltaSec,
+                    durationSec = tick.durationSec,
+                    playbackRate = tick.playbackRate,
+                    sessionId = tick.sessionId
+                )
+                val dur = tick.durationSec
+                if (tick.track.isPremium && dur > 5.0) {
+                    val pct = (tick.positionSec / dur) * 100.0
+                    val paidPct = streamCharges.value[tick.track.id]?.highestMilestonePaid ?: 0
+                    when {
+                        pct >= 96.0 && paidPct < 100 -> repository.processPremiumMilestone(tick.track, 100)
+                        pct >= 75.0 && paidPct < 75 -> repository.processPremiumMilestone(tick.track, 75)
+                        pct >= 50.0 && paidPct < 50 -> repository.processPremiumMilestone(tick.track, 50)
+                        (pct >= 25.0 || unlocked25) && paidPct < 25 -> repository.processPremiumMilestone(tick.track, 25)
+                    }
+                } else if (!tick.track.isPremium && tick.positionSec >= 8.0) {
+                    val key = "${tick.sessionId}:${tick.track.id}"
+                    if (freeCreditedSessionTracks.add(key)) {
+                        repository.creditFreeStream(tick.track)
+                    }
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            KamweflexPlaybackBus.completedTracks.collectLatest { comp ->
+                // Do not settle WebView-owned sessions through native accounting.
+                if (comp.owner != PlaybackSessionOwner.COMPOSE) return@collectLatest
+                if (comp.track.isPremium) {
+                    repository.processPremiumMilestone(comp.track, 100)
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            currentProfile.collectLatest { prof ->
+                pushRealtimePresence(prof, activePage.value, playerSnapshot.value.currentTrack)
+            }
+        }
+    }
+
+    override fun onCleared() {
+        repository.stop()
+        realtimeSync.stop()
+        super.onCleared()
+    }
+
+    fun pushToast(text: String, tone: ToastTone = ToastTone.INFO) {
+        _toastMessage.value = AppToastMessage(text = text, tone = tone)
+    }
+
+    fun dismissToast() {
+        _toastMessage.value = null
+    }
+
+    fun navigateTo(page: KamweflexPage, pushHistory: Boolean = true) {
+        val currentPage = _activePage.value
+        if (pushHistory && page != currentPage) {
+            navHistory.addLast(
+                NavHistoryEntry(
+                    page = currentPage,
+                    artistTarget = _selectedArtistTarget.value,
+                    albumName = _selectedAlbumName.value
+                )
+            )
+            if (navHistory.size > 30) navHistory.removeFirst()
+        }
+        if (page != KamweflexPage.HOME) {
+            _soundstageViewAllOpen.value = false
+        }
+        _activePage.value = page
+        if (page != KamweflexPage.LIVE_TV) {
+            _selectedBroadcastId.value = null
+            repository.observeBroadcastComments("")
+        }
+        pushRealtimePresence(currentProfile.value, page, playerSnapshot.value.currentTrack)
+    }
+
+    fun navigateBack(): Boolean {
+        if (_playlistPickerTrack.value != null) {
+            _playlistPickerTrack.value = null
+            return true
+        }
+        if (_showWalletModal.value) {
+            _showWalletModal.value = false
+            return true
+        }
+        if (_showAuthModal.value) {
+            _showAuthModal.value = false
+            return true
+        }
+        if (_selectedVideo.value != null) {
+            _selectedVideo.value = null
+            return true
+        }
+        if (_playerExpanded.value) {
+            _playerExpanded.value = false
+            return true
+        }
+        if (_activePage.value == KamweflexPage.HOME && _soundstageViewAllOpen.value) {
+            _soundstageViewAllOpen.value = false
+            return true
+        }
+        if (_activePage.value == KamweflexPage.LIVE_TV && !_selectedBroadcastId.value.isNullOrBlank()) {
+            leaveLiveBroadcastRoom()
+            return true
+        }
+        if (_activePage.value == KamweflexPage.ALBUMS && !_selectedAlbumName.value.isNullOrBlank()) {
+            _selectedAlbumName.value = null
+            return true
+        }
+        if (navHistory.isNotEmpty()) {
+            val prev = navHistory.removeLast()
+            _selectedArtistTarget.value = prev.artistTarget
+            _selectedAlbumName.value = prev.albumName
+            _activePage.value = prev.page
+            if (prev.page != KamweflexPage.LIVE_TV) {
+                _selectedBroadcastId.value = null
+                repository.observeBroadcastComments("")
+            }
+            pushRealtimePresence(currentProfile.value, prev.page, playerSnapshot.value.currentTrack)
+            return true
+        }
+        if (_activePage.value != KamweflexPage.HOME) {
+            _selectedArtistTarget.value = null
+            _selectedAlbumName.value = null
+            navigateTo(KamweflexPage.HOME, pushHistory = false)
+            return true
+        }
+        return false
+    }
+
+    fun setSoundstageViewAllOpen(open: Boolean) {
+        _soundstageViewAllOpen.value = open
+    }
+
+    fun openArtistProfile(uid: String, artistName: String) {
+        if (_activePage.value == KamweflexPage.ARTIST_PROFILE && _selectedArtistTarget.value != (uid to artistName)) {
+            navHistory.addLast(
+                NavHistoryEntry(
+                    page = KamweflexPage.ARTIST_PROFILE,
+                    artistTarget = _selectedArtistTarget.value,
+                    albumName = _selectedAlbumName.value
+                )
+            )
+            if (navHistory.size > 30) navHistory.removeFirst()
+        }
+        _selectedArtistTarget.value = uid to artistName
+        navigateTo(KamweflexPage.ARTIST_PROFILE)
+    }
+
+    fun openAlbum(albumName: String?) {
+        if (_activePage.value == KamweflexPage.ALBUMS && _selectedAlbumName.value != albumName && !albumName.isNullOrBlank()) {
+            navHistory.addLast(
+                NavHistoryEntry(
+                    page = KamweflexPage.ALBUMS,
+                    artistTarget = _selectedArtistTarget.value,
+                    albumName = _selectedAlbumName.value
+                )
+            )
+            if (navHistory.size > 30) navHistory.removeFirst()
+        }
+        _selectedAlbumName.value = albumName
+        navigateTo(KamweflexPage.ALBUMS)
+    }
+
+    fun joinLiveBroadcast(broadcastId: String) {
+        _selectedBroadcastId.value = broadcastId
+        repository.observeBroadcastComments(broadcastId)
+        KamweflexPlaybackBus.pausePlayback()
+        navigateTo(KamweflexPage.LIVE_TV)
+    }
+
+    fun leaveLiveBroadcastRoom() {
+        _selectedBroadcastId.value = null
+        repository.observeBroadcastComments("")
+    }
+
+    fun sendLiveHeartTap(broadcastId: String) {
+        viewModelScope.launch {
+            repository.sendLiveHeartTap(broadcastId)
+        }
+    }
+
+    fun repairTrackGenre(trackId: String, newGenre: String, onDone: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val res = repository.repairTrackGenre(trackId, newGenre)
+            if (res.isSuccess) {
+                pushToast("Genre updated to \"$newGenre\"!", ToastTone.SUCCESS)
+                onDone(true)
+            } else {
+                pushToast(
+                    KamweflexFirebase.sanitizeErrorMessage(res.exceptionOrNull()?.message, "Could not update genre."),
+                    ToastTone.ERROR
+                )
+                onDone(false)
+            }
+        }
+    }
+
+    fun submitMediaRepairRequest(
+        track: Track,
+        proposedTitle: String,
+        proposedArtistName: String,
+        proposedFeaturing: String,
+        proposedProducer: String,
+        proposedAlbum: String,
+        note: String,
+        mediaUri: Uri?,
+        coverUri: Uri?,
+        onDone: (Boolean) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = repository.submitMediaRepairRequest(
+                track = track,
+                proposedTitle = proposedTitle,
+                proposedArtistName = proposedArtistName,
+                proposedFeaturing = proposedFeaturing,
+                proposedProducer = proposedProducer,
+                proposedAlbum = proposedAlbum,
+                note = note,
+                mediaUri = mediaUri,
+                coverUri = coverUri
+            )
+            if (res.isSuccess) {
+                pushToast("Media repair request sent for Admin review!", ToastTone.SUCCESS)
+                onDone(true)
+            } else {
+                pushToast(
+                    KamweflexFirebase.sanitizeErrorMessage(res.exceptionOrNull()?.message, "Repair request failed."),
+                    ToastTone.ERROR
+                )
+                onDone(false)
+            }
+        }
+    }
+
+    fun saveKaraokeLyrics(
+        track: Track,
+        lyricsText: String,
+        syncedLines: List<KaraokeLyricLine>,
+        syncMethod: String,
+        submitForReview: Boolean,
+        onDone: (Boolean) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = repository.saveTrackPlainOrSyncedLyrics(
+                track = track,
+                lyricsText = lyricsText,
+                syncedLines = syncedLines,
+                syncMethod = syncMethod,
+                submitForReview = submitForReview
+            )
+            if (res.isSuccess) {
+                val st = res.getOrDefault("draft")
+                val msg = when (st) {
+                    "published" -> "Synced karaoke lyrics published live!"
+                    "pending_review" -> "Lyrics submitted for Admin review!"
+                    else -> "Karaoke lyrics draft saved."
+                }
+                pushToast(msg, ToastTone.SUCCESS)
+                onDone(true)
+            } else {
+                pushToast(
+                    KamweflexFirebase.sanitizeErrorMessage(res.exceptionOrNull()?.message, "Could not save lyrics."),
+                    ToastTone.ERROR
+                )
+                onDone(false)
+            }
+        }
+    }
+
+    fun setPlayerExpanded(expanded: Boolean) {
+        _playerExpanded.value = expanded
+    }
+
+    fun openAuthModal(show: Boolean) {
+        _showAuthModal.value = show
+    }
+
+    fun openWalletModal(show: Boolean, initialTab: String? = null) {
+        if (show && currentUser.value == null) {
+            _showAuthModal.value = true
+            return
+        }
+        if (!initialTab.isNullOrBlank()) {
+            _walletInitialTab.value = initialTab
+        }
+        _showWalletModal.value = show
+        if (show && _banksList.value.size < 30) {
+            refreshBanksList()
+        }
+    }
+
+    fun refreshBanksList() {
+        viewModelScope.launch {
+            val fetched = paymentEngine.fetchBanks()
+            if (fetched.isNotEmpty()) {
+                _banksList.value = fetched
+            }
+        }
+    }
+
+    fun openPlaylistPicker(track: Track?) {
+        if (track != null && currentUser.value == null) {
+            _showAuthModal.value = true
+            pushToast("Sign in to save songs to custom playlists.", ToastTone.WARNING)
+            return
+        }
+        _playlistPickerTrack.value = track
+    }
+
+    fun toggleThemeMode() {
+        val currentIsDark = _darkThemeOverride.value
+            ?: (themeSettings.value.defaultThemeMode != "light")
+        _darkThemeOverride.value = !currentIsDark
+    }
+
+    fun playTrack(track: Track, expandPlayer: Boolean = false) {
+        if (track.isVideo) {
+            playVideo(track)
+            return
+        }
+        val prof = currentProfile.value
+        val isAdmin = prof?.isPrivilegedAdmin == true
+        if (track.status == "suspended" && !isAdmin) {
+            pushToast("This release is currently suspended by moderation.", ToastTone.ERROR)
+            return
+        }
+        if (track.isPremium && !isAdmin && prof?.uid != track.uploaderId) {
+            if (currentUser.value == null || prof == null) {
+                _showAuthModal.value = true
+                pushToast("Sign in to stream Premium track \"${track.title}\".", ToastTone.WARNING)
+                return
+            }
+            val paidPct = streamCharges.value[track.id]?.highestMilestonePaid ?: 0
+            val quarterCoins = coinEconomy.value.premiumStreamTotalCoins / 4.0
+            if (paidPct < 25 && prof.kmCoins < quarterCoins) {
+                openWalletModal(true)
+                pushToast("Need at least ${quarterCoins.toInt()} KM Coins to unlock \"${track.title}\".", ToastTone.WARNING)
+                return
+            }
+        }
+
+        _selectedVideo.value = null
+        KamweflexPlaybackBus.playTrack(track, approvedAudioTracks.value)
+        if (expandPlayer) _playerExpanded.value = true
+        pushRealtimePresence(prof, activePage.value, track)
+        viewModelScope.launch {
+            KamweflexMediaCache.cacheTrackForOfflineLru(getApplication(), track)
+        }
+    }
+
+    fun playVideo(track: Track) {
+        KamweflexPlaybackBus.pausePlayback()
+        _selectedVideo.value = track
+        viewModelScope.launch {
+            repository.creditFreeStream(track)
+        }
+    }
+
+    fun closeVideoPlayer() {
+        _selectedVideo.value = null
+    }
+
+    fun toggleFavorite(track: Track) {
+        if (currentUser.value == null) {
+            _showAuthModal.value = true
+            pushToast("Sign in to favorite songs across Android & Web.", ToastTone.WARNING)
+            return
+        }
+        viewModelScope.launch {
+            val wasFav = favoriteIds.value.contains(track.id)
+            val ok = repository.toggleFavorite(track.id)
+            if (ok) {
+                pushToast(
+                    if (wasFav) "Removed from Saved Favorites." else "Saved \"${track.title}\" to Favorites!",
+                    ToastTone.SUCCESS
+                )
+            }
+        }
+    }
+
+    fun downloadTrack(track: Track) {
+        if (!masterControls.value.allowDownloads) {
+            pushToast("Downloads are temporarily disabled by platform controls.", ToastTone.WARNING)
+            return
+        }
+        if (currentUser.value == null) {
+            _showAuthModal.value = true
+            pushToast("Sign in to download 320kbps MP3 / HD Music Videos.", ToastTone.WARNING)
+            return
+        }
+        viewModelScope.launch {
+            val res = apiClient.authorizeDownload(track)
+            if (!res.authorized || res.downloadUrl.isBlank()) {
+                pushToast(res.error.ifBlank { "Listen a little longer first to unlock download." }, ToastTone.WARNING)
+                return@launch
+            }
+            val queued = KamweflexMediaCache.enqueueAuthorizedDeviceDownload(getApplication(), track, res.downloadUrl)
+            if (queued) {
+                pushToast("Downloading \"${track.title}\" to Downloads/Kamweflex!", ToastTone.SUCCESS)
+            } else {
+                pushToast("Could not start system download manager.", ToastTone.ERROR)
+            }
+        }
+    }
+
+    fun shareTrack(track: Track) {
+        val url = "${BuildConfig.KAMWEFLEX_API_URL.trimEnd('/')}/?${if (track.isVideo) "video" else "track"}=${track.id}"
+        val text = "Stream \"${track.title}\" by ${track.artistDisplay} on Kamweflex!\n$url"
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "${track.title} — Kamweflex")
+            putExtra(Intent.EXTRA_TEXT, text)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val chooser = Intent.createChooser(intent, "Share ${track.title}").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        getApplication<Application>().startActivity(chooser)
+    }
+
+    fun signInWithGoogleIdToken(idToken: String, onDone: (Boolean, String?) -> Unit) {
+        viewModelScope.launch {
+            try {
+                val credential = com.google.firebase.auth.GoogleAuthProvider.getCredential(idToken, null)
+                KamweflexFirebase.auth.signInWithCredential(credential).await()
+                _showAuthModal.value = false
+                pushToast("Welcome back to Kamweflex!", ToastTone.SUCCESS)
+                onDone(true, null)
+            } catch (t: Throwable) {
+                onDone(false, KamweflexFirebase.sanitizeErrorMessage(t.message, "Google sign-in failed."))
+            }
+        }
+    }
+
+    fun signInWithEmail(email: String, password: String, onDone: (Boolean, String?) -> Unit) {
+        viewModelScope.launch {
+            try {
+                KamweflexFirebase.auth.signInWithEmailAndPassword(email.trim(), password).await()
+                _showAuthModal.value = false
+                pushToast("Welcome back to Kamweflex!", ToastTone.SUCCESS)
+                onDone(true, null)
+            } catch (t: Throwable) {
+                onDone(false, KamweflexFirebase.sanitizeErrorMessage(t.message, "Invalid email or password."))
+            }
+        }
+    }
+
+    fun registerWithEmail(
+        name: String,
+        email: String,
+        password: String,
+        isArtist: Boolean,
+        onDone: (Boolean, String?) -> Unit
+    ) {
+        if (!masterControls.value.allowRegistrations) {
+            onDone(false, "New registrations are temporarily paused.")
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val res = KamweflexFirebase.auth.createUserWithEmailAndPassword(email.trim(), password).await()
+                res.user?.updateProfile(
+                    UserProfileChangeRequest.Builder().setDisplayName(name.trim()).build()
+                )?.await()
+                if (res.user != null) {
+                    repository.createInitialUserProfileIfNeeded(
+                        res.user!!,
+                        if (isArtist) "artist" else "listener"
+                    )
+                }
+                _showAuthModal.value = false
+                pushToast("Account created & synced to Kamweflex Cloud!", ToastTone.SUCCESS)
+                onDone(true, null)
+            } catch (t: Throwable) {
+                onDone(false, KamweflexFirebase.sanitizeErrorMessage(t.message, "Could not create account."))
+            }
+        }
+    }
+
+    fun sendPasswordReset(email: String, onDone: (Boolean, String) -> Unit) {
+        viewModelScope.launch {
+            try {
+                KamweflexFirebase.auth.sendPasswordResetEmail(email.trim()).await()
+                onDone(true, "Password reset email sent to $email.")
+            } catch (t: Throwable) {
+                onDone(false, KamweflexFirebase.sanitizeErrorMessage(t.message, "Could not send reset email."))
+            }
+        }
+    }
+
+    fun signOut() {
+        KamweflexPlaybackBus.stopAndClear()
+        KamweflexFirebase.auth.signOut()
+        navigateTo(KamweflexPage.HOME)
+        pushToast("Signed out safely.", ToastTone.INFO)
+    }
+
+    fun startPaystackDeposit(
+        coins: Double,
+        channels: List<String> = emptyList(),
+        onUrlReady: (String?, String?) -> Unit
+    ) {
+        val user = currentUser.value ?: return
+        val prof = currentProfile.value ?: return
+        val econ = coinEconomy.value
+        viewModelScope.launch {
+            val init = paymentEngine.initializeDeposit(
+                coins = coins,
+                email = user.email ?: "user@kamweflex.com",
+                displayName = prof.effectiveName,
+                uid = user.uid,
+                economy = econ,
+                channels = channels
+            )
+            if (init.ok && init.authorizationUrl.isNotBlank()) {
+                _pendingPaystackRef.value = init.reference
+                onUrlReady(init.authorizationUrl, null)
+            } else {
+                onUrlReady(null, init.error.ifBlank { "Unable to initialize Paystack checkout." })
+            }
+        }
+    }
+
+    fun startPaystackDepositNaira(
+        amountNaira: Double,
+        channels: List<String>,
+        onUrlReady: (String?, String?) -> Unit
+    ) {
+        startPaystackDepositForMethod(amountNaira, channels) { result ->
+            if (result.ok && result.authorizationUrl.isNotBlank()) {
+                onUrlReady(result.authorizationUrl, null)
+            } else {
+                onUrlReady(null, result.error.ifBlank { "Unable to initialize Paystack checkout." })
+            }
+        }
+    }
+
+    fun startPaystackDepositForMethod(
+        amountNaira: Double,
+        channels: List<String>,
+        onResult: (PaystackInitResult) -> Unit
+    ) {
+        val user = currentUser.value ?: run {
+            onResult(PaystackInitResult(false, error = "Please sign in first."))
+            return
+        }
+        val prof = currentProfile.value ?: run {
+            onResult(PaystackInitResult(false, error = "Loading your wallet profile... please try again."))
+            return
+        }
+        val econ = coinEconomy.value
+        viewModelScope.launch {
+            val init = paymentEngine.initializeDepositNaira(
+                amountNaira = amountNaira,
+                channels = channels,
+                email = user.email ?: "user@kamweflex.com",
+                displayName = prof.effectiveName,
+                uid = user.uid,
+                economy = econ
+            )
+            if (init.ok && init.authorizationUrl.isNotBlank()) {
+                _pendingPaystackRef.value = init.reference
+                onResult(init)
+            } else {
+                onResult(
+                    init.copy(
+                        ok = false,
+                        error = init.error.ifBlank { "Unable to initialize Paystack checkout." }
+                    )
+                )
+            }
+        }
+    }
+
+    suspend fun pollPaystackStatusAndCredit(reference: String): Boolean {
+        val cleanRef = reference.trim()
+        if (cleanRef.length < 4) return false
+        val statusRes = paymentEngine.pollTransactionStatus(cleanRef)
+        if (!statusRes.paid) return false
+        val creditRes = paymentEngine.verifyAndCreditDeposit(cleanRef, coinEconomy.value)
+        return if (creditRes.isSuccess) {
+            val coins = creditRes.getOrDefault(0.0)
+            if (_pendingPaystackRef.value == cleanRef) _pendingPaystackRef.value = null
+            pushToast("Deposit confirmed! Credited ${coins.toInt()} KM Coins.", ToastTone.SUCCESS)
+            true
+        } else {
+            false
+        }
+    }
+
+    fun verifyPendingPaystackDeposit(refOverride: String? = null) {
+        val ref = (refOverride ?: _pendingPaystackRef.value)?.trim().orEmpty()
+        if (ref.isEmpty()) {
+            pushToast("No active Paystack payment reference found.", ToastTone.WARNING)
+            return
+        }
+        viewModelScope.launch {
+            val res = paymentEngine.verifyAndCreditDeposit(ref, coinEconomy.value)
+            if (res.isSuccess) {
+                val coins = res.getOrDefault(0.0)
+                _pendingPaystackRef.value = null
+                pushToast("Credited ${coins.toInt()} KM Coins to your wallet!", ToastTone.SUCCESS)
+            } else {
+                pushToast(KamweflexFirebase.sanitizeErrorMessage(res.exceptionOrNull()?.message), ToastTone.WARNING)
+            }
+        }
+    }
+
+    fun saveAdminAnnouncementBanner(
+        enabled: Boolean,
+        text: String,
+        speed: String,
+        theme: String,
+        onDone: ((Boolean, String) -> Unit)? = null
+    ) {
+        viewModelScope.launch {
+            val res = repository.saveAnnouncementBannerSettings(enabled, text, speed, theme)
+            if (res.isSuccess) {
+                pushToast(
+                    if (enabled) "Top announcement marquee updated live across Web & Android!"
+                    else "Top announcement marquee hidden for all listeners.",
+                    ToastTone.SUCCESS
+                )
+                onDone?.invoke(true, "Saved")
+            } else {
+                val msg = KamweflexFirebase.sanitizeErrorMessage(
+                    res.exceptionOrNull()?.message,
+                    "Failed to update announcement banner."
+                )
+                pushToast(msg, ToastTone.ERROR)
+                onDone?.invoke(false, msg)
+            }
+        }
+    }
+
+    fun submitValidatedWithdrawal(
+        coins: Double,
+        bankName: String,
+        bankCode: String,
+        accountNumber: String,
+        accountName: String,
+        onDone: (Boolean, String) -> Unit
+    ) {
+        val prof = currentProfile.value ?: run {
+            onDone(false, "Sign in required.")
+            return
+        }
+        viewModelScope.launch {
+            val res = paymentEngine.submitValidatedWithdrawal(
+                requestedCoins = coins,
+                profile = prof,
+                economy = coinEconomy.value,
+                bankName = bankName,
+                bankCode = bankCode,
+                accountNumber = accountNumber,
+                accountName = accountName
+            )
+            if (res.isSuccess) {
+                pushToast("Withdrawal request submitted for payout!", ToastTone.SUCCESS)
+                onDone(true, "Withdrawal submitted")
+            } else {
+                val msg = KamweflexFirebase.sanitizeErrorMessage(res.exceptionOrNull()?.message)
+                pushToast(msg, ToastTone.ERROR)
+                onDone(false, msg)
+            }
+        }
+    }
+
+    fun submitArtistUpload(
+        title: String,
+        artistName: String,
+        featuring: String,
+        album: String,
+        genre: String,
+        lyrics: String,
+        mediaType: String,
+        isPremium: Boolean,
+        mediaUri: Uri,
+        coverUri: Uri?,
+        autoDistribute: Boolean = true,
+        onDone: (Boolean, String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = repository.uploadArtistRelease(
+                title, artistName, featuring, album, genre, lyrics, mediaType, isPremium, mediaUri, coverUri
+            )
+            if (res.isSuccess) {
+                val tr = res.getOrNull()!!
+                if (autoDistribute) {
+                    launch {
+                        val dist = apiClient.distributeTrackGlobally(tr.id)
+                        if (dist != null) {
+                            repository.persistDistributionRelease(dist)
+                        }
+                    }
+                }
+                pushToast(
+                    if (tr.status == "approved") "\"${tr.title}\" published live across Android & Web!"
+                    else "\"${tr.title}\" uploaded for Admin approval!",
+                    ToastTone.SUCCESS
+                )
+                onDone(true, "Upload completed")
+            } else {
+                val msg = KamweflexFirebase.sanitizeErrorMessage(res.exceptionOrNull()?.message, "Upload failed.")
+                pushToast(msg, ToastTone.ERROR)
+                onDone(false, msg)
+            }
+        }
+    }
+
+    fun distributeTrackGlobally(trackId: String, onDone: ((Boolean) -> Unit)? = null) {
+        if (currentUser.value == null) {
+            _showAuthModal.value = true
+            onDone?.invoke(false)
+            return
+        }
+        viewModelScope.launch {
+            val dist = apiClient.distributeTrackGlobally(trackId)
+            if (dist != null) {
+                repository.persistDistributionRelease(dist)
+                pushToast("Global distribution queued for 16 platforms (ISRC ${dist.isrc}).", ToastTone.SUCCESS)
+                onDone?.invoke(true)
+            } else {
+                pushToast("Could not generate global distribution package right now.", ToastTone.ERROR)
+                onDone?.invoke(false)
+            }
+        }
+    }
+
+    fun syncDistributionLinks(trackId: String, onDone: ((Boolean) -> Unit)? = null) {
+        if (currentUser.value == null) {
+            _showAuthModal.value = true
+            onDone?.invoke(false)
+            return
+        }
+        viewModelScope.launch {
+            val (matchedCount, dist) = apiClient.syncDistributionLinks(trackId)
+            if (dist != null) {
+                repository.persistDistributionRelease(dist)
+                pushToast(
+                    if (matchedCount > 0) "Verified $matchedCount live DSP storefront link(s)!"
+                    else "No public storefront matches yet. Store delivery stays queued.",
+                    if (matchedCount > 0) ToastTone.SUCCESS else ToastTone.INFO
+                )
+                onDone?.invoke(true)
+            } else {
+                pushToast("Could not scan external DSP platforms right now.", ToastTone.ERROR)
+                onDone?.invoke(false)
+            }
+        }
+    }
+
+    fun updateManualDistributionLink(
+        trackId: String,
+        platformId: String,
+        externalUrl: String,
+        onDone: ((Boolean) -> Unit)? = null
+    ) {
+        viewModelScope.launch {
+            val res = repository.updateManualDistributionLink(trackId, platformId, externalUrl)
+            if (res.isSuccess) {
+                pushToast("Saved verified storefront link!", ToastTone.SUCCESS)
+                onDone?.invoke(true)
+            } else {
+                pushToast(
+                    KamweflexFirebase.sanitizeErrorMessage(res.exceptionOrNull()?.message, "Invalid link URL."),
+                    ToastTone.ERROR
+                )
+                onDone?.invoke(false)
+            }
+        }
+    }
+
+    fun handleIncomingDeepLink(uri: Uri?) {
+        if (uri == null) return
+        val payRef = paymentEngine.extractPaystackReference(uri)
+        if (!payRef.isNullOrBlank()) {
+            verifyPendingPaystackDeposit(payRef)
+            return
+        }
+        val bId = uri.getQueryParameter("broadcast")
+        if (!bId.isNullOrBlank()) {
+            joinLiveBroadcast(bId)
+            return
+        }
+        val trackId = uri.getQueryParameter("track") ?: uri.getQueryParameter("trackId") ?: uri.getQueryParameter("video")
+        if (!trackId.isNullOrBlank()) {
+            viewModelScope.launch {
+                val target = allTracks.value.firstOrNull { it.id == trackId }
+                if (target != null) playTrack(target, expandPlayer = !target.isVideo)
+            }
+        }
+    }
+
+    private fun pushRealtimePresence(
+        prof: UserPublicProfile?,
+        page: KamweflexPage,
+        track: Track?
+    ) {
+        realtimeSync.updatePresence(
+            visitorId = visitorId,
+            userId = prof?.uid,
+            userName = prof?.effectiveName ?: "Guest Listener",
+            avatarUrl = prof?.resolvedAvatarUrl,
+            role = prof?.role ?: "listener",
+            activePage = page.route,
+            listeningTrackTitle = track?.title,
+            listeningArtistName = track?.artistName
+        )
+    }
+}

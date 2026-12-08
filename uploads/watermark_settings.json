@@ -1,0 +1,13 @@
+{
+  "logoUrl": "/assets/aistudio/kamweflex_logo_transparent_under200kb_3ba1cb22.webp",
+  "defaultEnabled": true,
+  "defaultPosition": "auto",
+  "defaultScale": 24,
+  "defaultOpacity": 0.86,
+  "defaultMargin": 24,
+  "contrastBacking": true,
+  "processingMode": "auto",
+  "smartPlacementEnabled": true,
+  "autoTransparency": true,
+  "autoPublish": true
+}

@@ -1,0 +1,97 @@
+name: Build Kamweflex Android WebView + Media3 APK
+
+permissions:
+  contents: write
+
+on:
+  push:
+    branches: [ main, master, android-webview-hybrid-dev ]
+    paths:
+      - "android/**"
+      - "firebase-applet-config.json"
+      - "src/context/PlatformContext.tsx"
+      - "src/firebase.ts"
+      - ".github/workflows/build-android-apk.yml"
+  pull_request:
+    paths:
+      - "android/**"
+      - "src/context/PlatformContext.tsx"
+      - "src/firebase.ts"
+      - "firebase-applet-config.json"
+  workflow_dispatch:
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools platforms;android-35 build-tools;35.0.0
+          accept-android-sdk-licenses: true
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Run unit tests and build native debug APK
+        working-directory: android
+        run: gradle :app:testDebugUnitTest :app:assembleDebug -PKAMWEFLEX_WEB_URL=https://kamwefl.netlify.app --no-daemon
+
+      - name: Publish APK into the website's public download folder
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # Rebase the APK publication on the current main branch so overlapping
+          # Android builds do not try to push from an older workflow checkout.
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git checkout -B main origin/main
+            mkdir -p public
+            cp android/app/build/outputs/apk/debug/app-debug.apk public/kamweflex.apk
+            git add public/kamweflex.apk
+            if git diff --cached --quiet; then
+              echo "The website already contains this APK."
+              break
+            fi
+            git commit -m "Publish KamweFlex Android APK build ${GITHUB_RUN_NUMBER}"
+            if git push origin main; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "Could not publish APK after 3 attempts."
+              exit 1
+            fi
+            echo "main changed during APK publication; retrying against latest main."
+          done
+
+      - name: Upload APK build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kamweflex-android-hybrid-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish installable APK to the latest GitHub Release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: kamweflex-android-build-${{ github.run_number }}
+          name: KamweFlex Android APK build ${{ github.run_number }}
+          files: android/app/build/outputs/apk/debug/app-debug.apk
+          make_latest: true
+          generate_release_notes: false
+

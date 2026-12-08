@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" role="img" aria-label="Kamweflex Album Cover">
+  <defs>
+    <linearGradient id="kfxCoverBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#18181b" />
+      <stop offset="55%" stop-color="#09090b" />
+      <stop offset="100%" stop-color="#271406" />
+    </linearGradient>
+    <radialGradient id="kfxCoverGlow" cx="50%" cy="42%" r="55%">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.35" />
+      <stop offset="100%" stop-color="#F59E0B" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+  <rect width="400" height="400" fill="url(#kfxCoverBg)" />
+  <rect width="400" height="400" fill="url(#kfxCoverGlow)" />
+  <circle cx="200" cy="175" r="92" fill="#09090b" stroke="#F59E0B" stroke-width="4" opacity="0.92" />
+  <circle cx="200" cy="175" r="60" fill="none" stroke="#3f3f46" stroke-width="2" />
+  <circle cx="200" cy="175" r="24" fill="#F59E0B" />
+  <circle cx="200" cy="175" r="8" fill="#09090b" />
+  <text x="200" y="325" text-anchor="middle" fill="#ffffff" font-family="Outfit, sans-serif" font-weight="700" font-size="24">KAMWEFLEX</text>
+  <text x="200" y="352" text-anchor="middle" fill="#F59E0B" font-family="Plus Jakarta Sans, sans-serif" font-weight="600" font-size="13">OFFICIAL AUDIO RELEASE</text>
+</svg>

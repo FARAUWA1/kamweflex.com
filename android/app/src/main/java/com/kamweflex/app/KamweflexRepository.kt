@@ -1,0 +1,2151 @@
+package com.kamweflex.app
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.SetOptions
+import com.google.firebase.messaging.FirebaseMessaging
+import com.google.firebase.storage.StorageMetadata
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+
+class KamweflexRepository(
+    private val context: Context,
+    private val realtimeSync: KamweflexRealtimeSync,
+    private val apiClient: KamweflexApiClient
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val db get() = KamweflexFirebase.db
+    private val auth get() = KamweflexFirebase.auth
+    private val storage get() = KamweflexFirebase.storage
+
+    private val publicRegistrations = mutableListOf<ListenerRegistration>()
+    private val userRegistrations = mutableListOf<ListenerRegistration>()
+    private val adminRegistrations = mutableListOf<ListenerRegistration>()
+    private var liveRoomCommentsReg: ListenerRegistration? = null
+
+    private val _currentUser = MutableStateFlow<FirebaseUser?>(auth.currentUser)
+    val currentUser: StateFlow<FirebaseUser?> = _currentUser.asStateFlow()
+
+    private val _currentProfile = MutableStateFlow<UserPublicProfile?>(null)
+    val currentProfile: StateFlow<UserPublicProfile?> = _currentProfile.asStateFlow()
+
+    private val _privateInfo = MutableStateFlow<UserPrivateInfo?>(null)
+    val privateInfo: StateFlow<UserPrivateInfo?> = _privateInfo.asStateFlow()
+
+    private val _tracks = MutableStateFlow<List<Track>>(emptyList())
+    val tracks: StateFlow<List<Track>> = _tracks.asStateFlow()
+
+    private val _allUsers = MutableStateFlow<List<UserPublicProfile>>(emptyList())
+    val allUsers: StateFlow<List<UserPublicProfile>> = _allUsers.asStateFlow()
+
+    private val _songLyricsMap = MutableStateFlow<Map<String, SongLyricsRecord>>(emptyMap())
+    val songLyricsMap: StateFlow<Map<String, SongLyricsRecord>> = _songLyricsMap.asStateFlow()
+
+    private val _favoriteIds = MutableStateFlow<Set<String>>(emptySet())
+    val favoriteIds: StateFlow<Set<String>> = _favoriteIds.asStateFlow()
+
+    private val _followedArtistIds = MutableStateFlow<Set<String>>(emptySet())
+    val followedArtistIds: StateFlow<Set<String>> = _followedArtistIds.asStateFlow()
+
+    private val _playlists = MutableStateFlow<List<UserPlaylist>>(emptyList())
+    val playlists: StateFlow<List<UserPlaylist>> = _playlists.asStateFlow()
+
+    private val _streamCharges = MutableStateFlow<Map<String, StreamChargeState>>(emptyMap())
+    val streamCharges: StateFlow<Map<String, StreamChargeState>> = _streamCharges.asStateFlow()
+
+    private val _transactions = MutableStateFlow<List<TransactionRecord>>(emptyList())
+    val transactions: StateFlow<List<TransactionRecord>> = _transactions.asStateFlow()
+
+    private val _liveBroadcasts = MutableStateFlow<List<LiveBroadcastSession>>(emptyList())
+    val liveBroadcasts: StateFlow<List<LiveBroadcastSession>> = _liveBroadcasts.asStateFlow()
+
+    private val _inactiveLiveBroadcasts = MutableStateFlow<List<LiveBroadcastSession>>(emptyList())
+    val inactiveLiveBroadcasts: StateFlow<List<LiveBroadcastSession>> = _inactiveLiveBroadcasts.asStateFlow()
+
+    private val _activeBroadcastComments = MutableStateFlow<List<LiveBroadcastComment>>(emptyList())
+    val activeBroadcastComments: StateFlow<List<LiveBroadcastComment>> = _activeBroadcastComments.asStateFlow()
+
+    private val _repairRequests = MutableStateFlow<List<MediaRepairRequestItem>>(emptyList())
+    val repairRequests: StateFlow<List<MediaRepairRequestItem>> = _repairRequests.asStateFlow()
+
+    private val _karaokeRequireApproval = MutableStateFlow(true)
+    val karaokeRequireApproval: StateFlow<Boolean> = _karaokeRequireApproval.asStateFlow()
+
+    private val _giftCatalog = MutableStateFlow<List<GiftCatalogItem>>(defaultGiftCatalog())
+    val giftCatalog: StateFlow<List<GiftCatalogItem>> = _giftCatalog.asStateFlow()
+
+    private val _notifications = MutableStateFlow<List<UserNotificationItem>>(emptyList())
+    val notifications: StateFlow<List<UserNotificationItem>> = _notifications.asStateFlow()
+
+    private val _socialPosts = MutableStateFlow<List<SocialPostItem>>(emptyList())
+    val socialPosts: StateFlow<List<SocialPostItem>> = _socialPosts.asStateFlow()
+
+    private val _themeSettings = MutableStateFlow(ThemeSettings())
+    val themeSettings: StateFlow<ThemeSettings> = _themeSettings.asStateFlow()
+
+    private val _distributionReleases = MutableStateFlow<Map<String, TrackDistributionRecord>>(emptyMap())
+    val distributionReleases: StateFlow<Map<String, TrackDistributionRecord>> = _distributionReleases.asStateFlow()
+
+    private val _masterControls = MutableStateFlow(MasterControls())
+    val masterControls: StateFlow<MasterControls> = _masterControls.asStateFlow()
+
+    private val _coinEconomy = MutableStateFlow(CoinEconomySettings())
+    val coinEconomy: StateFlow<CoinEconomySettings> = _coinEconomy.asStateFlow()
+
+    private val _loadingCatalog = MutableStateFlow(true)
+    val loadingCatalog: StateFlow<Boolean> = _loadingCatalog.asStateFlow()
+
+    private val approvedTracksCache = mutableMapOf<String, Track>()
+    private val ownTracksCache = mutableMapOf<String, Track>()
+    private val adminTracksCache = mutableMapOf<String, Track>()
+    private val publishedLyricsCache = mutableMapOf<String, SongLyricsRecord>()
+    private val ownLyricsCache = mutableMapOf<String, SongLyricsRecord>()
+    private val broadcastNotifCache = mutableListOf<UserNotificationItem>()
+    private val personalNotifCache = mutableListOf<UserNotificationItem>()
+    private val cachedThemePayload = mutableMapOf<String, Any>()
+
+    private var activeBoundUid: String? = null
+    private var activeAdminUid: String? = null
+
+    private val authStateListener = FirebaseAuthStateListenerAdapter { user ->
+        _currentUser.value = user
+        if (user == null) {
+            unbindUserListeners()
+            _currentProfile.value = null
+            _privateInfo.value = null
+            _favoriteIds.value = emptySet()
+            _followedArtistIds.value = emptySet()
+            _playlists.value = emptyList()
+            _streamCharges.value = emptyMap()
+            _transactions.value = emptyList()
+            _repairRequests.value = emptyList()
+            ownLyricsCache.clear()
+            rebuildMergedLyrics()
+            personalNotifCache.clear()
+            mergeNotifications()
+        } else {
+            bindUserListeners(user)
+        }
+    }
+
+    fun start() {
+        attachPublicListeners()
+        auth.addAuthStateListener(authStateListener)
+        auth.currentUser?.let { bindUserListeners(it) }
+    }
+
+    fun stop() {
+        auth.removeAuthStateListener(authStateListener)
+        liveRoomCommentsReg?.remove()
+        liveRoomCommentsReg = null
+        publicRegistrations.forEach { it.remove() }
+        publicRegistrations.clear()
+        unbindUserListeners()
+    }
+
+    private fun attachPublicListeners() {
+        if (publicRegistrations.isNotEmpty()) return
+
+        publicRegistrations += db.collection("tracks")
+            .whereEqualTo("status", "approved")
+            .addSnapshotListener { snap, error ->
+                _loadingCatalog.value = false
+                if (error != null) {
+                    android.util.Log.e(
+                        "KamweflexCatalog",
+                        "Could not read approved tracks from Firestore database ${BuildConfig.FIREBASE_DB_ID}",
+                        error
+                    )
+                    return@addSnapshotListener
+                }
+                if (snap == null) {
+                    android.util.Log.w("KamweflexCatalog", "Approved tracks listener returned an empty snapshot handle.")
+                    return@addSnapshotListener
+                }
+                approvedTracksCache.clear()
+                snap.documents.forEach { d ->
+                    parseTrack(d)?.let { cacheTrackWithBucketMedia(it, approvedTracksCache) }
+                }
+                rebuildMergedTracks()
+            }
+
+        publicRegistrations += db.collection("songLyrics")
+            .whereEqualTo("status", "published")
+            .addSnapshotListener { snap, _ ->
+                if (snap == null) return@addSnapshotListener
+                publishedLyricsCache.clear()
+                snap.documents.forEach { d ->
+                    parseSongLyrics(d)?.let { rec ->
+                        if (rec.songId.isNotBlank()) publishedLyricsCache[rec.songId] = rec
+                    }
+                }
+                rebuildMergedLyrics()
+            }
+
+        publicRegistrations += db.collection("settings").document("karaoke-ai-config")
+            .addSnapshotListener { doc, _ ->
+                if (doc == null || !doc.exists()) return@addSnapshotListener
+                val map = unwrapSettingsMap(doc) ?: return@addSnapshotListener
+                _karaokeRequireApproval.value = (map["requireApproval"] as? Boolean) ?: true
+            }
+
+        publicRegistrations += db.collection("settings").document("theme")
+            .addSnapshotListener { doc, _ ->
+                applyThemeDocumentSnapshot(doc)
+            }
+
+        publicRegistrations += db.collection("settings").document("global-settings")
+            .addSnapshotListener { doc, _ ->
+                applyThemeDocumentSnapshot(doc)
+            }
+
+        publicRegistrations += db.collection("distributionReleases")
+            .limit(150)
+            .addSnapshotListener { snap, _ ->
+                if (snap == null) return@addSnapshotListener
+                val next = mutableMapOf<String, TrackDistributionRecord>()
+                snap.documents.forEach { d ->
+                    parseDistributionDoc(d)?.let { rec ->
+                        if (rec.trackId.isNotBlank()) next[rec.trackId] = rec
+                    }
+                }
+                _distributionReleases.value = next
+            }
+
+        publicRegistrations += db.collection("settings").document("master-controls")
+            .addSnapshotListener { doc, _ ->
+                if (doc == null || !doc.exists()) return@addSnapshotListener
+                val map = unwrapSettingsMap(doc) ?: return@addSnapshotListener
+                _masterControls.value = MasterControls(
+                    maintenanceMode = (map["maintenanceMode"] as? Boolean) ?: false,
+                    allowUploads = (map["allowUploads"] as? Boolean)
+                        ?: (map["allowArtistMusicUpload"] as? Boolean)
+                        ?: true,
+                    allowRegistrations = (map["allowRegistrations"] as? Boolean) ?: true,
+                    allowDownloads = (map["allowDownloads"] as? Boolean)
+                        ?: (map["allowFreeGuestDownload"] as? Boolean)
+                        ?: true,
+                    requireTrackApproval = (map["requireTrackApproval"] as? Boolean) ?: true,
+                    announcementText = (map["announcementText"] as? String)?.takeIf { it.isNotBlank() }
+                        ?: _themeSettings.value.announcementText,
+                    featuredBannerTitle = (map["featuredBannerTitle"] as? String)?.takeIf { it.isNotBlank() }
+                        ?: "KAMWEFLEX OFFICIAL SOUNDSTAGE"
+                )
+            }
+
+        publicRegistrations += db.collection("settings").document("coin-economy")
+            .addSnapshotListener { doc, _ ->
+                if (doc == null || !doc.exists()) return@addSnapshotListener
+                val map = unwrapSettingsMap(doc) ?: return@addSnapshotListener
+                _coinEconomy.value = CoinEconomySettings(
+                    nairaPerCoin = (map["nairaPerCoin"] as? Number)?.toDouble() ?: 1.0,
+                    minimumWithdrawalCoins = (map["minWithdrawalCoins"] as? Number)?.toDouble()
+                        ?: (map["minimumWithdrawalCoins"] as? Number)?.toDouble()
+                        ?: 100.0,
+                    artistSharePercent = (map["artistSharePercent"] as? Number)?.toDouble() ?: 65.0,
+                    adminSharePercent = (map["adminSharePercent"] as? Number)?.toDouble() ?: 35.0,
+                    freeStreamArtistEarnCoins = (map["freeStreamArtistEarnCoins"] as? Number)?.toDouble() ?: 1.0,
+                    premiumStreamTotalCoins = (map["premiumStreamTotalCoins"] as? Number)?.toDouble() ?: 50.0,
+                    freeVideoStreamArtistEarnCoins = (map["freeVideoStreamArtistEarnCoins"] as? Number)?.toDouble() ?: 2.0,
+                    premiumVideoStreamTotalCoins = (map["premiumVideoStreamTotalCoins"] as? Number)?.toDouble() ?: 60.0,
+                    minDepositCoins = (map["minDepositCoins"] as? Number)?.toDouble() ?: 100.0,
+                    artistActivationFeeCoins = (map["artistActivationFeeCoins"] as? Number)?.toDouble() ?: 500.0,
+                    paystackConfigured = (map["paystackConfigured"] as? Boolean) ?: true
+                )
+            }
+
+        publicRegistrations += db.collection("liveBroadcasts")
+            .whereIn("status", listOf("live", "ended"))
+            .limit(40)
+            .addSnapshotListener { snap, _ ->
+                if (snap == null) return@addSnapshotListener
+                val parsed = snap.documents.mapNotNull { parseLiveBroadcast(it) }
+                _liveBroadcasts.value = parsed
+                    .filter { it.status == "live" }
+                    .sortedByDescending { it.viewerCount }
+                _inactiveLiveBroadcasts.value = parsed
+                    .filter { it.status == "ended" }
+                    .sortedByDescending { if (it.endedAtMs > 0L) it.endedAtMs else it.startedAtMs }
+            }
+
+        publicRegistrations += db.collection("giftCatalog")
+            .addSnapshotListener { snap, _ ->
+                if (snap == null || snap.isEmpty) return@addSnapshotListener
+                val list = snap.documents.mapNotNull { d ->
+                    val enabled = d.getBoolean("enabled") ?: true
+                    if (!enabled) null
+                    else GiftCatalogItem(
+                        id = d.id,
+                        name = d.getString("name") ?: return@mapNotNull null,
+                        iconEmoji = d.getString("iconEmoji") ?: "🎁",
+                        category = d.getString("category") ?: "Popular",
+                        priceCoins = d.getDouble("priceCoins") ?: 10.0,
+                        animationStyle = d.getString("animationStyle") ?: "sparkle",
+                        enabled = true,
+                        description = d.getString("description") ?: "",
+                        sortOrder = (d.getLong("sortOrder") ?: 99L).toInt()
+                    )
+                }.sortedWith(compareBy({ it.sortOrder }, { it.priceCoins }))
+                if (list.isNotEmpty()) _giftCatalog.value = list
+            }
+
+        publicRegistrations += db.collection("socialPosts")
+            .limit(40)
+            .addSnapshotListener { snap, _ ->
+                if (snap == null) return@addSnapshotListener
+                val posts = snap.documents.mapNotNull { d ->
+                    SocialPostItem(
+                        id = d.id,
+                        authorId = d.getString("authorId") ?: "",
+                        authorName = d.getString("authorName") ?: "Kamweflex Artist",
+                        authorAvatarUrl = resolveKamweflexUrl(d.getString("authorAvatarUrl")),
+                        authorRole = d.getString("authorRole") ?: "artist",
+                        authorVerified = d.getBoolean("authorVerified") ?: false,
+                        type = d.getString("type") ?: "post",
+                        title = d.getString("title") ?: "",
+                        body = d.getString("body") ?: "",
+                        mediaUrl = resolveKamweflexUrl(d.getString("mediaUrl")),
+                        trackId = d.getString("trackId") ?: "",
+                        trackTitle = d.getString("trackTitle") ?: "",
+                        trackCoverUrl = resolveKamweflexUrl(d.getString("trackCoverUrl")),
+                        likesCount = d.getLong("likesCount") ?: 0L,
+                        createdAtMs = d.getLong("createdAtMs")
+                            ?: d.getTimestamp("createdAt")?.toDate()?.time
+                            ?: 0L
+                    )
+                }.sortedByDescending { it.createdAtMs }
+                _socialPosts.value = posts
+            }
+
+        publicRegistrations += db.collection("userNotifications")
+            .whereEqualTo("recipientUid", "all")
+            .limit(35)
+            .addSnapshotListener { snap, _ ->
+                if (snap == null) return@addSnapshotListener
+                broadcastNotifCache.clear()
+                snap.documents.forEach { d -> parseNotification(d)?.let { broadcastNotifCache.add(it) } }
+                mergeNotifications()
+            }
+    }
+
+    private fun unbindUserListeners() {
+        userRegistrations.forEach { it.remove() }
+        userRegistrations.clear()
+        adminRegistrations.forEach { it.remove() }
+        adminRegistrations.clear()
+        ownTracksCache.clear()
+        adminTracksCache.clear()
+        activeBoundUid = null
+        activeAdminUid = null
+        rebuildMergedTracks()
+    }
+
+    private fun bindUserListeners(user: FirebaseUser) {
+        if (activeBoundUid == user.uid) return
+        unbindUserListeners()
+        activeBoundUid = user.uid
+        val uid = user.uid
+
+        ensureUserProfileExists(user)
+        registerFcmTokenForUser(uid)
+
+        userRegistrations += db.collection("users").document(uid)
+            .addSnapshotListener { doc, _ ->
+                if (doc == null || !doc.exists()) return@addSnapshotListener
+                val prof = parseUserPublicProfile(doc, user.email)
+                _currentProfile.value = prof
+                if (prof.isPrivilegedAdmin || user.email.equals(SUPER_ADMIN_EMAIL, ignoreCase = true)) {
+                    bindAdminListeners(uid)
+                }
+            }
+
+        userRegistrations += db.collection("users").document(uid)
+            .collection("private").document("info")
+            .addSnapshotListener { doc, _ ->
+                if (doc == null || !doc.exists()) return@addSnapshotListener
+                _privateInfo.value = UserPrivateInfo(
+                    uid = uid,
+                    email = doc.getString("email") ?: user.email.orEmpty(),
+                    phoneNumber = doc.getString("phone") ?: "",
+                    bankAccountName = doc.getString("accountName") ?: "",
+                    bankAccountNumber = doc.getString("accountNumber") ?: "",
+                    bankName = doc.getString("bankName") ?: "",
+                    bankCode = doc.getString("bankCode") ?: ""
+                )
+            }
+
+        userRegistrations += db.collection("users").document(uid)
+            .collection("favorites")
+            .addSnapshotListener { snap, _ ->
+                if (snap == null) return@addSnapshotListener
+                _favoriteIds.value = snap.documents.map { it.id }.toSet()
+            }
+
+        userRegistrations += db.collection("users").document(uid)
+            .collection("playlists")
+            .addSnapshotListener { snap, _ ->
+                if (snap == null) return@addSnapshotListener
+                _playlists.value = snap.documents.mapNotNull { d ->
+                    @Suppress("UNCHECKED_CAST")
+                    val ids = (d.get("trackIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
+                    UserPlaylist(
+                        id = d.id,
+                        uid = uid,
+                        name = d.getString("name") ?: "My Playlist",
+                        description = d.getString("description") ?: "",
+                        trackIds = ids,
+                        coverUrl = resolveKamweflexUrl(d.getString("coverUrl")),
+                        updatedAtMs = d.getTimestamp("updatedAt")?.toDate()?.time ?: 0L
+                    )
+                }.sortedByDescending { it.updatedAtMs }
+            }
+
+        userRegistrations += db.collection("users").document(uid)
+            .collection("streamCharges")
+            .addSnapshotListener { snap, _ ->
+                if (snap == null) return@addSnapshotListener
+                val map = mutableMapOf<String, StreamChargeState>()
+                snap.documents.forEach { d ->
+                    map[d.id] = StreamChargeState(
+                        trackId = d.id,
+                        highestMilestonePaid = (d.getLong("highestMilestonePaid") ?: 0L).toInt(),
+                        paidCoinsTotal = d.getDouble("totalCoinsPaid") ?: 0.0
+                    )
+                }
+                _streamCharges.value = map
+            }
+
+        userRegistrations += db.collection("tracks")
+            .whereEqualTo("uploaderId", uid)
+            .addSnapshotListener { snap, _ ->
+                if (snap == null) return@addSnapshotListener
+                ownTracksCache.clear()
+                snap.documents.forEach { d -> parseTrack(d)?.let { cacheTrackWithBucketMedia(it, ownTracksCache) } }
+                rebuildMergedTracks()
+            }
+
+        userRegistrations += db.collection("transactions")
+            .whereEqualTo("userId", uid)
+            .addSnapshotListener { snap, _ ->
+                if (snap == null) return@addSnapshotListener
+                if (activeAdminUid == null) {
+                    _transactions.value = snap.documents.mapNotNull { parseTransaction(it) }
+                        .sortedByDescending { it.createdAtMs }
+                }
+            }
+
+        userRegistrations += db.collection("userFollows")
+            .whereEqualTo("followerId", uid)
+            .addSnapshotListener { snap, _ ->
+                if (snap == null) return@addSnapshotListener
+                _followedArtistIds.value = snap.documents.mapNotNull { it.getString("artistId") }.toSet()
+            }
+
+        userRegistrations += db.collection("userNotifications")
+            .whereEqualTo("recipientUid", uid)
+            .limit(35)
+            .addSnapshotListener { snap, _ ->
+                if (snap == null) return@addSnapshotListener
+                personalNotifCache.clear()
+                snap.documents.forEach { d -> parseNotification(d)?.let { personalNotifCache.add(it) } }
+                mergeNotifications()
+            }
+
+        userRegistrations += db.collection("songLyrics")
+            .whereEqualTo("artistId", uid)
+            .limit(80)
+            .addSnapshotListener { snap, _ ->
+                if (snap == null) return@addSnapshotListener
+                ownLyricsCache.clear()
+                snap.documents.forEach { d ->
+                    parseSongLyrics(d)?.let { rec ->
+                        if (rec.songId.isNotBlank()) ownLyricsCache[rec.songId] = rec
+                    }
+                }
+                rebuildMergedLyrics()
+            }
+
+        userRegistrations += db.collection("mediaRepairRequests")
+            .whereEqualTo("artistId", uid)
+            .limit(50)
+            .addSnapshotListener { snap, _ ->
+                if (snap == null) return@addSnapshotListener
+                _repairRequests.value = snap.documents.mapNotNull { d ->
+                    val trId = d.getString("trackId") ?: return@mapNotNull null
+                    MediaRepairRequestItem(
+                        id = d.id,
+                        trackId = trId,
+                        trackTitle = d.getString("trackTitle") ?: "",
+                        artistId = d.getString("artistId") ?: "",
+                        artistName = d.getString("artistName") ?: "",
+                        mediaType = d.getString("mediaType") ?: "audio",
+                        status = d.getString("status") ?: "pending",
+                        proposedTitle = d.getString("proposedTitle") ?: "",
+                        proposedArtistName = d.getString("proposedArtistName") ?: "",
+                        proposedFeaturing = d.getString("proposedFeaturing") ?: "",
+                        proposedProducer = d.getString("proposedProducer") ?: "",
+                        proposedAlbum = d.getString("proposedAlbum") ?: "",
+                        note = d.getString("note") ?: "",
+                        chargedCoins = d.getDouble("chargedCoins") ?: 0.0,
+                        rejectionReason = d.getString("rejectionReason") ?: "",
+                        createdAtMs = d.getTimestamp("createdAt")?.toDate()?.time ?: System.currentTimeMillis()
+                    )
+                }.sortedByDescending { it.createdAtMs }
+            }
+
+        if (user.email.equals(SUPER_ADMIN_EMAIL, ignoreCase = true)) {
+            bindAdminListeners(uid)
+        }
+    }
+
+    private fun bindAdminListeners(uid: String) {
+        if (activeAdminUid == uid) return
+        activeAdminUid = uid
+
+        adminRegistrations += db.collection("tracks")
+            .addSnapshotListener { snap, _ ->
+                if (snap == null) return@addSnapshotListener
+                adminTracksCache.clear()
+                snap.documents.forEach { d -> parseTrack(d)?.let { cacheTrackWithBucketMedia(it, adminTracksCache) } }
+                rebuildMergedTracks()
+            }
+
+        adminRegistrations += db.collection("users")
+            .limit(120)
+            .addSnapshotListener { snap, _ ->
+                if (snap == null) return@addSnapshotListener
+                _allUsers.value = snap.documents.map { parseUserPublicProfile(it, null) }
+            }
+
+        adminRegistrations += db.collection("transactions")
+            .limit(120)
+            .addSnapshotListener { snap, _ ->
+                if (snap == null) return@addSnapshotListener
+                _transactions.value = snap.documents.mapNotNull { parseTransaction(it) }
+                    .sortedByDescending { it.createdAtMs }
+            }
+    }
+
+    fun createInitialUserProfileIfNeeded(user: FirebaseUser, preferredRole: String = "listener") {
+        scope.launch {
+            try {
+                val userRef = db.collection("users").document(user.uid)
+                val snap = userRef.get().await()
+                if (!snap.exists()) {
+                    val isSuperAdmin = user.email.equals(SUPER_ADMIN_EMAIL, ignoreCase = true)
+                    val safeRole = when {
+                        isSuperAdmin -> "admin"
+                        preferredRole == "artist" -> "artist"
+                        else -> "listener"
+                    }
+                    val displayName = user.displayName?.takeIf { it.isNotBlank() }
+                        ?: user.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
+                        ?: "Kamweflex Listener"
+                    val profileData = hashMapOf<String, Any>(
+                        "uid" to user.uid,
+                        "displayName" to displayName.take(120),
+                        "role" to safeRole,
+                        "status" to "active",
+                        "artistVerified" to isSuperAdmin,
+                        "artistActivationStatus" to if (isSuperAdmin) "approved" else "none",
+                        "kmCoins" to 0.0,
+                        "favoritesCount" to 0L,
+                        "tracksCount" to 0L,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    user.photoUrl?.toString()?.takeIf { it.isNotBlank() }?.let {
+                        profileData["avatarUrl"] = it.take(500)
+                    }
+                    userRef.set(profileData).await()
+                }
+
+                val privRef = userRef.collection("private").document("info")
+                val privSnap = privRef.get().await()
+                if (!privSnap.exists() && !user.email.isNullOrBlank()) {
+                    privRef.set(
+                        mapOf(
+                            "uid" to user.uid,
+                            "email" to user.email.orEmpty(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        ),
+                        SetOptions.merge()
+                    ).await()
+                }
+            } catch (_: Throwable) {
+                // Non-fatal auto-heal
+            }
+        }
+    }
+
+    private fun ensureUserProfileExists(user: FirebaseUser) = createInitialUserProfileIfNeeded(user)
+
+    private fun registerFcmTokenForUser(uid: String) {
+        runCatching {
+            FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
+                if (!token.isNullOrBlank()) {
+                    val deviceId = "android_${android.os.Build.MODEL.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(36)}"
+                    db.collection("users").document(uid)
+                        .collection("devices").document(deviceId)
+                        .set(
+                            mapOf(
+                                "deviceId" to deviceId,
+                                "uid" to uid,
+                                "fcmToken" to token,
+                                "platform" to "android",
+                                "enabled" to true,
+                                "newReleases" to true,
+                                "announcements" to true,
+                                "messages" to true,
+                                "accountUpdates" to true,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            ),
+                            SetOptions.merge()
+                        )
+                }
+            }
+        }
+    }
+
+    suspend fun toggleFavorite(trackId: String): Boolean {
+        val uid = auth.currentUser?.uid ?: return false
+        val ref = db.collection("users").document(uid).collection("favorites").document(trackId)
+        return try {
+            val currentlyFav = _favoriteIds.value.contains(trackId)
+            if (currentlyFav) {
+                ref.delete().await()
+            } else {
+                ref.set(
+                    mapOf(
+                        "uid" to uid,
+                        "trackId" to trackId,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    suspend fun createPlaylist(name: String, initialTrackId: String? = null): Boolean {
+        val uid = auth.currentUser?.uid ?: return false
+        val clean = name.trim().take(120)
+        if (clean.isEmpty()) return false
+        val plId = "pl_${System.currentTimeMillis()}"
+        return try {
+            db.collection("users").document(uid).collection("playlists").document(plId)
+                .set(
+                    mapOf(
+                        "id" to plId,
+                        "uid" to uid,
+                        "name" to clean,
+                        "trackIds" to if (!initialTrackId.isNullOrBlank()) listOf(initialTrackId) else emptyList<String>(),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    suspend fun toggleTrackInPlaylist(playlistId: String, trackId: String): Boolean {
+        val uid = auth.currentUser?.uid ?: return false
+        val pl = _playlists.value.firstOrNull { it.id == playlistId } ?: return false
+        val updatedIds = if (pl.trackIds.contains(trackId)) {
+            pl.trackIds.filterNot { it == trackId }
+        } else {
+            (pl.trackIds + trackId).take(100)
+        }
+        return try {
+            db.collection("users").document(uid).collection("playlists").document(playlistId)
+                .update(
+                    mapOf(
+                        "trackIds" to updatedIds,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    suspend fun deletePlaylist(playlistId: String): Boolean {
+        val uid = auth.currentUser?.uid ?: return false
+        return try {
+            db.collection("users").document(uid).collection("playlists").document(playlistId).delete().await()
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    suspend fun toggleFollowArtist(artistId: String, artistName: String): Boolean {
+        val uid = auth.currentUser?.uid ?: return false
+        if (artistId.isBlank() || artistId == uid) return false
+        val docId = "${uid}_${artistId}"
+        val ref = db.collection("userFollows").document(docId)
+        return try {
+            if (_followedArtistIds.value.contains(artistId)) {
+                ref.delete().await()
+            } else {
+                ref.set(
+                    mapOf(
+                        "id" to docId,
+                        "followerId" to uid,
+                        "followerName" to (_currentProfile.value?.effectiveName ?: "Listener"),
+                        "artistId" to artistId,
+                        "artistName" to artistName.take(120),
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    suspend fun saveProfileAndBankDetails(
+        displayName: String,
+        stageName: String,
+        bio: String,
+        country: String,
+        genre: String,
+        phone: String,
+        bankName: String,
+        accountNumber: String,
+        accountName: String,
+        bankCode: String = ""
+    ): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
+        return try {
+            val batch = db.batch()
+            val userRef = db.collection("users").document(user.uid)
+            batch.update(
+                userRef,
+                mapOf(
+                    "displayName" to displayName.trim().ifBlank { "Kamweflex User" }.take(120),
+                    "stageName" to stageName.trim().take(120),
+                    "bio" to bio.trim().take(1000),
+                    "country" to country.trim().ifBlank { "Nigeria" }.take(80),
+                    "genre" to genre.trim().ifBlank { "Afrobeats" }.take(80),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            val privRef = userRef.collection("private").document("info")
+            val privPayload = mutableMapOf<String, Any>(
+                "uid" to user.uid,
+                "email" to (user.email ?: "user@kamweflex.com"),
+                "phone" to phone.trim().take(40),
+                "bankName" to bankName.trim().take(120),
+                "accountNumber" to accountNumber.trim().take(30),
+                "accountName" to accountName.trim().take(120),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (bankCode.isNotBlank()) {
+                privPayload["bankCode"] = bankCode.trim().take(20)
+            }
+            batch.set(privRef, privPayload, SetOptions.merge())
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun saveAnnouncementBannerSettings(
+        enabled: Boolean,
+        text: String,
+        speed: String,
+        theme: String
+    ): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
+        val prof = _currentProfile.value
+        val isSuper = user.email.equals(SUPER_ADMIN_EMAIL, ignoreCase = true)
+        if (prof?.isPrivilegedAdmin != true && !isSuper) {
+            return Result.failure(IllegalStateException("Admin privileges required."))
+        }
+        val cleanText = text.trim().take(500)
+        val cleanSpeed = speed.trim().lowercase().takeIf { it in listOf("slow", "normal", "fast") } ?: "normal"
+        val cleanTheme = theme.trim().lowercase().takeIf { it in listOf("flame", "sunset", "emerald", "midnight") } ?: "flame"
+
+        val nextPayload = HashMap<String, Any>(cachedThemePayload)
+        if (!nextPayload.containsKey("brandTitle")) nextPayload["brandTitle"] = _themeSettings.value.brandTitle
+        if (!nextPayload.containsKey("primaryAccent")) nextPayload["primaryAccent"] = _themeSettings.value.primaryAccent
+        if (!nextPayload.containsKey("secondaryAccent")) nextPayload["secondaryAccent"] = _themeSettings.value.secondaryAccent
+        if (!nextPayload.containsKey("darkBgColor")) nextPayload["darkBgColor"] = _themeSettings.value.darkBgColor
+        if (!nextPayload.containsKey("darkCardSurface")) nextPayload["darkCardSurface"] = _themeSettings.value.darkCardColor
+        if (!nextPayload.containsKey("colorMode")) nextPayload["colorMode"] = _themeSettings.value.defaultThemeMode
+        nextPayload["announcementEnabled"] = enabled
+        nextPayload["announcementText"] = cleanText
+        nextPayload["announcementSpeed"] = cleanSpeed
+        nextPayload["announcementTheme"] = cleanTheme
+
+        val docData = mapOf(
+            "kind" to "theme",
+            "payload" to nextPayload,
+            "updatedBy" to user.uid,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        return try {
+            val batch = db.batch()
+            batch.set(db.collection("settings").document("global-settings"), docData)
+            batch.set(db.collection("settings").document("theme"), docData)
+            batch.commit().await()
+            cachedThemePayload.clear()
+            cachedThemePayload.putAll(nextPayload)
+            _themeSettings.value = _themeSettings.value.copy(
+                announcementEnabled = enabled,
+                announcementText = cleanText.ifBlank { _themeSettings.value.announcementText },
+                announcementSpeed = cleanSpeed,
+                announcementTheme = cleanTheme
+            )
+            realtimeSync.emitPlatformEvent("theme_synced") {
+                put("announcementEnabled", enabled)
+                put("announcementText", cleanText)
+                put("announcementSpeed", cleanSpeed)
+                put("announcementTheme", cleanTheme)
+            }
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    private fun unwrapSettingsMap(doc: DocumentSnapshot): Map<*, *>? {
+        @Suppress("UNCHECKED_CAST")
+        return (doc.get("payload") as? Map<*, *>) ?: doc.data
+    }
+
+    private fun applyThemeDocumentSnapshot(doc: DocumentSnapshot?) {
+        if (doc == null || !doc.exists()) return
+        val map = unwrapSettingsMap(doc) ?: return
+        map.forEach { (k, v) ->
+            if (k is String && v != null) {
+                cachedThemePayload[k] = v
+            }
+        }
+        val rawPrimary = (map["primaryAccent"] as? String)?.trim().orEmpty()
+        val rawDarkBg = (map["darkBgColor"] as? String)?.trim().orEmpty()
+        val rawDarkCard = ((map["darkCardColor"] ?: map["darkCardSurface"]) as? String)?.trim().orEmpty()
+        val rawLightBg = (map["lightBgColor"] as? String)?.trim().orEmpty()
+        val isLegacyPalette = rawPrimary.lowercase() in setOf("", "#39ff00", "#39ff14", "#f59e0b") &&
+            rawDarkBg.lowercase() in setOf("", "#030603", "#050505", "#09090b", "#0d0d11")
+        val cur = _themeSettings.value
+        val annText = (map["announcementText"] as? String)?.trim().orEmpty().ifBlank { cur.announcementText }
+        val annEnabled = (map["announcementEnabled"] as? Boolean) ?: cur.announcementEnabled
+        val annSpeed = (map["announcementSpeed"] as? String)?.trim()?.lowercase()
+            ?.takeIf { it in listOf("slow", "normal", "fast") } ?: cur.announcementSpeed
+        val annTheme = (map["announcementTheme"] as? String)?.trim()?.lowercase()
+            ?.takeIf { it in listOf("flame", "sunset", "emerald", "midnight") } ?: cur.announcementTheme
+
+        _themeSettings.value = ThemeSettings(
+            brandTitle = (map["brandTitle"] as? String)?.takeIf { it.isNotBlank() } ?: cur.brandTitle,
+            darkBgColor = if (isLegacyPalette || rawDarkBg.isBlank()) "#121212" else rawDarkBg,
+            darkCardColor = if (isLegacyPalette || rawDarkCard.isBlank()) "#181818" else rawDarkCard,
+            lightBgColor = if (isLegacyPalette || rawLightBg.isBlank()) "#F5F6F5" else rawLightBg,
+            primaryAccent = if (isLegacyPalette || rawPrimary.isBlank()) "#1DB954" else rawPrimary,
+            secondaryAccent = ((map["highlightAccent"] ?: map["secondaryAccent"]) as? String)?.takeIf { it.isNotBlank() } ?: "#FFD000",
+            defaultThemeMode = ((map["defaultThemeMode"] ?: map["colorMode"]) as? String) ?: "dark",
+            allowUserThemeToggle = (map["allowUserThemeToggle"] as? Boolean) ?: true,
+            announcementText = annText,
+            announcementEnabled = annEnabled,
+            announcementSpeed = annSpeed,
+            announcementTheme = annTheme
+        )
+    }
+
+    suspend fun completeVerifiedPaystackDeposit(
+        reference: String,
+        coins: Double,
+        amountNaira: Double
+    ): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
+        val prof = _currentProfile.value ?: return Result.failure(IllegalStateException("Profile loading."))
+        val txId = "tx_dep_${reference.replace(Regex("[^a-zA-Z0-9_-]"), "_")}".take(120)
+        return try {
+            val txRef = db.collection("transactions").document(txId)
+            val existingTx = runCatching { txRef.get().await() }.getOrNull()
+            if (existingTx != null && existingTx.exists() && existingTx.getString("status") == "completed") {
+                return Result.success(Unit)
+            }
+            val safeNaira = maxOf(100.0, amountNaira)
+            val batch = db.batch()
+            batch.set(
+                txRef,
+                mapOf(
+                    "id" to txId,
+                    "userId" to user.uid,
+                    "userName" to prof.effectiveName.take(120),
+                    "type" to "deposit",
+                    "amountCoins" to coins,
+                    "amountNaira" to safeNaira,
+                    "status" to "completed",
+                    "reference" to reference.take(150),
+                    "payoutDestination" to "Paystack Verified",
+                    "adminAclUids" to emptyList<String>(),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.update(
+                db.collection("users").document(user.uid),
+                mapOf(
+                    "kmCoins" to FieldValue.increment(coins),
+                    "lastDepositTxId" to txId,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            realtimeSync.emitPlatformEvent("deposit_completed") {
+                put("userId", user.uid)
+                put("txId", txId)
+            }
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun requestWithdrawal(
+        coins: Double,
+        bankName: String,
+        bankCode: String,
+        accountNumber: String,
+        accountName: String
+    ): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
+        val prof = _currentProfile.value ?: return Result.failure(IllegalStateException("Profile loading."))
+        val econ = _coinEconomy.value
+        if (coins < econ.minimumWithdrawalCoins) {
+            return Result.failure(IllegalArgumentException("Minimum withdrawal is ${econ.minimumWithdrawalCoins.toInt()} KM Coins."))
+        }
+
+        // Verify live withdrawable balance (total kmCoins minus nonWithdrawableCoins) from Firestore
+        val liveSnap = runCatching { db.collection("users").document(user.uid).get().await() }.getOrNull()
+        val liveKmCoins = liveSnap?.getDouble("kmCoins") ?: prof.kmCoins
+        val liveNonWithdrawable = maxOf(0.0, liveSnap?.getDouble("nonWithdrawableCoins") ?: prof.nonWithdrawableCoins)
+        val withdrawableCoins = maxOf(0.0, liveKmCoins - liveNonWithdrawable)
+        if (coins > withdrawableCoins) {
+            return Result.failure(
+                IllegalArgumentException(
+                    if (liveNonWithdrawable > 0.0) {
+                        "Admin-gifted KM Coins cannot be withdrawn. Withdrawable balance: ${withdrawableCoins.toInt()} KM Coins."
+                    } else {
+                        "Insufficient withdrawable KM Coins balance (${withdrawableCoins.toInt()} available)."
+                    }
+                )
+            )
+        }
+
+        val txId = "tx_wd_${System.currentTimeMillis()}"
+        val amountNaira = maxOf(1.0, coins * econ.nairaPerCoin)
+        return try {
+            // Create ONLY pending withdrawal doc; Admin review deducts kmCoins atomically upon payout approval
+            db.collection("transactions").document(txId).set(
+                mapOf(
+                    "id" to txId,
+                    "userId" to user.uid,
+                    "userName" to prof.effectiveName.take(120),
+                    "type" to "withdrawal",
+                    "amountCoins" to coins,
+                    "amountNaira" to amountNaira,
+                    "status" to "pending",
+                    "reference" to "KFX_WD_${System.currentTimeMillis()}".take(150),
+                    "bankName" to bankName.take(120),
+                    "bankCode" to bankCode.take(20),
+                    "accountNumber" to accountNumber.take(20),
+                    "accountName" to accountName.take(140),
+                    "payoutDestination" to "$bankName • $accountNumber • $accountName".take(230),
+                    "adminAclUids" to emptyList<String>(),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            realtimeSync.emitPlatformEvent("withdrawal_requested") {
+                put("userId", user.uid)
+                put("txId", txId)
+            }
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun processPremiumMilestone(track: Track, milestonePct: Int): Boolean {
+        val user = auth.currentUser ?: return false
+        val prof = _currentProfile.value ?: return false
+        if (!track.isPremium || prof.isPrivilegedAdmin || user.uid == track.uploaderId) return true
+        val prev = _streamCharges.value[track.id]
+        val prevPct = prev?.highestMilestonePaid ?: 0
+        if (prevPct >= milestonePct) return true
+
+        val econ = _coinEconomy.value
+        val totalTrackCoins = if (track.isVideo) econ.premiumVideoStreamTotalCoins else econ.premiumStreamTotalCoins
+        val quarterCoins = totalTrackCoins / 4.0
+        if (prof.kmCoins < quarterCoins) return false
+
+        val artistCoins = quarterCoins * (econ.artistSharePercent / 100.0)
+        return try {
+            val batch = db.batch()
+            val chargeRef = db.collection("users").document(user.uid)
+                .collection("streamCharges").document(track.id)
+            batch.set(
+                chargeRef,
+                mapOf(
+                    "uid" to user.uid,
+                    "trackId" to track.id,
+                    "highestMilestonePaid" to milestonePct,
+                    "totalCoinsPaid" to (prev?.paidCoinsTotal ?: 0.0) + quarterCoins,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            val chargeTxId = "tx_st_${user.uid.take(6)}_${track.id.take(8)}_$milestonePct"
+            batch.set(
+                db.collection("transactions").document(chargeTxId),
+                mapOf(
+                    "id" to chargeTxId,
+                    "userId" to user.uid,
+                    "userName" to prof.effectiveName.take(120),
+                    "type" to "stream_charge",
+                    "amountCoins" to quarterCoins,
+                    "amountNaira" to (quarterCoins * econ.nairaPerCoin),
+                    "status" to "completed",
+                    "reference" to "MILESTONE-${milestonePct}-${track.id}",
+                    "trackId" to track.id,
+                    "recipientId" to track.uploaderId.ifBlank { user.uid },
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.update(
+                db.collection("users").document(user.uid),
+                mapOf(
+                    "kmCoins" to FieldValue.increment(-quarterCoins),
+                    "lastWalletTxId" to chargeTxId,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            val trackUpdate = mutableMapOf<String, Any>(
+                "kmCoinsEarned" to FieldValue.increment(artistCoins),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (prevPct == 0) trackUpdate["streams"] = FieldValue.increment(1L)
+            batch.update(db.collection("tracks").document(track.id), trackUpdate)
+
+            if (track.uploaderId.isNotBlank()) {
+                batch.update(
+                    db.collection("users").document(track.uploaderId),
+                    mapOf(
+                        "kmCoins" to FieldValue.increment(artistCoins),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    suspend fun creditFreeStream(track: Track) {
+        auth.currentUser ?: return
+        try {
+            db.collection("tracks").document(track.id)
+                .update(
+                    mapOf(
+                        "streams" to FieldValue.increment(1L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+        } catch (_: Throwable) {
+            // Non-fatal
+        }
+    }
+
+    fun observeBroadcastComments(broadcastId: String) {
+        liveRoomCommentsReg?.remove()
+        if (broadcastId.isBlank()) {
+            _activeBroadcastComments.value = emptyList()
+            return
+        }
+        liveRoomCommentsReg = db.collection("liveBroadcasts")
+            .document(broadcastId)
+            .collection("comments")
+            .limit(80)
+            .addSnapshotListener { snap, _ ->
+                if (snap == null) return@addSnapshotListener
+                _activeBroadcastComments.value = snap.documents.mapNotNull { d ->
+                    LiveBroadcastComment(
+                        id = d.id,
+                        broadcastId = broadcastId,
+                        userId = d.getString("senderId") ?: "",
+                        userName = d.getString("senderName") ?: "Listener",
+                        avatarUrl = resolveKamweflexUrl(d.getString("senderAvatarUrl")),
+                        role = d.getString("senderRole") ?: "listener",
+                        type = d.getString("kind") ?: "comment",
+                        text = d.getString("body") ?: "",
+                        giftId = d.getString("giftId") ?: "",
+                        giftName = d.getString("giftName") ?: "",
+                        giftIcon = d.getString("giftEmoji") ?: "",
+                        giftCoins = d.getDouble("giftCoins") ?: 0.0,
+                        createdAtMs = d.getLong("createdAtMs") ?: 0L
+                    )
+                }.sortedBy { it.createdAtMs }
+            }
+    }
+
+    suspend fun sendLiveComment(broadcast: LiveBroadcastSession, text: String): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in to chat in Live TV."))
+        val prof = _currentProfile.value ?: return Result.failure(IllegalStateException("Profile loading."))
+        val clean = text.trim().take(500)
+        if (clean.isEmpty()) return Result.failure(IllegalArgumentException("Enter a message."))
+        val cId = "c_${System.currentTimeMillis()}_${user.uid.take(6)}"
+        return try {
+            db.collection("liveBroadcasts").document(broadcast.id)
+                .collection("comments").document(cId)
+                .set(
+                    mapOf(
+                        "id" to cId,
+                        "broadcastId" to broadcast.id,
+                        "senderId" to user.uid,
+                        "senderName" to prof.effectiveName.take(120),
+                        "senderAvatarUrl" to prof.avatarUrl,
+                        "senderRole" to prof.role,
+                        "kind" to "comment",
+                        "body" to clean,
+                        "createdAtMs" to System.currentTimeMillis(),
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            scope.launch {
+                apiClient.publishLiveBroadcastComment(
+                    broadcast.id,
+                    prof.effectiveName,
+                    prof.avatarUrl,
+                    prof.role,
+                    clean
+                )
+            }
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun sendLiveGift(broadcast: LiveBroadcastSession, gift: GiftCatalogItem): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in to send gifts."))
+        val prof = _currentProfile.value ?: return Result.failure(IllegalStateException("Profile loading."))
+        if (prof.kmCoins < gift.priceCoins) {
+            return Result.failure(IllegalArgumentException("Insufficient KM Coins (${gift.priceCoins.toInt()} required)."))
+        }
+        val econ = _coinEconomy.value
+        val netArtistCoins = gift.priceCoins * (econ.artistSharePercent / 100.0)
+        val commissionCoins = gift.priceCoins - netArtistCoins
+        val txId = "tx_gift_${System.currentTimeMillis()}"
+        val cId = "g_${System.currentTimeMillis()}_${user.uid.take(6)}"
+        return try {
+            val batch = db.batch()
+            batch.update(
+                db.collection("users").document(user.uid),
+                mapOf(
+                    "kmCoins" to FieldValue.increment(-gift.priceCoins),
+                    "lastWalletTxId" to txId,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            if (broadcast.artistId.isNotBlank() && broadcast.artistId != user.uid) {
+                batch.update(
+                    db.collection("users").document(broadcast.artistId),
+                    mapOf(
+                        "kmCoins" to FieldValue.increment(netArtistCoins),
+                        "creatorGiftEarningsCoins" to FieldValue.increment(netArtistCoins),
+                        "totalGiftCoinsReceived" to FieldValue.increment(gift.priceCoins),
+                        "totalGiftsReceivedCount" to FieldValue.increment(1L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.set(
+                db.collection("transactions").document(txId),
+                mapOf(
+                    "id" to txId,
+                    "userId" to user.uid,
+                    "userName" to prof.effectiveName.take(120),
+                    "type" to "tip",
+                    "amountCoins" to gift.priceCoins,
+                    "amountNaira" to (gift.priceCoins * econ.nairaPerCoin),
+                    "status" to "completed",
+                    "reference" to "GIFT-${gift.id}-${broadcast.id}",
+                    "recipientId" to broadcast.artistId.ifBlank { user.uid },
+                    "giftId" to gift.id,
+                    "giftName" to gift.name,
+                    "broadcastId" to broadcast.id,
+                    "commissionCoins" to commissionCoins,
+                    "netRecipientCoins" to netArtistCoins,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.set(
+                db.collection("liveBroadcasts").document(broadcast.id)
+                    .collection("comments").document(cId),
+                mapOf(
+                    "id" to cId,
+                    "broadcastId" to broadcast.id,
+                    "senderId" to user.uid,
+                    "senderName" to prof.effectiveName.take(120),
+                    "senderAvatarUrl" to prof.avatarUrl,
+                    "senderRole" to prof.role,
+                    "kind" to "gift",
+                    "body" to "Sent ${gift.iconEmoji} ${gift.name} (${gift.priceCoins.toInt()} KM Coins)",
+                    "giftId" to gift.id,
+                    "giftName" to gift.name,
+                    "giftEmoji" to gift.iconEmoji,
+                    "giftCoins" to gift.priceCoins,
+                    "createdAtMs" to System.currentTimeMillis(),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            scope.launch {
+                apiClient.publishLiveBroadcastComment(
+                    broadcast.id,
+                    prof.effectiveName,
+                    prof.avatarUrl,
+                    prof.role,
+                    "Sent ${gift.iconEmoji} ${gift.name}",
+                    gift
+                )
+            }
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun uploadArtistRelease(
+        title: String,
+        artistName: String,
+        featuring: String,
+        album: String,
+        genre: String,
+        lyrics: String,
+        mediaType: String,
+        isPremium: Boolean,
+        mediaUri: Uri,
+        coverUri: Uri?
+    ): Result<Track> = withContext(Dispatchers.IO) {
+        val user = auth.currentUser ?: return@withContext Result.failure(IllegalStateException("Sign in required."))
+        val prof = _currentProfile.value ?: return@withContext Result.failure(IllegalStateException("Profile loading."))
+        if (prof.status != "active") {
+            return@withContext Result.failure(IllegalStateException("Your account is suspended and cannot upload releases."))
+        }
+        val hasUploadPrivilege = prof.isPrivilegedAdmin || prof.role == "artist" ||
+            prof.freeUploadAllowed || prof.freePremiumUpload || prof.freePremiumUploadSlots > 0
+        if (!hasUploadPrivilege) {
+            return@withContext Result.failure(IllegalStateException("Artist approval is required before uploading music."))
+        }
+        if (!_masterControls.value.allowUploads && !prof.isPrivilegedAdmin &&
+            !prof.freeUploadAllowed && !prof.freePremiumUpload && prof.freePremiumUploadSlots <= 0
+        ) {
+            return@withContext Result.failure(IllegalStateException("Artist uploads are temporarily paused by Admin."))
+        }
+
+        val trackId = "track_${System.currentTimeMillis()}_${user.uid.take(8)}"
+        val isVideo = mediaType == "video"
+        fun fileInfo(uri: Uri): Triple<String, Long, String> {
+            var name = uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { null } ?: "upload"
+            var size = 0L
+            runCatching {
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
+                    ?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val nameCol = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            val sizeCol = cursor.getColumnIndex(OpenableColumns.SIZE)
+                            if (nameCol >= 0) cursor.getString(nameCol)?.takeIf { it.isNotBlank() }?.let { name = it }
+                            if (sizeCol >= 0 && !cursor.isNull(sizeCol)) size = cursor.getLong(sizeCol).coerceAtLeast(0L)
+                        }
+                    }
+            }
+            val mime = context.contentResolver.getType(uri).orEmpty().ifBlank {
+                if (isVideo) "video/mp4" else "audio/mpeg"
+            }
+            return Triple(name, size, mime)
+        }
+        fun safeExtension(name: String, fallback: String): String {
+            val ext = name.substringAfterLast('.', "").lowercase().filter { it.isLetterOrDigit() }
+            return ext.takeIf { it.isNotBlank() && it.length <= 8 } ?: fallback
+        }
+
+        val mediaInfo = fileInfo(mediaUri)
+        val mediaExtension = safeExtension(mediaInfo.first, if (isVideo) "mp4" else "mp3")
+        val mediaMimeType = mediaInfo.third
+        val mediaStoragePath = if (isVideo) {
+            "media/video/${user.uid}/$trackId.$mediaExtension"
+        } else {
+            "media/audio/${user.uid}/$trackId.$mediaExtension"
+        }
+        return@withContext try {
+            val mediaRef = storage.reference.child(mediaStoragePath)
+            context.contentResolver.openInputStream(mediaUri)?.use { stream ->
+                mediaRef.putStream(
+                    stream,
+                    StorageMetadata.Builder().setContentType(mediaMimeType).build()
+                ).await()
+            } ?: return@withContext Result.failure(IllegalStateException("Could not open selected media file."))
+            val mediaDownloadUrl = mediaRef.downloadUrl.await().toString()
+
+            var coverDownloadUrl = ""
+            var coverStoragePath = ""
+            var coverFileName = ""
+            var coverContentType = ""
+            var coverSizeBytes = 0L
+            if (coverUri != null) {
+                val coverInfo = fileInfo(coverUri)
+                coverFileName = coverInfo.first
+                coverContentType = coverInfo.third
+                coverSizeBytes = coverInfo.second
+                val coverExtension = safeExtension(coverFileName, "jpg")
+                coverStoragePath = "media/images/${user.uid}/${trackId}_cover.$coverExtension"
+                val coverRef = storage.reference.child(coverStoragePath)
+                context.contentResolver.openInputStream(coverUri)?.use { stream ->
+                    coverRef.putStream(
+                        stream,
+                        StorageMetadata.Builder().setContentType(coverContentType).build()
+                    ).await()
+                } ?: return@withContext Result.failure(IllegalStateException("Could not open selected cover artwork."))
+                coverDownloadUrl = coverRef.downloadUrl.await().toString()
+            }
+
+            val requireApproval = _masterControls.value.requireTrackApproval && !prof.isPrivilegedAdmin
+            val initialStatus = if (requireApproval) "pending" else "approved"
+            val resolvedArtistName = artistName.trim().ifBlank { prof.effectiveName }.take(140)
+            val resolvedUploaderName = prof.effectiveName.take(140)
+            val docData = mutableMapOf<String, Any>(
+                "id" to trackId,
+                "title" to title.trim().take(180),
+                "artistName" to resolvedArtistName,
+                "genre" to genre.trim().ifBlank { "Afrobeats" }.take(80),
+                "year" to java.util.Calendar.getInstance().get(java.util.Calendar.YEAR).toString(),
+                "duration" to "3:20",
+                "description" to "",
+                "mediaType" to if (isVideo) "video" else "audio",
+                "audioUrl" to mediaDownloadUrl,
+                "originalAudioUrl" to mediaDownloadUrl,
+                "storagePath" to mediaStoragePath,
+                "fileName" to mediaInfo.first.take(250),
+                "contentType" to mediaMimeType.take(115),
+                "sizeBytes" to mediaInfo.second,
+                "uploaderId" to user.uid,
+                "uploaderName" to resolvedUploaderName,
+                "status" to initialStatus,
+                "isPremium" to isPremium,
+                "featured" to false,
+                "flagged" to false,
+                "rank" to (prof.tracksCount + 1L).coerceIn(0L, 10000L),
+                "streams" to 0L,
+                "downloads" to 0L,
+                "kmCoinsEarned" to 0.0,
+                "adminAclUids" to emptyList<String>(),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (isVideo) docData["videoUrl"] = mediaDownloadUrl
+            if (featuring.isNotBlank()) docData["featuring"] = featuring.trim().take(140)
+            if (album.isNotBlank()) docData["album"] = album.trim().take(140)
+            if (lyrics.isNotBlank()) docData["lyrics"] = lyrics.trim().take(5000)
+            if (isPremium) docData["permanentRetention"] = true
+            if (coverDownloadUrl.isNotBlank()) {
+                docData["coverUrl"] = coverDownloadUrl
+                docData["originalCoverUrl"] = coverDownloadUrl
+                docData["coverStoragePath"] = coverStoragePath
+                docData["coverFileName"] = coverFileName.take(250)
+                docData["coverContentType"] = coverContentType.take(115)
+                docData["coverSizeBytes"] = coverSizeBytes
+            }
+
+            val trackRef = db.collection("tracks").document(trackId)
+            val userRef = db.collection("users").document(user.uid)
+            db.runBatch { batch ->
+                batch.set(trackRef, docData)
+                batch.update(userRef, "tracksCount", FieldValue.increment(1L))
+            }.await()
+
+            realtimeSync.emitPlatformEvent("track_uploaded") {
+                put("trackId", trackId)
+                put("uploaderId", user.uid)
+                put("status", initialStatus)
+            }
+            val created = Track(
+                id = trackId,
+                title = title.trim(),
+                artistName = resolvedArtistName,
+                featuring = featuring.trim(),
+                album = album.trim(),
+                genre = genre.trim(),
+                coverUrl = coverDownloadUrl,
+                originalCoverUrl = coverDownloadUrl,
+                audioUrl = mediaDownloadUrl,
+                originalAudioUrl = mediaDownloadUrl,
+                videoUrl = if (isVideo) mediaDownloadUrl else "",
+                storagePath = mediaStoragePath,
+                coverStoragePath = coverStoragePath,
+                mediaType = if (isVideo) "video" else "audio",
+                isPremium = isPremium,
+                status = initialStatus,
+                uploaderId = user.uid,
+                uploaderName = resolvedUploaderName,
+                lyrics = lyrics.trim()
+            )
+            Result.success(created)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun persistDistributionRelease(record: TrackDistributionRecord): Result<Unit> {
+        auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
+        val trackId = record.trackId.trim()
+        if (trackId.isBlank()) return Result.failure(IllegalArgumentException("Missing trackId"))
+        return try {
+            val platformList = record.platforms.take(20).map { entry ->
+                buildMap<String, Any> {
+                    put("platformId", entry.platformId)
+                    put("platformName", entry.platformName)
+                    put("status", entry.status)
+                    if (entry.externalUrl.isNotBlank()) put("externalUrl", entry.externalUrl.take(1200))
+                    if (entry.externalReleaseId.isNotBlank()) put("externalReleaseId", entry.externalReleaseId.take(200))
+                    if (entry.note.isNotBlank()) put("note", entry.note.take(400))
+                    if (entry.lastCheckedAtMs > 0L) put("lastCheckedAtMs", entry.lastCheckedAtMs)
+                }
+            }
+            val payload = hashMapOf<String, Any>(
+                "id" to trackId,
+                "trackId" to trackId,
+                "uploaderId" to record.uploaderId,
+                "artistName" to record.artistName.ifBlank { "Kamweflex Artist" }.take(140),
+                "title" to record.title.ifBlank { "Untitled Release" }.take(180),
+                "isrc" to record.isrc.take(40),
+                "upc" to record.upc.take(32),
+                "ddexXmlUrl" to record.ddexXmlUrl.take(1500),
+                "catalogFeedUrl" to record.catalogFeedUrl.take(1500),
+                "aggregatorName" to record.aggregatorName.take(140),
+                "overallStatus" to record.overallStatus,
+                "platforms" to platformList,
+                "adminAclUids" to emptyList<String>(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            val distRef = db.collection("distributionReleases").document(trackId)
+            val existing = runCatching { distRef.get().await() }.getOrNull()
+            if (existing != null && existing.exists()) {
+                distRef.update(payload).await()
+            } else {
+                payload["createdAt"] = FieldValue.serverTimestamp()
+                distRef.set(payload).await()
+            }
+            val updatedMap = _distributionReleases.value.toMutableMap()
+            updatedMap[trackId] = record
+            _distributionReleases.value = updatedMap
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun updateManualDistributionLink(
+        trackId: String,
+        platformId: String,
+        externalUrl: String
+    ): Result<Unit> {
+        val cleanUrl = externalUrl.trim()
+        if (cleanUrl.isNotEmpty() &&
+            !cleanUrl.startsWith("https://", ignoreCase = true) &&
+            !cleanUrl.startsWith("http://", ignoreCase = true)
+        ) {
+            return Result.failure(IllegalArgumentException("Storefront link must start with https:// or http://"))
+        }
+        val base = _distributionReleases.value[trackId]
+            ?: apiClient.distributeTrackGlobally(trackId)
+            ?: return Result.failure(IllegalStateException("Could not initialize distribution package first."))
+        val now = System.currentTimeMillis()
+        val updatedPlatforms = base.platforms.map { entry ->
+            if (entry.platformId != platformId) entry
+            else if (cleanUrl.isEmpty()) entry.copy(
+                status = "queued_ddex",
+                externalUrl = "",
+                lastCheckedAtMs = now,
+                note = "Storefront link cleared — queued for store delivery."
+            ) else entry.copy(
+                status = "live_verified",
+                externalUrl = cleanUrl.take(1200),
+                lastCheckedAtMs = now,
+                note = "Artist-verified ${entry.platformName} link"
+            )
+        }
+        val nextOverall = if (updatedPlatforms.any { it.status == "live_verified" }) {
+            "live_verified"
+        } else if (base.overallStatus == "live_verified") {
+            "queued_ddex"
+        } else {
+            base.overallStatus
+        }
+        return persistDistributionRelease(
+            base.copy(
+                overallStatus = nextOverall,
+                platforms = updatedPlatforms
+            )
+        )
+    }
+
+    suspend fun sendLiveHeartTap(broadcastId: String): Boolean {
+        if (broadcastId.isBlank() || auth.currentUser == null) return false
+        return try {
+            db.collection("liveBroadcasts").document(broadcastId)
+                .update(
+                    mapOf(
+                        "totalLikes" to FieldValue.increment(1L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    suspend fun repairTrackGenre(trackId: String, newGenre: String): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
+        val cleanGenre = newGenre.trim().take(75)
+        if (cleanGenre.isBlank() || cleanGenre == "All") {
+            return Result.failure(IllegalArgumentException("Please select a valid genre."))
+        }
+        return try {
+            db.collection("tracks").document(trackId)
+                .update(
+                    mapOf(
+                        "genre" to cleanGenre,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            realtimeSync.emitPlatformEvent("track_moderated") {
+                put("trackId", trackId)
+                put("uploaderId", user.uid)
+                put("genre", cleanGenre)
+            }
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun submitMediaRepairRequest(
+        track: Track,
+        proposedTitle: String,
+        proposedArtistName: String,
+        proposedFeaturing: String,
+        proposedProducer: String,
+        proposedAlbum: String,
+        note: String,
+        mediaUri: Uri?,
+        coverUri: Uri?
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val user = auth.currentUser ?: return@withContext Result.failure(IllegalStateException("Sign in required."))
+        val prof = _currentProfile.value ?: return@withContext Result.failure(IllegalStateException("Profile loading."))
+        if (track.uploaderId != user.uid && !prof.isPrivilegedAdmin) {
+            return@withContext Result.failure(IllegalStateException("Only the release creator can submit a media repair request."))
+        }
+
+        val cleanTitle = proposedTitle.trim()
+        val cleanArtist = proposedArtistName.trim()
+        val cleanFeat = proposedFeaturing.trim()
+        val cleanProd = proposedProducer.trim()
+        val cleanAlbum = proposedAlbum.trim()
+        val cleanNote = note.trim().take(580)
+
+        val titleChanged = cleanTitle.isNotEmpty() && cleanTitle != track.title
+        val artistChanged = cleanArtist.isNotEmpty() && cleanArtist != track.artistName
+        val featChanged = cleanFeat != track.featuring
+        val prodChanged = cleanProd != track.producer
+        val albumChanged = cleanAlbum != track.album
+
+        if (mediaUri == null && coverUri == null && !titleChanged && !artistChanged && !featChanged && !prodChanged && !albumChanged) {
+            return@withContext Result.failure(IllegalArgumentException("Edit at least one field or pick replacement audio/video or cover artwork."))
+        }
+
+        val isVideo = track.isVideo
+        val reqId = "mrep_${track.id.take(20)}_${System.currentTimeMillis()}"
+
+        fun fileExt(uri: Uri, fallback: String): String {
+            var name = uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { null } ?: "file"
+            runCatching {
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { c ->
+                        if (c.moveToFirst()) {
+                            val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            if (idx >= 0) c.getString(idx)?.takeIf { it.isNotBlank() }?.let { name = it }
+                        }
+                    }
+            }
+            val ext = name.substringAfterLast('.', "").lowercase().filter { it.isLetterOrDigit() }
+            return ext.takeIf { it.isNotBlank() && it.length <= 8 } ?: fallback
+        }
+
+        return@withContext try {
+            var proposedMediaUrl = ""
+            var proposedStoragePath = ""
+            if (mediaUri != null) {
+                val ext = fileExt(mediaUri, if (isVideo) "mp4" else "mp3")
+                val mime = context.contentResolver.getType(mediaUri).orEmpty().ifBlank {
+                    if (isVideo) "video/mp4" else "audio/mpeg"
+                }
+                proposedStoragePath = "media/${if (isVideo) "video" else "audio"}/${user.uid}/repair_${reqId}.$ext"
+                val ref = storage.reference.child(proposedStoragePath)
+                context.contentResolver.openInputStream(mediaUri)?.use { stream ->
+                    ref.putStream(stream, StorageMetadata.Builder().setContentType(mime).build()).await()
+                } ?: return@withContext Result.failure(IllegalStateException("Could not read selected media file."))
+                proposedMediaUrl = ref.downloadUrl.await().toString().take(4800)
+            }
+
+            var proposedCoverUrl = ""
+            var proposedCoverStoragePath = ""
+            if (coverUri != null) {
+                val ext = fileExt(coverUri, "jpg")
+                val mime = context.contentResolver.getType(coverUri).orEmpty().ifBlank { "image/jpeg" }
+                proposedCoverStoragePath = "media/images/${user.uid}/repair_${reqId}_cover.$ext"
+                val ref = storage.reference.child(proposedCoverStoragePath)
+                context.contentResolver.openInputStream(coverUri)?.use { stream ->
+                    ref.putStream(stream, StorageMetadata.Builder().setContentType(mime).build()).await()
+                } ?: return@withContext Result.failure(IllegalStateException("Could not read selected cover image."))
+                proposedCoverUrl = ref.downloadUrl.await().toString().take(4800)
+            }
+
+            val curMedia = (if (isVideo) track.videoUrl.ifBlank { track.audioUrl } else track.audioUrl).take(4800)
+            val payload = mutableMapOf<String, Any>(
+                "id" to reqId,
+                "trackId" to track.id,
+                "trackTitle" to track.title.ifBlank { "Untitled Track" }.take(175),
+                "artistId" to user.uid,
+                "artistName" to prof.effectiveName.ifBlank { track.artistName }.take(115),
+                "mediaType" to if (isVideo) "video" else "audio",
+                "currentMediaUrl" to curMedia,
+                "status" to "pending",
+                "chargedCoins" to 0,
+                "adminAclUids" to emptyList<String>(),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (track.resolvedCoverUrl.isNotBlank()) payload["currentCoverUrl"] = track.resolvedCoverUrl.take(4800)
+            if (proposedMediaUrl.isNotBlank()) payload["proposedMediaUrl"] = proposedMediaUrl
+            if (proposedStoragePath.isNotBlank()) payload["proposedStoragePath"] = proposedStoragePath.take(490)
+            if (proposedCoverUrl.isNotBlank()) payload["proposedCoverUrl"] = proposedCoverUrl
+            if (proposedCoverStoragePath.isNotBlank()) payload["proposedCoverStoragePath"] = proposedCoverStoragePath.take(490)
+            if (titleChanged) payload["proposedTitle"] = cleanTitle.take(180)
+            if (artistChanged) payload["proposedArtistName"] = cleanArtist.take(140)
+            if (featChanged) payload["proposedFeaturing"] = cleanFeat.take(140)
+            if (prodChanged) payload["proposedProducer"] = cleanProd.take(140)
+            if (albumChanged) payload["proposedAlbum"] = cleanAlbum.take(140)
+            if (cleanNote.isNotBlank()) payload["note"] = cleanNote
+
+            db.collection("mediaRepairRequests").document(reqId).set(payload).await()
+            realtimeSync.emitPlatformEvent("media_repair_submitted") {
+                put("trackId", track.id)
+                put("reqId", reqId)
+            }
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun saveTrackPlainOrSyncedLyrics(
+        track: Track,
+        lyricsText: String,
+        syncedLines: List<KaraokeLyricLine> = emptyList(),
+        syncMethod: String = if (syncedLines.isNotEmpty()) "tap" else "manual",
+        submitForReview: Boolean = true
+    ): Result<String> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
+        val prof = _currentProfile.value
+        val isAdmin = prof?.isPrivilegedAdmin == true
+        val clean = lyricsText.trim().take(18000)
+        val normalizedSynced = syncedLines
+            .filter { it.text.isNotBlank() }
+            .sortedBy { it.startMs }
+            .take(400)
+            .mapIndexed { idx, line ->
+                mapOf(
+                    "id" to line.id.ifBlank { "ln_${idx + 1}" },
+                    "text" to line.text.trim().take(240),
+                    "startMs" to line.startMs.coerceAtLeast(0L),
+                    "endMs" to maxOf(line.endMs, line.startMs + 400L)
+                )
+            }
+        val targetStatus = when {
+            !submitForReview -> "draft"
+            isAdmin || !_karaokeRequireApproval.value -> "published"
+            else -> "pending_review"
+        }
+        val approvalState = when (targetStatus) {
+            "published" -> "approved"
+            "pending_review" -> "pending"
+            else -> "draft"
+        }
+        val validMethod = syncMethod.takeIf { it in listOf("ai", "tap", "manual", "word") } ?: "manual"
+        val nowIso = java.time.Instant.now().toString()
+
+        return try {
+            val lyricsRef = db.collection("songLyrics").document(track.id)
+            val existingSnap = runCatching { lyricsRef.get().await() }.getOrNull()
+            val batch = db.batch()
+            if (clean.isNotBlank() && (targetStatus == "published" || isAdmin || track.uploaderId == user.uid)) {
+                batch.update(
+                    db.collection("tracks").document(track.id),
+                    mapOf(
+                        "lyrics" to clean.take(5000),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            if (existingSnap != null && existingSnap.exists()) {
+                val nextVersion = (existingSnap.getLong("version") ?: 1L) + 1L
+                val updates = mutableMapOf<String, Any>(
+                    "artistName" to track.artistName.ifBlank { prof?.effectiveName ?: "Kamweflex Artist" }.take(140),
+                    "trackTitle" to track.title.ifBlank { "Kamweflex Track" }.take(180),
+                    "lyricsText" to clean,
+                    "syncedLyrics" to normalizedSynced,
+                    "synchronizationMethod" to validMethod,
+                    "language" to "English",
+                    "status" to targetStatus,
+                    "approvalState" to approvalState,
+                    "hasManualEdits" to true,
+                    "lastEditedByUid" to user.uid,
+                    "lastEditedByName" to (prof?.effectiveName ?: "Kamweflex Artist").take(120),
+                    "lastEditedByRole" to if (isAdmin) "admin" else "artist",
+                    "version" to nextVersion,
+                    "updatedAtIso" to nowIso,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (targetStatus == "pending_review") updates["submittedAtIso"] = nowIso
+                if (targetStatus == "published") updates["approvedAtIso"] = nowIso
+                batch.update(lyricsRef, updates)
+            } else {
+                val createMap = mutableMapOf<String, Any>(
+                    "songId" to track.id,
+                    "artistId" to track.uploaderId.ifBlank { user.uid },
+                    "artistName" to track.artistName.ifBlank { prof?.effectiveName ?: "Kamweflex Artist" }.take(140),
+                    "trackTitle" to track.title.ifBlank { "Kamweflex Track" }.take(180),
+                    "lyricsText" to clean,
+                    "syncedLyrics" to normalizedSynced,
+                    "synchronizationMethod" to validMethod,
+                    "language" to "English",
+                    "status" to targetStatus,
+                    "approvalState" to approvalState,
+                    "hasManualEdits" to true,
+                    "lastEditedByUid" to user.uid,
+                    "lastEditedByName" to (prof?.effectiveName ?: "Kamweflex Artist").take(120),
+                    "lastEditedByRole" to if (isAdmin) "admin" else "artist",
+                    "version" to 1,
+                    "updatedAtIso" to nowIso,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (targetStatus == "pending_review") createMap["submittedAtIso"] = nowIso
+                if (targetStatus == "published") createMap["approvedAtIso"] = nowIso
+                batch.set(lyricsRef, createMap)
+            }
+            batch.commit().await()
+            realtimeSync.emitPlatformEvent("song_lyrics_updated") {
+                put("songId", track.id)
+                put("status", targetStatus)
+            }
+            Result.success(targetStatus)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun moderateTrackStatus(trackId: String, newStatus: String, reason: String = ""): Result<Unit> {
+        return try {
+            val updates = mutableMapOf<String, Any>(
+                "status" to newStatus,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (reason.isNotBlank()) updates["rejectionReason"] = reason.take(600)
+            db.collection("tracks").document(trackId).update(updates).await()
+            realtimeSync.emitPlatformEvent("track_moderated") {
+                put("trackId", trackId)
+                put("status", newStatus)
+            }
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun toggleArtistVerification(uid: String, verify: Boolean): Result<Unit> {
+        return try {
+            db.collection("users").document(uid).update(
+                mapOf(
+                    "role" to if (verify) "artist" else "listener",
+                    "artistVerified" to verify,
+                    "artistActivationStatus" to if (verify) "approved" else "rejected",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun markNotificationRead(notifId: String) {
+        val uid = auth.currentUser?.uid ?: return
+        runCatching {
+            db.collection("userNotifications").document(notifId)
+                .update("readByUids", FieldValue.arrayUnion(uid))
+                .await()
+        }
+    }
+
+    /**
+     * Resolve media paths written by the website against the SAME configured Firebase Storage bucket.
+     * Older records can contain only storagePath/coverStoragePath, while newer website records usually
+     * also contain a download URL. Keep existing URLs untouched and hydrate only path-based records.
+     */
+    private fun cacheTrackWithBucketMedia(track: Track, target: MutableMap<String, Track>) {
+        target[track.id] = track
+        scope.launch {
+            var resolved = track
+            val rawAudio = track.audioUrl.ifBlank {
+                track.processedAudioUrl.ifBlank { track.originalAudioUrl }
+            }.trim()
+            val audioNeedsBucketLookup = rawAudio.isBlank() ||
+                (!rawAudio.startsWith("https://", true) &&
+                 !rawAudio.startsWith("http://", true) &&
+                 !rawAudio.startsWith("/", true) &&
+                 !rawAudio.startsWith("firestore://", true))
+            if (audioNeedsBucketLookup) {
+                val audioPath = rawAudio.ifBlank { track.storagePath }
+                val audioUrl = resolveExistingBucketObject(audioPath)
+                if (audioUrl.isNotBlank()) resolved = resolved.copy(audioUrl = audioUrl)
+            }
+
+            val rawCover = track.coverUrl.ifBlank {
+                track.processedCoverUrl.ifBlank { track.originalCoverUrl }
+            }.trim()
+            val coverNeedsBucketLookup = rawCover.isBlank() ||
+                (!rawCover.startsWith("https://", true) &&
+                 !rawCover.startsWith("http://", true) &&
+                 !rawCover.startsWith("/", true))
+            if (coverNeedsBucketLookup) {
+                val coverPath = rawCover.ifBlank { track.coverStoragePath }
+                val coverUrl = resolveExistingBucketObject(coverPath)
+                if (coverUrl.isNotBlank()) resolved = resolved.copy(coverUrl = coverUrl)
+            }
+
+            if (resolved != track) {
+                target[track.id] = resolved
+                rebuildMergedTracks()
+            }
+        }
+    }
+
+    private suspend fun resolveExistingBucketObject(rawPath: String): String {
+        val cleanPath = rawPath.trim()
+            .removePrefix("gs://${BuildConfig.FIREBASE_STORAGE_BUCKET}/")
+            .trimStart('/')
+        if (cleanPath.isBlank() || cleanPath.startsWith("firestore://", true)) return ""
+        if (cleanPath.startsWith("https://", true) || cleanPath.startsWith("http://", true)) {
+            return cleanPath
+        }
+        return runCatching {
+            storage.reference.child(cleanPath).downloadUrl.await().toString()
+        }.onFailure { error ->
+            android.util.Log.w("KamweflexStorage", "Could not resolve bucket object path: $cleanPath", error)
+        }.getOrDefault("")
+    }
+
+    private fun rebuildMergedTracks() {
+        val merged = LinkedHashMap<String, Track>()
+        approvedTracksCache.values.forEach { merged[it.id] = it }
+        ownTracksCache.values.forEach { merged[it.id] = it }
+        adminTracksCache.values.forEach { merged[it.id] = it }
+        _tracks.value = merged.values.sortedByDescending { it.createdAtMs }
+    }
+
+    private fun rebuildMergedLyrics() {
+        val merged = LinkedHashMap<String, SongLyricsRecord>()
+        publishedLyricsCache.values.forEach { merged[it.songId] = it }
+        ownLyricsCache.values.forEach { merged[it.songId] = it }
+        _songLyricsMap.value = merged
+    }
+
+    private fun mergeNotifications() {
+        val map = LinkedHashMap<String, UserNotificationItem>()
+        personalNotifCache.forEach { map[it.id] = it }
+        broadcastNotifCache.forEach { if (!map.containsKey(it.id)) map[it.id] = it }
+        _notifications.value = map.values.sortedByDescending { it.createdAtMs }
+    }
+
+    private fun parseTrack(doc: DocumentSnapshot): Track? {
+        val title = doc.getString("title") ?: return null
+        val audio = doc.getString("audioUrl") ?: ""
+        return Track(
+            id = doc.id,
+            title = title,
+            artistName = doc.getString("artistName") ?: "Kamweflex Artist",
+            featuring = doc.getString("featuring") ?: "",
+            producer = doc.getString("producer") ?: "",
+            album = doc.getString("album") ?: "",
+            genre = doc.getString("genre") ?: "Afrobeats",
+            year = doc.get("year")?.toString() ?: "2025",
+            coverUrl = doc.getString("coverUrl") ?: "",
+            originalCoverUrl = doc.getString("originalCoverUrl") ?: "",
+            processedCoverUrl = doc.getString("processedCoverUrl") ?: "",
+            audioUrl = audio,
+            originalAudioUrl = doc.getString("originalAudioUrl") ?: "",
+            processedAudioUrl = doc.getString("processedAudioUrl") ?: "",
+            videoUrl = doc.getString("videoUrl") ?: "",
+            canvasVideoUrl = doc.getString("canvasVideoUrl") ?: "",
+            storagePath = doc.getString("storagePath") ?: "",
+            coverStoragePath = doc.getString("coverStoragePath") ?: "",
+            mediaType = doc.getString("mediaType") ?: "audio",
+            duration = doc.get("duration")?.toString() ?: "3:00",
+            bitrate = "320kbps",
+            streams = doc.getLong("streams") ?: 0L,
+            downloads = doc.getLong("downloads") ?: 0L,
+            kmCoinsEarned = doc.getDouble("kmCoinsEarned") ?: 0.0,
+            isPremium = doc.getBoolean("isPremium") ?: false,
+            isFeatured = doc.getBoolean("featured") ?: false,
+            isTrending = (doc.getLong("streams") ?: 0L) >= 10L,
+            flagged = doc.getBoolean("flagged") ?: false,
+            status = doc.getString("status") ?: "approved",
+            rejectionReason = doc.getString("rejectionReason") ?: "",
+            uploaderId = doc.getString("uploaderId") ?: "",
+            uploaderName = doc.getString("uploaderName") ?: "Kamweflex Artist",
+            lyrics = doc.getString("lyrics") ?: "",
+            createdAtMs = doc.getTimestamp("createdAt")?.toDate()?.time ?: System.currentTimeMillis()
+        )
+    }
+
+    private fun parseSongLyrics(doc: DocumentSnapshot): SongLyricsRecord? {
+        val songId = doc.getString("songId") ?: doc.id
+        @Suppress("UNCHECKED_CAST")
+        val rawArr = doc.get("syncedLyrics") as? List<Map<String, Any?>>
+        val lines = rawArr?.mapIndexedNotNull { idx, item ->
+            val txt = item["text"]?.toString()?.trim().orEmpty()
+            if (txt.isEmpty()) null
+            else {
+                val startMs = (item["startMs"] as? Number)?.toLong() ?: 0L
+                val endMs = (item["endMs"] as? Number)?.toLong() ?: (startMs + 3000L)
+                @Suppress("UNCHECKED_CAST")
+                val rawWords = item["words"] as? List<Map<String, Any?>>
+                val words = rawWords?.mapNotNull { w ->
+                    val wt = w["text"]?.toString()?.trim().orEmpty()
+                    if (wt.isEmpty()) null
+                    else KaraokeWordTiming(
+                        text = wt,
+                        startMs = (w["startMs"] as? Number)?.toLong() ?: startMs,
+                        endMs = (w["endMs"] as? Number)?.toLong() ?: endMs
+                    )
+                } ?: emptyList()
+                KaraokeLyricLine(
+                    id = item["id"]?.toString() ?: "l_$idx",
+                    text = txt,
+                    startMs = startMs,
+                    endMs = endMs,
+                    words = words
+                )
+            }
+        }?.sortedBy { it.startMs } ?: emptyList()
+
+        return SongLyricsRecord(
+            id = doc.id,
+            songId = songId,
+            artistId = doc.getString("artistId") ?: "",
+            songTitle = doc.getString("trackTitle") ?: doc.getString("songTitle") ?: "",
+            artistName = doc.getString("artistName") ?: "",
+            lyricsText = doc.getString("lyricsText") ?: "",
+            syncedLyrics = lines,
+            status = doc.getString("status") ?: "published",
+            syncStatus = doc.getString("lastAiSyncStatus") ?: doc.getString("syncStatus") ?: "synced",
+            syncMode = doc.getString("synchronizationMethod") ?: doc.getString("syncMode") ?: "ai",
+            language = doc.getString("language") ?: "English",
+            updatedAtMs = doc.getTimestamp("updatedAt")?.toDate()?.time ?: 0L
+        )
+    }
+
+    private fun parseUserPublicProfile(doc: DocumentSnapshot, fallbackEmail: String?): UserPublicProfile {
+        val rawRole = doc.getString("role") ?: "listener"
+        val isSuper = fallbackEmail.equals(SUPER_ADMIN_EMAIL, ignoreCase = true)
+        return UserPublicProfile(
+            uid = doc.getString("uid") ?: doc.id,
+            displayName = doc.getString("displayName") ?: "Kamweflex User",
+            stageName = doc.getString("stageName") ?: "",
+            avatarUrl = doc.getString("avatarUrl") ?: "",
+            bio = doc.getString("bio") ?: "",
+            country = doc.getString("country") ?: "Nigeria",
+            genre = doc.getString("genre") ?: "Afrobeats",
+            role = if (isSuper) "admin" else rawRole,
+            status = doc.getString("status") ?: "active",
+            artistVerified = (doc.getBoolean("artistVerified") ?: false) || isSuper,
+            artistActivationStatus = doc.getString("artistActivationStatus") ?: "none",
+            kmCoins = doc.getDouble("kmCoins") ?: 0.0,
+            nonWithdrawableCoins = doc.getDouble("nonWithdrawableCoins") ?: 0.0,
+            favoritesCount = doc.getLong("favoritesCount") ?: 0L,
+            tracksCount = doc.getLong("tracksCount") ?: 0L,
+            freeUploadAllowed = doc.getBoolean("freeUploadAllowed") ?: false,
+            freePremiumUpload = doc.getBoolean("freePremiumUpload") ?: false,
+            freePremiumUploadSlots = doc.getLong("freePremiumUploadSlots") ?: 0L,
+            lastDepositTxId = doc.getString("lastDepositTxId") ?: "",
+            updatedAtMs = doc.getTimestamp("updatedAt")?.toDate()?.time ?: 0L
+        )
+    }
+
+    private fun parseTransaction(doc: DocumentSnapshot): TransactionRecord? {
+        val type = doc.getString("type") ?: return null
+        return TransactionRecord(
+            id = doc.id,
+            userId = doc.getString("userId") ?: "",
+            userName = doc.getString("userName") ?: "",
+            type = type,
+            amountCoins = doc.getDouble("amountCoins") ?: 0.0,
+            amountNaira = doc.getDouble("amountNaira") ?: 0.0,
+            status = doc.getString("status") ?: "completed",
+            description = doc.getString("payoutDestination") ?: doc.getString("reference") ?: type,
+            reference = doc.getString("reference") ?: doc.id,
+            bankName = doc.getString("bankName") ?: "",
+            accountNumber = doc.getString("accountNumber") ?: "",
+            accountName = doc.getString("accountName") ?: "",
+            verifiedAccountName = doc.getString("verifiedAccountName") ?: "",
+            rejectionReason = doc.getString("rejectionReason") ?: "",
+            createdAtMs = doc.getTimestamp("createdAt")?.toDate()?.time ?: System.currentTimeMillis()
+        )
+    }
+
+    private fun parseLiveBroadcast(doc: DocumentSnapshot): LiveBroadcastSession? {
+        val status = doc.getString("status") ?: return null
+        if (status != "live" && status != "ended") return null
+        return LiveBroadcastSession(
+            id = doc.id,
+            artistId = doc.getString("artistId") ?: "",
+            artistName = doc.getString("artistName") ?: "Kamweflex Artist",
+            artistAvatarUrl = resolveKamweflexUrl(doc.getString("artistAvatarUrl")),
+            artistVerified = true,
+            title = doc.getString("title") ?: "Live Session",
+            description = doc.getString("description") ?: "",
+            genre = doc.getString("category") ?: "Afrobeats",
+            mode = if (doc.getBoolean("hasVideo") == false) "audio" else "video",
+            status = status,
+            viewerCount = (doc.getLong("viewerCount") ?: 0L).toInt(),
+            totalLikes = (doc.getLong("totalLikes") ?: 0L).toInt(),
+            totalGiftsCoins = doc.getDouble("totalGiftsCoins") ?: 0.0,
+            thumbnailUrl = resolveKamweflexUrl(doc.getString("artistAvatarUrl")),
+            startedAtMs = doc.getLong("startedAtMs")
+                ?: doc.getTimestamp("createdAt")?.toDate()?.time
+                ?: System.currentTimeMillis(),
+            endedAtMs = doc.getLong("endedAtMs")
+                ?: doc.getTimestamp("endedAt")?.toDate()?.time
+                ?: doc.getTimestamp("updatedAt")?.toDate()?.time
+                ?: 0L,
+            peakViewerCount = (doc.getLong("peakViewerCount") ?: doc.getLong("viewerCount") ?: 0L).toInt(),
+            isLiveNow = status == "live"
+        )
+    }
+
+    private fun parseNotification(doc: DocumentSnapshot): UserNotificationItem? {
+        val title = doc.getString("title") ?: return null
+        @Suppress("UNCHECKED_CAST")
+        val reads = (doc.get("readByUids") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
+        return UserNotificationItem(
+            id = doc.id,
+            recipientUid = doc.getString("recipientUid") ?: "all",
+            category = doc.getString("category") ?: "announcement",
+            title = title,
+            body = doc.getString("body") ?: "",
+            imageUrl = resolveKamweflexUrl(doc.getString("imageUrl")),
+            relatedTrackId = doc.getString("relatedTrackId") ?: "",
+            deepLinkPage = doc.getString("deepLinkPage") ?: "home",
+            readByUids = reads,
+            createdAtMs = doc.getTimestamp("createdAt")?.toDate()?.time ?: System.currentTimeMillis()
+        )
+    }
+
+    private fun parseDistributionDoc(doc: DocumentSnapshot): TrackDistributionRecord? {
+        val trackId = doc.getString("trackId") ?: doc.id
+        if (trackId.isBlank()) return null
+        @Suppress("UNCHECKED_CAST")
+        val rawPlatforms = doc.get("platforms") as? List<Map<String, Any?>>
+        val platforms = rawPlatforms?.mapNotNull { item ->
+            val pid = item["platformId"]?.toString()?.trim().orEmpty()
+            if (pid.isEmpty()) null
+            else DistributionPlatformEntry(
+                platformId = pid,
+                platformName = item["platformName"]?.toString()?.ifBlank { pid } ?: pid,
+                status = item["status"]?.toString() ?: "queued_ddex",
+                externalUrl = item["externalUrl"]?.toString().orEmpty(),
+                externalReleaseId = item["externalReleaseId"]?.toString().orEmpty(),
+                note = item["note"]?.toString().orEmpty(),
+                lastCheckedAtMs = (item["lastCheckedAtMs"] as? Number)?.toLong() ?: 0L
+            )
+        } ?: emptyList()
+
+        return TrackDistributionRecord(
+            id = doc.id,
+            trackId = trackId,
+            uploaderId = doc.getString("uploaderId") ?: "",
+            artistName = doc.getString("artistName") ?: "Kamweflex Artist",
+            title = doc.getString("title") ?: "Untitled Release",
+            isrc = doc.getString("isrc") ?: "",
+            upc = doc.getString("upc") ?: "",
+            ddexXmlUrl = doc.getString("ddexXmlUrl") ?: "",
+            catalogFeedUrl = doc.getString("catalogFeedUrl") ?: "",
+            aggregatorName = doc.getString("aggregatorName")?.replace("DDEX ERN 4.3 Engine", "Global Distribution") ?: "Kamweflex Global Distribution",
+            overallStatus = doc.getString("overallStatus") ?: "queued_ddex",
+            platforms = platforms
+        )
+    }
+
+    private fun defaultGiftCatalog(): List<GiftCatalogItem> = listOf(
+        GiftCatalogItem("gift_heart", "Heart", "❤️", "Popular", 10.0, "floating_hearts", true, "Show pure love", 1),
+        GiftCatalogItem("gift_rose", "Rose", "🌹", "Popular", 20.0, "floating_hearts", true, "Stage rose", 2),
+        GiftCatalogItem("gift_music_note", "Music Note", "🎵", "Music", 50.0, "sparkle", true, "Hype the beat", 4),
+        GiftCatalogItem("gift_microphone", "Microphone", "🎤", "Music", 75.0, "confetti", true, "Studio mic salute", 5),
+        GiftCatalogItem("gift_crown", "Crown", "👑", "Royal", 150.0, "confetti", true, "Crown the artist", 6),
+        GiftCatalogItem("gift_diamond", "Diamond", "💎", "Luxury", 250.0, "fireworks", true, "Spotlight burst", 7)
+    )
+
+    companion object {
+        private const val SUPER_ADMIN_EMAIL = "davidfarauwa1@gmail.com"
+    }
+}
+
+private class FirebaseAuthStateListenerAdapter(
+    private val onChanged: (FirebaseUser?) -> Unit
+) : com.google.firebase.auth.FirebaseAuth.AuthStateListener {
+    override fun onAuthStateChanged(auth: com.google.firebase.auth.FirebaseAuth) {
+        onChanged(auth.currentUser)
+    }
+}

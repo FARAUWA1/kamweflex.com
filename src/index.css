@@ -1,0 +1,515 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --kfx-primary: #1db954;
+  --kfx-secondary: #1ed760;
+  --kfx-highlight: #ffd000;
+  --kfx-warm: #ffa42b;
+  --kfx-bg: #f5f6f5;
+  --kfx-surface: #ffffff;
+  --kfx-border: #e4e4e7;
+  --kfx-muted: #eaeaea;
+  --kfx-text-muted: #4b5563;
+  --kfx-font: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  color-scheme: light;
+}
+
+html.dark {
+  --kfx-bg: #121212;
+  --kfx-surface: #181818;
+  --kfx-border: #282828;
+  --kfx-muted: #242424;
+  --kfx-text-muted: #b3b3b3;
+  color-scheme: dark;
+  color: #ffffff;
+}
+
+html {
+  overflow-x: clip;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+body {
+  font-family: var(--kfx-font);
+  background-color: var(--kfx-bg);
+  color: #18181b;
+  overflow-x: clip;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: auto;
+  transition: background-color 180ms cubic-bezier(0.16, 1, 0.3, 1), color 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+html.dark body {
+  color: #ffffff;
+}
+
+.kf-surface {
+  background-color: var(--kfx-surface);
+  color: #18181b;
+}
+
+html.dark .kf-surface,
+.dark .kf-surface {
+  background-color: var(--kfx-surface);
+  color: #ffffff;
+}
+
+/* Ensure all content write-ups, headings, labels, and captions are crisp white & readable in Dark Mode and System Auto (Dark) */
+html.dark :where(h1, h2, h3, h4, h5, h6, label, th, td, dt, dd),
+.dark :where(h1, h2, h3, h4, h5, h6, label, th, td, dt, dd) {
+  color: #ffffff;
+}
+
+html.dark .text-zinc-900:not(.bg-white):not(.bg-zinc-100):not(.bg-amber-500):not(.bg-amber-400):not(.bg-cyan-500):not(.bg-cyan-400):not(.bg-emerald-400):not(.kfx-neon-btn):not(.kfx-warm-btn),
+html.dark .text-zinc-800:not(.bg-white):not(.bg-zinc-100):not(.kfx-neon-btn):not(.kfx-warm-btn),
+html.dark .text-zinc-700:not(.bg-white):not(.bg-zinc-100):not(.kfx-neon-btn):not(.kfx-warm-btn),
+html.dark .text-slate-900:not(.bg-white),
+html.dark .text-slate-800:not(.bg-white),
+html.dark .text-slate-700:not(.bg-white),
+.dark .text-zinc-900:not(.bg-white):not(.bg-zinc-100):not(.bg-amber-500):not(.bg-amber-400):not(.bg-cyan-500):not(.bg-cyan-400):not(.bg-emerald-400):not(.kfx-neon-btn):not(.kfx-warm-btn),
+.dark .text-zinc-800:not(.bg-white):not(.bg-zinc-100):not(.kfx-neon-btn):not(.kfx-warm-btn),
+.dark .text-zinc-700:not(.bg-white):not(.bg-zinc-100):not(.kfx-neon-btn):not(.kfx-warm-btn),
+.dark .text-slate-900:not(.bg-white),
+.dark .text-slate-800:not(.bg-white),
+.dark .text-slate-700:not(.bg-white) {
+  color: #ffffff;
+}
+
+html.dark .text-zinc-600,
+html.dark .text-slate-600,
+.dark .text-zinc-600,
+.dark .text-slate-600 {
+  color: #d4d4d8;
+}
+
+html.dark .text-zinc-500,
+html.dark .text-zinc-400,
+html.dark .text-slate-500,
+html.dark .text-slate-400,
+.dark .text-zinc-500,
+.dark .text-zinc-400,
+.dark .text-slate-500,
+.dark .text-slate-400 {
+  color: #b3b3b3;
+}
+
+html.dark input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+html.dark select,
+html.dark textarea,
+.dark input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+.dark select,
+.dark textarea {
+  color: #ffffff;
+}
+
+html.dark input::placeholder,
+html.dark textarea::placeholder,
+.dark input::placeholder,
+.dark textarea::placeholder {
+  color: #7a7a7a;
+}
+
+html.dark option,
+.dark option {
+  background-color: #181818;
+  color: #ffffff;
+}
+
+.font-display {
+  font-family: 'Outfit', var(--kfx-font);
+}
+
+.font-mono-num {
+  font-family: 'JetBrains Mono', monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Touch-safe horizontal carousel: allows both horizontal card swiping AND vertical page scrolling */
+.kfx-carousel-scroll {
+  overflow-x: auto;
+  overflow-y: hidden;
+  touch-action: pan-x pan-y;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.kfx-carousel-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.kfx-carousel-scroll img {
+  -webkit-user-drag: none;
+  user-select: none;
+}
+
+/* Smooth momentum vertical scroll container */
+.kfx-vertical-scroll {
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}
+
+/* Subtle fade-in and scale-up entrance for newly active lyric line */
+@keyframes lyricLineActivate {
+  0% {
+    opacity: 0.35;
+    transform: scale(0.96) translateY(4px);
+    filter: blur(0.6px);
+  }
+  60% {
+    opacity: 0.95;
+    transform: scale(1.015) translateY(0);
+    filter: blur(0px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+    filter: blur(0px);
+  }
+}
+
+.animate-lyric-activate {
+  animation: lyricLineActivate 480ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-lyric-activate {
+    animation: none !important;
+  }
+}
+
+/* Continuous Right-to-Left Announcement Marquee */
+@keyframes announcementMarquee {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.animate-announcement-marquee {
+  display: inline-flex;
+  white-space: nowrap;
+  animation: announcementMarquee 26s linear infinite;
+  will-change: transform;
+}
+
+.animate-announcement-marquee-fast {
+  display: inline-flex;
+  white-space: nowrap;
+  animation: announcementMarquee 15s linear infinite;
+  will-change: transform;
+}
+
+.animate-announcement-marquee-slow {
+  display: inline-flex;
+  white-space: nowrap;
+  animation: announcementMarquee 38s linear infinite;
+  will-change: transform;
+}
+
+.marquee-pause-hover:hover .animate-announcement-marquee,
+.marquee-pause-hover:hover .animate-announcement-marquee-fast,
+.marquee-pause-hover:hover .animate-announcement-marquee-slow {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-announcement-marquee,
+  .animate-announcement-marquee-fast,
+  .animate-announcement-marquee-slow {
+    animation: none !important;
+  }
+}
+
+/* Beat-synced ambient glow layers inside Music Player shells (compositor-only transform + opacity) */
+.kfx-beat-glow-layer {
+  pointer-events: none;
+  will-change: transform, opacity;
+  transition: opacity 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Smooth Expanded Music Player Open / Restore / Collapse Transitions */
+@keyframes kfxPlayerExpandIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 28px, 0) scale(0.94);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes kfxPlayerExpandFromCorner {
+  0% {
+    opacity: 0;
+    transform: translate3d(-18vw, 32vh, 0) scale(0.24);
+    border-radius: 28px;
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    border-radius: 0px;
+  }
+}
+
+@keyframes kfxPlayerCollapseToBar {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 32px, 0) scale(0.95);
+  }
+}
+
+@keyframes kfxPlayerCollapseToCorner {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    border-radius: 0px;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-22vw, 36vh, 0) scale(0.18);
+    border-radius: 28px;
+  }
+}
+
+@keyframes kfxFloatingArtworkIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(-14px, 16px, 0) scale(0.84);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.kfx-player-expand-in {
+  animation: kfxPlayerExpandIn 300ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.kfx-player-expand-from-corner {
+  transform-origin: bottom left;
+  animation: kfxPlayerExpandFromCorner 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.kfx-player-collapse-bar {
+  pointer-events: none !important;
+  animation: kfxPlayerCollapseToBar 220ms cubic-bezier(0.4, 0, 0.2, 1) both;
+  will-change: transform, opacity;
+}
+
+.kfx-player-collapse-corner {
+  pointer-events: none !important;
+  transform-origin: bottom left;
+  animation: kfxPlayerCollapseToCorner 240ms cubic-bezier(0.4, 0, 0.2, 1) both;
+  will-change: transform, opacity;
+}
+
+.kfx-floating-artwork-in {
+  transform-origin: bottom left;
+  animation: kfxFloatingArtworkIn 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+/* Smooth Mini Player Slide-Up (track start) & Slide-Away (track stop) */
+@keyframes kfxMiniPlayerSlideUp {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, calc(100% + 20px), 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes kfxMiniPlayerSlideDown {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, calc(100% + 20px), 0);
+  }
+}
+
+.kfx-mini-player-enter {
+  animation: kfxMiniPlayerSlideUp 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.kfx-mini-player-exit {
+  pointer-events: none !important;
+  animation: kfxMiniPlayerSlideDown 240ms cubic-bezier(0.4, 0, 0.2, 1) both;
+  will-change: transform, opacity;
+}
+
+/* Live TV Interactive Floating Reactions, Chat Pop-in, Sheet & Double-Tap Heart Animations */
+@keyframes kfxLiveReactionFloat {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.55) rotate(-6deg);
+  }
+  14% {
+    opacity: 1;
+    transform: translate3d(-10px, -18px, 0) scale(1.15) rotate(6deg);
+  }
+  48% {
+    opacity: 0.96;
+    transform: translate3d(12px, -90px, 0) scale(1.04) rotate(-5deg);
+  }
+  80% {
+    opacity: 0.58;
+    transform: translate3d(-8px, -165px, 0) scale(0.95) rotate(4deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(6px, -225px, 0) scale(0.8) rotate(-3deg);
+  }
+}
+
+@keyframes kfxLiveChatPop {
+  0% {
+    opacity: 0;
+    transform: translate3d(-10px, 8px, 0) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes kfxDoubleTapHeart {
+  0% {
+    opacity: 0;
+    transform: translate3d(-50%, -50%, 0) scale(0.4) rotate(-14deg);
+  }
+  28% {
+    opacity: 1;
+    transform: translate3d(-50%, -54%, 0) scale(1.22) rotate(6deg);
+  }
+  70% {
+    opacity: 0.92;
+    transform: translate3d(-50%, -76%, 0) scale(1.04) rotate(-4deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-50%, -115%, 0) scale(0.86) rotate(0deg);
+  }
+}
+
+@keyframes kfxSheetSlideUp {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 28px, 0) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.kfx-live-reaction-float {
+  animation: kfxLiveReactionFloat 2.85s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.kfx-live-chat-pop {
+  animation: kfxLiveChatPop 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.kfx-double-tap-heart {
+  animation: kfxDoubleTapHeart 900ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.kfx-sheet-slide-up {
+  animation: kfxSheetSlideUp 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kfx-beat-glow-layer {
+    transform: scale(1) !important;
+    transition: none !important;
+  }
+  .kfx-player-expand-in,
+  .kfx-player-expand-from-corner,
+  .kfx-player-collapse-bar,
+  .kfx-player-collapse-corner,
+  .kfx-floating-artwork-in,
+  .kfx-mini-player-enter,
+  .kfx-mini-player-exit,
+  .kfx-live-reaction-float,
+  .kfx-live-chat-pop,
+  .kfx-double-tap-heart,
+  .kfx-sheet-slide-up {
+    animation: none !important;
+  }
+}
+
+/* Tactile mobile tap-delay elimination & crisp keyboard focus rings (non-layout-altering) */
+:where(button, [role="button"], a[href], select, input[type="file"]) {
+  touch-action: manipulation;
+}
+
+:where(button, [role="button"], a[href], input, select, textarea):focus-visible {
+  outline: 2px solid var(--kfx-primary, #1db954);
+  outline-offset: 2px;
+}
+
+.kfx-neon-card {
+  background-color: var(--kfx-surface);
+  border-color: var(--kfx-border);
+}
+
+.kfx-neon-btn {
+  background: linear-gradient(90deg, var(--kfx-primary, #1db954), var(--kfx-secondary, #1ed760));
+  color: #000000;
+}
+
+.kfx-warm-btn {
+  background: linear-gradient(90deg, var(--kfx-highlight, #ffd000), var(--kfx-warm, #ffa42b));
+  color: #000000;
+}
+
+/* Spotify Obsidian Hero Surface with Subtle Green Radial Depth */
+.kfx-hero-streaks {
+  background-color: #121212;
+  background-image:
+    radial-gradient(65% 80% at 88% 22%, rgba(29, 185, 84, 0.2) 0%, rgba(29, 185, 84, 0) 68%),
+    radial-gradient(55% 65% at 74% 82%, rgba(255, 208, 0, 0.12) 0%, rgba(255, 208, 0, 0) 68%),
+    linear-gradient(128deg, rgba(29, 185, 84, 0.1) 0%, rgba(24, 24, 24, 0) 48%, rgba(255, 164, 43, 0.08) 100%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :where(button, [role="button"]):active:not(:disabled) {
+    transform: scale(0.985);
+  }
+}

@@ -1,0 +1,1488 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted administrator role and scope assignment.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["super_admin", "moderator", "auditor"] },
+        "scopes": { "type": "array", "description": "Assigned admin tabs (max 20)" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "scopes", "createdAt"]
+    },
+    "UserPublicProfile": {
+      "title": "UserPublicProfile",
+      "description": "Public user or artist profile without PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "stageName": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "avatarUrl": { "type": "string", "minLength": 0, "maxLength": 5000 },
+        "bio": { "type": "string", "minLength": 0, "maxLength": 1000 },
+        "country": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "genre": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "role": { "type": "string", "enum": ["listener", "artist", "admin"] },
+        "status": { "type": "string", "enum": ["active", "suspended", "banned"] },
+        "artistVerified": { "type": "boolean" },
+        "artistActivationStatus": { "type": "string", "enum": ["none", "pending", "approved", "rejected", "revoked"] },
+        "freeUploadAllowed": { "type": "boolean", "description": "Admin-granted privilege allowing user to upload free MP3 tracks directly" },
+        "freePremiumUpload": { "type": "boolean", "description": "Admin-granted privilege allowing user to upload Premium MP3 tracks for 0 KM Coins" },
+        "freePremiumUploadSlots": { "type": "integer", "description": "Admin-granted 1-time Free Premium Upload slots (decremented by 1 per Premium upload)" },
+        "assignedAdminScopes": { "type": "array", "description": "Delegated AdminSectionTab scopes assigned by Super Admin" },
+        "kmCoins": { "type": "number" },
+        "nonWithdrawableCoins": { "type": "number", "description": "Portion of kmCoins originating from Admin gifts that cannot be withdrawn to bank accounts even if re-gifted" },
+        "creatorGiftEarningsCoins": { "type": "number", "description": "Net withdrawable creator earnings from live fan gifts" },
+        "totalGiftCoinsReceived": { "type": "number", "description": "Cumulative gift coin value received by creator" },
+        "totalGiftsReceivedCount": { "type": "number", "description": "Total number of gifts received by creator" },
+        "lastDepositTxId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lastWalletTxId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lastRefundTxId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "favoritesCount": { "type": "number" },
+        "tracksCount": { "type": "number" },
+        "rank": { "type": "number" },
+        "adminAclUids": { "type": "array", "description": "Bounded up to 20 Team Admin UIDs" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "status", "artistVerified", "kmCoins", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII and payout banking info for a user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "phone": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "legalName": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "bankName": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "accountNumber": { "type": "string", "minLength": 0, "maxLength": 30 },
+        "accountName": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "Track": {
+      "title": "Track",
+      "description": "Uploaded or editorial music track.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "artistName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "featuring": { "type": "string", "minLength": 0, "maxLength": 140 },
+        "producer": { "type": "string", "minLength": 0, "maxLength": 140 },
+        "album": { "type": "string", "minLength": 0, "maxLength": 140 },
+        "releaseType": { "type": "string", "enum": ["single", "album", "ep"] },
+        "releaseDate": { "type": "string", "minLength": 0, "maxLength": 32 },
+        "copyrightLine": { "type": "string", "minLength": 0, "maxLength": 200 },
+        "composer": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "explicitContent": { "type": "boolean" },
+        "officialIsrc": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "officialUpc": { "type": "string", "minLength": 0, "maxLength": 32 },
+        "genre": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "year": { "type": "string", "minLength": 4, "maxLength": 10 },
+        "duration": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "description": { "type": "string", "minLength": 0, "maxLength": 2000 },
+        "lyrics": { "type": "string", "minLength": 0, "maxLength": 5000 },
+        "mediaType": { "type": "string", "enum": ["audio", "video"], "minLength": 1, "maxLength": 16 },
+        "audioUrl": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "originalAudioUrl": { "type": "string", "minLength": 0, "maxLength": 1500 },
+        "processedAudioUrl": { "type": "string", "minLength": 0, "maxLength": 1500 },
+        "videoUrl": { "type": "string", "minLength": 0, "maxLength": 1500 },
+        "canvasVideoUrl": { "type": "string", "minLength": 0, "maxLength": 1500 },
+        "coverUrl": { "type": "string", "minLength": 0, "maxLength": 5000 },
+        "originalCoverUrl": { "type": "string", "minLength": 0, "maxLength": 5000 },
+        "processedCoverUrl": { "type": "string", "minLength": 0, "maxLength": 5000 },
+        "coverArtProcessed": { "type": "boolean" },
+        "watermarkEnabled": { "type": "boolean" },
+        "watermarkPosition": { "type": "string", "enum": ["top_left", "top_right", "bottom_left", "bottom_right", "top_center", "bottom_center", "middle_left", "middle_right"] },
+        "watermarkSize": { "type": "number" },
+        "watermarkOpacity": { "type": "number" },
+        "processingStatus": { "type": "string", "enum": ["pending_review", "queued", "processing", "verifying", "ready_to_publish", "published", "rejected", "failed"] },
+        "processingError": { "type": "string", "minLength": 0, "maxLength": 1000 },
+        "embeddedMetadataVerified": { "type": "boolean" },
+        "embeddedVerificationDetails": { "type": "object" },
+        "storagePath": { "type": "string", "minLength": 0, "maxLength": 1500 },
+        "coverStoragePath": { "type": "string", "minLength": 0, "maxLength": 1500 },
+        "fileName": { "type": "string", "minLength": 0, "maxLength": 260 },
+        "contentType": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "sizeBytes": { "type": "number", "minimum": 0 },
+        "coverFileName": { "type": "string", "minLength": 0, "maxLength": 260 },
+        "coverContentType": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "coverSizeBytes": { "type": "number", "minimum": 0 },
+        "mediaSha256": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "coverSha256": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "migratedAt": { "type": "string", "minLength": 0, "maxLength": 64 },
+        "uploaderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uploaderName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "status": { "type": "string", "enum": ["approved", "pending", "pending_review", "ready_to_publish", "published", "suspended", "rejected"] },
+        "isPremium": { "type": "boolean" },
+        "permanentRetention": { "type": "boolean", "description": "Marks Premium releases as permanent forever on Kamweflex" },
+        "rejectionReason": { "type": "string", "minLength": 0, "maxLength": 600 },
+        "featured": { "type": "boolean" },
+        "flagged": { "type": "boolean" },
+        "rank": { "type": "number" },
+        "rating": { "type": "number", "minimum": 0, "maximum": 10 },
+        "averageRating": { "type": "number", "minimum": 0, "maximum": 10 },
+        "ratingCount": { "type": "number", "minimum": 0 },
+        "streams": { "type": "number" },
+        "downloads": { "type": "number" },
+        "kmCoinsEarned": { "type": "number" },
+        "adminAclUids": { "type": "array", "description": "Bounded up to 20 Team Admin UIDs" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "artistName", "genre", "year", "duration", "audioUrl", "uploaderId", "uploaderName", "status", "streams", "downloads", "kmCoinsEarned", "createdAt", "updatedAt"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "KM Coin Paystack deposit, bank withdrawal, stream/download royalty, gift, or Live Sync Room pass ledger entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "type": { "type": "string", "enum": ["deposit", "withdrawal", "royalty", "tip", "admin_gift", "sync_entry", "standard_upload", "premium_upload", "stream_charge", "download_charge", "media_repair", "ai_lyrics_sync", "ai_lyrics_refund"] },
+        "amountCoins": { "type": "number" },
+        "amountNaira": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "completed", "rejected"] },
+        "reference": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "recipientId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "trackId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "relatedSyncTxId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "payoutDestination": { "type": "string", "minLength": 0, "maxLength": 240 },
+        "bankName": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "bankCode": { "type": "string", "minLength": 0, "maxLength": 20 },
+        "accountNumber": { "type": "string", "minLength": 0, "maxLength": 20 },
+        "accountName": { "type": "string", "minLength": 0, "maxLength": 140 },
+        "verifiedAccountName": { "type": "string", "minLength": 0, "maxLength": 140 },
+        "rejectionReason": { "type": "string", "minLength": 0, "maxLength": 600 },
+        "giftId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "giftName": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "broadcastId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "commissionCoins": { "type": "number" },
+        "netRecipientCoins": { "type": "number" },
+        "idempotencyKey": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "adminAclUids": { "type": "array", "description": "Bounded up to 20 Team Admin UIDs" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "userName", "type", "amountCoins", "amountNaira", "status", "reference", "createdAt", "updatedAt"]
+    },
+    "SyncRoomPass": {
+      "title": "SyncRoomPass",
+      "description": "Server-validated 3-hour Paid Live Sync Room access record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "txId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "feePaid": { "type": "number" },
+        "durationMinutes": { "type": "number" },
+        "grantedAtMs": { "type": "number" },
+        "expiresAtMs": { "type": "number" },
+        "activeInRoom": { "type": "boolean" },
+        "currentRoomId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "grantedAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userName", "txId", "feePaid", "durationMinutes", "grantedAtMs", "expiresAtMs", "activeInRoom", "currentRoomId", "grantedAt", "expiresAt", "updatedAt"]
+    },
+    "CustomSyncRoom": {
+      "title": "CustomSyncRoom",
+      "description": "User/artist created Live Sync Room with curated artist playlist.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "artistFocus": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "creatorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "playlistTrackIds": { "type": "array", "description": "Bounded up to 50 track IDs" },
+        "trackId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "mediaType": { "type": "string", "enum": ["audio", "video"] },
+        "isPlaying": { "type": "boolean" },
+        "positionSec": { "type": "number" },
+        "hostName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "artistFocus", "creatorId", "creatorName", "playlistTrackIds", "isPlaying", "positionSec", "hostName", "createdAt", "updatedAt"]
+    },
+    "SyncRoomMember": {
+      "title": "SyncRoomMember",
+      "description": "Active member presence or creator kick status in a Sync Room.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "avatarUrl": { "type": "string", "minLength": 0, "maxLength": 5000 },
+        "role": { "type": "string", "enum": ["listener", "artist", "admin"] },
+        "kicked": { "type": "boolean" },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "kicked", "joinedAt", "updatedAt"]
+    },
+    "SyncRoomMessage": {
+      "title": "SyncRoomMessage",
+      "description": "Live chat message or KM Coin gift inside a Sync Room.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "kind": { "type": "string", "enum": ["chat", "gift", "system"] },
+        "body": { "type": "string", "minLength": 1, "maxLength": 800 },
+        "senderAvatarUrl": { "type": "string", "minLength": 0, "maxLength": 5000 },
+        "giftCoins": { "type": "number" },
+        "giftId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "giftName": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "giftEmoji": { "type": "string", "minLength": 0, "maxLength": 24 },
+        "animationStyle": { "type": "string", "enum": ["sparkle", "confetti", "fireworks", "floating_hearts"] },
+        "broadcastId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "recipientName": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "roomId", "senderId", "senderName", "kind", "body", "createdAt"]
+    },
+    "UserPlaylist": {
+      "title": "UserPlaylist",
+      "description": "Personal playlist created by a listener or artist.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "minLength": 0, "maxLength": 400 },
+        "coverUrl": { "type": "string", "minLength": 0, "maxLength": 5000 },
+        "isPublic": { "type": "boolean" },
+        "trackIds": { "type": "array", "description": "Bounded up to 100 track IDs" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "name", "trackIds", "createdAt", "updatedAt"]
+    },
+    "StreamChargeProgress": {
+      "title": "StreamChargeProgress",
+      "description": "Tracks paid 25/50/75/100% milestones for a premium track so replaying never re-charges paid sections.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "trackId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "highestMilestonePaid": { "type": "number", "enum": [25, 50, 75, 100] },
+        "totalCoinsPaid": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "trackId", "highestMilestonePaid", "totalCoinsPaid", "updatedAt"]
+    },
+    "VerificationRequest": {
+      "title": "VerificationRequest",
+      "description": "Artist profile activation and verification request.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "stageName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "legalName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "phone": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "country": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "genre": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "note": { "type": "string", "minLength": 0, "maxLength": 600 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "adminAclUids": { "type": "array", "description": "Bounded up to 20 Team Admin UIDs" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "stageName", "legalName", "email", "country", "genre", "status", "createdAt", "updatedAt"]
+    },
+    "DirectMessage": {
+      "title": "DirectMessage",
+      "description": "Real-time secure communication between artist/user and admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "artistId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "artistName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "senderRole": { "type": "string", "enum": ["artist", "admin", "listener"] },
+        "body": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "read": { "type": "boolean" },
+        "adminAclUids": { "type": "array", "description": "Bounded up to 20 Team Admin UIDs" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "artistId", "artistName", "senderId", "senderName", "senderRole", "body", "read", "createdAt"]
+    },
+    "AdminAlert": {
+      "title": "AdminAlert",
+      "description": "Real-time alert in Admin Notifications & Alerts panel.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "type": { "type": "string", "enum": ["message", "payout", "activation", "upload", "deposit", "flag", "repair", "account", "lyrics", "distribution", "royalty"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 800 },
+        "trackBadge": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "uploaderName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "targetTab": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "relatedTrackId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "relatedRepairId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "timeLabel": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "read": { "type": "boolean" },
+        "adminAclUids": { "type": "array", "description": "Bounded up to 20 Team Admin UIDs" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "authorId", "type", "title", "body", "trackBadge", "uploaderName", "targetTab", "timeLabel", "read", "createdAt"]
+    },
+    "MediaRepairRequest": {
+      "title": "MediaRepairRequest",
+      "description": "Artist-submitted audio, video, or cover media replacement request requiring Admin approval and optional KM Coin wallet charge.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trackId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "trackTitle": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "artistId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "artistName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "mediaType": { "type": "string", "enum": ["audio", "video"] },
+        "currentMediaUrl": { "type": "string", "minLength": 0, "maxLength": 5000 },
+        "currentCoverUrl": { "type": "string", "minLength": 0, "maxLength": 5000 },
+        "proposedMediaUrl": { "type": "string", "minLength": 0, "maxLength": 5000 },
+        "proposedStoragePath": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "proposedCoverUrl": { "type": "string", "minLength": 0, "maxLength": 5000 },
+        "proposedCoverStoragePath": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "proposedTitle": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "proposedArtistName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "proposedFeaturing": { "type": "string", "minLength": 0, "maxLength": 140 },
+        "proposedProducer": { "type": "string", "minLength": 0, "maxLength": 140 },
+        "proposedAlbum": { "type": "string", "minLength": 0, "maxLength": 140 },
+        "note": { "type": "string", "minLength": 0, "maxLength": 800 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "chargedCoins": { "type": "number" },
+        "rejectionReason": { "type": "string", "minLength": 0, "maxLength": 600 },
+        "reviewedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "adminAclUids": { "type": "array", "description": "Bounded up to 20 Team Admin UIDs" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "trackId", "trackTitle", "artistId", "artistName", "mediaType", "currentMediaUrl", "status", "chargedCoins", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable admin audit log entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "details": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "adminAclUids": { "type": "array", "description": "Bounded up to 20 Team Admin UIDs" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorId", "actorName", "action", "details", "createdAt"]
+    },
+    "PlatformSetting": {
+      "title": "PlatformSetting",
+      "description": "Global real-time theme/branding, master controls, Live Sync Room fee settings, and KM Coin economy settings.",
+      "type": "object",
+      "properties": {
+        "kind": { "type": "string", "enum": ["theme", "master_controls", "sync_room_settings", "coin_economy", "karaoke_ai_config", "cover_studio"] },
+        "payload": { "type": "object" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedByName": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "updatedAtIso": { "type": "string", "minLength": 0, "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["kind", "payload", "updatedBy", "updatedAt"]
+    },
+    "UserFavorite": {
+      "title": "UserFavorite",
+      "description": "Saved favorite song reference under a user subcollection.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "trackId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "trackId", "createdAt"]
+    },
+    "MediaFileManifest": {
+      "title": "MediaFileManifest",
+      "description": "Permanent cloud binary media manifest for uploaded audio, video, cover art, and avatars.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "folder": { "type": "string", "enum": ["tracks", "videos", "covers", "avatars"], "minLength": 1, "maxLength": 24 },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "mimeType": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "sizeBytes": { "type": "number" },
+        "chunkCount": { "type": "number" },
+        "status": { "type": "string", "enum": ["uploading", "ready"], "minLength": 1, "maxLength": 20 },
+        "uploaderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storagePath": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "migratedToStoragePath": { "type": "string", "minLength": 0, "maxLength": 1500 },
+        "migratedDownloadUrl": { "type": "string", "minLength": 0, "maxLength": 1500 },
+        "migratedSha256": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "migratedAt": { "type": "string", "minLength": 0, "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "folder", "fileName", "mimeType", "sizeBytes", "chunkCount", "status", "uploaderId", "storagePath", "createdAt", "updatedAt"]
+    },
+    "MediaFileChunk": {
+      "title": "MediaFileChunk",
+      "description": "Master-gated raw binary slice (up to 700 KB) of a permanent cloud media file.",
+      "type": "object",
+      "properties": {
+        "mediaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "index": { "type": "number" },
+        "byteLength": { "type": "number" },
+        "uploaderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "data": { "type": "string", "description": "Raw Firestore Bytes payload (<= 800000 bytes)" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["mediaId", "index", "byteLength", "uploaderId", "data", "createdAt"]
+    },
+    "UserDevice": {
+      "title": "UserDevice",
+      "description": "FCM push token and notification category preferences per user device.",
+      "type": "object",
+      "properties": {
+        "deviceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "platform": { "type": "string", "enum": ["web", "android"] },
+        "fcmToken": { "type": "string", "minLength": 0, "maxLength": 1200 },
+        "enabled": { "type": "boolean" },
+        "newReleases": { "type": "boolean" },
+        "announcements": { "type": "boolean" },
+        "messages": { "type": "boolean" },
+        "accountUpdates": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["deviceId", "uid", "platform", "enabled", "newReleases", "announcements", "messages", "accountUpdates", "updatedAt"]
+    },
+    "UserNotification": {
+      "title": "UserNotification",
+      "description": "Event-driven user push and in-app notification item (new releases, announcements, messages, account updates).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "category": { "type": "string", "enum": ["new_release", "announcement", "message", "account_update"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "imageUrl": { "type": "string", "minLength": 0, "maxLength": 5000 },
+        "deepLinkPage": { "type": "string", "minLength": 0, "maxLength": 64 },
+        "relatedTrackId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "dedupeKey": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "recipientUid", "category", "title", "body", "dedupeKey", "senderUid", "senderName", "read", "createdAt"]
+    },
+    "UserNotificationState": {
+      "title": "UserNotificationState",
+      "description": "Per-user persistent read, opened, and dismissed state for global and personal notifications.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "notifId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "read": { "type": "boolean" },
+        "readAt": { "type": "string", "format": "date-time" },
+        "dismissed": { "type": "boolean" },
+        "dismissedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "notifId", "read", "updatedAt"]
+    },
+    "ToastPopupConfig": {
+      "title": "ToastPopupConfig",
+      "description": "Dedicated Admin-controlled configuration governing temporary on-screen toast popups ONLY (separate from Profile Notifications).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "durationSec": { "type": "number", "enum": [2, 3, 5, 10] },
+        "position": { "type": "string", "enum": ["top", "bottom"] },
+        "soundEnabled": { "type": "boolean" },
+        "animationEnabled": { "type": "boolean" },
+        "lightModeAppearance": { "type": "string", "enum": ["adaptive", "elevated_glass", "high_contrast"] },
+        "darkModeAppearance": { "type": "string", "enum": ["adaptive", "elevated_glass", "high_contrast"] },
+        "defaultPriority": { "type": "string", "enum": ["normal", "important", "critical"] },
+        "activities": { "type": "object", "description": "Map of 47 ToastActivityKey booleans" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "updatedAtIso": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "durationSec", "position", "soundEnabled", "animationEnabled", "lightModeAppearance", "darkModeAppearance", "defaultPriority", "activities", "updatedBy", "updatedAt"]
+    },
+    "SongLyrics": {
+      "title": "SongLyrics",
+      "description": "Synchronized line-by-line and word-by-word karaoke lyrics record for a KamweFlex song.",
+      "type": "object",
+      "properties": {
+        "songId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "artistId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "artistName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "trackTitle": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "lyricsText": { "type": "string", "minLength": 0, "maxLength": 20000 },
+        "syncedLyrics": { "type": "array", "description": "Bounded up to 400 synchronized lyric lines with millisecond timestamps, confidence levels, and manual edit locks" },
+        "synchronizationMethod": { "type": "string", "enum": ["ai", "tap", "manual", "word"] },
+        "language": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "status": { "type": "string", "enum": ["draft", "synced", "pending_review", "published", "rejected"] },
+        "approvalState": { "type": "string", "enum": ["draft", "pending", "approved", "rejected"] },
+        "visibility": { "type": "string", "enum": ["public", "unlisted", "hidden"] },
+        "assignedReviewerId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "assignedReviewerName": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "rejectionReason": { "type": "string", "minLength": 0, "maxLength": 600 },
+        "reviewedBy": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "reviewedByName": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "aiSyncConfidenceAvg": { "type": "number" },
+        "lastAiSyncStatus": { "type": "string", "enum": ["idle", "processing", "completed", "failed", "cancelled"] },
+        "lastAiSyncError": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "hasManualEdits": { "type": "boolean" },
+        "wordSyncEnabled": { "type": "boolean" },
+        "lastEditedByUid": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "lastEditedByName": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "lastEditedByRole": { "type": "string", "enum": ["artist", "admin"] },
+        "version": { "type": "number" },
+        "adminAclUids": { "type": "array", "description": "Bounded up to 20 Team Admin UIDs" },
+        "submittedAtIso": { "type": "string", "minLength": 0, "maxLength": 64 },
+        "approvedAtIso": { "type": "string", "minLength": 0, "maxLength": 64 },
+        "updatedAtIso": { "type": "string", "minLength": 0, "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["songId", "artistId", "artistName", "trackTitle", "lyricsText", "syncedLyrics", "synchronizationMethod", "language", "status", "version", "createdAt", "updatedAt"]
+    },
+    "SongLyricsVersion": {
+      "title": "SongLyricsVersion",
+      "description": "Immutable version snapshot of a song's synchronized karaoke lyrics for recovery, comparison, and audit history.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "songId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "artistId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "versionNumber": { "type": "number" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "lyricsText": { "type": "string", "minLength": 0, "maxLength": 20000 },
+        "syncedLyrics": { "type": "array", "description": "Bounded up to 400 synchronized lyric lines" },
+        "synchronizationMethod": { "type": "string", "enum": ["ai", "tap", "manual", "word"] },
+        "wordSyncEnabled": { "type": "boolean" },
+        "hasManualEdits": { "type": "boolean" },
+        "previousStatus": { "type": "string", "enum": ["draft", "synced", "pending_review", "published", "rejected"] },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "actorRole": { "type": "string", "enum": ["artist", "admin"] },
+        "adminAclUids": { "type": "array", "description": "Bounded up to 20 Team Admin UIDs" },
+        "createdAtIso": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "songId", "artistId", "versionNumber", "label", "lyricsText", "syncedLyrics", "synchronizationMethod", "wordSyncEnabled", "hasManualEdits", "previousStatus", "actorUid", "actorName", "actorRole", "createdAtIso", "createdAt"]
+    },
+    "UserFollow": {
+      "title": "UserFollow",
+      "description": "Directed follower relationship between two active KamweFlex users.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "followerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "followerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "followerAvatarUrl": { "type": "string", "minLength": 0, "maxLength": 5000 },
+        "followingId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "followingName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "followingAvatarUrl": { "type": "string", "minLength": 0, "maxLength": 5000 },
+        "status": { "type": "string", "enum": ["active"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "followerId", "followerName", "followingId", "followingName", "status", "createdAt"]
+    },
+    "SocialPost": {
+      "title": "SocialPost",
+      "description": "Social Feed post sharing current listening activity, a favorite track, or a public Spotify playlist.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "authorAvatarUrl": { "type": "string", "minLength": 0, "maxLength": 5000 },
+        "authorRole": { "type": "string", "enum": ["listener", "artist", "admin"] },
+        "authorVerified": { "type": "boolean" },
+        "postType": { "type": "string", "enum": ["listening_activity", "favorite_track", "spotify_playlist"] },
+        "caption": { "type": "string", "minLength": 0, "maxLength": 600 },
+        "trackId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trackTitle": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "trackArtist": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "trackCoverUrl": { "type": "string", "minLength": 0, "maxLength": 5000 },
+        "trackGenre": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "trackMediaType": { "type": "string", "enum": ["audio", "video"] },
+        "listeningPositionLabel": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "spotifyPlaylistId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "spotifyPlaylistName": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "spotifyPlaylistDescription": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "spotifyPlaylistImageUrl": { "type": "string", "minLength": 0, "maxLength": 5000 },
+        "spotifyExternalUrl": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "spotifyEmbedUrl": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "spotifyTracksTotal": { "type": "number" },
+        "likesCount": { "type": "number" },
+        "commentsCount": { "type": "number" },
+        "lastCommentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["active", "hidden"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "authorId", "authorName", "authorRole", "authorVerified", "postType", "caption", "likesCount", "commentsCount", "status", "createdAt", "updatedAt"]
+    },
+    "SocialPostLike": {
+      "title": "SocialPostLike",
+      "description": "Per-user reaction/like on a Social Feed post.",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "reaction": { "type": "string", "enum": ["like", "heart", "fire", "clap"] },
+        "status": { "type": "string", "enum": ["active"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["postId", "userId", "userName", "reaction", "status", "createdAt"]
+    },
+    "SocialPostComment": {
+      "title": "SocialPostComment",
+      "description": "Comment posted by a follower or listener on a Social Feed post.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "authorAvatarUrl": { "type": "string", "minLength": 0, "maxLength": 5000 },
+        "authorRole": { "type": "string", "enum": ["listener", "artist", "admin"] },
+        "body": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "status": { "type": "string", "enum": ["active"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "postId", "authorId", "authorName", "authorRole", "body", "status", "createdAt"]
+    },
+    "OnlinePresenceSession": {
+      "title": "OnlinePresenceSession",
+      "description": "Real-time cloud presence session for signed-in users and admins across serverless instances.",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "visitorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "userRole": { "type": "string", "enum": ["listener", "artist", "admin"] },
+        "avatarUrl": { "type": "string", "minLength": 0, "maxLength": 5000 },
+        "activePage": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "inSync": { "type": "boolean" },
+        "syncRoomId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "inCall": { "type": "boolean" },
+        "callMode": { "type": "string", "minLength": 0, "maxLength": 24 },
+        "listeningTrackTitle": { "type": "string", "minLength": 0, "maxLength": 180 },
+        "listeningArtistName": { "type": "string", "minLength": 0, "maxLength": 140 },
+        "connectedAtMs": { "type": "number" },
+        "lastSeenMs": { "type": "number" },
+        "adminCommand": { "type": "object" },
+        "adminAclUids": { "type": "array", "description": "Bounded up to 20 Team Admin UIDs" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["clientId", "visitorId", "userId", "userName", "userRole", "activePage", "inSync", "inCall", "connectedAtMs", "lastSeenMs", "createdAt", "updatedAt"]
+    },
+    "DocArticle": {
+      "title": "DocArticle",
+      "description": "Versioned Kamweflex Help & Documentation article override stored for admin editing, publishing, and AI index synchronization.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "order": { "type": "number" },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "audience": { "type": "string", "enum": ["public", "listener", "artist", "admin"] },
+        "status": { "type": "string", "enum": ["published", "draft", "archived"] },
+        "verifiedStatus": { "type": "string", "enum": ["verified", "conditional", "partial"] },
+        "verifiedNote": { "type": "string", "minLength": 0, "maxLength": 800 },
+        "version": { "type": "number" },
+        "lastUpdatedIso": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "reviewFlagged": { "type": "boolean" },
+        "reviewNote": { "type": "string", "minLength": 0, "maxLength": 600 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 1200 },
+        "whatItDoes": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "whoCanAccess": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "locationInUi": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "steps": { "type": "array", "description": "Bounded up to 25 tutorial steps" },
+        "behindTheScenes": { "type": "object" },
+        "troubleshooting": { "type": "array", "description": "Bounded up to 20 troubleshooting items" },
+        "faqs": { "type": "array", "description": "Bounded up to 20 FAQ items" },
+        "screenshots": { "type": "array", "description": "Bounded up to 10 screenshot objects" },
+        "relatedSlugs": { "type": "array", "description": "Bounded up to 12 related slugs" },
+        "keywords": { "type": "array", "description": "Bounded up to 30 search keywords" },
+        "adminAclUids": { "type": "array", "description": "Bounded up to 20 Team Admin UIDs" },
+        "updatedByUid": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "updatedByName": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "slug", "order", "category", "title", "audience", "status", "verifiedStatus", "version", "lastUpdatedIso", "summary", "whatItDoes", "whoCanAccess", "locationInUi", "steps", "behindTheScenes", "troubleshooting", "faqs", "screenshots", "relatedSlugs", "keywords", "createdAt", "updatedAt"]
+    },
+    "DocVersion": {
+      "title": "DocVersion",
+      "description": "Immutable historical version snapshot for a Kamweflex Help & Documentation article.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "articleId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "versionNumber": { "type": "number" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "status": { "type": "string", "enum": ["published", "draft", "archived"] },
+        "audience": { "type": "string", "enum": ["public", "listener", "artist", "admin"] },
+        "snapshot": { "type": "object" },
+        "changeSummary": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "adminAclUids": { "type": "array", "description": "Bounded up to 20 Team Admin UIDs" },
+        "createdAtIso": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "articleId", "slug", "versionNumber", "title", "status", "audience", "snapshot", "changeSummary", "actorUid", "actorName", "createdAtIso", "createdAt"]
+    },
+    "DocIndexStatus": {
+      "title": "DocIndexStatus",
+      "description": "Metadata tracking the latest AI Knowledge Index rebuild status.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "totalArticles": { "type": "number" },
+        "totalChunks": { "type": "number" },
+        "embeddingsReadyCount": { "type": "number" },
+        "embeddingModel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "cachedQueriesCount": { "type": "number" },
+        "lastRebuiltIso": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "rebuiltByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "rebuiltByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "totalArticles", "totalChunks", "embeddingsReadyCount", "embeddingModel", "cachedQueriesCount", "lastRebuiltIso", "rebuiltByUid", "rebuiltByName", "updatedAt"]
+    },
+    "StorageDeletionLog": {
+      "title": "StorageDeletionLog",
+      "description": "Immutable history record of Cloud Storage object deletions for File Recovery Center and security auditing.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "objectPath": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 260 },
+        "bucket": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "contentType": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "sizeBytes": { "type": "number" },
+        "md5Hash": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "deletionSource": { "type": "string", "enum": ["bucket_manager", "cleanup_assistant", "migration_cleanup", "track_delete"] },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorEmail": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "linkedDocsSummary": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "versioningActive": { "type": "boolean" },
+        "deletedAtIso": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "adminAclUids": { "type": "array", "description": "Bounded up to 20 Team Admin UIDs" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "objectPath", "fileName", "bucket", "contentType", "sizeBytes", "deletionSource", "actorUid", "actorEmail", "versioningActive", "deletedAtIso", "createdAt"]
+    },
+    "StorageRbacRole": {
+      "title": "StorageRbacRole",
+      "description": "Super Admin managed Cloud Storage RBAC role assignment.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "storageRole": { "type": "string", "enum": ["super_admin", "storage_manager", "read_only_admin"] },
+        "assignedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAtIso": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "adminAclUids": { "type": "array", "description": "Bounded up to 20 Team Admin UIDs" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "storageRole", "assignedByUid", "updatedAtIso", "createdAt", "updatedAt"]
+    },
+    "LiveBroadcast": {
+      "title": "LiveBroadcast",
+      "description": "Active or recently ended artist live video/audio broadcast session.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "artistId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "artistName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "artistAvatarUrl": { "type": "string", "minLength": 0, "maxLength": 5000 },
+        "broadcasterClientId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "category": { "type": "string", "minLength": 0, "maxLength": 60 },
+        "description": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "status": { "type": "string", "enum": ["live", "ended"] },
+        "viewerCount": { "type": "number" },
+        "peakViewerCount": { "type": "number" },
+        "totalGiftsCoins": { "type": "number" },
+        "platformCommissionCoins": { "type": "number" },
+        "creatorEarnedCoins": { "type": "number" },
+        "giftsCount": { "type": "number" },
+        "totalLikes": { "type": "number" },
+        "lastGiftAtMs": { "type": "number" },
+        "pinnedCommentId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "pinnedCommentText": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "pinnedCommentAuthor": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "mutedUserIds": { "type": "array", "description": "Bounded up to 200 muted user UIDs" },
+        "blockedUserIds": { "type": "array", "description": "Bounded up to 200 blocked user UIDs" },
+        "hasVideo": { "type": "boolean" },
+        "hasAudio": { "type": "boolean" },
+        "endedReason": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "startedAtMs": { "type": "number" },
+        "endedAtMs": { "type": "number" },
+        "lastHeartbeatMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "roomId", "artistId", "artistName", "title", "status", "viewerCount", "startedAtMs", "lastHeartbeatMs", "createdAt", "updatedAt"]
+    },
+    "LiveBroadcastComment": {
+      "title": "LiveBroadcastComment",
+      "description": "Real-time chat or virtual gift notification inside a Live Broadcast.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "broadcastId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "senderAvatarUrl": { "type": "string", "minLength": 0, "maxLength": 5000 },
+        "senderRole": { "type": "string", "enum": ["listener", "artist", "admin"] },
+        "kind": { "type": "string", "enum": ["chat", "gift", "system"] },
+        "body": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "giftId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "giftName": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "giftEmoji": { "type": "string", "minLength": 0, "maxLength": 24 },
+        "giftCoins": { "type": "number" },
+        "isPinned": { "type": "boolean" },
+        "hiddenByHost": { "type": "boolean" },
+        "createdAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "broadcastId", "senderId", "senderName", "kind", "body", "createdAtMs", "createdAt"]
+    },
+    "LiveBroadcastViewer": {
+      "title": "LiveBroadcastViewer",
+      "description": "Active audience viewer record for a live broadcast.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "broadcastId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "avatarUrl": { "type": "string", "minLength": 0, "maxLength": 5000 },
+        "role": { "type": "string", "enum": ["listener", "artist", "admin"] },
+        "joinedAtMs": { "type": "number" },
+        "lastSeenMs": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "broadcastId", "displayName", "joinedAtMs", "lastSeenMs", "updatedAt"]
+    },
+    "BroadcastReport": {
+      "title": "BroadcastReport",
+      "description": "Moderation report submitted for a live broadcast or live comment.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "broadcastId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "broadcastTitle": { "type": "string", "minLength": 0, "maxLength": 140 },
+        "artistId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "artistName": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "commentId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "commentText": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "reporterId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reporterName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "details": { "type": "string", "minLength": 0, "maxLength": 800 },
+        "status": { "type": "string", "enum": ["open", "reviewed", "resolved", "dismissed"] },
+        "adminAclUids": { "type": "array", "description": "Bounded up to 20 Team Admin UIDs" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "broadcastId", "reporterId", "reporterName", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "GiftCatalogItem": {
+      "title": "GiftCatalogItem",
+      "description": "Admin-managed virtual gift item purchasable with KM Coins inside Live Broadcasts and Live Sync Rooms.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "iconEmoji": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "svgKey": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "category": { "type": "string", "enum": ["Popular", "Music", "Luxury", "Royal"] },
+        "priceCoins": { "type": "number" },
+        "animationStyle": { "type": "string", "enum": ["sparkle", "confetti", "fireworks", "floating_hearts"] },
+        "enabled": { "type": "boolean" },
+        "description": { "type": "string", "minLength": 0, "maxLength": 200 },
+        "sortOrder": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "iconEmoji", "priceCoins", "animationStyle", "enabled", "createdAt", "updatedAt"]
+    },
+    "DistributionRelease": {
+      "title": "DistributionRelease",
+      "description": "Global 16-DSP music distribution package (ISRC, UPC, DDEX ERN 4.3, and honest platform statuses) synced per release.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trackId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uploaderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "artistName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "isrc": { "type": "string", "minLength": 5, "maxLength": 40 },
+        "upc": { "type": "string", "minLength": 8, "maxLength": 32 },
+        "isrcSource": { "type": "string", "enum": ["artist_supplied", "distributor_assigned", "admin_assigned", "pending_assignment"] },
+        "upcSource": { "type": "string", "enum": ["artist_supplied", "distributor_assigned", "admin_assigned", "pending_assignment"] },
+        "ddexXmlUrl": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "catalogFeedUrl": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "aggregatorName": { "type": "string", "minLength": 0, "maxLength": 140 },
+        "distributorAccountId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "distributorRefId": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "agreementContractId": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "agreementVersion": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "approvalStatus": { "type": "string", "enum": ["pending_review", "approved", "rejected"] },
+        "takedownStatus": { "type": "string", "enum": ["none", "requested", "approved", "completed", "rejected"] },
+        "takedownReason": { "type": "string", "minLength": 0, "maxLength": 400 },
+        "takedownRequestedAtMs": { "type": "number" },
+        "deliveryNote": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "overallStatus": { "type": "string", "enum": ["queued_ddex", "submitted_to_aggregator", "api_submitted", "live_verified", "action_required", "takedown_requested", "taken_down"] },
+        "platforms": { "type": "array", "description": "Up to 20 DSP status entries" },
+        "adminAclUids": { "type": "array", "description": "Bounded up to 20 Team Admin UIDs" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "trackId", "uploaderId", "artistName", "title", "isrc", "upc", "ddexXmlUrl", "catalogFeedUrl", "overallStatus", "platforms", "createdAt", "updatedAt"]
+    },
+    "DistributionContract": {
+      "title": "DistributionContract",
+      "description": "Versioned and timestamped KamweFlex 80/20 External Music Distribution Agreement acceptance record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "artistId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "artistName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "artistEmail": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "agreementVersion": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "accepted": { "type": "boolean" },
+        "artistSharePercent": { "type": "number" },
+        "kamweflexCommissionPercent": { "type": "number" },
+        "retainsCopyrightOwnership": { "type": "boolean" },
+        "excludesPublishingRights": { "type": "boolean" },
+        "warrantsFullRights": { "type": "boolean" },
+        "acknowledgesTakedownTerms": { "type": "boolean" },
+        "acceptedAtIso": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "acceptedAtMs": { "type": "number" },
+        "userAgent": { "type": "string", "minLength": 0, "maxLength": 200 },
+        "status": { "type": "string", "enum": ["active", "superseded", "revoked"] },
+        "adminAclUids": { "type": "array", "description": "Bounded up to 20 Team Admin UIDs" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "artistId", "artistName", "artistEmail", "agreementVersion", "accepted", "artistSharePercent", "kamweflexCommissionPercent", "retainsCopyrightOwnership", "excludesPublishingRights", "warrantsFullRights", "acknowledgesTakedownTerms", "acceptedAtIso", "acceptedAtMs", "status", "createdAt", "updatedAt"]
+    },
+    "DistributionDelivery": {
+      "title": "DistributionDelivery",
+      "description": "Audit log of external distributor delivery or takedown dispatches.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trackId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "artistId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "distributorAccountId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "distributorName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "distributorRefId": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "protocol": { "type": "string", "enum": ["ddex_ern_43", "partner_webhook", "manual_portal"] },
+        "eventType": { "type": "string", "enum": ["submit", "redeliver", "takedown_request", "takedown_confirm", "webhook_update"] },
+        "status": { "type": "string", "enum": ["prepared", "submitted", "acknowledged", "live", "failed", "takedown_requested", "taken_down"] },
+        "acknowledged": { "type": "boolean" },
+        "message": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "ddexXmlUrl": { "type": "string", "minLength": 0, "maxLength": 1500 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAtIso": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "createdAtMs": { "type": "number" },
+        "adminAclUids": { "type": "array", "description": "Bounded up to 20 Team Admin UIDs" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "trackId", "artistId", "title", "distributorName", "protocol", "eventType", "status", "acknowledged", "message", "actorUid", "createdAtIso", "createdAtMs", "createdAt"]
+    },
+    "DistributorAccount": {
+      "title": "DistributorAccount",
+      "description": "Metadata-only configuration for external distribution partners (no secrets).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "providerType": { "type": "string", "enum": ["aggregator_webhook", "ddex_sftp", "direct_dsp", "manual_reporting"] },
+        "environment": { "type": "string", "enum": ["sandbox", "production"] },
+        "enabled": { "type": "boolean" },
+        "connected": { "type": "boolean" },
+        "supportsDdexErn43": { "type": "boolean" },
+        "endpointConfigured": { "type": "boolean" },
+        "webhookSecretConfigured": { "type": "boolean" },
+        "supportedPlatformsCount": { "type": "number" },
+        "notes": { "type": "string", "minLength": 0, "maxLength": 400 },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAtIso": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "adminAclUids": { "type": "array", "description": "Bounded up to 20 Team Admin UIDs" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "providerType", "environment", "enabled", "connected", "supportsDdexErn43", "endpointConfigured", "webhookSecretConfigured", "supportedPlatformsCount", "updatedByUid", "updatedAtIso", "updatedAt"]
+    },
+    "RoyaltyStatement": {
+      "title": "RoyaltyStatement",
+      "description": "Imported external DSP royalty statement header.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "distributorAccountId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "distributorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "statementPeriod": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "currency": { "type": "string", "minLength": 2, "maxLength": 6 },
+        "sourceFormat": { "type": "string", "enum": ["csv", "json", "manual"] },
+        "grossAmountMinor": { "type": "number" },
+        "distributorFeeMinor": { "type": "number" },
+        "providerFeeMinor": { "type": "number" },
+        "taxWithholdingMinor": { "type": "number" },
+        "netEligibleMinor": { "type": "number" },
+        "artistShareMinor": { "type": "number" },
+        "kamweflexCommissionMinor": { "type": "number" },
+        "lineCount": { "type": "number" },
+        "status": { "type": "string", "enum": ["estimated", "reported", "confirmed", "reconciled", "reversed"] },
+        "externalBatchRef": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "paymentConfirmedRef": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "reconciledByUid": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "reconciledAtIso": { "type": "string", "minLength": 0, "maxLength": 64 },
+        "importedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "importedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "idempotencyKey": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "notes": { "type": "string", "minLength": 0, "maxLength": 400 },
+        "adminAclUids": { "type": "array", "description": "Bounded up to 20 Team Admin UIDs" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "distributorName", "statementPeriod", "currency", "sourceFormat", "grossAmountMinor", "distributorFeeMinor", "providerFeeMinor", "taxWithholdingMinor", "netEligibleMinor", "artistShareMinor", "kamweflexCommissionMinor", "lineCount", "status", "importedByUid", "importedByName", "idempotencyKey", "createdAt", "updatedAt"]
+    },
+    "RoyaltyStatementLine": {
+      "title": "RoyaltyStatementLine",
+      "description": "Individual per-release / per-DSP external royalty line item with 80/20 split.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "statementId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "artistId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "artistName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "trackId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "releaseTitle": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "isrc": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "platformId": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "platformName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "territory": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "currency": { "type": "string", "minLength": 2, "maxLength": 6 },
+        "streams": { "type": "number" },
+        "grossAmountMinor": { "type": "number" },
+        "deductionsMinor": { "type": "number" },
+        "netEligibleMinor": { "type": "number" },
+        "artistShareMinor": { "type": "number" },
+        "kamweflexCommissionMinor": { "type": "number" },
+        "recognitionStatus": { "type": "string", "enum": ["estimated", "reported", "confirmed", "reconciled", "reversed"] },
+        "lineHash": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "adminAclUids": { "type": "array", "description": "Bounded up to 20 Team Admin UIDs" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "statementId", "artistId", "artistName", "trackId", "releaseTitle", "platformId", "platformName", "territory", "currency", "streams", "grossAmountMinor", "deductionsMinor", "netEligibleMinor", "artistShareMinor", "kamweflexCommissionMinor", "recognitionStatus", "lineHash", "createdAt", "updatedAt"]
+    },
+    "RoyaltyBalance": {
+      "title": "RoyaltyBalance",
+      "description": "Separate per-artist, per-currency external royalty balance (strictly separated from KM Coins).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "artistId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "artistName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "currency": { "type": "string", "minLength": 2, "maxLength": 6 },
+        "estimatedMinor": { "type": "number" },
+        "reportedMinor": { "type": "number" },
+        "confirmedMinor": { "type": "number" },
+        "availableMinor": { "type": "number" },
+        "reservedMinor": { "type": "number" },
+        "paidOutMinor": { "type": "number" },
+        "totalGrossReportedMinor": { "type": "number" },
+        "totalArtistEntitlementMinor": { "type": "number" },
+        "totalKamweflexCommissionMinor": { "type": "number" },
+        "lastStatementId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "lastPayoutId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "updatedAtIso": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "adminAclUids": { "type": "array", "description": "Bounded up to 20 Team Admin UIDs" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "artistId", "artistName", "currency", "estimatedMinor", "reportedMinor", "confirmedMinor", "availableMinor", "reservedMinor", "paidOutMinor", "totalGrossReportedMinor", "totalArtistEntitlementMinor", "totalKamweflexCommissionMinor", "updatedAtIso", "updatedAt"]
+    },
+    "RoyaltyTransaction": {
+      "title": "RoyaltyTransaction",
+      "description": "Immutable external royalty ledger transaction (statement accrual, reconciliation, payout reserve/paid/reversal, adjustment).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "artistId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "artistName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "currency": { "type": "string", "minLength": 2, "maxLength": 6 },
+        "entryType": { "type": "string", "enum": ["reported_accrual", "confirmed_reconciliation", "payout_reserve", "payout_paid", "payout_reversed", "manual_adjustment", "commission_recognized"] },
+        "recognitionStatus": { "type": "string", "enum": ["estimated", "reported", "confirmed", "reconciled", "reversed"] },
+        "amountMinor": { "type": "number" },
+        "grossMinor": { "type": "number" },
+        "commissionMinor": { "type": "number" },
+        "statementId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "payoutId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "reference": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "idempotencyKey": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAtIso": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "createdAtMs": { "type": "number" },
+        "adminAclUids": { "type": "array", "description": "Bounded up to 20 Team Admin UIDs" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "artistId", "artistName", "currency", "entryType", "recognitionStatus", "amountMinor", "reference", "idempotencyKey", "description", "actorUid", "createdAtIso", "createdAtMs", "createdAt"]
+    },
+    "DistributionCommission": {
+      "title": "DistributionCommission",
+      "description": "Recognized KamweFlex 20% commission recorded only on reconciled external royalties.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "statementId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "artistId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "currency": { "type": "string", "minLength": 2, "maxLength": 6 },
+        "netEligibleMinor": { "type": "number" },
+        "artistShareMinor": { "type": "number" },
+        "commissionMinor": { "type": "number" },
+        "commissionPercent": { "type": "number" },
+        "status": { "type": "string", "enum": ["confirmed_reconciled", "reversed"] },
+        "paymentConfirmedRef": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "idempotencyKey": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "recordedAtIso": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "adminAclUids": { "type": "array", "description": "Bounded up to 20 Team Admin UIDs" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "statementId", "artistId", "currency", "netEligibleMinor", "artistShareMinor", "commissionMinor", "commissionPercent", "status", "paymentConfirmedRef", "idempotencyKey", "recordedAtIso", "createdAt"]
+    },
+    "RoyaltyPayout": {
+      "title": "RoyaltyPayout",
+      "description": "External royalty threshold-based withdrawal request and admin settlement status.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "artistId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "artistName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "currency": { "type": "string", "minLength": 2, "maxLength": 6 },
+        "amountMinor": { "type": "number" },
+        "thresholdUsedMinor": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "approved", "processing", "paid", "failed", "reversed"] },
+        "payoutMethod": { "type": "string", "enum": ["paystack_bank", "international_wire", "manual_verified"] },
+        "bankName": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "bankCode": { "type": "string", "minLength": 0, "maxLength": 20 },
+        "accountNumber": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "accountName": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "payoutDestination": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "idempotencyKey": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "requestedAtIso": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "requestedAtMs": { "type": "number" },
+        "reviewedByUid": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "reviewedAtIso": { "type": "string", "minLength": 0, "maxLength": 64 },
+        "providerReference": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "providerStatusMessage": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "failureReason": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "paidAtIso": { "type": "string", "minLength": 0, "maxLength": 64 },
+        "providerFeeMinor": { "type": "number" },
+        "netDisbursedMinor": { "type": "number" },
+        "adminAclUids": { "type": "array", "description": "Bounded up to 20 Team Admin UIDs" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "artistId", "artistName", "currency", "amountMinor", "thresholdUsedMinor", "status", "payoutMethod", "payoutDestination", "idempotencyKey", "requestedAtIso", "requestedAtMs", "createdAt", "updatedAt"]
+    },
+    "RoyaltyAdjustment": {
+      "title": "RoyaltyAdjustment",
+      "description": "Audit-logged manual external royalty balance adjustment by Admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "artistId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "artistName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "currency": { "type": "string", "minLength": 2, "maxLength": 6 },
+        "amountMinor": { "type": "number" },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "reference": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "idempotencyKey": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAtIso": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "adminAclUids": { "type": "array", "description": "Bounded up to 20 Team Admin UIDs" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "artistId", "artistName", "currency", "amountMinor", "reason", "reference", "actorUid", "actorName", "idempotencyKey", "createdAtIso", "createdAt"]
+    },
+    "DistributionAuditLog": {
+      "title": "DistributionAuditLog",
+      "description": "Immutable audit log for distribution agreements, deliveries, takedowns, statements, reconciliations, and royalty payouts.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "category": { "type": "string", "enum": ["agreement", "distribution", "takedown", "statement", "reconciliation", "payout", "adjustment", "config"] },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "severity": { "type": "string", "enum": ["info", "warning", "critical"] },
+        "createdAtIso": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "createdAtMs": { "type": "number" },
+        "adminAclUids": { "type": "array", "description": "Bounded up to 20 Team Admin UIDs" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "category", "actorUid", "actorName", "targetId", "summary", "severity", "createdAtIso", "createdAtMs", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Administrator registry and scoped team roles."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublicProfile" },
+      "description": "Public artist and listener profiles."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Strictly isolated PII and banking details."
+    },
+    "/users/{userId}/favorites/{trackId}": {
+      "schema": { "$ref": "#/entities/UserFavorite" },
+      "description": "Saved favorite tracks per user."
+    },
+    "/users/{userId}/playlists/{playlistId}": {
+      "schema": { "$ref": "#/entities/UserPlaylist" },
+      "description": "Personal playlists created by listeners and artists."
+    },
+    "/users/{userId}/streamCharges/{trackId}": {
+      "schema": { "$ref": "#/entities/StreamChargeProgress" },
+      "description": "Paid 25/50/75/100% milestones for premium tracks per user."
+    },
+    "/tracks/{trackId}": {
+      "schema": { "$ref": "#/entities/Track" },
+      "description": "Music catalog and moderation records."
+    },
+    "/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "KM Coin deposit, withdrawal, stream/download split, gift, and Live Sync Room pass ledger."
+    },
+    "/syncRoomPasses/{userId}": {
+      "schema": { "$ref": "#/entities/SyncRoomPass" },
+      "description": "Server-validated 3-hour Paid Live Sync Room access passes."
+    },
+    "/syncRooms/{roomId}": {
+      "schema": { "$ref": "#/entities/CustomSyncRoom" },
+      "description": "Custom user/artist Live Sync Rooms."
+    },
+    "/syncRooms/{roomId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/SyncRoomMember" },
+      "description": "Room participants and creator kick enforcement."
+    },
+    "/syncRooms/{roomId}/messages/{msgId}": {
+      "schema": { "$ref": "#/entities/SyncRoomMessage" },
+      "description": "Real-time room chat and KM Coin gifting events."
+    },
+    "/verificationRequests/{reqId}": {
+      "schema": { "$ref": "#/entities/VerificationRequest" },
+      "description": "Artist activation and verification applications."
+    },
+    "/mediaRepairRequests/{reqId}": {
+      "schema": { "$ref": "#/entities/MediaRepairRequest" },
+      "description": "Artist media repair and replacement requests pending Admin approval."
+    },
+    "/messages/{msgId}": {
+      "schema": { "$ref": "#/entities/DirectMessage" },
+      "description": "Secure direct messaging between artists and admins."
+    },
+    "/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/AdminAlert" },
+      "description": "Real-time notifications and alerts for admin oversight."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable administrative audit logs."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/PlatformSetting" },
+      "description": "Global real-time theme & branding, 7 master controls, Live Sync Room fee settings, and coin economy."
+    },
+    "/mediaFiles/{mediaId}": {
+      "schema": { "$ref": "#/entities/MediaFileManifest" },
+      "description": "Permanent cloud media manifests for uploaded tracks, videos, covers, and avatars."
+    },
+    "/mediaFiles/{mediaId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/MediaFileChunk" },
+      "description": "Master-gated binary slices of uploaded media files."
+    },
+    "/users/{userId}/devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/UserDevice" },
+      "description": "Per-user device push token and notification category preferences."
+    },
+    "/users/{userId}/notificationStates/{notifId}": {
+      "schema": { "$ref": "#/entities/UserNotificationState" },
+      "description": "Per-user persistent read, opened, and dismissed state for all notifications."
+    },
+    "/userNotifications/{notifId}": {
+      "schema": { "$ref": "#/entities/UserNotification" },
+      "description": "Event-driven push and in-app notifications for listeners and artists."
+    },
+    "/toastPopupConfig/{configId}": {
+      "schema": { "$ref": "#/entities/ToastPopupConfig" },
+      "description": "Dedicated Admin-controlled toast popup settings document (/toastPopupConfig/global)."
+    },
+    "/songLyrics/{songId}": {
+      "schema": { "$ref": "#/entities/SongLyrics" },
+      "description": "Synchronized karaoke lyrics per song with artist ownership and admin review workflow."
+    },
+    "/songLyrics/{songId}/versions/{versionId}": {
+      "schema": { "$ref": "#/entities/SongLyricsVersion" },
+      "description": "Immutable version history snapshots per song lyrics document."
+    },
+    "/userFollows/{followId}": {
+      "schema": { "$ref": "#/entities/UserFollow" },
+      "description": "Follower graph edges between KamweFlex users."
+    },
+    "/socialPosts/{postId}": {
+      "schema": { "$ref": "#/entities/SocialPost" },
+      "description": "Social Feed posts sharing listening activity, favorite tracks, and public Spotify playlists."
+    },
+    "/socialPosts/{postId}/likes/{likeUserId}": {
+      "schema": { "$ref": "#/entities/SocialPostLike" },
+      "description": "Master-gated user reactions/likes per Social Feed post."
+    },
+    "/socialPosts/{postId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/SocialPostComment" },
+      "description": "Master-gated follower comments per Social Feed post."
+    },
+    "/onlinePresence/{sessionId}": {
+      "schema": { "$ref": "#/entities/OnlinePresenceSession" },
+      "description": "Real-time cloud presence sessions for Admin Online Users monitoring and live moderation."
+    },
+    "/docArticles/{articleId}": {
+      "schema": { "$ref": "#/entities/DocArticle" },
+      "description": "Kamweflex Help & Documentation articles and admin-managed updates."
+    },
+    "/docVersions/{versionId}": {
+      "schema": { "$ref": "#/entities/DocVersion" },
+      "description": "Immutable historical version snapshots of documentation articles."
+    },
+    "/docIndexStatus/{statusId}": {
+      "schema": { "$ref": "#/entities/DocIndexStatus" },
+      "description": "AI Knowledge Index rebuild status and embedding chunk metrics."
+    },
+    "/storageDeletionLogs/{logId}": {
+      "schema": { "$ref": "#/entities/StorageDeletionLog" },
+      "description": "Immutable history of deleted Cloud Storage objects for recovery & audit compliance."
+    },
+    "/storageRbacRoles/{uid}": {
+      "schema": { "$ref": "#/entities/StorageRbacRole" },
+      "description": "Cloud Storage Control Center role assignments managed by Super Admin."
+    },
+    "/liveBroadcasts/{broadcastId}": {
+      "schema": { "$ref": "#/entities/LiveBroadcast" },
+      "description": "Artist live video/audio WebRTC broadcast sessions."
+    },
+    "/liveBroadcasts/{broadcastId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/LiveBroadcastComment" },
+      "description": "Live comments, pinned messages, and gift chat cards during a live broadcast."
+    },
+    "/liveBroadcasts/{broadcastId}/viewers/{viewerId}": {
+      "schema": { "$ref": "#/entities/LiveBroadcastViewer" },
+      "description": "Real-time audience viewer presence inside a live broadcast."
+    },
+    "/broadcastReports/{reportId}": {
+      "schema": { "$ref": "#/entities/BroadcastReport" },
+      "description": "Moderation reports for live broadcasts and comments."
+    },
+    "/giftCatalog/{giftId}": {
+      "schema": { "$ref": "#/entities/GiftCatalogItem" },
+      "description": "Admin-configured virtual gifts for Live Broadcast and Live Sync Room gifting."
+    },
+    "/distributionReleases/{trackId}": {
+      "schema": { "$ref": "#/entities/DistributionRelease" },
+      "description": "16-DSP music distribution records with ISRC, UPC, DDEX ERN 4.3 links, agreement link, takedown status, and live storefront status."
+    },
+    "/distributionContracts/{contractId}": {
+      "schema": { "$ref": "#/entities/DistributionContract" },
+      "description": "Signed artist acceptance records for the KamweFlex 80/20 External Music Distribution Agreement."
+    },
+    "/distributionDeliveries/{deliveryId}": {
+      "schema": { "$ref": "#/entities/DistributionDelivery" },
+      "description": "Dispatch & takedown event history for external music distribution."
+    },
+    "/distributorAccounts/{partnerId}": {
+      "schema": { "$ref": "#/entities/DistributorAccount" },
+      "description": "Metadata-only configuration of connected external distributor partners."
+    },
+    "/royaltyStatements/{statementId}": {
+      "schema": { "$ref": "#/entities/RoyaltyStatement" },
+      "description": "Imported external DSP royalty statement summaries and reconciliation status."
+    },
+    "/royaltyStatementLines/{lineId}": {
+      "schema": { "$ref": "#/entities/RoyaltyStatementLine" },
+      "description": "Per-release / per-DSP 80/20 external royalty statement breakdown lines."
+    },
+    "/royaltyBalances/{balanceId}": {
+      "schema": { "$ref": "#/entities/RoyaltyBalance" },
+      "description": "Separate multi-currency artist external royalty balances."
+    },
+    "/royaltyTransactions/{txId}": {
+      "schema": { "$ref": "#/entities/RoyaltyTransaction" },
+      "description": "Immutable external royalty ledger transactions."
+    },
+    "/distributionCommissions/{commissionId}": {
+      "schema": { "$ref": "#/entities/DistributionCommission" },
+      "description": "Recognized 20% KamweFlex commission entries on reconciled external royalties."
+    },
+    "/royaltyPayouts/{payoutId}": {
+      "schema": { "$ref": "#/entities/RoyaltyPayout" },
+      "description": "Threshold-based external royalty withdrawal requests and settlement records."
+    },
+    "/royaltyAdjustments/{adjustmentId}": {
+      "schema": { "$ref": "#/entities/RoyaltyAdjustment" },
+      "description": "Audit-logged Admin adjustments to external royalty balances."
+    },
+    "/distributionAuditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/DistributionAuditLog" },
+      "description": "Immutable governance and financial audit trail for external distribution & royalties."
+    }
+  }
+}

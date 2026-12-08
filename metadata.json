@@ -1,0 +1,6 @@
+{
+  "name": "kamweflex.com",
+  "description": "Global music streaming, real-time listening rooms, artist monetization with KFX coins, Spotify playlist sync, and Paystack payouts.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

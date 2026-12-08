@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Kamweflex Artist Profile">
+  <defs>
+    <linearGradient id="kfxAvatarBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#27272a" />
+      <stop offset="100%" stop-color="#09090b" />
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" fill="url(#kfxAvatarBg)" />
+  <circle cx="128" cy="96" r="42" fill="#F59E0B" opacity="0.88" />
+  <path d="M52 230 C52 178 90 154 128 154 C166 154 204 178 204 230 Z" fill="#F59E0B" opacity="0.78" />
+</svg>

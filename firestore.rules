@@ -1,0 +1,3167 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Default-Deny Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isNonEmptyId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function asFloat(n) {
+      return n is int ? float(n) : n;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    // Supports both verified OAuth accounts AND standard Email/Password accounts.
+    // Super Admin email matching strictly requires email_verified == true.
+    function isAuthenticatedAccount() {
+      return isSignedIn() && (
+        request.auth.token.email_verified == true ||
+        request.auth.token.firebase.sign_in_provider in ['password', 'google.com']
+      );
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    // Zero-lookup check for bootstrapped Super Admin (safe in list queries — requires verified email)
+    function isSuperAdminEmail() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        ('email' in request.auth.token) &&
+        request.auth.token.email.lower() == 'davidfarauwa1@gmail.com';
+    }
+
+    // Zero-lookup check for scoped Team Admins via cryptographic UID in bounded adminAclUids array (safe in list queries — 0 get/exists calls)
+    function isInAdminAcl(data) {
+      return isAuthenticatedAccount() &&
+        'adminAclUids' in data &&
+        data.adminAclUids is list &&
+        request.auth.uid in data.adminAclUids;
+    }
+
+    // Pillar 5 Total Array Guard for bounded adminAclUids (max 20 UIDs)
+    function hasValidAdminAcl(data) {
+      return !('adminAclUids' in data) || (
+        data.adminAclUids is list &&
+        data.adminAclUids.size() <= 20 &&
+        (data.adminAclUids.size() == 0 || (data.adminAclUids[0] is string && data.adminAclUids[0].size() <= 128))
+      );
+    }
+
+    // Pillar 5 Total Array Guard for bounded assignedAdminScopes (max 20 scopes)
+    function hasValidAssignedAdminScopes(data) {
+      return !('assignedAdminScopes' in data) || (
+        data.assignedAdminScopes is list &&
+        data.assignedAdminScopes.size() <= 20 &&
+        (data.assignedAdminScopes.size() == 0 || (data.assignedAdminScopes[0] is string && data.assignedAdminScopes[0].size() <= 40))
+      );
+    }
+
+    function isActiveAdminProfile(u) {
+      return u.status == 'active' && (
+        u.role == 'admin' ||
+        ('assignedAdminScopes' in u && u.assignedAdminScopes is list && u.assignedAdminScopes.size() > 0)
+      );
+    }
+
+    // Full Admin check: verified Super Admin email OR cryptographic UID in trusted /admins registry OR admin-granted role/scopes on active /users/{uid}
+    function isAdmin() {
+      return isSignedIn() && (
+        (
+          request.auth.token.email_verified == true &&
+          ('email' in request.auth.token) &&
+          request.auth.token.email.lower() == 'davidfarauwa1@gmail.com'
+        ) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          isActiveAdminProfile(get(/databases/$(database)/documents/users/$(request.auth.uid)).data)
+        )
+      );
+    }
+
+    function canUploaderCreateTrack(u, uAfter) {
+      return u.status == 'active' && (
+        u.role == 'artist' ||
+        ('freeUploadAllowed' in u && u.freeUploadAllowed == true) ||
+        ('freePremiumUpload' in u && u.freePremiumUpload == true) ||
+        (
+          'freePremiumUploadSlots' in u &&
+          u.freePremiumUploadSlots is number &&
+          u.freePremiumUploadSlots > 0 &&
+          uAfter.freePremiumUploadSlots == u.freePremiumUploadSlots - 1
+        )
+      );
+    }
+
+    function matchesUserTxAfter(txData, userId, txType, uIn, uEx) {
+      return txData.userId == userId &&
+        txData.type == txType &&
+        txData.status == 'completed' &&
+        asFloat(uIn.kmCoins) == asFloat(uEx.kmCoins) + asFloat(txData.amountCoins);
+    }
+
+    function matchesRelatedSyncTx(txData, uid, amountCoins) {
+      return txData.userId == uid &&
+        txData.type == 'ai_lyrics_sync' &&
+        txData.status == 'completed' &&
+        asFloat(amountCoins) == asFloat(txData.amountCoins);
+    }
+
+    function existingOrZero(d, k) {
+      return k in d ? asFloat(d[k]) : 0.0;
+    }
+
+    // Validation Blueprints
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'scopes', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'scopes', 'createdAt']) &&
+        isNonEmptyId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.role in ['super_admin', 'moderator', 'auditor'] &&
+        data.scopes is list && data.scopes.size() <= 20 &&
+        (data.scopes.size() == 0 || (data.scopes[0] is string && data.scopes[0].size() <= 40)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserPublicProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'status', 'artistVerified', 'kmCoins', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid', 'displayName', 'stageName', 'avatarUrl', 'bio', 'country', 'genre',
+          'role', 'status', 'artistVerified', 'artistActivationStatus',
+          'freeUploadAllowed', 'freePremiumUpload', 'freePremiumUploadSlots',
+          'assignedAdminScopes',
+          'kmCoins', 'nonWithdrawableCoins', 'creatorGiftEarningsCoins', 'totalGiftCoinsReceived', 'totalGiftsReceivedCount',
+          'lastDepositTxId', 'lastWalletTxId', 'lastRefundTxId', 'favoritesCount', 'tracksCount', 'rank',
+          'adminAclUids', 'createdAt', 'updatedAt'
+        ]) &&
+        isNonEmptyId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        (!('stageName' in data) || (data.stageName is string && data.stageName.size() <= 120)) &&
+        (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 5000)) &&
+        (!('bio' in data) || (data.bio is string && data.bio.size() <= 1000)) &&
+        (!('country' in data) || (data.country is string && data.country.size() <= 80)) &&
+        (!('genre' in data) || (data.genre is string && data.genre.size() <= 80)) &&
+        data.role in ['listener', 'artist', 'admin'] &&
+        data.status in ['active', 'suspended', 'banned'] &&
+        data.artistVerified is bool &&
+        (!('artistActivationStatus' in data) || data.artistActivationStatus in ['none', 'pending', 'approved', 'rejected', 'revoked']) &&
+        (!('freeUploadAllowed' in data) || data.freeUploadAllowed is bool) &&
+        (!('freePremiumUpload' in data) || data.freePremiumUpload is bool) &&
+        (!('freePremiumUploadSlots' in data) || (data.freePremiumUploadSlots is number && data.freePremiumUploadSlots >= 0 && data.freePremiumUploadSlots <= 10000)) &&
+        hasValidAssignedAdminScopes(data) &&
+        data.kmCoins is number && data.kmCoins >= 0 && data.kmCoins <= 1000000000 &&
+        (!('nonWithdrawableCoins' in data) || (data.nonWithdrawableCoins is number && data.nonWithdrawableCoins >= 0 && data.nonWithdrawableCoins <= 1000000000)) &&
+        (!('creatorGiftEarningsCoins' in data) || (data.creatorGiftEarningsCoins is number && data.creatorGiftEarningsCoins >= 0 && data.creatorGiftEarningsCoins <= 1000000000)) &&
+        (!('totalGiftCoinsReceived' in data) || (data.totalGiftCoinsReceived is number && data.totalGiftCoinsReceived >= 0 && data.totalGiftCoinsReceived <= 1000000000)) &&
+        (!('totalGiftsReceivedCount' in data) || (data.totalGiftsReceivedCount is number && data.totalGiftsReceivedCount >= 0 && data.totalGiftsReceivedCount <= 100000000)) &&
+        (!('lastDepositTxId' in data) || isNonEmptyId(data.lastDepositTxId)) &&
+        (!('lastWalletTxId' in data) || isNonEmptyId(data.lastWalletTxId)) &&
+        (!('lastRefundTxId' in data) || isNonEmptyId(data.lastRefundTxId)) &&
+        (!('favoritesCount' in data) || (data.favoritesCount is number && data.favoritesCount >= 0)) &&
+        (!('tracksCount' in data) || (data.tracksCount is number && data.tracksCount >= 0)) &&
+        (!('rank' in data) || (data.rank is number && data.rank >= 0 && data.rank <= 10000)) &&
+        hasValidAdminAcl(data) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data) {
+      return data.keys().hasAll(['uid', 'email', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'phone', 'legalName', 'bankName', 'accountNumber', 'accountName', 'updatedAt']) &&
+        isNonEmptyId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 40)) &&
+        (!('legalName' in data) || (data.legalName is string && data.legalName.size() <= 120)) &&
+        (!('bankName' in data) || (data.bankName is string && data.bankName.size() <= 120)) &&
+        (!('accountNumber' in data) || (data.accountNumber is string && data.accountNumber.size() <= 30)) &&
+        (!('accountName' in data) || (data.accountName is string && data.accountName.size() <= 120)) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserFavorite(data) {
+      return data.keys().hasAll(['uid', 'trackId', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'trackId', 'createdAt']) &&
+        isNonEmptyId(data.uid) &&
+        isNonEmptyId(data.trackId) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserPlaylist(data) {
+      return data.keys().hasAll(['id', 'uid', 'name', 'trackIds', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'uid', 'name', 'description', 'coverUrl', 'isPublic', 'trackIds', 'createdAt', 'updatedAt']) &&
+        isNonEmptyId(data.id) &&
+        isNonEmptyId(data.uid) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 400)) &&
+        (!('coverUrl' in data) || (data.coverUrl is string && data.coverUrl.size() <= 5000)) &&
+        (!('isPublic' in data) || data.isPublic is bool) &&
+        data.trackIds is list && data.trackIds.size() <= 100 &&
+        (data.trackIds.size() == 0 || (data.trackIds[0] is string && data.trackIds[0].size() <= 128)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStreamCharge(data) {
+      return data.keys().hasAll(['uid', 'trackId', 'highestMilestonePaid', 'totalCoinsPaid', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'trackId', 'highestMilestonePaid', 'totalCoinsPaid', 'updatedAt']) &&
+        isNonEmptyId(data.uid) &&
+        isNonEmptyId(data.trackId) &&
+        data.highestMilestonePaid is number && data.highestMilestonePaid in [25, 50, 75, 100] &&
+        data.totalCoinsPaid is number && data.totalCoinsPaid >= 0 && data.totalCoinsPaid <= 1000000 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTrack(data) {
+      return data.keys().hasAll([
+          'id', 'title', 'artistName', 'genre',
+          'audioUrl', 'uploaderId', 'uploaderName', 'status',
+          'streams', 'downloads', 'kmCoinsEarned'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'artistName', 'featuring', 'producer', 'album',
+          'releaseType', 'releaseDate', 'copyrightLine', 'composer', 'explicitContent', 'officialIsrc', 'officialUpc',
+          'genre', 'year', 'duration',
+          'description', 'lyrics', 'mediaType', 'audioUrl', 'originalAudioUrl', 'processedAudioUrl', 'videoUrl', 'canvasVideoUrl',
+          'coverUrl', 'originalCoverUrl', 'processedCoverUrl', 'coverArtProcessed', 'watermarkEnabled',
+          'watermarkPosition', 'watermarkSize', 'watermarkOpacity', 'processingStatus', 'processingError',
+          'embeddedMetadataVerified', 'embeddedVerificationDetails',
+          'storagePath', 'coverStoragePath',
+          'fileName', 'contentType', 'sizeBytes', 'coverFileName', 'coverContentType', 'coverSizeBytes',
+          'mediaSha256', 'coverSha256', 'migratedAt',
+          'uploaderId', 'uploaderName',
+          'status', 'isPremium', 'permanentRetention', 'rejectionReason', 'featured', 'flagged', 'rank', 'rating', 'averageRating', 'ratingCount', 'streams', 'downloads', 'kmCoinsEarned',
+          'adminAclUids', 'createdAt', 'updatedAt'
+        ]) &&
+        isNonEmptyId(data.id) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
+        data.artistName is string && data.artistName.size() >= 1 && data.artistName.size() <= 140 &&
+        (!('releaseType' in data) || data.releaseType in ['single', 'album', 'ep']) &&
+        (!('explicitContent' in data) || data.explicitContent is bool) &&
+        data.genre is string && data.genre.size() >= 1 && data.genre.size() <= 80 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 2000)) &&
+        (!('lyrics' in data) || (data.lyrics is string && data.lyrics.size() <= 5000)) &&
+        (!('mediaType' in data) || data.mediaType in ['audio', 'video']) &&
+        data.audioUrl is string && data.audioUrl.size() >= 1 && data.audioUrl.size() <= 1500 &&
+        (!('coverUrl' in data) || (data.coverUrl is string && data.coverUrl.size() <= 5000)) &&
+        (!('coverArtProcessed' in data) || data.coverArtProcessed is bool) &&
+        (!('watermarkEnabled' in data) || data.watermarkEnabled is bool) &&
+        (!('watermarkPosition' in data) || data.watermarkPosition in ['top_left', 'top_right', 'bottom_left', 'bottom_right', 'top_center', 'bottom_center', 'middle_left', 'middle_right']) &&
+        (!('processingStatus' in data) || data.processingStatus in ['pending_review', 'queued', 'processing', 'verifying', 'ready_to_publish', 'published', 'rejected', 'failed']) &&
+        (!('embeddedMetadataVerified' in data) || data.embeddedMetadataVerified is bool) &&
+        isNonEmptyId(data.uploaderId) &&
+        data.status in ['approved', 'pending', 'pending_review', 'ready_to_publish', 'published', 'suspended', 'rejected'] &&
+        (!('isPremium' in data) || data.isPremium is bool) &&
+        (!('permanentRetention' in data) || data.permanentRetention is bool) &&
+        (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 600)) &&
+        (!('featured' in data) || data.featured is bool) &&
+        (!('flagged' in data) || data.flagged is bool) &&
+        (!('rank' in data) || (data.rank is number && data.rank >= 0 && data.rank <= 10000)) &&
+        (!('rating' in data) || (data.rating is number && data.rating >= 0 && data.rating <= 10)) &&
+        (!('averageRating' in data) || (data.averageRating is number && data.averageRating >= 0 && data.averageRating <= 10)) &&
+        (!('ratingCount' in data) || (data.ratingCount is number && data.ratingCount >= 0)) &&
+        data.streams is number && data.streams >= 0 &&
+        data.downloads is number && data.downloads >= 0 &&
+        data.kmCoinsEarned is number && data.kmCoinsEarned >= 0 &&
+        hasValidAdminAcl(data) &&
+        ((data.createdAt is timestamp) || (data.createdAt is string && data.createdAt.size() <= 60)) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll(['id', 'userId', 'userName', 'type', 'amountCoins', 'amountNaira', 'status', 'reference', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'userName', 'type', 'amountCoins', 'amountNaira',
+          'currencyCode', 'amountLocal', 'exchangeRateToNgn', 'exchangeRateCapturedAtMs',
+          'status', 'reference', 'recipientId', 'trackId', 'relatedSyncTxId', 'payoutDestination',
+          'bankName', 'bankCode', 'accountNumber', 'accountName', 'verifiedAccountName',
+          'rejectionReason', 'giftId', 'giftName', 'broadcastId',
+          'commissionCoins', 'netRecipientCoins', 'idempotencyKey', 'adminAclUids', 'createdAt', 'updatedAt'
+        ]) &&
+        isNonEmptyId(data.id) &&
+        isNonEmptyId(data.userId) &&
+        data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 140 &&
+        data.type in [
+          'deposit', 'withdrawal', 'royalty', 'tip', 'admin_gift', 'sync_entry', 'standard_upload', 'premium_upload', 'stream_charge', 'download_charge', 'media_repair', 'ai_lyrics_sync', 'ai_lyrics_refund'
+        ] &&
+        data.amountCoins is number && data.amountCoins > 0 && data.amountCoins <= 100000000 &&
+        data.amountNaira is number && data.amountNaira > 0 && data.amountNaira <= 1000000000 &&
+        (!('currencyCode' in data) || (data.currencyCode is string && data.currencyCode.size() >= 3 && data.currencyCode.size() <= 8)) &&
+        (!('amountLocal' in data) || (data.amountLocal is number && data.amountLocal >= 0 && data.amountLocal <= 10000000000)) &&
+        (!('exchangeRateToNgn' in data) || (data.exchangeRateToNgn is number && data.exchangeRateToNgn > 0 && data.exchangeRateToNgn <= 1000000)) &&
+        (!('exchangeRateCapturedAtMs' in data) || (data.exchangeRateCapturedAtMs is number && data.exchangeRateCapturedAtMs >= 0)) &&
+        data.status in ['pending', 'completed', 'rejected'] &&
+        data.reference is string && data.reference.size() >= 1 && data.reference.size() <= 160 &&
+        (!('recipientId' in data) || isNonEmptyId(data.recipientId)) &&
+        (!('trackId' in data) || isNonEmptyId(data.trackId)) &&
+        (!('relatedSyncTxId' in data) || isNonEmptyId(data.relatedSyncTxId)) &&
+        (!('payoutDestination' in data) || (data.payoutDestination is string && data.payoutDestination.size() <= 240)) &&
+        (!('bankName' in data) || (data.bankName is string && data.bankName.size() <= 120)) &&
+        (!('bankCode' in data) || (data.bankCode is string && data.bankCode.size() <= 20)) &&
+        (!('accountNumber' in data) || (data.accountNumber is string && data.accountNumber.size() <= 20)) &&
+        (!('accountName' in data) || (data.accountName is string && data.accountName.size() <= 140)) &&
+        (!('verifiedAccountName' in data) || (data.verifiedAccountName is string && data.verifiedAccountName.size() <= 140)) &&
+        (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 600)) &&
+        (!('giftId' in data) || (data.giftId is string && data.giftId.size() <= 128)) &&
+        (!('giftName' in data) || (data.giftName is string && data.giftName.size() <= 80)) &&
+        (!('broadcastId' in data) || (data.broadcastId is string && data.broadcastId.size() <= 128)) &&
+        (!('commissionCoins' in data) || (data.commissionCoins is number && data.commissionCoins >= 0 && data.commissionCoins <= 100000000)) &&
+        (!('netRecipientCoins' in data) || (data.netRecipientCoins is number && data.netRecipientCoins >= 0 && data.netRecipientCoins <= 100000000)) &&
+        (!('idempotencyKey' in data) || (data.idempotencyKey is string && data.idempotencyKey.size() <= 128)) &&
+        hasValidAdminAcl(data) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSyncRoomPass(data) {
+      return data.keys().hasAll([
+          'userId', 'userName', 'txId', 'feePaid', 'durationMinutes',
+          'grantedAtMs', 'expiresAtMs', 'activeInRoom', 'currentRoomId',
+          'grantedAt', 'expiresAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'userName', 'txId', 'feePaid', 'durationMinutes',
+          'grantedAtMs', 'expiresAtMs', 'activeInRoom', 'currentRoomId',
+          'grantedAt', 'expiresAt', 'updatedAt'
+        ]) &&
+        isNonEmptyId(data.userId) &&
+        data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120 &&
+        isNonEmptyId(data.txId) &&
+        data.feePaid is number && data.feePaid >= 0 && data.feePaid <= 1000000 &&
+        data.durationMinutes is number && data.durationMinutes >= 1 && data.durationMinutes <= 10080 &&
+        data.grantedAtMs is number && data.grantedAtMs > 0 &&
+        data.expiresAtMs is number && data.expiresAtMs > data.grantedAtMs &&
+        data.activeInRoom is bool &&
+        isNonEmptyId(data.currentRoomId) &&
+        data.grantedAt is timestamp &&
+        data.expiresAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCustomSyncRoom(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'artistFocus', 'creatorId', 'creatorName',
+          'playlistTrackIds', 'isPlaying', 'positionSec', 'hostName',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'artistFocus', 'creatorId', 'creatorName',
+          'playlistTrackIds', 'trackId', 'mediaType', 'isPlaying', 'positionSec', 'hostName',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isNonEmptyId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.artistFocus is string && data.artistFocus.size() >= 1 && data.artistFocus.size() <= 120 &&
+        isNonEmptyId(data.creatorId) &&
+        data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 120 &&
+        data.playlistTrackIds is list && data.playlistTrackIds.size() <= 50 &&
+        (data.playlistTrackIds.size() == 0 || (data.playlistTrackIds[0] is string && data.playlistTrackIds[0].size() <= 128)) &&
+        (!('trackId' in data) || data.trackId == null || (data.trackId is string && data.trackId.size() <= 128)) &&
+        (!('mediaType' in data) || data.mediaType in ['audio', 'video']) &&
+        data.isPlaying is bool &&
+        data.positionSec is number && data.positionSec >= 0 && data.positionSec <= 86400 &&
+        data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 120 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSyncRoomMember(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'kicked', 'joinedAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'avatarUrl', 'role', 'kicked', 'joinedAt', 'updatedAt']) &&
+        isNonEmptyId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 5000)) &&
+        data.role in ['listener', 'artist', 'admin'] &&
+        data.kicked is bool &&
+        data.joinedAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSyncRoomMessage(data) {
+      return data.keys().hasAll(['id', 'roomId', 'senderId', 'senderName', 'kind', 'body', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'roomId', 'senderId', 'senderName', 'senderAvatarUrl', 'kind', 'body',
+          'giftCoins', 'giftId', 'giftName', 'giftEmoji', 'animationStyle', 'broadcastId',
+          'recipientName', 'voiceNoteUrl', 'voiceNoteDurationSec', 'createdAt'
+        ]) &&
+        isNonEmptyId(data.id) &&
+        isNonEmptyId(data.roomId) &&
+        isNonEmptyId(data.senderId) &&
+        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 120 &&
+        (!('senderAvatarUrl' in data) || (data.senderAvatarUrl is string && data.senderAvatarUrl.size() <= 5000)) &&
+        data.kind in ['chat', 'gift', 'system'] &&
+        data.body is string && data.body.size() >= 1 && data.body.size() <= 800 &&
+        (!('giftCoins' in data) || (data.giftCoins is number && data.giftCoins >= 0 && data.giftCoins <= 1000000)) &&
+        (!('animationStyle' in data) || data.animationStyle in ['sparkle', 'confetti', 'fireworks', 'floating_hearts']) &&
+        (!('voiceNoteUrl' in data) || (data.voiceNoteUrl is string && data.voiceNoteUrl.size() <= 350000)) &&
+        (!('voiceNoteDurationSec' in data) || (data.voiceNoteDurationSec is number && data.voiceNoteDurationSec >= 0 && data.voiceNoteDurationSec <= 1800)) &&
+        data.createdAt is timestamp;
+    }
+
+    function hasValidUidModerationList(data, keyName) {
+      return !(keyName in data) || (
+        data[keyName] is list &&
+        data[keyName].size() <= 200 &&
+        (data[keyName].size() == 0 || (data[keyName][0] is string && data[keyName][0].size() <= 128))
+      );
+    }
+
+    function isValidLiveBroadcast(data) {
+      return data.keys().hasAll([
+          'id', 'roomId', 'artistId', 'artistName', 'title', 'status',
+          'viewerCount', 'startedAtMs', 'lastHeartbeatMs', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'roomId', 'artistId', 'artistName', 'artistAvatarUrl', 'broadcasterClientId',
+          'title', 'category', 'description', 'status', 'viewerCount', 'peakViewerCount',
+          'totalGiftsCoins', 'platformCommissionCoins', 'creatorEarnedCoins', 'giftsCount', 'totalLikes', 'lastGiftAtMs',
+          'pinnedCommentId', 'pinnedCommentText', 'pinnedCommentAuthor', 'mutedUserIds', 'blockedUserIds',
+          'startedAtMs', 'endedAtMs', 'lastHeartbeatMs', 'hasVideo', 'hasAudio', 'endedReason',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isNonEmptyId(data.id) &&
+        isNonEmptyId(data.roomId) &&
+        isNonEmptyId(data.artistId) &&
+        data.artistName is string && data.artistName.size() >= 1 && data.artistName.size() <= 120 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 500)) &&
+        data.status in ['live', 'ended'] &&
+        data.viewerCount is number && data.viewerCount >= 0 && data.viewerCount <= 1000000 &&
+        (!('peakViewerCount' in data) || (data.peakViewerCount is number && data.peakViewerCount >= 0 && data.peakViewerCount <= 1000000)) &&
+        (!('totalGiftsCoins' in data) || (data.totalGiftsCoins is number && data.totalGiftsCoins >= 0 && data.totalGiftsCoins <= 100000000)) &&
+        (!('platformCommissionCoins' in data) || (data.platformCommissionCoins is number && data.platformCommissionCoins >= 0 && data.platformCommissionCoins <= 100000000)) &&
+        (!('creatorEarnedCoins' in data) || (data.creatorEarnedCoins is number && data.creatorEarnedCoins >= 0 && data.creatorEarnedCoins <= 100000000)) &&
+        (!('totalLikes' in data) || (data.totalLikes is number && data.totalLikes >= 0 && data.totalLikes <= 1000000000)) &&
+        hasValidUidModerationList(data, 'mutedUserIds') &&
+        hasValidUidModerationList(data, 'blockedUserIds') &&
+        data.startedAtMs is number && data.startedAtMs > 0 &&
+        (!('endedAtMs' in data) || (data.endedAtMs is number && data.endedAtMs >= data.startedAtMs)) &&
+        data.lastHeartbeatMs is number && data.lastHeartbeatMs > 0 &&
+        (!('hasVideo' in data) || data.hasVideo is bool) &&
+        (!('hasAudio' in data) || data.hasAudio is bool) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLiveBroadcastComment(data) {
+      return data.keys().hasAll(['id', 'broadcastId', 'senderId', 'senderName', 'kind', 'body', 'createdAtMs', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'broadcastId', 'senderId', 'senderName', 'senderAvatarUrl', 'senderRole',
+          'kind', 'body', 'giftId', 'giftName', 'giftEmoji', 'giftCoins',
+          'isPinned', 'hiddenByHost', 'createdAtMs', 'createdAt'
+        ]) &&
+        isNonEmptyId(data.id) &&
+        isNonEmptyId(data.broadcastId) &&
+        isNonEmptyId(data.senderId) &&
+        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 120 &&
+        (!('senderRole' in data) || data.senderRole in ['listener', 'artist', 'admin']) &&
+        data.kind in ['chat', 'gift', 'system'] &&
+        data.body is string && data.body.size() >= 1 && data.body.size() <= 500 &&
+        (!('giftCoins' in data) || (data.giftCoins is number && data.giftCoins >= 0 && data.giftCoins <= 1000000)) &&
+        (!('isPinned' in data) || data.isPinned is bool) &&
+        (!('hiddenByHost' in data) || data.hiddenByHost is bool) &&
+        data.createdAtMs is number && data.createdAtMs > 0 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidLiveBroadcastViewer(data) {
+      return data.keys().hasAll(['uid', 'broadcastId', 'displayName', 'joinedAtMs', 'lastSeenMs', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'broadcastId', 'displayName', 'avatarUrl', 'role', 'joinedAtMs', 'lastSeenMs', 'updatedAt']) &&
+        isNonEmptyId(data.uid) &&
+        isNonEmptyId(data.broadcastId) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        (!('role' in data) || data.role in ['listener', 'artist', 'admin']) &&
+        data.joinedAtMs is number && data.joinedAtMs > 0 &&
+        data.lastSeenMs is number && data.lastSeenMs >= data.joinedAtMs &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBroadcastReport(data) {
+      return data.keys().hasAll(['id', 'broadcastId', 'reporterId', 'reporterName', 'reason', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'broadcastId', 'broadcastTitle', 'artistId', 'artistName',
+          'commentId', 'commentText', 'reporterId', 'reporterName', 'reason', 'details',
+          'status', 'adminAclUids', 'createdAt', 'updatedAt'
+        ]) &&
+        isNonEmptyId(data.id) &&
+        isNonEmptyId(data.broadcastId) &&
+        isNonEmptyId(data.reporterId) &&
+        data.reporterName is string && data.reporterName.size() >= 1 && data.reporterName.size() <= 120 &&
+        data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 120 &&
+        (!('details' in data) || (data.details is string && data.details.size() <= 800)) &&
+        data.status in ['open', 'reviewed', 'resolved', 'dismissed'] &&
+        hasValidAdminAcl(data) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGiftCatalogItem(data) {
+      return data.keys().hasAll(['id', 'name', 'iconEmoji', 'priceCoins', 'animationStyle', 'enabled', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'id', 'name', 'iconEmoji', 'svgKey', 'category', 'priceCoins', 'animationStyle', 'enabled',
+          'description', 'sortOrder', 'createdByUid', 'createdAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
+        ]) &&
+        isNonEmptyId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+        data.iconEmoji is string && data.iconEmoji.size() >= 1 && data.iconEmoji.size() <= 24 &&
+        (!('category' in data) || data.category in ['Popular', 'Music', 'Luxury', 'Royal']) &&
+        data.priceCoins is number && data.priceCoins >= 1 && data.priceCoins <= 1000000 &&
+        data.animationStyle in ['sparkle', 'confetti', 'fireworks', 'floating_hearts'] &&
+        data.enabled is bool &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 200)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVerificationRequest(data) {
+      return data.keys().hasAll(['id', 'userId', 'stageName', 'legalName', 'email', 'country', 'genre', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'userId', 'stageName', 'legalName', 'email', 'phone', 'country', 'genre', 'note', 'status', 'adminAclUids', 'createdAt', 'updatedAt']) &&
+        isNonEmptyId(data.id) &&
+        isNonEmptyId(data.userId) &&
+        data.stageName is string && data.stageName.size() >= 1 && data.stageName.size() <= 120 &&
+        data.legalName is string && data.legalName.size() >= 1 && data.legalName.size() <= 120 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.country is string && data.country.size() >= 1 && data.country.size() <= 80 &&
+        data.genre is string && data.genre.size() >= 1 && data.genre.size() <= 80 &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 600)) &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        hasValidAdminAcl(data) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDirectMessage(data) {
+      return data.keys().hasAll(['id', 'artistId', 'artistName', 'senderId', 'senderName', 'senderRole', 'body', 'read', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'artistId', 'artistName', 'senderId', 'senderName', 'senderRole', 'body', 'read', 'adminAclUids', 'createdAt']) &&
+        isNonEmptyId(data.id) &&
+        isNonEmptyId(data.artistId) &&
+        data.artistName is string && data.artistName.size() >= 1 && data.artistName.size() <= 120 &&
+        isNonEmptyId(data.senderId) &&
+        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 120 &&
+        data.senderRole in ['artist', 'admin', 'listener'] &&
+        data.body is string && data.body.size() >= 1 && data.body.size() <= 1500 &&
+        data.read is bool &&
+        hasValidAdminAcl(data) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAdminAlert(data) {
+      return data.keys().hasAll(['id', 'authorId', 'type', 'title', 'body', 'trackBadge', 'uploaderName', 'targetTab', 'timeLabel', 'read', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'authorId', 'type', 'title', 'body', 'trackBadge', 'uploaderName', 'targetTab', 'relatedTrackId', 'relatedRepairId', 'timeLabel', 'read', 'adminAclUids', 'createdAt']) &&
+        isNonEmptyId(data.id) &&
+        isNonEmptyId(data.authorId) &&
+        data.type in ['message', 'payout', 'activation', 'upload', 'deposit', 'flag', 'repair', 'account', 'lyrics', 'distribution', 'royalty'] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
+        data.body is string && data.body.size() >= 1 && data.body.size() <= 800 &&
+        data.trackBadge is string && data.trackBadge.size() >= 1 && data.trackBadge.size() <= 140 &&
+        data.uploaderName is string && data.uploaderName.size() >= 1 && data.uploaderName.size() <= 120 &&
+        data.targetTab is string && data.targetTab.size() >= 1 && data.targetTab.size() <= 60 &&
+        data.timeLabel is string && data.timeLabel.size() >= 1 && data.timeLabel.size() <= 20 &&
+        data.read is bool &&
+        hasValidAdminAcl(data) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidMediaRepairRequest(data) {
+      return data.keys().hasAll([
+          'id', 'trackId', 'trackTitle', 'artistId', 'artistName',
+          'mediaType', 'currentMediaUrl', 'status', 'chargedCoins', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'trackId', 'trackTitle', 'artistId', 'artistName',
+          'mediaType', 'currentMediaUrl', 'currentCoverUrl',
+          'proposedMediaUrl', 'proposedStoragePath',
+          'proposedCoverUrl', 'proposedCoverStoragePath',
+          'proposedTitle', 'proposedArtistName', 'proposedFeaturing', 'proposedProducer', 'proposedAlbum',
+          'note', 'status', 'chargedCoins', 'rejectionReason', 'reviewedBy',
+          'adminAclUids', 'createdAt', 'updatedAt'
+        ]) &&
+        isNonEmptyId(data.id) &&
+        isNonEmptyId(data.trackId) &&
+        data.trackTitle is string && data.trackTitle.size() >= 1 && data.trackTitle.size() <= 180 &&
+        isNonEmptyId(data.artistId) &&
+        data.artistName is string && data.artistName.size() >= 1 && data.artistName.size() <= 120 &&
+        data.mediaType in ['audio', 'video'] &&
+        data.currentMediaUrl is string && data.currentMediaUrl.size() <= 5000 &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 800)) &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        data.chargedCoins is number && data.chargedCoins >= 0 && data.chargedCoins <= 100000000 &&
+        (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 600)) &&
+        hasValidAdminAcl(data) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'actorId', 'actorName', 'action', 'details', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'actorId', 'actorName', 'action', 'details', 'adminAclUids', 'createdAt']) &&
+        isNonEmptyId(data.id) &&
+        isNonEmptyId(data.actorId) &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120 &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 160 &&
+        data.details is string && data.details.size() >= 1 && data.details.size() <= 1000 &&
+        hasValidAdminAcl(data) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidPlatformSetting(data) {
+      return data.keys().hasAll(['kind', 'payload', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['kind', 'payload', 'updatedBy', 'updatedByName', 'updatedAtIso', 'updatedAt']) &&
+        data.kind in ['theme', 'master_controls', 'sync_room_settings', 'coin_economy', 'karaoke_ai_config', 'cover_studio'] &&
+        data.payload is map && data.payload.keys().size() <= 60 &&
+        isNonEmptyId(data.updatedBy) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRoyaltyEconomySetting(data) {
+      return data.keys().hasAll([
+          'id', 'artistSharePercent', 'kamweflexCommissionPercent', 'currentAgreementVersion',
+          'minWithdrawalMinorByCurrency', 'requireAdminApprovalForPayouts',
+          'requireVerifiedAgreementBeforeDistribution', 'requireApprovedTrackBeforeDistribution',
+          'supportedPayoutCurrencies', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'artistSharePercent', 'kamweflexCommissionPercent', 'currentAgreementVersion',
+          'minWithdrawalMinorByCurrency', 'requireAdminApprovalForPayouts',
+          'requireVerifiedAgreementBeforeDistribution', 'requireApprovedTrackBeforeDistribution',
+          'supportedPayoutCurrencies', 'updatedByUid', 'updatedAtIso', 'adminAclUids', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == 'royaltyEconomy' &&
+        data.artistSharePercent == 80 &&
+        data.kamweflexCommissionPercent == 20 &&
+        data.minWithdrawalMinorByCurrency is map &&
+        data.requireAdminApprovalForPayouts is bool &&
+        data.requireVerifiedAgreementBeforeDistribution is bool &&
+        data.requireApprovedTrackBeforeDistribution is bool &&
+        data.supportedPayoutCurrencies is list && data.supportedPayoutCurrencies.size() <= 12 &&
+        hasValidAdminAcl(data) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMediaManifest(data) {
+      return data.keys().hasAll([
+          'id', 'folder', 'fileName', 'mimeType', 'sizeBytes',
+          'chunkCount', 'status', 'uploaderId', 'storagePath', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'folder', 'fileName', 'mimeType', 'sizeBytes',
+          'chunkCount', 'status', 'uploaderId', 'storagePath',
+          'migratedToStoragePath', 'migratedDownloadUrl', 'migratedSha256', 'migratedAt',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isNonEmptyId(data.id) &&
+        data.folder is string && data.folder.size() >= 1 && data.folder.size() <= 24 &&
+        data.folder in ['tracks', 'videos', 'covers', 'avatars', 'documents'] &&
+        data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200 &&
+        data.mimeType is string && data.mimeType.size() >= 3 && data.mimeType.size() <= 120 &&
+        data.sizeBytes is number && data.sizeBytes >= 1 && data.sizeBytes <= 140000000 &&
+        data.chunkCount is number && data.chunkCount >= 1 && data.chunkCount <= 200 &&
+        data.status is string && data.status.size() <= 20 && data.status in ['uploading', 'ready'] &&
+        isNonEmptyId(data.uploaderId) &&
+        data.storagePath is string && data.storagePath.size() >= 1 && data.storagePath.size() <= 300 &&
+        (!('migratedToStoragePath' in data) || (data.migratedToStoragePath is string && data.migratedToStoragePath.size() <= 1500)) &&
+        (!('migratedDownloadUrl' in data) || (data.migratedDownloadUrl is string && data.migratedDownloadUrl.size() <= 1500)) &&
+        (!('migratedSha256' in data) || (data.migratedSha256 is string && data.migratedSha256.size() <= 128)) &&
+        (!('migratedAt' in data) || (data.migratedAt is string && data.migratedAt.size() <= 64)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMediaChunk(data) {
+      return data.keys().hasAll(['mediaId', 'index', 'byteLength', 'uploaderId', 'data', 'createdAt']) &&
+        data.keys().hasOnly(['mediaId', 'index', 'byteLength', 'uploaderId', 'data', 'createdAt']) &&
+        isNonEmptyId(data.mediaId) &&
+        data.index is number && data.index >= 0 && data.index < 200 &&
+        data.byteLength is number && data.byteLength >= 1 && data.byteLength <= 800000 &&
+        isNonEmptyId(data.uploaderId) &&
+        data.data is bytes && data.data.size() >= 1 && data.data.size() <= 800000 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserDevice(data) {
+      return data.keys().hasAll([
+          'deviceId', 'uid', 'platform', 'enabled',
+          'newReleases', 'announcements', 'messages', 'accountUpdates', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'deviceId', 'uid', 'platform', 'fcmToken', 'enabled',
+          'newReleases', 'announcements', 'messages', 'accountUpdates', 'updatedAt'
+        ]) &&
+        isNonEmptyId(data.deviceId) &&
+        isNonEmptyId(data.uid) &&
+        data.platform is string && data.platform in ['web', 'android'] &&
+        (!('fcmToken' in data) || (data.fcmToken is string && data.fcmToken.size() <= 1200)) &&
+        data.enabled is bool &&
+        data.newReleases is bool &&
+        data.announcements is bool &&
+        data.messages is bool &&
+        data.accountUpdates is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserNotification(data) {
+      return data.keys().hasAll([
+          'id', 'recipientUid', 'category', 'title', 'body',
+          'dedupeKey', 'senderUid', 'senderName', 'read', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'recipientUid', 'category', 'title', 'body', 'imageUrl',
+          'deepLinkPage', 'relatedTrackId', 'dedupeKey', 'senderUid', 'senderName', 'read', 'createdAt'
+        ]) &&
+        isNonEmptyId(data.id) &&
+        (data.recipientUid == 'all' || isNonEmptyId(data.recipientUid)) &&
+        data.category is string && data.category in ['new_release', 'announcement', 'message', 'account_update'] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
+        data.body is string && data.body.size() >= 1 && data.body.size() <= 1000 &&
+        (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 5000)) &&
+        (!('deepLinkPage' in data) || (data.deepLinkPage is string && data.deepLinkPage.size() <= 64)) &&
+        (!('relatedTrackId' in data) || (data.relatedTrackId is string && data.relatedTrackId.size() <= 128)) &&
+        data.dedupeKey is string && data.dedupeKey.size() >= 1 && data.dedupeKey.size() <= 180 &&
+        isNonEmptyId(data.senderUid) &&
+        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 120 &&
+        data.read is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidNotificationState(data) {
+      return data.keys().hasAll(['userId', 'notifId', 'read', 'updatedAt']) &&
+        data.keys().hasOnly(['userId', 'notifId', 'read', 'readAt', 'dismissed', 'dismissedAt', 'updatedAt']) &&
+        isNonEmptyId(data.userId) &&
+        isNonEmptyId(data.notifId) &&
+        data.read is bool &&
+        (!('readAt' in data) || data.readAt is timestamp) &&
+        (!('dismissed' in data) || data.dismissed is bool) &&
+        (!('dismissedAt' in data) || data.dismissedAt is timestamp) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidToastPopupConfig(data) {
+      return data.keys().hasAll([
+          'id', 'durationSec', 'position', 'soundEnabled', 'animationEnabled',
+          'lightModeAppearance', 'darkModeAppearance', 'defaultPriority',
+          'activities', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'durationSec', 'position', 'soundEnabled', 'animationEnabled',
+          'lightModeAppearance', 'darkModeAppearance', 'defaultPriority',
+          'activities', 'updatedBy', 'updatedByName', 'updatedAtIso', 'updatedAt'
+        ]) &&
+        isNonEmptyId(data.id) &&
+        data.durationSec is number && data.durationSec in [2, 3, 5, 10] &&
+        data.position is string && data.position in ['top', 'bottom'] &&
+        data.soundEnabled is bool &&
+        data.animationEnabled is bool &&
+        data.lightModeAppearance is string && data.lightModeAppearance in ['adaptive', 'elevated_glass', 'high_contrast'] &&
+        data.darkModeAppearance is string && data.darkModeAppearance in ['adaptive', 'elevated_glass', 'high_contrast'] &&
+        data.defaultPriority is string && data.defaultPriority in ['normal', 'important', 'critical'] &&
+        data.activities is map && data.activities.keys().size() <= 80 &&
+        isNonEmptyId(data.updatedBy) &&
+        (!('updatedByName' in data) || (data.updatedByName is string && data.updatedByName.size() <= 120)) &&
+        (!('updatedAtIso' in data) || (data.updatedAtIso is string && data.updatedAtIso.size() <= 64)) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSongLyrics(data) {
+      return data.keys().hasAll([
+          'songId', 'artistId', 'artistName', 'trackTitle', 'lyricsText',
+          'syncedLyrics', 'synchronizationMethod', 'language', 'status',
+          'version', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'songId', 'artistId', 'artistName', 'trackTitle', 'lyricsText',
+          'syncedLyrics', 'synchronizationMethod', 'language', 'status',
+          'approvalState', 'visibility', 'assignedReviewerId', 'assignedReviewerName',
+          'rejectionReason', 'reviewedBy', 'reviewedByName',
+          'aiSyncConfidenceAvg', 'lastAiSyncStatus', 'lastAiSyncError',
+          'hasManualEdits', 'wordSyncEnabled',
+          'lastEditedByUid', 'lastEditedByName', 'lastEditedByRole',
+          'version', 'adminAclUids',
+          'submittedAtIso', 'approvedAtIso', 'updatedAtIso', 'createdAt', 'updatedAt'
+        ]) &&
+        isNonEmptyId(data.songId) &&
+        isNonEmptyId(data.artistId) &&
+        data.artistName is string && data.artistName.size() >= 1 && data.artistName.size() <= 140 &&
+        data.trackTitle is string && data.trackTitle.size() >= 1 && data.trackTitle.size() <= 180 &&
+        data.lyricsText is string && data.lyricsText.size() <= 20000 &&
+        data.syncedLyrics is list && data.syncedLyrics.size() <= 400 &&
+        data.synchronizationMethod in ['ai', 'tap', 'manual', 'word'] &&
+        data.status in ['draft', 'synced', 'pending_review', 'published', 'rejected'] &&
+        (!('approvalState' in data) || data.approvalState in ['draft', 'pending', 'approved', 'rejected']) &&
+        (!('visibility' in data) || data.visibility in ['public', 'unlisted', 'hidden']) &&
+        (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 600)) &&
+        (!('aiSyncConfidenceAvg' in data) || (data.aiSyncConfidenceAvg is number && data.aiSyncConfidenceAvg >= 0 && data.aiSyncConfidenceAvg <= 1)) &&
+        (!('lastAiSyncStatus' in data) || data.lastAiSyncStatus in ['idle', 'processing', 'completed', 'failed', 'cancelled']) &&
+        (!('lastAiSyncError' in data) || (data.lastAiSyncError is string && data.lastAiSyncError.size() <= 500)) &&
+        (!('hasManualEdits' in data) || data.hasManualEdits is bool) &&
+        (!('wordSyncEnabled' in data) || data.wordSyncEnabled is bool) &&
+        (!('lastEditedByRole' in data) || data.lastEditedByRole in ['artist', 'admin']) &&
+        data.version is number && data.version >= 1 && data.version <= 100000 &&
+        hasValidAdminAcl(data) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSongLyricsVersion(data) {
+      return data.keys().hasAll([
+          'id', 'songId', 'artistId', 'versionNumber', 'label', 'lyricsText',
+          'syncedLyrics', 'synchronizationMethod', 'wordSyncEnabled', 'hasManualEdits',
+          'previousStatus', 'actorUid', 'actorName', 'actorRole', 'createdAtIso', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'songId', 'artistId', 'versionNumber', 'label', 'lyricsText',
+          'syncedLyrics', 'synchronizationMethod', 'wordSyncEnabled', 'hasManualEdits',
+          'previousStatus', 'actorUid', 'actorName', 'actorRole', 'adminAclUids', 'createdAtIso', 'createdAt'
+        ]) &&
+        isNonEmptyId(data.id) &&
+        isNonEmptyId(data.songId) &&
+        isNonEmptyId(data.artistId) &&
+        data.versionNumber is number && data.versionNumber >= 1 && data.versionNumber <= 100000 &&
+        data.label is string && data.label.size() >= 1 && data.label.size() <= 180 &&
+        data.lyricsText is string && data.lyricsText.size() <= 20000 &&
+        data.syncedLyrics is list && data.syncedLyrics.size() <= 400 &&
+        data.synchronizationMethod is string && data.synchronizationMethod in ['ai', 'tap', 'manual', 'word'] &&
+        data.wordSyncEnabled is bool &&
+        data.hasManualEdits is bool &&
+        data.previousStatus is string && data.previousStatus in ['draft', 'synced', 'pending_review', 'published', 'rejected'] &&
+        isNonEmptyId(data.actorUid) &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120 &&
+        data.actorRole is string && data.actorRole in ['artist', 'admin'] &&
+        hasValidAdminAcl(data) &&
+        data.createdAtIso is string && data.createdAtIso.size() >= 1 && data.createdAtIso.size() <= 64 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserFollow(data) {
+      return data.keys().hasAll([
+          'id', 'followerId', 'followerName', 'followingId', 'followingName', 'status', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'followerId', 'followerName', 'followerAvatarUrl',
+          'followingId', 'followingName', 'followingAvatarUrl', 'status', 'createdAt'
+        ]) &&
+        isNonEmptyId(data.id) &&
+        isNonEmptyId(data.followerId) &&
+        data.followerName is string && data.followerName.size() >= 1 && data.followerName.size() <= 120 &&
+        (!('followerAvatarUrl' in data) || (data.followerAvatarUrl is string && data.followerAvatarUrl.size() <= 5000)) &&
+        isNonEmptyId(data.followingId) &&
+        data.followingName is string && data.followingName.size() >= 1 && data.followingName.size() <= 120 &&
+        (!('followingAvatarUrl' in data) || (data.followingAvatarUrl is string && data.followingAvatarUrl.size() <= 5000)) &&
+        data.status is string && data.status.size() <= 20 && data.status == 'active' &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSocialPost(data) {
+      return data.keys().hasAll([
+          'id', 'authorId', 'authorName', 'authorRole', 'authorVerified',
+          'postType', 'caption', 'likesCount', 'commentsCount', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'authorId', 'authorName', 'authorAvatarUrl', 'authorRole', 'authorVerified',
+          'postType', 'caption', 'trackId', 'trackTitle', 'trackArtist', 'trackCoverUrl',
+          'trackGenre', 'trackMediaType', 'listeningPositionLabel',
+          'spotifyPlaylistId', 'spotifyPlaylistName', 'spotifyPlaylistDescription',
+          'spotifyPlaylistImageUrl', 'spotifyExternalUrl', 'spotifyEmbedUrl', 'spotifyTracksTotal',
+          'likesCount', 'commentsCount', 'lastCommentId', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isNonEmptyId(data.id) &&
+        isNonEmptyId(data.authorId) &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120 &&
+        data.authorRole in ['listener', 'artist', 'admin'] &&
+        data.authorVerified is bool &&
+        data.postType in ['listening_activity', 'favorite_track', 'spotify_playlist'] &&
+        data.caption is string && data.caption.size() <= 600 &&
+        (!('trackMediaType' in data) || data.trackMediaType in ['audio', 'video']) &&
+        (!('spotifyTracksTotal' in data) || (data.spotifyTracksTotal is number && data.spotifyTracksTotal >= 0 && data.spotifyTracksTotal <= 20000)) &&
+        data.likesCount is number && data.likesCount >= 0 && data.likesCount <= 10000000 &&
+        data.commentsCount is number && data.commentsCount >= 0 && data.commentsCount <= 1000000 &&
+        data.status in ['active', 'hidden'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        (data.postType != 'favorite_track' || ('trackId' in data && 'trackTitle' in data)) &&
+        (data.postType != 'spotify_playlist' || ('spotifyPlaylistId' in data && 'spotifyPlaylistName' in data && 'spotifyEmbedUrl' in data)) &&
+        (data.postType != 'listening_activity' || (('trackId' in data && 'trackTitle' in data) || ('spotifyPlaylistId' in data && 'spotifyPlaylistName' in data)));
+    }
+
+    function isValidSocialPostLike(data) {
+      return data.keys().hasAll(['postId', 'userId', 'userName', 'reaction', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['postId', 'userId', 'userName', 'reaction', 'status', 'createdAt']) &&
+        isNonEmptyId(data.postId) &&
+        isNonEmptyId(data.userId) &&
+        data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120 &&
+        data.reaction is string && data.reaction in ['like', 'heart', 'fire', 'clap'] &&
+        data.status is string && data.status.size() <= 20 && data.status == 'active' &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSocialPostComment(data) {
+      return data.keys().hasAll([
+          'id', 'postId', 'authorId', 'authorName', 'authorRole', 'body', 'status', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'postId', 'authorId', 'authorName', 'authorAvatarUrl', 'authorRole', 'body', 'status', 'createdAt'
+        ]) &&
+        isNonEmptyId(data.id) &&
+        isNonEmptyId(data.postId) &&
+        isNonEmptyId(data.authorId) &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120 &&
+        (!('authorAvatarUrl' in data) || (data.authorAvatarUrl is string && data.authorAvatarUrl.size() <= 5000)) &&
+        data.authorRole is string && data.authorRole.size() <= 20 && data.authorRole in ['listener', 'artist', 'admin'] &&
+        data.body is string && data.body.size() >= 1 && data.body.size() <= 500 &&
+        data.status is string && data.status.size() <= 20 && data.status == 'active' &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidOnlinePresence(data) {
+      return data.keys().hasAll([
+          'clientId', 'visitorId', 'userId', 'userName', 'userRole',
+          'activePage', 'inSync', 'inCall', 'connectedAtMs', 'lastSeenMs', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'clientId', 'visitorId', 'userId', 'userName', 'userRole', 'avatarUrl',
+          'activePage', 'inSync', 'syncRoomId', 'inCall', 'callMode',
+          'listeningTrackTitle', 'listeningArtistName',
+          'connectedAtMs', 'lastSeenMs', 'adminCommand', 'adminAclUids', 'createdAt', 'updatedAt'
+        ]) &&
+        isNonEmptyId(data.clientId) &&
+        isNonEmptyId(data.visitorId) &&
+        isNonEmptyId(data.userId) &&
+        data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120 &&
+        data.userRole is string && data.userRole.size() <= 20 && data.userRole in ['listener', 'artist', 'admin'] &&
+        (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 5000)) &&
+        data.activePage is string && data.activePage.size() >= 1 && data.activePage.size() <= 64 &&
+        data.inSync is bool &&
+        (!('syncRoomId' in data) || (data.syncRoomId is string && data.syncRoomId.size() <= 128)) &&
+        data.inCall is bool &&
+        (!('callMode' in data) || (data.callMode is string && data.callMode.size() <= 24)) &&
+        (!('listeningTrackTitle' in data) || (data.listeningTrackTitle is string && data.listeningTrackTitle.size() <= 180)) &&
+        (!('listeningArtistName' in data) || (data.listeningArtistName is string && data.listeningArtistName.size() <= 140)) &&
+        data.connectedAtMs is number && data.connectedAtMs > 0 &&
+        data.lastSeenMs is number && data.lastSeenMs >= data.connectedAtMs &&
+        (!('adminCommand' in data) || (
+          data.adminCommand is map &&
+          data.adminCommand.keys().hasAll(['id', 'actionType', 'title', 'message', 'byName', 'issuedAtMs']) &&
+          data.adminCommand.keys().hasOnly(['id', 'actionType', 'title', 'message', 'byName', 'issuedAtMs']) &&
+          isNonEmptyId(data.adminCommand.id) &&
+          data.adminCommand.actionType is string && data.adminCommand.actionType.size() <= 24 && data.adminCommand.actionType in ['notify', 'kick_sync', 'mute_call', 'force_disconnect'] &&
+          data.adminCommand.title is string && data.adminCommand.title.size() <= 180 &&
+          data.adminCommand.message is string && data.adminCommand.message.size() <= 600 &&
+          data.adminCommand.byName is string && data.adminCommand.byName.size() <= 120 &&
+          data.adminCommand.issuedAtMs is number && data.adminCommand.issuedAtMs > 0
+        )) &&
+        hasValidAdminAcl(data) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDocArticle(data) {
+      return data.keys().hasAll([
+          'id', 'slug', 'order', 'category', 'title', 'audience', 'status', 'verifiedStatus',
+          'version', 'lastUpdatedIso', 'summary', 'whatItDoes', 'whoCanAccess', 'locationInUi',
+          'steps', 'behindTheScenes', 'troubleshooting', 'faqs', 'screenshots',
+          'relatedSlugs', 'keywords', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'slug', 'order', 'category', 'title', 'audience', 'status', 'verifiedStatus',
+          'verifiedNote', 'version', 'lastUpdatedIso', 'reviewFlagged', 'reviewNote',
+          'summary', 'whatItDoes', 'whoCanAccess', 'locationInUi', 'steps', 'behindTheScenes',
+          'troubleshooting', 'faqs', 'screenshots', 'relatedSlugs', 'keywords',
+          'adminAclUids', 'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt'
+        ]) &&
+        isNonEmptyId(data.id) &&
+        isNonEmptyId(data.slug) &&
+        data.order is number && data.order >= 0 && data.order <= 1000 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 80 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.audience in ['public', 'listener', 'artist', 'admin'] &&
+        data.status in ['published', 'draft', 'archived'] &&
+        data.verifiedStatus in ['verified', 'conditional', 'partial'] &&
+        data.version is number && data.version >= 1 && data.version <= 100000 &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 1200 &&
+        data.whatItDoes is string && data.whatItDoes.size() >= 1 && data.whatItDoes.size() <= 2000 &&
+        data.steps is list && data.steps.size() <= 25 &&
+        data.behindTheScenes is map &&
+        data.troubleshooting is list && data.troubleshooting.size() <= 20 &&
+        data.faqs is list && data.faqs.size() <= 20 &&
+        data.screenshots is list && data.screenshots.size() <= 10 &&
+        data.relatedSlugs is list && data.relatedSlugs.size() <= 12 &&
+        data.keywords is list && data.keywords.size() <= 30 &&
+        hasValidAdminAcl(data) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDocVersion(data) {
+      return data.keys().hasAll([
+          'id', 'articleId', 'slug', 'versionNumber', 'title', 'status', 'audience',
+          'snapshot', 'changeSummary', 'actorUid', 'actorName', 'createdAtIso', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'articleId', 'slug', 'versionNumber', 'title', 'status', 'audience',
+          'snapshot', 'changeSummary', 'actorUid', 'actorName', 'adminAclUids', 'createdAtIso', 'createdAt'
+        ]) &&
+        isNonEmptyId(data.id) &&
+        isNonEmptyId(data.articleId) &&
+        isNonEmptyId(data.slug) &&
+        data.versionNumber is number && data.versionNumber >= 1 && data.versionNumber <= 100000 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.status in ['published', 'draft', 'archived'] &&
+        data.audience in ['public', 'listener', 'artist', 'admin'] &&
+        data.snapshot is map &&
+        data.changeSummary is string && data.changeSummary.size() >= 1 && data.changeSummary.size() <= 400 &&
+        isNonEmptyId(data.actorUid) &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120 &&
+        hasValidAdminAcl(data) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidDocIndexStatus(data) {
+      return data.keys().hasAll([
+          'id', 'totalArticles', 'totalChunks', 'embeddingsReadyCount', 'embeddingModel',
+          'cachedQueriesCount', 'lastRebuiltIso', 'rebuiltByUid', 'rebuiltByName', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'totalArticles', 'totalChunks', 'embeddingsReadyCount', 'embeddingModel',
+          'cachedQueriesCount', 'lastRebuiltIso', 'rebuiltByUid', 'rebuiltByName', 'updatedAt'
+        ]) &&
+        isNonEmptyId(data.id) &&
+        data.totalArticles is number && data.totalArticles >= 0 &&
+        data.totalChunks is number && data.totalChunks >= 0 &&
+        data.embeddingsReadyCount is number && data.embeddingsReadyCount >= 0 &&
+        data.embeddingModel is string && data.embeddingModel.size() >= 1 && data.embeddingModel.size() <= 80 &&
+        data.cachedQueriesCount is number && data.cachedQueriesCount >= 0 &&
+        data.lastRebuiltIso is string && data.lastRebuiltIso.size() >= 1 && data.lastRebuiltIso.size() <= 64 &&
+        isNonEmptyId(data.rebuiltByUid) &&
+        data.rebuiltByName is string && data.rebuiltByName.size() >= 1 && data.rebuiltByName.size() <= 120 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStorageDeletionLog(data) {
+      return data.keys().hasAll([
+          'id', 'objectPath', 'fileName', 'bucket', 'contentType', 'sizeBytes',
+          'deletionSource', 'actorUid', 'actorEmail', 'versioningActive', 'deletedAtIso', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'objectPath', 'fileName', 'bucket', 'contentType', 'sizeBytes', 'md5Hash',
+          'deletionSource', 'actorUid', 'actorEmail', 'linkedDocsSummary', 'versioningActive',
+          'deletedAtIso', 'adminAclUids', 'createdAt'
+        ]) &&
+        isNonEmptyId(data.id) &&
+        data.objectPath is string && data.objectPath.size() >= 1 && data.objectPath.size() <= 1024 &&
+        data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 260 &&
+        data.bucket is string && data.bucket.size() >= 1 && data.bucket.size() <= 160 &&
+        data.contentType is string && data.contentType.size() >= 1 && data.contentType.size() <= 120 &&
+        data.sizeBytes is number && data.sizeBytes >= 0 &&
+        (!('md5Hash' in data) || (data.md5Hash is string && data.md5Hash.size() <= 128)) &&
+        data.deletionSource is string && data.deletionSource in ['bucket_manager', 'cleanup_assistant', 'migration_cleanup', 'track_delete'] &&
+        isNonEmptyId(data.actorUid) &&
+        data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 200 &&
+        (!('linkedDocsSummary' in data) || (data.linkedDocsSummary is string && data.linkedDocsSummary.size() <= 500)) &&
+        data.versioningActive is bool &&
+        data.deletedAtIso is string && data.deletedAtIso.size() >= 1 && data.deletedAtIso.size() <= 64 &&
+        hasValidAdminAcl(data) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidStorageRbacRole(data) {
+      return data.keys().hasAll([
+          'uid', 'email', 'displayName', 'storageRole', 'assignedByUid', 'updatedAtIso', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'storageRole', 'assignedByUid', 'updatedAtIso', 'adminAclUids', 'createdAt', 'updatedAt'
+        ]) &&
+        isNonEmptyId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.storageRole is string && data.storageRole in ['super_admin', 'storage_manager', 'read_only_admin'] &&
+        isNonEmptyId(data.assignedByUid) &&
+        data.updatedAtIso is string && data.updatedAtIso.size() >= 1 && data.updatedAtIso.size() <= 64 &&
+        hasValidAdminAcl(data) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDistributionRelease(data) {
+      return data.keys().hasAll([
+          'id', 'trackId', 'uploaderId', 'artistName', 'title',
+          'isrc', 'upc', 'ddexXmlUrl', 'catalogFeedUrl', 'overallStatus',
+          'platforms', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'trackId', 'uploaderId', 'artistName', 'title',
+          'isrc', 'upc', 'isrcSource', 'upcSource',
+          'ddexXmlUrl', 'catalogFeedUrl', 'aggregatorName',
+          'distributorAccountId', 'distributorRefId',
+          'agreementContractId', 'agreementVersion',
+          'approvalStatus', 'takedownStatus', 'takedownReason', 'takedownRequestedAtMs', 'deliveryNote',
+          'overallStatus', 'platforms', 'adminAclUids', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == data.trackId &&
+        data.uploaderId is string &&
+        data.isrc is string && data.upc is string &&
+        (!('isrcSource' in data) || data.isrcSource in ['artist_supplied', 'distributor_assigned', 'admin_assigned', 'pending_assignment']) &&
+        (!('upcSource' in data) || data.upcSource in ['artist_supplied', 'distributor_assigned', 'admin_assigned', 'pending_assignment']) &&
+        (!('approvalStatus' in data) || data.approvalStatus in ['pending_review', 'approved', 'rejected']) &&
+        (!('takedownStatus' in data) || data.takedownStatus in ['none', 'requested', 'approved', 'completed', 'rejected']) &&
+        (!('takedownReason' in data) || (data.takedownReason is string && data.takedownReason.size() <= 400)) &&
+        (!('deliveryNote' in data) || (data.deliveryNote is string && data.deliveryNote.size() <= 500)) &&
+        data.overallStatus in ['queued_ddex', 'submitted_to_aggregator', 'api_submitted', 'live_verified', 'action_required', 'takedown_requested', 'taken_down'] &&
+        data.platforms is list && data.platforms.size() <= 20 &&
+        hasValidAdminAcl(data) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDistributionContract(data) {
+      return data.keys().hasAll([
+          'id', 'artistId', 'artistName', 'artistEmail', 'agreementVersion', 'accepted',
+          'artistSharePercent', 'kamweflexCommissionPercent', 'retainsCopyrightOwnership',
+          'excludesPublishingRights', 'warrantsFullRights', 'acknowledgesTakedownTerms',
+          'acceptedAtIso', 'acceptedAtMs', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'artistId', 'artistName', 'artistEmail', 'agreementVersion', 'accepted',
+          'artistSharePercent', 'kamweflexCommissionPercent', 'retainsCopyrightOwnership',
+          'excludesPublishingRights', 'warrantsFullRights', 'acknowledgesTakedownTerms',
+          'acceptedAtIso', 'acceptedAtMs', 'userAgent', 'status', 'adminAclUids', 'createdAt', 'updatedAt'
+        ]) &&
+        data.accepted is bool &&
+        data.artistSharePercent == 80 &&
+        data.kamweflexCommissionPercent == 20 &&
+        data.retainsCopyrightOwnership is bool &&
+        data.excludesPublishingRights is bool &&
+        data.warrantsFullRights is bool &&
+        data.acknowledgesTakedownTerms is bool &&
+        data.status in ['active', 'superseded', 'revoked'] &&
+        hasValidAdminAcl(data) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDistributionDelivery(data) {
+      return data.keys().hasAll([
+          'id', 'trackId', 'artistId', 'title', 'distributorName', 'protocol',
+          'eventType', 'status', 'acknowledged', 'message', 'actorUid',
+          'createdAtIso', 'createdAtMs', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'trackId', 'artistId', 'title', 'distributorAccountId', 'distributorName',
+          'distributorRefId', 'protocol', 'eventType', 'status', 'acknowledged',
+          'message', 'ddexXmlUrl', 'actorUid', 'createdAtIso', 'createdAtMs', 'adminAclUids', 'createdAt'
+        ]) &&
+        data.protocol in ['ddex_ern_43', 'partner_webhook', 'manual_portal'] &&
+        data.eventType in ['submit', 'redeliver', 'takedown_request', 'takedown_confirm', 'webhook_update'] &&
+        data.status in ['prepared', 'submitted', 'acknowledged', 'live', 'failed', 'takedown_requested', 'taken_down'] &&
+        data.acknowledged is bool &&
+        data.message is string && data.message.size() <= 500 &&
+        hasValidAdminAcl(data) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidDistributorAccount(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'providerType', 'environment', 'enabled', 'connected',
+          'supportsDdexErn43', 'endpointConfigured', 'webhookSecretConfigured',
+          'supportedPlatformsCount', 'updatedByUid', 'updatedAtIso', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'name', 'providerType', 'environment', 'enabled', 'connected',
+          'supportsDdexErn43', 'endpointConfigured', 'webhookSecretConfigured',
+          'supportedPlatformsCount', 'notes', 'updatedByUid', 'updatedAtIso',
+          'adminAclUids', 'createdAt', 'updatedAt'
+        ]) &&
+        data.providerType in ['aggregator_webhook', 'ddex_sftp', 'direct_dsp', 'manual_reporting'] &&
+        data.environment in ['sandbox', 'production'] &&
+        data.enabled is bool && data.connected is bool &&
+        data.supportedPlatformsCount is number && data.supportedPlatformsCount >= 1 && data.supportedPlatformsCount <= 50 &&
+        hasValidAdminAcl(data) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRoyaltyStatement(data) {
+      return data.keys().hasAll([
+          'id', 'distributorName', 'statementPeriod', 'currency', 'sourceFormat',
+          'grossAmountMinor', 'distributorFeeMinor', 'providerFeeMinor', 'taxWithholdingMinor',
+          'netEligibleMinor', 'artistShareMinor', 'kamweflexCommissionMinor', 'lineCount',
+          'status', 'importedByUid', 'importedByName', 'idempotencyKey', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'distributorAccountId', 'distributorName', 'statementPeriod', 'currency', 'sourceFormat',
+          'grossAmountMinor', 'distributorFeeMinor', 'providerFeeMinor', 'taxWithholdingMinor',
+          'netEligibleMinor', 'artistShareMinor', 'kamweflexCommissionMinor', 'lineCount',
+          'status', 'externalBatchRef', 'paymentConfirmedRef', 'reconciledByUid', 'reconciledAtIso',
+          'importedByUid', 'importedByName', 'idempotencyKey', 'notes', 'adminAclUids', 'createdAt', 'updatedAt'
+        ]) &&
+        data.sourceFormat in ['csv', 'json', 'manual'] &&
+        data.netEligibleMinor is number && data.netEligibleMinor >= 0 &&
+        data.artistShareMinor is number && data.artistShareMinor >= 0 &&
+        data.kamweflexCommissionMinor is number && data.kamweflexCommissionMinor >= 0 &&
+        data.lineCount is number && data.lineCount >= 1 && data.lineCount <= 10000 &&
+        data.status in ['estimated', 'reported', 'confirmed', 'reconciled', 'reversed'] &&
+        hasValidAdminAcl(data) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRoyaltyStatementLine(data) {
+      return data.keys().hasAll([
+          'id', 'statementId', 'artistId', 'artistName', 'trackId', 'releaseTitle',
+          'platformId', 'platformName', 'territory', 'currency', 'streams',
+          'grossAmountMinor', 'deductionsMinor', 'netEligibleMinor',
+          'artistShareMinor', 'kamweflexCommissionMinor', 'recognitionStatus',
+          'lineHash', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'statementId', 'artistId', 'artistName', 'trackId', 'releaseTitle', 'isrc',
+          'platformId', 'platformName', 'territory', 'currency', 'streams',
+          'grossAmountMinor', 'deductionsMinor', 'netEligibleMinor',
+          'artistShareMinor', 'kamweflexCommissionMinor', 'recognitionStatus',
+          'lineHash', 'adminAclUids', 'createdAt', 'updatedAt'
+        ]) &&
+        data.netEligibleMinor is number && data.netEligibleMinor >= 0 &&
+        data.artistShareMinor is number && data.artistShareMinor >= 0 &&
+        data.kamweflexCommissionMinor is number && data.kamweflexCommissionMinor >= 0 &&
+        data.recognitionStatus in ['estimated', 'reported', 'confirmed', 'reconciled', 'reversed'] &&
+        hasValidAdminAcl(data) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRoyaltyBalance(data) {
+      return data.keys().hasAll([
+          'id', 'artistId', 'artistName', 'currency', 'estimatedMinor', 'reportedMinor',
+          'confirmedMinor', 'availableMinor', 'reservedMinor', 'paidOutMinor',
+          'totalGrossReportedMinor', 'totalArtistEntitlementMinor', 'totalKamweflexCommissionMinor',
+          'updatedAtIso', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'artistId', 'artistName', 'currency', 'estimatedMinor', 'reportedMinor',
+          'confirmedMinor', 'availableMinor', 'reservedMinor', 'paidOutMinor',
+          'totalGrossReportedMinor', 'totalArtistEntitlementMinor', 'totalKamweflexCommissionMinor',
+          'lastStatementId', 'lastPayoutId', 'updatedAtIso', 'adminAclUids', 'createdAt', 'updatedAt'
+        ]) &&
+        data.estimatedMinor is number && data.estimatedMinor >= 0 &&
+        data.reportedMinor is number && data.reportedMinor >= 0 &&
+        data.confirmedMinor is number && data.confirmedMinor >= 0 &&
+        data.availableMinor is number && data.availableMinor >= 0 &&
+        data.reservedMinor is number && data.reservedMinor >= 0 &&
+        data.paidOutMinor is number && data.paidOutMinor >= 0 &&
+        hasValidAdminAcl(data) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRoyaltyTransaction(data) {
+      return data.keys().hasAll([
+          'id', 'artistId', 'artistName', 'currency', 'entryType', 'recognitionStatus',
+          'amountMinor', 'reference', 'idempotencyKey', 'description', 'actorUid',
+          'createdAtIso', 'createdAtMs', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'artistId', 'artistName', 'currency', 'entryType', 'recognitionStatus',
+          'amountMinor', 'grossMinor', 'commissionMinor', 'statementId', 'payoutId',
+          'reference', 'idempotencyKey', 'description', 'actorUid',
+          'createdAtIso', 'createdAtMs', 'adminAclUids', 'createdAt'
+        ]) &&
+        data.entryType in ['reported_accrual', 'confirmed_reconciliation', 'payout_reserve', 'payout_paid', 'payout_reversed', 'manual_adjustment', 'commission_recognized'] &&
+        data.recognitionStatus in ['estimated', 'reported', 'confirmed', 'reconciled', 'reversed'] &&
+        data.amountMinor is number &&
+        data.description is string && data.description.size() <= 500 &&
+        hasValidAdminAcl(data) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidDistributionCommission(data) {
+      return data.keys().hasAll([
+          'id', 'statementId', 'artistId', 'currency', 'netEligibleMinor',
+          'artistShareMinor', 'commissionMinor', 'commissionPercent', 'status',
+          'paymentConfirmedRef', 'idempotencyKey', 'recordedAtIso', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'statementId', 'artistId', 'currency', 'netEligibleMinor',
+          'artistShareMinor', 'commissionMinor', 'commissionPercent', 'status',
+          'paymentConfirmedRef', 'idempotencyKey', 'recordedAtIso', 'adminAclUids', 'createdAt'
+        ]) &&
+        data.commissionPercent == 20 &&
+        data.commissionMinor is number && data.commissionMinor >= 0 &&
+        data.status in ['confirmed_reconciled', 'reversed'] &&
+        hasValidAdminAcl(data) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidRoyaltyPayout(data) {
+      return data.keys().hasAll([
+          'id', 'artistId', 'artistName', 'currency', 'amountMinor', 'thresholdUsedMinor',
+          'status', 'payoutMethod', 'payoutDestination', 'idempotencyKey',
+          'requestedAtIso', 'requestedAtMs', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'artistId', 'artistName', 'currency', 'amountMinor', 'thresholdUsedMinor',
+          'status', 'payoutMethod', 'bankName', 'bankCode', 'accountNumber', 'accountName',
+          'payoutDestination', 'idempotencyKey', 'requestedAtIso', 'requestedAtMs',
+          'reviewedByUid', 'reviewedAtIso', 'providerReference', 'providerStatusMessage',
+          'failureReason', 'paidAtIso', 'providerFeeMinor', 'netDisbursedMinor',
+          'adminAclUids', 'createdAt', 'updatedAt'
+        ]) &&
+        data.amountMinor is number && data.amountMinor > 0 &&
+        data.thresholdUsedMinor is number && data.thresholdUsedMinor > 0 &&
+        data.status in ['pending', 'approved', 'processing', 'paid', 'failed', 'reversed'] &&
+        data.payoutMethod in ['paystack_bank', 'international_wire', 'manual_verified'] &&
+        data.payoutDestination is string && data.payoutDestination.size() <= 240 &&
+        hasValidAdminAcl(data) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRoyaltyAdjustment(data) {
+      return data.keys().hasAll([
+          'id', 'artistId', 'artistName', 'currency', 'amountMinor', 'reason',
+          'reference', 'actorUid', 'actorName', 'idempotencyKey', 'createdAtIso', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'artistId', 'artistName', 'currency', 'amountMinor', 'reason',
+          'reference', 'actorUid', 'actorName', 'idempotencyKey', 'createdAtIso',
+          'adminAclUids', 'createdAt'
+        ]) &&
+        data.amountMinor is number && data.amountMinor != 0 &&
+        data.reason is string && data.reason.size() <= 300 &&
+        hasValidAdminAcl(data) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidDistributionAuditLog(data) {
+      return data.keys().hasAll([
+          'id', 'category', 'actorUid', 'actorName', 'targetId',
+          'summary', 'severity', 'createdAtIso', 'createdAtMs', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'category', 'actorUid', 'actorName', 'targetId',
+          'summary', 'severity', 'createdAtIso', 'createdAtMs', 'adminAclUids', 'createdAt'
+        ]) &&
+        data.category in ['agreement', 'distribution', 'takedown', 'statement', 'reconciliation', 'payout', 'adjustment', 'config'] &&
+        data.summary is string && data.summary.size() <= 500 &&
+        data.severity in ['info', 'warning', 'critical'] &&
+        hasValidAdminAcl(data) &&
+        data.createdAt is timestamp;
+    }
+
+    // 1. /admins/{adminId}
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if isSignedIn() && (existing().uid == request.auth.uid || isSuperAdminEmail());
+      allow create: if isSuperAdminEmail() && isValidId(adminId) && isValidAdminRecord(incoming()) &&
+        incoming().uid == adminId && incoming().createdAt == request.time;
+      allow update: if isSuperAdminEmail() && isValidId(adminId) && isValidAdminRecord(incoming()) &&
+        incoming().uid == existing().uid &&
+        (incoming().createdAt == existing().createdAt || incoming().createdAt == request.time);
+      allow delete: if isSuperAdminEmail() && isValidId(adminId);
+    }
+
+    // 2. /users/{userId} (Public Profile - Zero PII)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (resource == null || existing().status == 'active' || isOwner(userId) || isAdmin());
+      allow list: if existing().status == 'active' || (isSignedIn() && existing().uid == request.auth.uid) || isSuperAdminEmail() || isInAdminAcl(existing());
+
+      allow create: if isAuthenticatedAccount() && isValidId(userId) && isValidUserPublicProfile(incoming()) &&
+        incoming().uid == userId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            isOwner(userId) &&
+            incoming().role in ['listener', 'artist'] &&
+            incoming().status == 'active' &&
+            incoming().artistVerified == false &&
+            (!('freeUploadAllowed' in incoming()) || incoming().freeUploadAllowed == false) &&
+            (!('freePremiumUpload' in incoming()) || incoming().freePremiumUpload == false) &&
+            (!('freePremiumUploadSlots' in incoming()) || incoming().freePremiumUploadSlots == 0) &&
+            (!('assignedAdminScopes' in incoming()) || incoming().assignedAdminScopes.size() == 0) &&
+            (!('nonWithdrawableCoins' in incoming()) || incoming().nonWithdrawableCoins == 0) &&
+            incoming().kmCoins == 0
+          )
+        );
+
+      allow update: if isAuthenticatedAccount() && isValidId(userId) && isValidUserPublicProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) && (
+          (
+            isSuperAdminEmail() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'adminAclUids', 'assignedAdminScopes', 'updatedAt'])
+          ) || (
+            incoming().updatedAt == request.time && (
+              isSuperAdminEmail() ||
+              (
+                isAdmin() &&
+                incoming().role != 'admin' &&
+                !incoming().diff(existing()).affectedKeys().hasAny(['role', 'assignedAdminScopes', 'adminAclUids'])
+              ) || (
+                // Action 1: Owner edits permitted profile details (or requests listener->artist upgrade) without altering status, verification, slots, or kmCoins
+                isOwner(userId) &&
+                existing().status == 'active' &&
+                (incoming().role == existing().role || (existing().role == 'listener' && incoming().role == 'artist')) &&
+                incoming().status == existing().status &&
+                incoming().artistVerified == existing().artistVerified &&
+                incoming().kmCoins == existing().kmCoins &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'displayName', 'stageName', 'avatarUrl', 'bio', 'country', 'genre',
+                  'role', 'artistActivationStatus', 'favoritesCount', 'tracksCount', 'updatedAt'
+                ])
+              ) || (
+                // Action 1B: Owner consumes 1 Admin-granted Free Premium Upload Slot (-1 slot, 0 coin change)
+                isOwner(userId) &&
+                existing().status == 'active' &&
+                incoming().role == existing().role &&
+                incoming().status == existing().status &&
+                incoming().artistVerified == existing().artistVerified &&
+                incoming().kmCoins == existing().kmCoins &&
+                'freePremiumUploadSlots' in existing() &&
+                existing().freePremiumUploadSlots is number &&
+                existing().freePremiumUploadSlots > 0 &&
+                'freePremiumUploadSlots' in incoming() &&
+                incoming().freePremiumUploadSlots == existing().freePremiumUploadSlots - 1 &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['freePremiumUploadSlots', 'tracksCount', 'updatedAt'])
+              ) || (
+                // Action 2: Owner wallet spend (Live Sync Room pass, Standard/Premium upload, Stream milestone, Paid download, or Gift) — strictly decreases balance
+                isOwner(userId) &&
+                existing().status == 'active' &&
+                incoming().role == existing().role &&
+                incoming().status == existing().status &&
+                incoming().artistVerified == existing().artistVerified &&
+                asFloat(incoming().kmCoins) >= 0.0 &&
+                asFloat(incoming().kmCoins) < asFloat(existing().kmCoins) &&
+                (!('nonWithdrawableCoins' in incoming()) || asFloat(incoming().nonWithdrawableCoins) <= asFloat('nonWithdrawableCoins' in existing() ? existing().nonWithdrawableCoins : 0.0) + 0.01) &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['kmCoins', 'nonWithdrawableCoins', 'lastWalletTxId', 'tracksCount', 'updatedAt'])
+              ) || (
+                // Action 3: Non-owner, non-admin listener credits legitimate stream royalty (bounded <= 50 coins per stream)
+                !isOwner(userId) &&
+                !isAdmin() &&
+                existing().status == 'active' &&
+                incoming().role == existing().role &&
+                incoming().status == existing().status &&
+                incoming().artistVerified == existing().artistVerified &&
+                asFloat(incoming().kmCoins) > asFloat(existing().kmCoins) &&
+                asFloat(incoming().kmCoins) <= asFloat(existing().kmCoins) + 50.0 &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['kmCoins', 'updatedAt'])
+              ) || (
+                // Action 4: Conservation-of-Coins transfer (Paid Download split, Premium Stream share, or Fan Coin Gift carrying nonWithdrawableCoins + Creator gift stats)
+                !isOwner(userId) &&
+                existing().status == 'active' &&
+                incoming().role == existing().role &&
+                incoming().status == existing().status &&
+                incoming().artistVerified == existing().artistVerified &&
+                asFloat(incoming().kmCoins) > asFloat(existing().kmCoins) &&
+                (!('nonWithdrawableCoins' in incoming()) || asFloat(incoming().nonWithdrawableCoins) >= existingOrZero(existing(), 'nonWithdrawableCoins') - 0.01) &&
+                (!('creatorGiftEarningsCoins' in incoming()) || (
+                  asFloat(incoming().creatorGiftEarningsCoins) >= existingOrZero(existing(), 'creatorGiftEarningsCoins') &&
+                  asFloat(incoming().creatorGiftEarningsCoins) <= existingOrZero(existing(), 'creatorGiftEarningsCoins') + (asFloat(incoming().kmCoins) - asFloat(existing().kmCoins)) + 0.01
+                )) &&
+                (!('totalGiftCoinsReceived' in incoming()) || (
+                  asFloat(incoming().totalGiftCoinsReceived) >= existingOrZero(existing(), 'totalGiftCoinsReceived')
+                )) &&
+                (!('totalGiftsReceivedCount' in incoming()) || (
+                  asFloat(incoming().totalGiftsReceivedCount) >= existingOrZero(existing(), 'totalGiftsReceivedCount') &&
+                  asFloat(incoming().totalGiftsReceivedCount) <= existingOrZero(existing(), 'totalGiftsReceivedCount') + 1.0
+                )) &&
+                exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+                asFloat(getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.kmCoins) <=
+                  asFloat(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.kmCoins) - (asFloat(incoming().kmCoins) - asFloat(existing().kmCoins)) + 0.01 &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'kmCoins', 'nonWithdrawableCoins',
+                  'creatorGiftEarningsCoins', 'totalGiftCoinsReceived', 'totalGiftsReceivedCount',
+                  'updatedAt'
+                ])
+              ) || (
+                // Action 5: Owner auto-credits verified Paystack deposit atomically (Pillar 7 existsAfter + anti-replay)
+                isOwner(userId) &&
+                existing().status == 'active' &&
+                incoming().role == existing().role &&
+                incoming().status == existing().status &&
+                incoming().artistVerified == existing().artistVerified &&
+                'lastDepositTxId' in incoming() &&
+                isValidId(incoming().lastDepositTxId) &&
+                incoming().lastDepositTxId.matches('^tx_dep_[a-zA-Z0-9_\\-]+$') &&
+                (!('lastDepositTxId' in existing()) || incoming().lastDepositTxId != existing().lastDepositTxId) &&
+                !exists(/databases/$(database)/documents/transactions/$(incoming().lastDepositTxId)) &&
+                existsAfter(/databases/$(database)/documents/transactions/$(incoming().lastDepositTxId)) &&
+                matchesUserTxAfter(getAfter(/databases/$(database)/documents/transactions/$(incoming().lastDepositTxId)).data, userId, 'deposit', incoming(), existing()) &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['kmCoins', 'lastDepositTxId', 'updatedAt'])
+              ) || (
+                // Action 6: Owner auto-refunds failed AI Sync KM Coin charge atomically when failedRequestRefund is enabled (non-replayable 1:1 tx_airf_ binding)
+                isOwner(userId) &&
+                existing().status == 'active' &&
+                incoming().role == existing().role &&
+                incoming().status == existing().status &&
+                incoming().artistVerified == existing().artistVerified &&
+                'lastRefundTxId' in incoming() &&
+                isValidId(incoming().lastRefundTxId) &&
+                incoming().lastRefundTxId.matches('^tx_airf_tx_aisync_[a-zA-Z0-9_\\-]+$') &&
+                (!('lastRefundTxId' in existing()) || incoming().lastRefundTxId != existing().lastRefundTxId) &&
+                !exists(/databases/$(database)/documents/transactions/$(incoming().lastRefundTxId)) &&
+                existsAfter(/databases/$(database)/documents/transactions/$(incoming().lastRefundTxId)) &&
+                matchesUserTxAfter(getAfter(/databases/$(database)/documents/transactions/$(incoming().lastRefundTxId)).data, userId, 'ai_lyrics_refund', incoming(), existing()) &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['kmCoins', 'lastRefundTxId', 'updatedAt'])
+              )
+            )
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(userId);
+
+      // Subcollection: Isolated Private PII & Banking Info
+      match /private/{docId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(docId) && (
+          isAdmin() || (
+            isOwner(userId) &&
+            exists(/databases/$(database)/documents/users/$(userId)) &&
+            get(/databases/$(database)/documents/users/$(userId)).data.status == 'active'
+          )
+        );
+        allow list: if false;
+
+        allow create: if isAuthenticatedAccount() && isValidId(userId) && isValidId(docId) &&
+          docId == 'info' &&
+          isValidUserPrivateInfo(incoming()) &&
+          incoming().uid == userId &&
+          incoming().updatedAt == request.time &&
+          existsAfter(/databases/$(database)/documents/users/$(userId)) && (
+            isAdmin() || isOwner(userId)
+          );
+
+        allow update: if isAuthenticatedAccount() && isValidId(userId) && isValidId(docId) &&
+          isValidUserPrivateInfo(incoming()) &&
+          incoming().uid == existing().uid &&
+          incoming().updatedAt == request.time && (
+            isAdmin() || (
+              isOwner(userId) &&
+              exists(/databases/$(database)/documents/users/$(userId)) &&
+              get(/databases/$(database)/documents/users/$(userId)).data.status == 'active' &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'phone', 'legalName', 'bankName', 'accountNumber', 'accountName', 'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if isAdmin() && isValidId(userId) && isValidId(docId);
+      }
+
+      // Subcollection: User Saved Favorites (Master Gate checked)
+      match /favorites/{trackId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(trackId) && isOwner(userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          get(/databases/$(database)/documents/users/$(userId)).data.status == 'active';
+        allow list: if isSignedIn() && existing().uid == request.auth.uid;
+
+        allow create: if isAuthenticatedAccount() && isValidId(userId) && isValidId(trackId) &&
+          isOwner(userId) &&
+          isValidUserFavorite(incoming()) &&
+          incoming().uid == userId &&
+          incoming().trackId == trackId &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          get(/databases/$(database)/documents/users/$(userId)).data.status == 'active' &&
+          exists(/databases/$(database)/documents/tracks/$(trackId));
+
+        allow delete: if isAuthenticatedAccount() && isValidId(userId) && isValidId(trackId) && isOwner(userId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          get(/databases/$(database)/documents/users/$(userId)).data.status == 'active';
+      }
+
+      // Subcollection: User & Artist Personal Playlists
+      match /playlists/{playlistId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(playlistId) &&
+          (isOwner(userId) || isAdmin() || existing().isPublic == true);
+        allow list: if isSignedIn() && (existing().uid == request.auth.uid || isSuperAdminEmail());
+
+        allow create: if isAuthenticatedAccount() && isValidId(userId) && isValidId(playlistId) &&
+          isOwner(userId) &&
+          isValidUserPlaylist(incoming()) &&
+          incoming().id == playlistId &&
+          incoming().uid == userId &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          get(/databases/$(database)/documents/users/$(userId)).data.status == 'active';
+
+        allow update: if isAuthenticatedAccount() && isValidId(userId) && isValidId(playlistId) &&
+          isOwner(userId) &&
+          isValidUserPlaylist(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'coverUrl', 'isPublic', 'trackIds', 'updatedAt']);
+
+        allow delete: if isAuthenticatedAccount() && isValidId(userId) && isValidId(playlistId) && (isOwner(userId) || isAdmin());
+      }
+
+      // Subcollection: Saved 25/50/75/100% Stream Charge Milestones per Track
+      match /streamCharges/{trackId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(trackId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (existing().uid == request.auth.uid || isSuperAdminEmail());
+
+        allow create: if isAuthenticatedAccount() && isValidId(userId) && isValidId(trackId) &&
+          isOwner(userId) &&
+          isValidStreamCharge(incoming()) &&
+          incoming().uid == userId &&
+          incoming().trackId == trackId &&
+          incoming().updatedAt == request.time;
+
+        allow update: if isAuthenticatedAccount() && isValidId(userId) && isValidId(trackId) &&
+          isOwner(userId) &&
+          isValidStreamCharge(incoming()) &&
+          incoming().uid == existing().uid &&
+          incoming().trackId == existing().trackId &&
+          asFloat(incoming().highestMilestonePaid) >= asFloat(existing().highestMilestonePaid) &&
+          asFloat(incoming().totalCoinsPaid) >= asFloat(existing().totalCoinsPaid) &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['highestMilestonePaid', 'totalCoinsPaid', 'updatedAt']);
+
+        allow delete: if isAdmin() && isValidId(userId) && isValidId(trackId);
+      }
+
+      // Subcollection: Push Notification Devices & Category Preferences
+      match /devices/{deviceId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(deviceId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (existing().uid == request.auth.uid || isSuperAdminEmail());
+
+        allow create, update: if isAuthenticatedAccount() && isValidId(userId) && isValidId(deviceId) &&
+          (isOwner(userId) || isAdmin()) &&
+          isValidUserDevice(incoming()) &&
+          incoming().uid == userId &&
+          incoming().deviceId == deviceId &&
+          incoming().updatedAt == request.time;
+
+        allow delete: if isAuthenticatedAccount() && isValidId(userId) && isValidId(deviceId) && (isOwner(userId) || isAdmin());
+      }
+
+      // Subcollection: Notification States (Persistent per-user read/dismissed tracker)
+      match /notificationStates/{notifId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(notifId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+
+        allow create, update: if isAuthenticatedAccount() && isValidId(userId) && isValidId(notifId) &&
+          (isOwner(userId) || isAdmin()) &&
+          isValidNotificationState(incoming()) &&
+          incoming().userId == userId &&
+          incoming().notifId == notifId &&
+          incoming().updatedAt == request.time;
+
+        allow delete: if isAuthenticatedAccount() && isValidId(userId) && isValidId(notifId) && (isOwner(userId) || isAdmin());
+      }
+    }
+
+    // 3. /tracks/{trackId} (Audio Songs & Music Videos)
+    match /tracks/{trackId} {
+      allow get: if isValidId(trackId) && (
+        resource == null ||
+        existing().status == 'approved' ||
+        isSignedIn()
+      );
+      allow list: if existing().status == 'approved' || isSignedIn();
+
+      allow create, update: if isAuthenticatedAccount() && isValidId(trackId) && isValidTrack(incoming()) && (
+        (
+          resource == null &&
+          incoming().id == trackId &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time && (
+            isAdmin() || (
+              incoming().uploaderId == request.auth.uid &&
+              incoming().status in ['approved', 'pending'] &&
+              incoming().streams == 0 &&
+              incoming().downloads == 0 &&
+              incoming().kmCoinsEarned == 0 &&
+              exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+              canUploaderCreateTrack(
+                get(/databases/$(database)/documents/users/$(request.auth.uid)).data,
+                getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data
+              )
+            )
+          )
+        ) || (
+          resource != null &&
+          incoming().id == existing().id &&
+          incoming().uploaderId == existing().uploaderId &&
+          (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) && (
+            (
+              isSuperAdminEmail() &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['adminAclUids'])
+            ) || (
+              isAdmin() || (
+                incoming().updatedAt == request.time && (
+                  (
+                    // Action 1: Uploader edits metadata or repairs permanent cloud media paths without altering status, streams, downloads, or coins
+                    existing().uploaderId == request.auth.uid &&
+                    existing().status != 'suspended' &&
+                    incoming().status == existing().status &&
+                    incoming().streams == existing().streams &&
+                    incoming().downloads == existing().downloads &&
+                    incoming().kmCoinsEarned == existing().kmCoinsEarned &&
+                    incoming().diff(existing()).affectedKeys().hasOnly([
+                      'title', 'artistName', 'featuring', 'producer', 'album',
+                      'releaseType', 'releaseDate', 'copyrightLine', 'composer', 'explicitContent', 'officialIsrc', 'officialUpc',
+                      'genre', 'description', 'lyrics',
+                      'audioUrl', 'videoUrl', 'canvasVideoUrl', 'coverUrl', 'storagePath', 'coverStoragePath',
+                      'fileName', 'contentType', 'sizeBytes', 'coverFileName', 'coverContentType', 'coverSizeBytes',
+                      'mediaSha256', 'coverSha256', 'migratedAt', 'duration',
+                      'originalAudioUrl', 'originalCoverUrl', 'processedAudioUrl', 'processedCoverUrl',
+                      'coverArtProcessed', 'watermarkEnabled', 'watermarkPosition', 'watermarkSize', 'watermarkOpacity',
+                      'processingStatus', 'processingError', 'embeddedMetadataVerified', 'embeddedVerificationDetails',
+                      'updatedAt'
+                    ])
+                  ) || (
+                    // Action 2: Non-uploader, non-admin legitimate stream or paid download/milestone royalty credit
+                    existing().status == 'approved' &&
+                    existing().uploaderId != request.auth.uid &&
+                    incoming().streams >= existing().streams &&
+                    incoming().streams <= existing().streams + 1 &&
+                    incoming().downloads >= existing().downloads &&
+                    incoming().downloads <= existing().downloads + 1 &&
+                    asFloat(incoming().kmCoinsEarned) >= asFloat(existing().kmCoinsEarned) &&
+                    asFloat(incoming().kmCoinsEarned) <= asFloat(existing().kmCoinsEarned) + 500.0 &&
+                    incoming().diff(existing()).affectedKeys().hasOnly(['streams', 'downloads', 'kmCoinsEarned', 'updatedAt'])
+                  ) || (
+                    // Action 3: Uploader preview stream (+1 stream, 0 KM Coins strictly enforced)
+                    existing().status == 'approved' &&
+                    existing().uploaderId == request.auth.uid &&
+                    incoming().streams == existing().streams + 1 &&
+                    incoming().kmCoinsEarned == existing().kmCoinsEarned &&
+                    incoming().diff(existing()).affectedKeys().hasOnly(['streams', 'updatedAt'])
+                  ) || (
+                  // Action 4: Track download counter increment (+1 download, 0 self-coins)
+                  existing().status == 'approved' &&
+                  incoming().downloads == existing().downloads + 1 &&
+                  incoming().kmCoinsEarned == existing().kmCoinsEarned &&
+                  incoming().diff(existing()).affectedKeys().hasOnly(['downloads', 'updatedAt'])
+                ) || (
+                  // Action 5: User flags violating track
+                  existing().status == 'approved' &&
+                  incoming().flagged == true &&
+                  incoming().diff(existing()).affectedKeys().hasOnly(['flagged', 'updatedAt'])
+                )
+              )
+            )
+          )
+        )
+      )
+    );
+
+      allow delete: if isValidId(trackId) && (
+        isSuperAdminEmail() || (
+          !('isPremium' in existing() && existing().isPremium == true && existing().status == 'approved') && (
+            isAdmin() || (isAuthenticatedAccount() && existing().uploaderId == request.auth.uid && existing().status == 'pending')
+          )
+        )
+      );
+    }
+
+    // 4. /transactions/{txId}
+    match /transactions/{txId} {
+      allow get: if isSignedIn() && isValidId(txId) && (resource == null || existing().userId == request.auth.uid || ('recipientId' in existing() && existing().recipientId == request.auth.uid) || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || ('recipientId' in existing() && existing().recipientId == request.auth.uid) || isSuperAdminEmail() || isInAdminAcl(existing()));
+
+      allow create: if isAuthenticatedAccount() && isValidId(txId) && isValidTransaction(incoming()) &&
+        incoming().id == txId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            incoming().userId == request.auth.uid &&
+            exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' && (
+              (incoming().type in ['deposit', 'withdrawal'] && incoming().status == 'pending') ||
+              (
+                incoming().type == 'deposit' &&
+                incoming().status == 'completed' &&
+                txId.matches('^tx_dep_[a-zA-Z0-9_\\-]+$') &&
+                asFloat(incoming().amountNaira) >= 100.0 &&
+                (
+                  (
+                    exists(/databases/$(database)/documents/settings/coin-economy) &&
+                    'nairaPerCoin' in get(/databases/$(database)/documents/settings/coin-economy).data.payload &&
+                    asFloat(get(/databases/$(database)/documents/settings/coin-economy).data.payload.nairaPerCoin) > 0.0
+                  )
+                    ? (asFloat(incoming().amountCoins) <= (asFloat(incoming().amountNaira) / asFloat(get(/databases/$(database)/documents/settings/coin-economy).data.payload.nairaPerCoin)) + 1.0)
+                    : (asFloat(incoming().amountCoins) <= asFloat(incoming().amountNaira) + 1.0)
+                ) &&
+                getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastDepositTxId == txId
+              ) ||
+              (
+                incoming().type in ['tip', 'sync_entry', 'standard_upload', 'premium_upload', 'stream_charge', 'download_charge', 'ai_lyrics_sync'] &&
+                incoming().status == 'completed' &&
+                asFloat(getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.kmCoins) <=
+                  asFloat(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.kmCoins) - asFloat(incoming().amountCoins) + 0.01
+              ) ||
+              (
+                incoming().type == 'ai_lyrics_refund' &&
+                incoming().status == 'completed' &&
+                'relatedSyncTxId' in incoming() &&
+                isValidId(incoming().relatedSyncTxId) &&
+                incoming().relatedSyncTxId.matches('^tx_aisync_[a-zA-Z0-9_\\-]+$') &&
+                txId == ('tx_airf_' + incoming().relatedSyncTxId) &&
+                exists(/databases/$(database)/documents/transactions/$(incoming().relatedSyncTxId)) &&
+                matchesRelatedSyncTx(get(/databases/$(database)/documents/transactions/$(incoming().relatedSyncTxId)).data, request.auth.uid, incoming().amountCoins) &&
+                exists(/databases/$(database)/documents/settings/karaoke-ai-config) &&
+                get(/databases/$(database)/documents/settings/karaoke-ai-config).data.payload.failedRequestRefund == true &&
+                getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastRefundTxId == txId
+              )
+            )
+          ) || (
+            // Legitimate atomic Royalty ledger record created for track uploader when their kmCoins increases in the same commit
+            incoming().type == 'royalty' &&
+            incoming().status == 'completed' &&
+            incoming().userId != request.auth.uid &&
+            asFloat(incoming().amountCoins) <= 500.0 &&
+            exists(/databases/$(database)/documents/users/$(incoming().userId)) &&
+            asFloat(getAfter(/databases/$(database)/documents/users/$(incoming().userId)).data.kmCoins) >=
+              asFloat(get(/databases/$(database)/documents/users/$(incoming().userId)).data.kmCoins) + asFloat(incoming().amountCoins) - 0.01
+          )
+        );
+
+      // Terminal State Locking: Only pending transactions can be finalized by Admin, or Super Admin syncs adminAclUids
+      allow update: if isAuthenticatedAccount() && isValidId(txId) && isValidTransaction(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt && (
+          (
+            isSuperAdminEmail() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['adminAclUids'])
+          ) || (
+            isAdmin() &&
+            incoming().updatedAt == request.time &&
+            (existing().status == 'pending' || isSuperAdminEmail()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'verifiedAccountName', 'rejectionReason', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // 5. /syncRoomPasses/{userId} (Paid 3-Hour Live Sync Room Access Passes)
+    match /syncRoomPasses/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || existing().activeInRoom == true || isSuperAdminEmail());
+
+      allow create: if isAuthenticatedAccount() && isValidId(userId) && isValidSyncRoomPass(incoming()) &&
+        incoming().userId == userId &&
+        incoming().grantedAt == request.time &&
+        incoming().updatedAt == request.time &&
+        incoming().expiresAt > request.time &&
+        incoming().expiresAt <= request.time + duration.value(168, 'h') && (
+          isAdmin() || (
+            isOwner(userId) &&
+            exists(/databases/$(database)/documents/users/$(userId)) &&
+            get(/databases/$(database)/documents/users/$(userId)).data.status == 'active' && (
+              (
+                incoming().feePaid > 0 &&
+                asFloat(getAfter(/databases/$(database)/documents/users/$(userId)).data.kmCoins) <=
+                  asFloat(get(/databases/$(database)/documents/users/$(userId)).data.kmCoins) - asFloat(incoming().feePaid) + 0.01
+              ) ||
+              (
+                incoming().feePaid == 0 &&
+                exists(/databases/$(database)/documents/settings/sync-room-settings) &&
+                (
+                  get(/databases/$(database)/documents/settings/sync-room-settings).data.payload.feeEnabled == false ||
+                  get(/databases/$(database)/documents/settings/sync-room-settings).data.payload.freeEntryToggle == true ||
+                  get(/databases/$(database)/documents/settings/sync-room-settings).data.payload.entryFeeCoins == 0
+                )
+              )
+            )
+          )
+        );
+
+      allow update: if isAuthenticatedAccount() && isValidId(userId) && isValidSyncRoomPass(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            isOwner(userId) &&
+            exists(/databases/$(database)/documents/users/$(userId)) &&
+            get(/databases/$(database)/documents/users/$(userId)).data.status == 'active' && (
+              (
+                // Case 1: Leave / Re-enter / Switch Room during unexpired 3-hour window (0 coins deducted — requires feePaid > 0 if Paid Mode is active!)
+                existing().expiresAt > request.time &&
+                (
+                  existing().feePaid > 0 ||
+                  !exists(/databases/$(database)/documents/settings/sync-room-settings) ||
+                  get(/databases/$(database)/documents/settings/sync-room-settings).data.payload.feeEnabled == false ||
+                  get(/databases/$(database)/documents/settings/sync-room-settings).data.payload.freeEntryToggle == true ||
+                  get(/databases/$(database)/documents/settings/sync-room-settings).data.payload.entryFeeCoins == 0
+                ) &&
+                incoming().grantedAt == existing().grantedAt &&
+                incoming().expiresAt == existing().expiresAt &&
+                incoming().grantedAtMs == existing().grantedAtMs &&
+                incoming().expiresAtMs == existing().expiresAtMs &&
+                incoming().feePaid == existing().feePaid &&
+                incoming().txId == existing().txId &&
+                incoming().durationMinutes == existing().durationMinutes &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['activeInRoom', 'currentRoomId', 'userName', 'updatedAt'])
+              ) ||
+              (
+                // Case 2: Renewing expired (or Free->Paid upgraded) pass via atomic KM Coin deduction (or free when admin disabled fee)
+                incoming().grantedAt == request.time &&
+                incoming().expiresAt > request.time &&
+                incoming().expiresAt <= request.time + duration.value(168, 'h') && (
+                  (
+                    incoming().feePaid > 0 &&
+                    asFloat(getAfter(/databases/$(database)/documents/users/$(userId)).data.kmCoins) <=
+                      asFloat(get(/databases/$(database)/documents/users/$(userId)).data.kmCoins) - asFloat(incoming().feePaid) + 0.01
+                  ) ||
+                  (
+                    incoming().feePaid == 0 &&
+                    exists(/databases/$(database)/documents/settings/sync-room-settings) &&
+                    (
+                      get(/databases/$(database)/documents/settings/sync-room-settings).data.payload.feeEnabled == false ||
+                      get(/databases/$(database)/documents/settings/sync-room-settings).data.payload.freeEntryToggle == true ||
+                      get(/databases/$(database)/documents/settings/sync-room-settings).data.payload.entryFeeCoins == 0
+                    )
+                  )
+                )
+              )
+            )
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // 6. /syncRooms/{roomId} (Custom User/Artist Sync Rooms, Members & Live Chat)
+    match /syncRooms/{roomId} {
+      allow get: if isSignedIn() && isValidId(roomId);
+      allow list: if isSignedIn();
+
+      allow create: if isAuthenticatedAccount() && isValidId(roomId) && isValidCustomSyncRoom(incoming()) &&
+        incoming().id == roomId &&
+        incoming().creatorId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() || (
+            exists(/databases/$(database)/documents/syncRoomPasses/$(request.auth.uid)) &&
+            get(/databases/$(database)/documents/syncRoomPasses/$(request.auth.uid)).data.expiresAt > request.time
+          )
+        );
+
+      allow update: if isAuthenticatedAccount() && isValidId(roomId) && isValidCustomSyncRoom(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().creatorId == existing().creatorId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          existing().creatorId == request.auth.uid || (
+            exists(/databases/$(database)/documents/syncRoomPasses/$(request.auth.uid)) &&
+            get(/databases/$(database)/documents/syncRoomPasses/$(request.auth.uid)).data.expiresAt > request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['trackId', 'mediaType', 'isPlaying', 'positionSec', 'hostName', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(roomId) && (isAdmin() || (isAuthenticatedAccount() && existing().creatorId == request.auth.uid));
+
+      // Subcollection: Room Members (Creator has the right to kick/remove any member)
+      match /members/{memberId} {
+        allow get: if isSignedIn() && isValidId(roomId) && isValidId(memberId);
+        allow list: if isSignedIn();
+
+        allow create: if isAuthenticatedAccount() && isValidId(roomId) && isValidId(memberId) &&
+          isValidSyncRoomMember(incoming()) &&
+          incoming().uid == memberId &&
+          incoming().joinedAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/syncRooms/$(roomId)) && (
+            isAdmin() || (
+              isOwner(memberId) &&
+              incoming().kicked == false &&
+              exists(/databases/$(database)/documents/syncRoomPasses/$(memberId)) &&
+              get(/databases/$(database)/documents/syncRoomPasses/$(memberId)).data.expiresAt > request.time
+            )
+          );
+
+        allow update: if isAuthenticatedAccount() && isValidId(roomId) && isValidId(memberId) &&
+          isValidSyncRoomMember(incoming()) &&
+          incoming().uid == existing().uid &&
+          incoming().joinedAt == existing().joinedAt &&
+          incoming().updatedAt == request.time && (
+            isAdmin() ||
+            (
+              exists(/databases/$(database)/documents/syncRooms/$(roomId)) &&
+              get(/databases/$(database)/documents/syncRooms/$(roomId)).data.creatorId == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['kicked', 'updatedAt'])
+            ) ||
+            (
+              isOwner(memberId) &&
+              existing().kicked == false &&
+              incoming().kicked == false &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'avatarUrl', 'role', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isAuthenticatedAccount() && isValidId(roomId) && isValidId(memberId) && (
+          isAdmin() ||
+          isOwner(memberId) ||
+          (
+            exists(/databases/$(database)/documents/syncRooms/$(roomId)) &&
+            get(/databases/$(database)/documents/syncRooms/$(roomId)).data.creatorId == request.auth.uid
+          )
+        );
+      }
+
+      // Subcollection: Live Room Chat & Coin Gift Announcements
+      match /messages/{msgId} {
+        allow get: if isSignedIn() && isValidId(roomId) && isValidId(msgId);
+        allow list: if isSignedIn();
+
+        allow create: if isAuthenticatedAccount() && isValidId(roomId) && isValidId(msgId) &&
+          isValidSyncRoomMessage(incoming()) &&
+          incoming().id == msgId &&
+          incoming().roomId == roomId &&
+          incoming().senderId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/syncRooms/$(roomId)) && (
+            isAdmin() || (
+              exists(/databases/$(database)/documents/syncRoomPasses/$(request.auth.uid)) &&
+              get(/databases/$(database)/documents/syncRoomPasses/$(request.auth.uid)).data.expiresAt > request.time
+            )
+          );
+
+        allow update: if false;
+        allow delete: if isValidId(roomId) && isValidId(msgId) && (
+          isAdmin() || (
+            isAuthenticatedAccount() &&
+            exists(/databases/$(database)/documents/syncRooms/$(roomId)) &&
+            get(/databases/$(database)/documents/syncRooms/$(roomId)).data.creatorId == request.auth.uid
+          )
+        );
+      }
+    }
+
+    // 7. /verificationRequests/{reqId}
+    match /verificationRequests/{reqId} {
+      allow get: if isSignedIn() && isValidId(reqId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isSuperAdminEmail() || isInAdminAcl(existing()));
+
+      allow create: if isAuthenticatedAccount() && isValidId(reqId) && isValidVerificationRequest(incoming()) &&
+        incoming().id == reqId &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid));
+
+      allow update: if isAuthenticatedAccount() && isValidId(reqId) && isValidVerificationRequest(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt && (
+          (
+            isSuperAdminEmail() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['adminAclUids'])
+          ) || (
+            incoming().updatedAt == request.time && (
+              isAdmin() || (
+                existing().userId == request.auth.uid &&
+                existing().status == 'rejected' &&
+                incoming().status == 'pending' &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['stageName', 'legalName', 'phone', 'country', 'genre', 'note', 'status', 'updatedAt'])
+              )
+            )
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(reqId);
+    }
+
+    // 7B. /mediaRepairRequests/{reqId} (Artist Media Repair Requests pending Admin Review & Optional KM Coin Deduction)
+    match /mediaRepairRequests/{reqId} {
+      allow get: if isSignedIn() && isValidId(reqId) && (resource == null || existing().artistId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().artistId == request.auth.uid || isSuperAdminEmail() || isInAdminAcl(existing()));
+
+      allow create: if isAuthenticatedAccount() && isValidId(reqId) && isValidMediaRepairRequest(incoming()) &&
+        incoming().id == reqId &&
+        incoming().artistId == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().chargedCoins == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
+        exists(/databases/$(database)/documents/tracks/$(incoming().trackId)) &&
+        get(/databases/$(database)/documents/tracks/$(incoming().trackId)).data.uploaderId == request.auth.uid;
+
+      allow update: if isAuthenticatedAccount() && isValidId(reqId) && isValidMediaRepairRequest(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().trackId == existing().trackId &&
+        incoming().artistId == existing().artistId &&
+        incoming().createdAt == existing().createdAt && (
+          (
+            isSuperAdminEmail() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['adminAclUids'])
+          ) || (
+            isAdmin() &&
+            (existing().status == 'pending' || isSuperAdminEmail()) &&
+            incoming().updatedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'chargedCoins', 'rejectionReason', 'reviewedBy', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(reqId);
+    }
+
+    // 8. /messages/{msgId}
+    match /messages/{msgId} {
+      allow get: if isSignedIn() && isValidId(msgId) && (existing().artistId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().artistId == request.auth.uid || isSuperAdminEmail() || isInAdminAcl(existing()));
+
+      allow create: if isAuthenticatedAccount() && isValidId(msgId) && isValidDirectMessage(incoming()) &&
+        incoming().id == msgId &&
+        incoming().senderId == request.auth.uid &&
+        incoming().createdAt == request.time && (
+          isAdmin() || (
+            incoming().artistId == request.auth.uid &&
+            incoming().senderRole in ['artist', 'listener'] &&
+            exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active'
+          )
+        );
+
+      allow update: if isAuthenticatedAccount() && isValidId(msgId) && isValidDirectMessage(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().artistId == existing().artistId &&
+        incoming().senderId == existing().senderId &&
+        incoming().createdAt == existing().createdAt && (
+          (
+            isSuperAdminEmail() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['adminAclUids'])
+          ) || (
+            (isAdmin() || existing().artistId == request.auth.uid) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['read'])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(msgId);
+    }
+
+    // 9. /notifications/{notifId}
+    match /notifications/{notifId} {
+      allow get: if isAdmin() && isValidId(notifId);
+      allow list: if isSignedIn() && (existing().authorId == request.auth.uid || isSuperAdminEmail() || isInAdminAcl(existing()));
+
+      allow create: if isAuthenticatedAccount() && isValidId(notifId) && isValidAdminAlert(incoming()) &&
+        incoming().id == notifId &&
+        incoming().authorId == request.auth.uid &&
+        incoming().read == false &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid));
+
+      allow update: if isAdmin() && isValidId(notifId) && isValidAdminAlert(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().authorId == existing().authorId &&
+        incoming().createdAt == existing().createdAt && (
+          (
+            isSuperAdminEmail() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['adminAclUids'])
+          ) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['read'])
+        );
+
+      allow delete: if isAdmin() && isValidId(notifId);
+    }
+
+    // 10. /auditLogs/{logId} (Immutable Append-Only Admin Ledger; only Super Admin can sync adminAclUids)
+    match /auditLogs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isSignedIn() && (existing().actorId == request.auth.uid || isSuperAdminEmail() || isInAdminAcl(existing()));
+
+      allow create: if isAdmin() && isValidId(logId) && isValidAuditLog(incoming()) &&
+        incoming().id == logId &&
+        incoming().actorId == request.auth.uid &&
+        incoming().createdAt == request.time;
+
+      allow update: if isSuperAdminEmail() && isValidId(logId) && isValidAuditLog(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().actorId == existing().actorId &&
+        incoming().actorName == existing().actorName &&
+        incoming().action == existing().action &&
+        incoming().details == existing().details &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['adminAclUids']);
+
+      allow delete: if false;
+    }
+
+    // 11. /settings/{settingId} (Real-time Theme, Master Controls, Sync Room Fee, Coin Economy, Cover Studio & Royalty Economy)
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && settingId in [
+        'global-settings', 'master-controls', 'theme', 'sync-room-settings', 'coin-economy', 'karaoke-ai-config', 'cover-studio', 'royaltyEconomy'
+      ];
+      allow list: if false;
+
+      allow create, update: if isAdmin() && isValidId(settingId) && (
+        (
+          settingId in ['global-settings', 'master-controls', 'theme', 'sync-room-settings', 'coin-economy', 'karaoke-ai-config', 'cover-studio'] &&
+          isValidPlatformSetting(incoming()) &&
+          incoming().updatedBy == request.auth.uid &&
+          incoming().updatedAt == request.time && (
+            resource == null || (
+              incoming().kind == existing().kind &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['payload', 'updatedBy', 'updatedByName', 'updatedAtIso', 'updatedAt'])
+            )
+          )
+        ) || (
+          settingId == 'royaltyEconomy' &&
+          isValidRoyaltyEconomySetting(incoming()) &&
+          incoming().updatedAt == request.time && (
+            resource == null || incoming().id == existing().id
+          )
+        )
+      );
+
+      allow delete: if false;
+    }
+
+    // 12. /mediaFiles/{mediaId} (Permanent Cloud Binary Media Vault & Master-Gated Chunks)
+    match /mediaFiles/{mediaId} {
+      allow get: if isValidId(mediaId) && (
+        resource == null ||
+        existing().status == 'ready' ||
+        (isSignedIn() && existing().uploaderId == request.auth.uid) ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (existing().uploaderId == request.auth.uid || isSuperAdminEmail());
+
+      allow create: if isAuthenticatedAccount() && isValidId(mediaId) && isValidMediaManifest(incoming()) &&
+        incoming().id == mediaId &&
+        incoming().uploaderId == request.auth.uid &&
+        incoming().status == 'uploading' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active'
+          )
+        );
+
+      allow update: if isAuthenticatedAccount() && isValidId(mediaId) && isValidMediaManifest(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().uploaderId == existing().uploaderId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            // Action: Finalize manifest status from 'uploading' to 'ready' once all chunks are committed
+            existing().uploaderId == request.auth.uid &&
+            existing().status == 'uploading' &&
+            incoming().status == 'ready' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(mediaId) && (
+        isAdmin() ||
+        (isAuthenticatedAccount() && existing().uploaderId == request.auth.uid && existing().status == 'uploading')
+      );
+
+      // Subcollection: Binary Chunks (Master Gate checked against parent /mediaFiles/{mediaId})
+      match /chunks/{chunkId} {
+        allow get: if isValidId(mediaId) && isValidId(chunkId) &&
+          exists(/databases/$(database)/documents/mediaFiles/$(mediaId)) && (
+            get(/databases/$(database)/documents/mediaFiles/$(mediaId)).data.status == 'ready' ||
+            (isSignedIn() && get(/databases/$(database)/documents/mediaFiles/$(mediaId)).data.uploaderId == request.auth.uid) ||
+            isAdmin()
+          );
+        allow list: if isSignedIn() && (existing().uploaderId == request.auth.uid || isAdmin());
+
+        allow create: if isAuthenticatedAccount() && isValidId(mediaId) && isValidId(chunkId) &&
+          isValidMediaChunk(incoming()) &&
+          incoming().mediaId == mediaId &&
+          incoming().uploaderId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/mediaFiles/$(mediaId)) &&
+          get(/databases/$(database)/documents/mediaFiles/$(mediaId)).data.uploaderId == request.auth.uid &&
+          get(/databases/$(database)/documents/mediaFiles/$(mediaId)).data.status == 'uploading' &&
+          incoming().index < get(/databases/$(database)/documents/mediaFiles/$(mediaId)).data.chunkCount;
+
+        allow update: if isAuthenticatedAccount() && isValidId(mediaId) && isValidId(chunkId) &&
+          isValidMediaChunk(incoming()) &&
+          incoming().mediaId == existing().mediaId &&
+          incoming().uploaderId == existing().uploaderId &&
+          incoming().index == existing().index &&
+          exists(/databases/$(database)/documents/mediaFiles/$(mediaId)) &&
+          get(/databases/$(database)/documents/mediaFiles/$(mediaId)).data.uploaderId == request.auth.uid &&
+          get(/databases/$(database)/documents/mediaFiles/$(mediaId)).data.status == 'uploading' &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['byteLength', 'data', 'createdAt']);
+
+        allow delete: if isValidId(mediaId) && isValidId(chunkId) && (
+          isAdmin() || (
+            isAuthenticatedAccount() &&
+            exists(/databases/$(database)/documents/mediaFiles/$(mediaId)) &&
+            get(/databases/$(database)/documents/mediaFiles/$(mediaId)).data.uploaderId == request.auth.uid &&
+            get(/databases/$(database)/documents/mediaFiles/$(mediaId)).data.status == 'uploading'
+          )
+        );
+      }
+    }
+
+    // 13. /userNotifications/{notifId} (Event-driven Push & In-App Notifications)
+    match /userNotifications/{notifId} {
+      allow get: if isValidId(notifId) && (
+        resource == null ||
+        existing().recipientUid == 'all' ||
+        (isSignedIn() && existing().recipientUid == request.auth.uid) ||
+        isAdmin()
+      );
+      allow list: if existing().recipientUid == 'all' ||
+        (isSignedIn() && existing().recipientUid == request.auth.uid) ||
+        isSuperAdminEmail();
+
+      allow create: if isAuthenticatedAccount() && isValidId(notifId) && isValidUserNotification(incoming()) &&
+        incoming().id == notifId &&
+        incoming().senderUid == request.auth.uid &&
+        incoming().createdAt == request.time && (
+          // Only Admins can send 'all' broadcast or 'announcement'/'new_release' alerts
+          isAdmin() || (
+            incoming().recipientUid != 'all' &&
+            incoming().category in ['message', 'account_update'] &&
+            incoming().read == false
+          )
+        );
+
+      allow update: if isAuthenticatedAccount() && isValidId(notifId) && isValidUserNotification(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().recipientUid == existing().recipientUid &&
+        incoming().senderUid == existing().senderUid &&
+        incoming().createdAt == existing().createdAt && (
+          isAdmin() || (
+            existing().recipientUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['read'])
+          )
+        );
+
+      allow delete: if isValidId(notifId) && (
+        isAdmin() ||
+        (isAuthenticatedAccount() && existing().recipientUid == request.auth.uid)
+      );
+    }
+
+    // 14. /toastPopupConfig/{configId} (Dedicated Admin-Controlled Temporary Toast Pop-Up Settings — Strictly Isolated from Profile Notifications)
+    match /toastPopupConfig/{configId} {
+      allow get: if configId == 'global';
+      allow list: if false;
+
+      allow create: if isAdmin() && configId == 'global' &&
+        isValidToastPopupConfig(incoming()) &&
+        incoming().id == 'global' &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isAdmin() && configId == 'global' &&
+        isValidToastPopupConfig(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    // 15. /songLyrics/{songId} (KamweFlex Karaoke-Style Synchronized Lyrics Studio & Admin Review)
+    match /songLyrics/{songId} {
+      allow get: if isValidId(songId) && (
+        resource == null ||
+        existing().status == 'published' ||
+        (isSignedIn() && existing().artistId == request.auth.uid) ||
+        isAdmin()
+      );
+      allow list: if existing().status == 'published' ||
+        (isSignedIn() && existing().artistId == request.auth.uid) ||
+        isSuperAdminEmail() ||
+        isInAdminAcl(existing());
+
+      allow create: if isAuthenticatedAccount() && isValidId(songId) && isValidSongLyrics(incoming()) &&
+        incoming().songId == songId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            incoming().artistId == request.auth.uid &&
+            (
+              incoming().status in ['draft', 'synced', 'pending_review'] ||
+              (
+                incoming().status == 'published' &&
+                exists(/databases/$(database)/documents/settings/karaoke-ai-config) &&
+                get(/databases/$(database)/documents/settings/karaoke-ai-config).data.payload.requireApproval == false
+              )
+            ) &&
+            exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
+            exists(/databases/$(database)/documents/tracks/$(songId)) &&
+            get(/databases/$(database)/documents/tracks/$(songId)).data.uploaderId == request.auth.uid
+          )
+        );
+
+      allow update: if isAuthenticatedAccount() && isValidId(songId) && isValidSongLyrics(incoming()) &&
+        incoming().songId == existing().songId &&
+        incoming().artistId == existing().artistId &&
+        incoming().createdAt == existing().createdAt && (
+          (
+            isSuperAdminEmail() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['adminAclUids'])
+          ) || (
+            incoming().updatedAt == request.time && (
+              isAdmin() || (
+                existing().artistId == request.auth.uid &&
+                (
+                  incoming().status in ['draft', 'synced', 'pending_review'] ||
+                  (
+                    incoming().status == 'published' &&
+                    exists(/databases/$(database)/documents/settings/karaoke-ai-config) &&
+                    get(/databases/$(database)/documents/settings/karaoke-ai-config).data.payload.requireApproval == false
+                  )
+                ) &&
+                exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+                get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'artistName', 'trackTitle', 'lyricsText', 'syncedLyrics',
+                  'synchronizationMethod', 'language', 'status', 'approvalState', 'visibility',
+                  'aiSyncConfidenceAvg', 'lastAiSyncStatus', 'lastAiSyncError',
+                  'hasManualEdits', 'wordSyncEnabled',
+                  'lastEditedByUid', 'lastEditedByName', 'lastEditedByRole',
+                  'version', 'submittedAtIso', 'approvedAtIso', 'updatedAtIso', 'updatedAt'
+                ])
+              )
+            )
+          )
+        );
+
+      allow delete: if isValidId(songId) && (
+        isAdmin() || (
+          isAuthenticatedAccount() &&
+          existing().artistId == request.auth.uid &&
+          existing().status in ['draft', 'rejected']
+        )
+      );
+
+      // Subcollection: Immutable Version History Snapshots (/songLyrics/{songId}/versions/{versionId})
+      match /versions/{versionId} {
+        allow get: if isSignedIn() && isValidId(songId) && isValidId(versionId) && (
+          isAdmin() ||
+          (resource != null && existing().artistId == request.auth.uid)
+        );
+        allow list: if isSignedIn() && (
+          existing().artistId == request.auth.uid ||
+          isSuperAdminEmail() ||
+          isInAdminAcl(existing())
+        );
+
+        allow create: if isAuthenticatedAccount() && isValidId(songId) && isValidId(versionId) &&
+          isValidSongLyricsVersion(incoming()) &&
+          incoming().id == versionId &&
+          incoming().songId == songId &&
+          incoming().actorUid == request.auth.uid &&
+          incoming().createdAt == request.time && (
+            isAdmin() || (
+              incoming().artistId == request.auth.uid &&
+              incoming().actorRole == 'artist' &&
+              exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
+              exists(/databases/$(database)/documents/tracks/$(songId)) &&
+              get(/databases/$(database)/documents/tracks/$(songId)).data.uploaderId == request.auth.uid
+            )
+          );
+
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+
+    // 16. /userFollows/{followId} (KamweFlex Follower Graph)
+    match /userFollows/{followId} {
+      allow get: if isValidId(followId) && (
+        resource == null ||
+        existing().status == 'active' ||
+        isAdmin()
+      );
+      allow list: if (isSignedIn() && (existing().followerId == request.auth.uid || existing().followingId == request.auth.uid)) ||
+        isSuperAdminEmail();
+
+      allow create: if isAuthenticatedAccount() && isValidId(followId) && isValidUserFollow(incoming()) &&
+        incoming().id == followId &&
+        followId == (request.auth.uid + '_' + incoming().followingId) &&
+        incoming().followerId == request.auth.uid &&
+        incoming().followerId != incoming().followingId &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
+        exists(/databases/$(database)/documents/users/$(incoming().followingId)) &&
+        get(/databases/$(database)/documents/users/$(incoming().followingId)).data.status == 'active';
+
+      allow update: if false;
+
+      allow delete: if isValidId(followId) && (
+        isAdmin() || (
+          isAuthenticatedAccount() &&
+          existing().followerId == request.auth.uid
+        )
+      );
+    }
+
+    // 17. /socialPosts/{postId} (KamweFlex Social Feed: Listening Activity, Favorites, Public Spotify Playlists)
+    match /socialPosts/{postId} {
+      allow get: if isValidId(postId) && (
+        resource == null ||
+        existing().status == 'active' ||
+        (isSignedIn() && existing().authorId == request.auth.uid) ||
+        isAdmin()
+      );
+      allow list: if existing().status == 'active' ||
+        (isSignedIn() && existing().authorId == request.auth.uid) ||
+        isSuperAdminEmail();
+
+      allow create: if isAuthenticatedAccount() && isValidId(postId) && isValidSocialPost(incoming()) &&
+        incoming().id == postId &&
+        incoming().authorId == request.auth.uid &&
+        incoming().likesCount == 0 &&
+        incoming().commentsCount == 0 &&
+        incoming().status == 'active' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active';
+
+      allow update: if isAuthenticatedAccount() && isValidId(postId) && isValidSocialPost(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().authorId == existing().authorId &&
+        incoming().postType == existing().postType &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            // Action 1: Author edits post caption
+            existing().authorId == request.auth.uid &&
+            existing().status == 'active' &&
+            incoming().status == 'active' &&
+            incoming().likesCount == existing().likesCount &&
+            incoming().commentsCount == existing().commentsCount &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'updatedAt'])
+          ) || (
+            // Action 2: Atomic +1 Like (Pillar 7 existsAfter)
+            existing().status == 'active' &&
+            incoming().likesCount == existing().likesCount + 1 &&
+            !exists(/databases/$(database)/documents/socialPosts/$(postId)/likes/$(request.auth.uid)) &&
+            existsAfter(/databases/$(database)/documents/socialPosts/$(postId)/likes/$(request.auth.uid)) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt'])
+          ) || (
+            // Action 3: Atomic -1 Unlike (Pillar 7 !existsAfter)
+            existing().status == 'active' &&
+            existing().likesCount > 0 &&
+            incoming().likesCount == existing().likesCount - 1 &&
+            exists(/databases/$(database)/documents/socialPosts/$(postId)/likes/$(request.auth.uid)) &&
+            !existsAfter(/databases/$(database)/documents/socialPosts/$(postId)/likes/$(request.auth.uid)) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt'])
+          ) || (
+            // Action 4: Atomic +1 Comment (Pillar 7 existsAfter via lastCommentId)
+            existing().status == 'active' &&
+            'lastCommentId' in incoming() &&
+            isValidId(incoming().lastCommentId) &&
+            incoming().commentsCount == existing().commentsCount + 1 &&
+            !exists(/databases/$(database)/documents/socialPosts/$(postId)/comments/$(incoming().lastCommentId)) &&
+            existsAfter(/databases/$(database)/documents/socialPosts/$(postId)/comments/$(incoming().lastCommentId)) &&
+            getAfter(/databases/$(database)/documents/socialPosts/$(postId)/comments/$(incoming().lastCommentId)).data.authorId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'lastCommentId', 'updatedAt'])
+          ) || (
+            // Action 5: Atomic -1 Comment Delete (Pillar 7 !existsAfter via lastCommentId)
+            existing().status == 'active' &&
+            'lastCommentId' in incoming() &&
+            isValidId(incoming().lastCommentId) &&
+            existing().commentsCount > 0 &&
+            incoming().commentsCount == existing().commentsCount - 1 &&
+            exists(/databases/$(database)/documents/socialPosts/$(postId)/comments/$(incoming().lastCommentId)) &&
+            !existsAfter(/databases/$(database)/documents/socialPosts/$(postId)/comments/$(incoming().lastCommentId)) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'lastCommentId', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(postId) && (
+        isAdmin() || (
+          isAuthenticatedAccount() &&
+          existing().authorId == request.auth.uid
+        )
+      );
+
+      // Subcollection: Master-Gated Post Likes / Reactions
+      match /likes/{likeUserId} {
+        allow get: if isValidId(postId) && isValidId(likeUserId) && (
+          resource == null ||
+          existing().status == 'active' ||
+          isAdmin()
+        );
+        allow list: if existing().status == 'active' || isSuperAdminEmail();
+
+        allow create: if isAuthenticatedAccount() && isValidId(postId) && isValidId(likeUserId) &&
+          likeUserId == request.auth.uid &&
+          isValidSocialPostLike(incoming()) &&
+          incoming().postId == postId &&
+          incoming().userId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
+          exists(/databases/$(database)/documents/socialPosts/$(postId)) &&
+          get(/databases/$(database)/documents/socialPosts/$(postId)).data.status == 'active';
+
+        allow update: if isAuthenticatedAccount() && isValidId(postId) && isValidId(likeUserId) &&
+          likeUserId == request.auth.uid &&
+          isValidSocialPostLike(incoming()) &&
+          incoming().postId == existing().postId &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          exists(/databases/$(database)/documents/socialPosts/$(postId)) &&
+          get(/databases/$(database)/documents/socialPosts/$(postId)).data.status == 'active' &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['reaction', 'userName']);
+
+        allow delete: if isValidId(postId) && isValidId(likeUserId) && (
+          isAdmin() || (
+            isAuthenticatedAccount() &&
+            likeUserId == request.auth.uid &&
+            existing().userId == request.auth.uid
+          )
+        );
+      }
+
+      // Subcollection: Master-Gated Post Comments
+      match /comments/{commentId} {
+        allow get: if isValidId(postId) && isValidId(commentId) && (
+          resource == null ||
+          existing().status == 'active' ||
+          isAdmin()
+        );
+        allow list: if existing().status == 'active' || isSuperAdminEmail();
+
+        allow create: if isAuthenticatedAccount() && isValidId(postId) && isValidId(commentId) &&
+          isValidSocialPostComment(incoming()) &&
+          incoming().id == commentId &&
+          incoming().postId == postId &&
+          incoming().authorId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
+          exists(/databases/$(database)/documents/socialPosts/$(postId)) &&
+          get(/databases/$(database)/documents/socialPosts/$(postId)).data.status == 'active';
+
+        allow update: if false;
+
+        allow delete: if isValidId(postId) && isValidId(commentId) && (
+          isAdmin() || (
+            isAuthenticatedAccount() && (
+              existing().authorId == request.auth.uid || (
+                exists(/databases/$(database)/documents/socialPosts/$(postId)) &&
+                get(/databases/$(database)/documents/socialPosts/$(postId)).data.authorId == request.auth.uid
+              )
+            )
+          )
+        );
+      }
+    }
+
+    // 18. /onlinePresence/{sessionId} (Cloud Live Online Users & Admin Real-Time Presence Actions)
+    match /onlinePresence/{sessionId} {
+      allow get: if isSignedIn() && isValidId(sessionId) && (
+        resource == null ||
+        existing().userId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().userId == request.auth.uid ||
+        isSuperAdminEmail() ||
+        isInAdminAcl(existing())
+      );
+
+      allow create: if isAuthenticatedAccount() && isValidId(sessionId) && isValidOnlinePresence(incoming()) &&
+        incoming().clientId == sessionId &&
+        incoming().userId == request.auth.uid &&
+        !('adminCommand' in incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isAuthenticatedAccount() && isValidId(sessionId) && isValidOnlinePresence(incoming()) &&
+        incoming().clientId == existing().clientId &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt && (
+          (
+            isSuperAdminEmail() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['adminAclUids'])
+          ) || (
+            incoming().updatedAt == request.time && (
+              isAdmin() || (
+                existing().userId == request.auth.uid &&
+                !('adminCommand' in incoming()) &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'visitorId', 'userName', 'userRole', 'avatarUrl',
+                  'activePage', 'inSync', 'syncRoomId', 'inCall', 'callMode',
+                  'listeningTrackTitle', 'listeningArtistName',
+                  'lastSeenMs', 'adminCommand', 'updatedAt'
+                ])
+              )
+            )
+          )
+        );
+
+      allow delete: if isValidId(sessionId) && (
+        isAdmin() || (
+          isAuthenticatedAccount() &&
+          existing().userId == request.auth.uid
+        )
+      );
+    }
+
+    // 19. /docArticles/{articleId} (Kamweflex Documentation Centre Articles)
+    match /docArticles/{articleId} {
+      allow get: if isValidId(articleId) && (
+        resource == null ||
+        (existing().status == 'published' && existing().audience != 'admin') ||
+        isAdmin()
+      );
+      allow list: if (existing().status == 'published' && existing().audience != 'admin') ||
+        isSuperAdminEmail() ||
+        isInAdminAcl(existing());
+
+      allow create: if isAdmin() && isValidId(articleId) && isValidDocArticle(incoming()) &&
+        incoming().id == articleId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isAdmin() && isValidId(articleId) && isValidDocArticle(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(articleId);
+    }
+
+    // 20. /docVersions/{versionId} (Immutable Admin Documentation Version Snapshots)
+    match /docVersions/{versionId} {
+      allow get: if isSignedIn() && isValidId(versionId) && isAdmin();
+      allow list: if isSignedIn() && (isSuperAdminEmail() || isInAdminAcl(existing()));
+
+      allow create: if isAdmin() && isValidId(versionId) && isValidDocVersion(incoming()) &&
+        incoming().id == versionId &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // 21. /docIndexStatus/{statusId} (Admin AI Knowledge Index Status)
+    match /docIndexStatus/{statusId} {
+      allow get: if isSignedIn() && isValidId(statusId) && isAdmin();
+      allow list: if isSignedIn() && isSuperAdminEmail();
+
+      allow create: if isAdmin() && isValidId(statusId) && isValidDocIndexStatus(incoming()) &&
+        incoming().id == statusId &&
+        incoming().rebuiltByUid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isAdmin() && isValidId(statusId) && isValidDocIndexStatus(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().rebuiltByUid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    // 22. /storageDeletionLogs/{logId} (Immutable Storage Deletion & Recovery Ledger)
+    match /storageDeletionLogs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && isAdmin();
+      allow list: if isSignedIn() && (existing().actorUid == request.auth.uid || isSuperAdminEmail() || isInAdminAcl(existing()));
+
+      allow create: if isAdmin() && isValidId(logId) && isValidStorageDeletionLog(incoming()) &&
+        incoming().id == logId &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isSuperAdminEmail() && isValidId(logId);
+    }
+
+    // 23. /storageRbacRoles/{uid} (Super Admin Managed Cloud Storage RBAC Roles)
+    match /storageRbacRoles/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isSignedIn() && (existing().uid == request.auth.uid || isSuperAdminEmail() || isInAdminAcl(existing()));
+
+      allow create: if isSuperAdminEmail() && isValidId(uid) && isValidStorageRbacRole(incoming()) &&
+        incoming().uid == uid &&
+        incoming().assignedByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isSuperAdminEmail() && isValidId(uid) && isValidStorageRbacRole(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().assignedByUid == request.auth.uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isSuperAdminEmail() && isValidId(uid);
+    }
+
+    // 24. /liveBroadcasts/{broadcastId} (Artist Live Video/Audio Broadcast Sessions)
+    match /liveBroadcasts/{broadcastId} {
+      allow get: if isSignedIn() && isValidId(broadcastId);
+      allow list: if isSignedIn() && (existing().status in ['live', 'ended'] || existing().artistId == request.auth.uid || isSuperAdminEmail());
+
+      allow create: if isAuthenticatedAccount() && isValidId(broadcastId) && isValidLiveBroadcast(incoming()) &&
+        incoming().id == broadcastId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            incoming().artistId == request.auth.uid &&
+            exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['artist', 'admin']
+          )
+        );
+
+      allow update: if isAuthenticatedAccount() && isValidId(broadcastId) && isValidLiveBroadcast(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().artistId == existing().artistId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          existing().artistId == request.auth.uid || (
+            exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
+            existingOrZero(incoming(), 'totalGiftsCoins') >= existingOrZero(existing(), 'totalGiftsCoins') &&
+            existingOrZero(incoming(), 'creatorEarnedCoins') >= existingOrZero(existing(), 'creatorEarnedCoins') &&
+            existingOrZero(incoming(), 'platformCommissionCoins') >= existingOrZero(existing(), 'platformCommissionCoins') &&
+            existingOrZero(incoming(), 'totalLikes') >= existingOrZero(existing(), 'totalLikes') &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'viewerCount', 'peakViewerCount', 'totalGiftsCoins', 'platformCommissionCoins',
+              'creatorEarnedCoins', 'giftsCount', 'totalLikes', 'lastGiftAtMs', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(broadcastId) && (
+        isAdmin() ||
+        (isAuthenticatedAccount() && existing().artistId == request.auth.uid)
+      );
+
+      // Subcollection: Live Broadcast Comments & Pinned Chat Feed
+      match /comments/{commentId} {
+        allow get, list: if isSignedIn() && isValidId(broadcastId);
+
+        allow create: if isAuthenticatedAccount() && isValidId(broadcastId) && isValidId(commentId) &&
+          isValidLiveBroadcastComment(incoming()) &&
+          incoming().id == commentId &&
+          incoming().broadcastId == broadcastId &&
+          incoming().senderId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)) &&
+          get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.status == 'live' &&
+          (!('blockedUserIds' in get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data) ||
+            !(request.auth.uid in get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.blockedUserIds)) &&
+          (!('mutedUserIds' in get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data) ||
+            !(request.auth.uid in get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.mutedUserIds));
+
+        allow update: if isAuthenticatedAccount() && isValidId(broadcastId) && isValidId(commentId) &&
+          isValidLiveBroadcastComment(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().broadcastId == existing().broadcastId &&
+          incoming().senderId == existing().senderId && (
+            isAdmin() || (
+              exists(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)) &&
+              get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.artistId == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['isPinned', 'hiddenByHost'])
+            )
+          );
+
+        allow delete: if isAuthenticatedAccount() && isValidId(broadcastId) && isValidId(commentId) && (
+          isAdmin() ||
+          existing().senderId == request.auth.uid || (
+            exists(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)) &&
+            get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.artistId == request.auth.uid
+          )
+        );
+      }
+
+      // Subcollection: Real-Time Active Audience Viewer Presence
+      match /viewers/{viewerId} {
+        allow get, list: if isSignedIn() && isValidId(broadcastId);
+
+        allow create, update: if isAuthenticatedAccount() && isValidId(broadcastId) && isValidId(viewerId) &&
+          isOwner(viewerId) &&
+          isValidLiveBroadcastViewer(incoming()) &&
+          incoming().uid == request.auth.uid &&
+          incoming().broadcastId == broadcastId &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)) &&
+          (!('blockedUserIds' in get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data) ||
+            !(request.auth.uid in get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.blockedUserIds));
+
+        allow delete: if isValidId(broadcastId) && isValidId(viewerId) && (
+          isOwner(viewerId) ||
+          isAdmin() || (
+            isAuthenticatedAccount() &&
+            exists(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)) &&
+            get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.artistId == request.auth.uid
+          )
+        );
+      }
+    }
+
+    // 25. /giftCatalog/{giftId} (Admin-Managed Virtual Gifts for Live Broadcast & Live Sync Room)
+    match /giftCatalog/{giftId} {
+      allow get: if isValidId(giftId) && (resource == null || existing().enabled == true || isAdmin());
+      allow list: if existing().enabled == true || isSuperAdminEmail();
+
+      allow create: if isAdmin() && isValidId(giftId) && isValidGiftCatalogItem(incoming()) &&
+        incoming().id == giftId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isAdmin() && isValidId(giftId) && isValidGiftCatalogItem(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(giftId);
+    }
+
+    // 26. /broadcastReports/{reportId} (Moderation Reports for Live Broadcasts & Comments)
+    match /broadcastReports/{reportId} {
+      allow get: if isSignedIn() && isValidId(reportId) && (
+        resource == null ||
+        existing().reporterId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().reporterId == request.auth.uid ||
+        isSuperAdminEmail() ||
+        isInAdminAcl(existing())
+      );
+
+      allow create: if isAuthenticatedAccount() && isValidId(reportId) &&
+        isValidBroadcastReport(incoming()) &&
+        incoming().id == reportId &&
+        incoming().reporterId == request.auth.uid &&
+        incoming().status == 'open' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isAdmin() && isValidId(reportId) &&
+        isValidBroadcastReport(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().reporterId == existing().reporterId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(reportId);
+    }
+
+    // 27. /distributionReleases/{trackId} (Global 16-DSP Music Distribution Registry)
+    match /distributionReleases/{trackId} {
+      allow get: if isValidId(trackId) && (
+        resource == null ||
+        existing().overallStatus in ['queued_ddex', 'submitted_to_aggregator', 'api_submitted', 'live_verified'] ||
+        isSignedIn()
+      );
+      allow list: if existing().overallStatus in ['queued_ddex', 'submitted_to_aggregator', 'api_submitted', 'live_verified'] || isSignedIn();
+
+      allow create, update: if isAuthenticatedAccount() && isValidId(trackId) &&
+        isValidDistributionRelease(incoming()) &&
+        incoming().trackId == trackId &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            resource == null &&
+            incoming().createdAt == request.time &&
+            incoming().uploaderId == request.auth.uid &&
+            exists(/databases/$(database)/documents/tracks/$(trackId)) &&
+            get(/databases/$(database)/documents/tracks/$(trackId)).data.uploaderId == request.auth.uid
+          ) || (
+            resource != null &&
+            incoming().id == existing().id &&
+            incoming().uploaderId == existing().uploaderId &&
+            incoming().createdAt == existing().createdAt &&
+            existing().uploaderId == request.auth.uid
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(trackId);
+    }
+
+    // 28. /distributionContracts/{contractId}
+    match /distributionContracts/{contractId} {
+      allow get: if isValidId(contractId) && (resource == null || (isSignedIn() && existing().artistId == request.auth.uid) || isAdmin());
+      allow list: if (isSignedIn() && existing().artistId == request.auth.uid) || isSuperAdminEmail() || isInAdminAcl(existing());
+      allow create, update: if isAuthenticatedAccount() && isValidId(contractId) &&
+        isValidDistributionContract(incoming()) &&
+        incoming().id == contractId &&
+        incoming().accepted == true &&
+        incoming().retainsCopyrightOwnership == true &&
+        incoming().excludesPublishingRights == true &&
+        incoming().warrantsFullRights == true &&
+        incoming().acknowledgesTakedownTerms == true &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || (incoming().artistId == request.auth.uid && incoming().status == 'active'));
+      allow delete: if isAdmin() && isValidId(contractId);
+    }
+
+    // 29. /distributionDeliveries/{deliveryId}
+    match /distributionDeliveries/{deliveryId} {
+      allow get: if isValidId(deliveryId) && (resource == null || (isSignedIn() && existing().artistId == request.auth.uid) || isAdmin());
+      allow list: if (isSignedIn() && existing().artistId == request.auth.uid) || isSuperAdminEmail() || isInAdminAcl(existing());
+      allow create: if isAuthenticatedAccount() && isValidId(deliveryId) &&
+        isValidDistributionDelivery(incoming()) &&
+        incoming().id == deliveryId &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        (isAdmin() || incoming().artistId == request.auth.uid);
+      allow update, delete: if false;
+    }
+
+    // 30. /distributorAccounts/{partnerId}
+    match /distributorAccounts/{partnerId} {
+      allow get: if isValidId(partnerId) && isAdmin();
+      allow list: if isSuperAdminEmail() || isInAdminAcl(existing());
+      allow create, update: if isAdmin() && isValidId(partnerId) &&
+        isValidDistributorAccount(incoming()) &&
+        incoming().id == partnerId &&
+        incoming().updatedByUid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(partnerId);
+    }
+
+    // 31. /royaltyStatements/{statementId}
+    match /royaltyStatements/{statementId} {
+      allow get: if isValidId(statementId) && isAdmin();
+      allow list: if isSuperAdminEmail() || isInAdminAcl(existing());
+      allow create, update: if isAdmin() && isValidId(statementId) &&
+        isValidRoyaltyStatement(incoming()) &&
+        incoming().id == statementId &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // 32. /royaltyStatementLines/{lineId}
+    match /royaltyStatementLines/{lineId} {
+      allow get: if isValidId(lineId) && (resource == null || (isSignedIn() && existing().artistId == request.auth.uid) || isAdmin());
+      allow list: if (isSignedIn() && existing().artistId == request.auth.uid) || isSuperAdminEmail() || isInAdminAcl(existing());
+      allow create, update: if isAdmin() && isValidId(lineId) &&
+        isValidRoyaltyStatementLine(incoming()) &&
+        incoming().id == lineId &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // 33. /royaltyBalances/{balanceId}
+    match /royaltyBalances/{balanceId} {
+      allow get: if isValidId(balanceId) && (resource == null || (isSignedIn() && existing().artistId == request.auth.uid) || isAdmin());
+      allow list: if (isSignedIn() && existing().artistId == request.auth.uid) || isSuperAdminEmail() || isInAdminAcl(existing());
+      allow create, update: if isAuthenticatedAccount() && isValidId(balanceId) &&
+        isValidRoyaltyBalance(incoming()) &&
+        incoming().id == balanceId &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            resource != null &&
+            incoming().artistId == existing().artistId &&
+            incoming().currency == existing().currency &&
+            existing().artistId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['availableMinor', 'reservedMinor', 'lastPayoutId', 'updatedAtIso', 'updatedAt']) &&
+            incoming().availableMinor < existing().availableMinor &&
+            incoming().reservedMinor > existing().reservedMinor &&
+            (incoming().availableMinor + incoming().reservedMinor == existing().availableMinor + existing().reservedMinor) &&
+            'lastPayoutId' in incoming() &&
+            existsAfter(/databases/$(database)/documents/royaltyPayouts/$(incoming().lastPayoutId))
+          )
+        );
+      allow delete: if false;
+    }
+
+    // 34. /royaltyTransactions/{txId}
+    match /royaltyTransactions/{txId} {
+      allow get: if isValidId(txId) && (resource == null || (isSignedIn() && existing().artistId == request.auth.uid) || isAdmin());
+      allow list: if (isSignedIn() && existing().artistId == request.auth.uid) || isSuperAdminEmail() || isInAdminAcl(existing());
+      allow create: if isAuthenticatedAccount() && isValidId(txId) &&
+        isValidRoyaltyTransaction(incoming()) &&
+        incoming().id == txId &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdAt == request.time && (
+          isAdmin() || (
+            incoming().artistId == request.auth.uid &&
+            incoming().entryType == 'payout_reserve' &&
+            incoming().amountMinor < 0
+          )
+        );
+      allow update, delete: if false;
+    }
+
+    // 35. /distributionCommissions/{commissionId}
+    match /distributionCommissions/{commissionId} {
+      allow get: if isValidId(commissionId) && isAdmin();
+      allow list: if isSuperAdminEmail() || isInAdminAcl(existing());
+      allow create, update: if isAdmin() && isValidId(commissionId) &&
+        isValidDistributionCommission(incoming()) &&
+        incoming().id == commissionId;
+      allow delete: if false;
+    }
+
+    // 36. /royaltyPayouts/{payoutId}
+    match /royaltyPayouts/{payoutId} {
+      allow get: if isValidId(payoutId) && (resource == null || (isSignedIn() && existing().artistId == request.auth.uid) || isAdmin());
+      allow list: if (isSignedIn() && existing().artistId == request.auth.uid) || isSuperAdminEmail() || isInAdminAcl(existing());
+      allow create, update: if isAuthenticatedAccount() && isValidId(payoutId) &&
+        isValidRoyaltyPayout(incoming()) &&
+        incoming().id == payoutId &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            resource == null &&
+            incoming().status == 'pending' &&
+            incoming().createdAt == request.time &&
+            incoming().artistId == request.auth.uid
+          )
+        );
+      allow delete: if false;
+    }
+
+    // 37. /royaltyAdjustments/{adjustmentId}
+    match /royaltyAdjustments/{adjustmentId} {
+      allow get: if isValidId(adjustmentId) && (resource == null || (isSignedIn() && existing().artistId == request.auth.uid) || isAdmin());
+      allow list: if (isSignedIn() && existing().artistId == request.auth.uid) || isSuperAdminEmail() || isInAdminAcl(existing());
+      allow create: if isAdmin() && isValidId(adjustmentId) &&
+        isValidRoyaltyAdjustment(incoming()) &&
+        incoming().id == adjustmentId &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // 38. /distributionAuditLogs/{logId}
+    match /distributionAuditLogs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isSuperAdminEmail() || isInAdminAcl(existing());
+      allow create: if isAuthenticatedAccount() && isValidId(logId) &&
+        isValidDistributionAuditLog(incoming()) &&
+        incoming().id == logId &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}

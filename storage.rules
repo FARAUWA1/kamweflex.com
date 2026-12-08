@@ -1,0 +1,145 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Default deny for unspecified paths (except verified sole Super Admin for Bucket File Manager)
+    match /{allPaths=**} {
+      allow read, write: if isSuperAdmin();
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isSuperAdmin() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        ('email' in request.auth.token) &&
+        request.auth.token.email.matches('(?i)^davidfarauwa1@gmail\\.com$');
+    }
+
+    function isValidAudioType() {
+      return request.resource.contentType.matches('audio/.*') &&
+        !request.resource.contentType.matches('.*(svg|xml|html|javascript).*');
+    }
+
+    function isValidVideoType() {
+      return request.resource.contentType.matches('video/.*') &&
+        !request.resource.contentType.matches('.*(svg|xml|html|javascript).*');
+    }
+
+    function isValidRasterImageType() {
+      return request.resource.contentType.matches('image/.*') &&
+        !request.resource.contentType.matches('image/svg\\+xml') &&
+        !request.resource.contentType.matches('.*(xml|html|javascript).*');
+    }
+
+    function isValidDocumentType() {
+      return (
+        request.resource.contentType == 'application/pdf' ||
+        request.resource.contentType == 'text/plain' ||
+        request.resource.contentType == 'text/csv' ||
+        request.resource.contentType == 'application/msword' ||
+        request.resource.contentType == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+        request.resource.contentType == 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
+        request.resource.contentType == 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+      ) && !request.resource.contentType.matches('.*(svg|xml|html|javascript).*');
+    }
+
+    // =========================================================================
+    // PRIMARY CLEAN CLOUD STORAGE STRUCTURE (/media/{category}/{uid}/{fileName})
+    // =========================================================================
+
+    // Primary audio uploads (/media/audio/{uid}/{fileName})
+    match /media/audio/{userId}/{fileName} {
+      allow read: if true;
+      allow create, update: if isSignedIn() &&
+        (request.auth.uid == userId || isSuperAdmin()) &&
+        request.resource.size > 0 &&
+        request.resource.size <= 150 * 1024 * 1024 &&
+        isValidAudioType();
+      allow delete: if isSuperAdmin() || (isSignedIn() && request.auth.uid == userId);
+    }
+
+    // Primary video uploads (/media/video/{uid}/{fileName})
+    match /media/video/{userId}/{fileName} {
+      allow read: if true;
+      allow create, update: if isSignedIn() &&
+        (request.auth.uid == userId || isSuperAdmin()) &&
+        request.resource.size > 0 &&
+        request.resource.size <= 150 * 1024 * 1024 &&
+        isValidVideoType();
+      allow delete: if isSuperAdmin() || (isSignedIn() && request.auth.uid == userId);
+    }
+
+    // Primary cover artwork, avatars & documentation images (/media/images/{uid}/{fileName})
+    match /media/images/{userId}/{fileName} {
+      allow read: if true;
+      allow create, update: if isSignedIn() &&
+        (request.auth.uid == userId || isSuperAdmin()) &&
+        request.resource.size > 0 &&
+        request.resource.size <= 20 * 1024 * 1024 &&
+        isValidRasterImageType();
+      allow delete: if isSuperAdmin() || (isSignedIn() && request.auth.uid == userId);
+    }
+
+    // Primary document uploads (/media/documents/{uid}/{fileName})
+    match /media/documents/{userId}/{fileName} {
+      allow read: if isSignedIn() && (request.auth.uid == userId || isSuperAdmin());
+      allow create, update: if isSignedIn() &&
+        (request.auth.uid == userId || isSuperAdmin()) &&
+        request.resource.size > 0 &&
+        request.resource.size <= 25 * 1024 * 1024 &&
+        isValidDocumentType();
+      allow delete: if isSuperAdmin() || (isSignedIn() && request.auth.uid == userId);
+    }
+
+    // =========================================================================
+    // BACKWARD-COMPATIBLE LEGACY FOLDER PATHS
+    // =========================================================================
+
+    // Audio tracks (/tracks/{uid}/{fileName})
+    match /tracks/{userId}/{fileName} {
+      allow read: if true;
+      allow create, update: if isSignedIn() &&
+        (request.auth.uid == userId || isSuperAdmin()) &&
+        request.resource.size > 0 &&
+        request.resource.size <= 150 * 1024 * 1024 &&
+        isValidAudioType();
+      allow delete: if isSuperAdmin() || (isSignedIn() && request.auth.uid == userId);
+    }
+
+    // Music videos (/videos/{uid}/{fileName})
+    match /videos/{userId}/{fileName} {
+      allow read: if true;
+      allow create, update: if isSignedIn() &&
+        (request.auth.uid == userId || isSuperAdmin()) &&
+        request.resource.size > 0 &&
+        request.resource.size <= 150 * 1024 * 1024 &&
+        isValidVideoType();
+      allow delete: if isSuperAdmin() || (isSignedIn() && request.auth.uid == userId);
+    }
+
+    // Cover artwork (/covers/{uid}/{fileName})
+    match /covers/{userId}/{fileName} {
+      allow read: if true;
+      allow create, update: if isSignedIn() &&
+        (request.auth.uid == userId || isSuperAdmin()) &&
+        request.resource.size > 0 &&
+        request.resource.size <= 20 * 1024 * 1024 &&
+        isValidRasterImageType();
+      allow delete: if isSuperAdmin() || (isSignedIn() && request.auth.uid == userId);
+    }
+
+    // User & artist avatars (/avatars/{uid}/{fileName})
+    match /avatars/{userId}/{fileName} {
+      allow read: if true;
+      allow create, update: if isSignedIn() &&
+        (request.auth.uid == userId || isSuperAdmin()) &&
+        request.resource.size > 0 &&
+        request.resource.size <= 15 * 1024 * 1024 &&
+        isValidRasterImageType();
+      allow delete: if isSuperAdmin() || (isSignedIn() && request.auth.uid == userId);
+    }
+  }
+}

@@ -1,0 +1,556 @@
+package com.kamweflex.app
+
+import java.text.NumberFormat
+import java.util.Locale
+import org.json.JSONArray
+import org.json.JSONObject
+
+enum class KamweflexPage(val route: String, val label: String) {
+    HOME("home", "Home"),
+    SEARCH("search", "Search"),
+    LIBRARY("library", "Library"),
+    VIDEOS("videos", "Videos"),
+    ALBUMS("albums", "Albums"),
+    LIVE_TV("live_tv", "Live TV"),
+    SOCIAL_FEED("social_feed", "Feed"),
+    ARTIST_PROFILE("artist_profile", "Artist"),
+    ARTIST_STUDIO("artist_studio", "Studio"),
+    ADMIN_CENTER("admin_center", "Admin"),
+    PROFILE("profile", "Profile"),
+    ABOUT("about", "About")
+}
+
+enum class RepeatMode {
+    OFF,
+    ALL,
+    ONE
+}
+
+val KAMWEFLEX_GENRES: List<String> = listOf(
+    "Afrobeats",
+    "Afro-Pop",
+    "Afro-Soul",
+    "Amapiano",
+    "Highlife",
+    "Traditional Music",
+    "Michika Traditional Music",
+    "Gospel",
+    "Fuji",
+    "Juju",
+    "Apala",
+    "Street Hop",
+    "Hip-Hop",
+    "R&B / Soul",
+    "Drill",
+    "Trap",
+    "Afro-Fusion",
+    "Reggae / Dancehall",
+    "Jazz",
+    "Acoustic",
+    "Electronic / EDM",
+    "Spoken Word"
+)
+
+data class KaraokeWordTiming(
+    val text: String,
+    val startMs: Long,
+    val endMs: Long
+)
+
+data class KaraokeLyricLine(
+    val id: String = "",
+    val text: String,
+    val startMs: Long,
+    val endMs: Long,
+    val words: List<KaraokeWordTiming> = emptyList()
+)
+
+data class SongLyricsRecord(
+    val id: String = "",
+    val songId: String = "",
+    val artistId: String = "",
+    val songTitle: String = "",
+    val artistName: String = "",
+    val lyricsText: String = "",
+    val syncedLyrics: List<KaraokeLyricLine> = emptyList(),
+    val status: String = "published",
+    val syncStatus: String = "idle",
+    val syncMode: String = "ai",
+    val language: String = "English",
+    val updatedAtMs: Long = 0L
+)
+
+data class Track(
+    val id: String = "",
+    val title: String = "",
+    val artistName: String = "",
+    val featuring: String = "",
+    val producer: String = "",
+    val album: String = "",
+    val genre: String = "Afrobeats",
+    val year: String = "2025",
+    val coverUrl: String = "",
+    val originalCoverUrl: String = "",
+    val processedCoverUrl: String = "",
+    val audioUrl: String = "",
+    val originalAudioUrl: String = "",
+    val processedAudioUrl: String = "",
+    val videoUrl: String = "",
+    val canvasVideoUrl: String = "",
+    val storagePath: String = "",
+    val coverStoragePath: String = "",
+    val mediaType: String = "audio",
+    val duration: String = "3:00",
+    val bitrate: String = "320kbps",
+    val fileSize: String = "",
+    val streams: Long = 0L,
+    val downloads: Long = 0L,
+    val kmCoinsEarned: Double = 0.0,
+    val isPremium: Boolean = false,
+    val isFeatured: Boolean = false,
+    val isTrending: Boolean = false,
+    val flagged: Boolean = false,
+    val status: String = "approved",
+    val suspensionReason: String = "",
+    val rejectionReason: String = "",
+    val uploaderId: String = "",
+    val uploaderName: String = "",
+    val lyrics: String = "",
+    val uploadSource: String = "",
+    val createdAtMs: Long = 0L
+) {
+    val isVideo: Boolean
+        get() = mediaType.equals("video", ignoreCase = true)
+
+    val artistDisplay: String
+        get() = if (featuring.isNotBlank()) "$artistName ft. $featuring" else artistName
+
+    val resolvedAudioUrl: String
+        get() = resolveKamweflexUrl(
+            audioUrl.ifBlank { processedAudioUrl.ifBlank { originalAudioUrl } },
+            storagePath
+        )
+
+    val resolvedVideoUrl: String
+        get() = resolveKamweflexUrl(
+            videoUrl.ifBlank { audioUrl.ifBlank { processedAudioUrl.ifBlank { originalAudioUrl } } },
+            storagePath
+        )
+
+    val resolvedCoverUrl: String
+        get() = resolveKamweflexUrl(
+            processedCoverUrl.ifBlank { originalCoverUrl.ifBlank { coverUrl } },
+            coverStoragePath
+        )
+
+    val resolvedCanvasUrl: String
+        get() = resolveKamweflexUrl(canvasVideoUrl, null)
+}
+
+data class UserPublicProfile(
+    val uid: String = "",
+    val displayName: String = "Listener",
+    val stageName: String = "",
+    val avatarUrl: String = "",
+    val bannerUrl: String = "",
+    val bio: String = "",
+    val country: String = "Nigeria",
+    val genre: String = "Afrobeats",
+    val role: String = "listener",
+    val status: String = "active",
+    val artistVerified: Boolean = false,
+    val artistActivationStatus: String = "none",
+    val kmCoins: Double = 0.0,
+    val nonWithdrawableCoins: Double = 0.0,
+    val favoritesCount: Long = 0L,
+    val tracksCount: Long = 0L,
+    val freeUploadAllowed: Boolean = false,
+    val freePremiumUpload: Boolean = false,
+    val freePremiumUploadSlots: Long = 0L,
+    val rank: String = "Rising",
+    val lastDepositTxId: String = "",
+    val adminAclUids: List<String> = emptyList(),
+    val updatedAtMs: Long = 0L
+) {
+    val effectiveName: String
+        get() = stageName.ifBlank { displayName.ifBlank { "Kamweflex User" } }
+
+    val resolvedAvatarUrl: String
+        get() = resolveKamweflexUrl(avatarUrl, null)
+
+    val isPrivilegedAdmin: Boolean
+        get() = role == "admin" || role == "auditor"
+}
+
+data class UserPrivateInfo(
+    val uid: String = "",
+    val email: String = "",
+    val phoneNumber: String = "",
+    val bankAccountName: String = "",
+    val bankAccountNumber: String = "",
+    val bankName: String = "",
+    val bankCode: String = "",
+    val paystackRecipientCode: String = ""
+)
+
+data class UserPlaylist(
+    val id: String = "",
+    val uid: String = "",
+    val name: String = "",
+    val description: String = "",
+    val trackIds: List<String> = emptyList(),
+    val coverUrl: String = "",
+    val updatedAtMs: Long = 0L
+)
+
+data class TransactionRecord(
+    val id: String = "",
+    val userId: String = "",
+    val userName: String = "",
+    val type: String = "",
+    val amountCoins: Double = 0.0,
+    val amountNaira: Double = 0.0,
+    val status: String = "completed",
+    val description: String = "",
+    val reference: String = "",
+    val bankName: String = "",
+    val accountNumber: String = "",
+    val accountName: String = "",
+    val verifiedAccountName: String = "",
+    val rejectionReason: String = "",
+    val createdAtMs: Long = 0L
+)
+
+data class StreamChargeState(
+    val trackId: String = "",
+    val highestMilestonePaid: Int = 0,
+    val paidCoinsTotal: Double = 0.0
+)
+
+data class LiveBroadcastSession(
+    val id: String = "",
+    val artistId: String = "",
+    val artistName: String = "",
+    val artistAvatarUrl: String = "",
+    val artistVerified: Boolean = false,
+    val title: String = "",
+    val description: String = "",
+    val genre: String = "Afrobeats",
+    val mode: String = "video",
+    val status: String = "live",
+    val viewerCount: Int = 0,
+    val totalLikes: Int = 0,
+    val totalGiftsCoins: Double = 0.0,
+    val thumbnailUrl: String = "",
+    val startedAtMs: Long = 0L,
+    val endedAtMs: Long = 0L,
+    val peakViewerCount: Int = 0,
+    val isLiveNow: Boolean = true
+)
+
+data class MediaRepairRequestItem(
+    val id: String = "",
+    val trackId: String = "",
+    val trackTitle: String = "",
+    val artistId: String = "",
+    val artistName: String = "",
+    val mediaType: String = "audio",
+    val status: String = "pending",
+    val proposedTitle: String = "",
+    val proposedArtistName: String = "",
+    val proposedFeaturing: String = "",
+    val proposedProducer: String = "",
+    val proposedAlbum: String = "",
+    val note: String = "",
+    val chargedCoins: Double = 0.0,
+    val rejectionReason: String = "",
+    val createdAtMs: Long = 0L
+)
+
+data class LiveBroadcastComment(
+    val id: String = "",
+    val broadcastId: String = "",
+    val userId: String = "",
+    val userName: String = "",
+    val avatarUrl: String = "",
+    val role: String = "listener",
+    val type: String = "comment",
+    val text: String = "",
+    val giftId: String = "",
+    val giftName: String = "",
+    val giftIcon: String = "",
+    val giftCoins: Double = 0.0,
+    val pinned: Boolean = false,
+    val createdAtMs: Long = 0L
+)
+
+data class GiftCatalogItem(
+    val id: String = "",
+    val name: String = "",
+    val iconEmoji: String = "🎁",
+    val category: String = "Popular",
+    val priceCoins: Double = 10.0,
+    val animationStyle: String = "sparkle",
+    val enabled: Boolean = true,
+    val description: String = "",
+    val sortOrder: Int = 99
+)
+
+data class UserNotificationItem(
+    val id: String = "",
+    val recipientUid: String = "all",
+    val category: String = "announcement",
+    val title: String = "",
+    val body: String = "",
+    val imageUrl: String = "",
+    val relatedTrackId: String = "",
+    val deepLinkPage: String = "home",
+    val readByUids: List<String> = emptyList(),
+    val createdAtMs: Long = 0L
+)
+
+data class DirectMessageItem(
+    val id: String = "",
+    val artistId: String = "",
+    val artistName: String = "",
+    val senderId: String = "",
+    val senderName: String = "",
+    val senderRole: String = "listener",
+    val body: String = "",
+    val createdAtMs: Long = 0L
+)
+
+data class SocialPostItem(
+    val id: String = "",
+    val authorId: String = "",
+    val authorName: String = "",
+    val authorAvatarUrl: String = "",
+    val authorRole: String = "artist",
+    val authorVerified: Boolean = false,
+    val type: String = "post",
+    val title: String = "",
+    val body: String = "",
+    val mediaUrl: String = "",
+    val trackId: String = "",
+    val trackTitle: String = "",
+    val trackCoverUrl: String = "",
+    val likesCount: Long = 0L,
+    val createdAtMs: Long = 0L
+)
+
+data class CoinEconomySettings(
+    val nairaPerCoin: Double = 1.0,
+    val minimumWithdrawalCoins: Double = 100.0,
+    val artistSharePercent: Double = 65.0,
+    val adminSharePercent: Double = 35.0,
+    val freeStreamArtistEarnCoins: Double = 1.0,
+    val premiumStreamTotalCoins: Double = 50.0,
+    val freeVideoStreamArtistEarnCoins: Double = 2.0,
+    val premiumVideoStreamTotalCoins: Double = 60.0,
+    val minDepositCoins: Double = 100.0,
+    val artistActivationFeeCoins: Double = 500.0,
+    val paystackConfigured: Boolean = true
+)
+
+data class MasterControls(
+    val maintenanceMode: Boolean = false,
+    val allowUploads: Boolean = true,
+    val allowRegistrations: Boolean = true,
+    val allowDownloads: Boolean = true,
+    val requireTrackApproval: Boolean = true,
+    val announcementText: String = "Download Naija & African MP3s (320kbps) & HD Videos • Live Broadcasts & Official Releases • Stream & Download Free on KAMWEFLEX.COM",
+    val featuredBannerTitle: String = "KAMWEFLEX OFFICIAL SOUNDSTAGE"
+)
+
+data class ThemeSettings(
+    val brandTitle: String = "Kamweflex",
+    val darkBgColor: String = "#121212",
+    val darkCardColor: String = "#181818",
+    val lightBgColor: String = "#F5F6F5",
+    val primaryAccent: String = "#1DB954",
+    val secondaryAccent: String = "#FFD000",
+    val defaultThemeMode: String = "dark",
+    val allowUserThemeToggle: Boolean = true,
+    val announcementText: String = "Download Naija & African MP3s (320kbps) & HD Videos • Live Broadcasts & Official Releases • Stream & Download Free on KAMWEFLEX.COM",
+    val announcementEnabled: Boolean = true,
+    val announcementSpeed: String = "normal",
+    val announcementTheme: String = "flame"
+)
+
+data class DistributionPlatformEntry(
+    val platformId: String = "",
+    val platformName: String = "",
+    val status: String = "queued_ddex",
+    val externalUrl: String = "",
+    val externalReleaseId: String = "",
+    val note: String = "",
+    val lastCheckedAtMs: Long = 0L
+)
+
+data class TrackDistributionRecord(
+    val id: String = "",
+    val trackId: String = "",
+    val uploaderId: String = "",
+    val artistName: String = "",
+    val title: String = "",
+    val isrc: String = "",
+    val upc: String = "",
+    val ddexXmlUrl: String = "",
+    val catalogFeedUrl: String = "",
+    val aggregatorName: String = "Kamweflex Global Distribution",
+    val overallStatus: String = "queued_ddex",
+    val platforms: List<DistributionPlatformEntry> = emptyList()
+)
+
+data class OnlinePresenceUser(
+    val clientId: String = "",
+    val userId: String = "",
+    val userName: String = "Guest Listener",
+    val avatarUrl: String = "",
+    val role: String = "listener",
+    val activePage: String = "home",
+    val listeningTrackTitle: String = "",
+    val listeningArtistName: String = ""
+)
+
+data class PaystackBankItem(
+    val name: String,
+    val code: String
+)
+
+data class OfflineCachedTrack(
+    val id: String,
+    val title: String,
+    val artistName: String,
+    val coverUrl: String,
+    val localFilePath: String,
+    val sizeBytes: Long,
+    val savedAtMs: Long
+)
+
+data class PlayerSnapshot(
+    val currentTrack: Track? = null,
+    val queue: List<Track> = emptyList(),
+    val currentIndex: Int = -1,
+    val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val bufferedMs: Long = 0L,
+    val shuffleEnabled: Boolean = false,
+    val repeatMode: RepeatMode = RepeatMode.OFF,
+    val playbackSpeed: Float = 1f,
+    val lastJumpLabel: String = "",
+    val lastJumpAtMs: Long = 0L,
+    val errorMessage: String? = null
+)
+
+fun extractVaultMediaId(rawUrl: String?, storagePath: String?): String? {
+    val cleanUrl = rawUrl?.trim().orEmpty()
+    val cleanPath = storagePath?.trim().orEmpty()
+    if (cleanPath.startsWith("firestore://mediaFiles/")) {
+        return cleanPath.removePrefix("firestore://mediaFiles/").substringBefore("?").trim().ifEmpty { null }
+    }
+    if (cleanUrl.startsWith("firestore://mediaFiles/")) {
+        return cleanUrl.removePrefix("firestore://mediaFiles/").substringBefore("?").trim().ifEmpty { null }
+    }
+    val idx = cleanUrl.indexOf("/api/media/")
+    if (idx >= 0) {
+        return cleanUrl.substring(idx + "/api/media/".length).substringBefore("?").substringBefore("/").trim().ifEmpty { null }
+    }
+    return null
+}
+
+fun resolveKamweflexUrl(rawUrl: String?, storagePath: String? = null): String {
+    val vaultId = extractVaultMediaId(rawUrl, storagePath)
+    val baseUrl = BuildConfig.KAMWEFLEX_API_URL.trimEnd('/')
+    if (vaultId != null) {
+        return "$baseUrl/api/media/$vaultId"
+    }
+    val clean = rawUrl?.trim().orEmpty()
+    if (clean.isEmpty()) return ""
+    return when {
+        clean.startsWith("https://") || clean.startsWith("http://") -> clean
+        clean.startsWith("/") -> "$baseUrl$clean"
+        else -> clean
+    }
+}
+
+fun formatDurationMs(ms: Long): String {
+    if (ms <= 0L) return "0:00"
+    val totalSec = ms / 1000L
+    val mins = totalSec / 60L
+    val secs = totalSec % 60L
+    return String.format(Locale.US, "%d:%02d", mins, secs)
+}
+
+fun formatNairaFromCoins(coins: Double, nairaPerCoin: Double = 1.0): String {
+    val value = coins * nairaPerCoin
+    val formatter = NumberFormat.getNumberInstance(Locale.US).apply {
+        maximumFractionDigits = 0
+    }
+    return "₦${formatter.format(value)}"
+}
+
+fun formatCompactCount(count: Long): String {
+    return when {
+        count >= 1_000_000L -> String.format(Locale.US, "%.1fM", count / 1_000_000.0)
+        count >= 1_000L -> String.format(Locale.US, "%.1fK", count / 1_000.0)
+        else -> count.toString()
+    }
+}
+
+fun findActiveLyricIndex(lines: List<KaraokeLyricLine>, positionMs: Long): Int {
+    if (lines.isEmpty()) return -1
+    val adjustedMs = positionMs + 180L
+    for (i in lines.indices.reversed()) {
+        if (adjustedMs >= lines[i].startMs) return i
+    }
+    return -1
+}
+
+fun parseSyncedLyricsJson(raw: JSONArray?): List<KaraokeLyricLine> {
+    if (raw == null) return emptyList()
+    val result = mutableListOf<KaraokeLyricLine>()
+    for (i in 0 until raw.length()) {
+        val obj = raw.optJSONObject(i) ?: continue
+        val text = obj.optString("text", "").trim()
+        if (text.isEmpty()) continue
+        val startMs = obj.optLong("startMs", -1L).let {
+            if (it >= 0L) it else (obj.optDouble("startTimeSec", 0.0) * 1000.0).toLong()
+        }
+        val endMs = obj.optLong("endMs", -1L).let {
+            if (it > startMs) it else (obj.optDouble("endTimeSec", (startMs + 3000) / 1000.0) * 1000.0).toLong()
+        }
+        val wordsArr = obj.optJSONArray("words")
+        val words = mutableListOf<KaraokeWordTiming>()
+        if (wordsArr != null) {
+            for (w in 0 until wordsArr.length()) {
+                val wo = wordsArr.optJSONObject(w) ?: continue
+                val wt = wo.optString("text", "").trim()
+                if (wt.isNotEmpty()) {
+                    words.add(
+                        KaraokeWordTiming(
+                            text = wt,
+                            startMs = wo.optLong("startMs", startMs),
+                            endMs = wo.optLong("endMs", endMs)
+                        )
+                    )
+                }
+            }
+        }
+        result.add(
+            KaraokeLyricLine(
+                id = obj.optString("id", "line_$i"),
+                text = text,
+                startMs = startMs.coerceAtLeast(0L),
+                endMs = maxOf(endMs, startMs + 400L),
+                words = words
+            )
+        )
+    }
+    return result.sortedBy { it.startMs }
+}
+
+fun JSONObject.optStringOrEmpty(key: String): String =
+    if (isNull(key)) "" else optString(key, "")

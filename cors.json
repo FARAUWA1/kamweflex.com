@@ -1,0 +1,35 @@
+[
+  {
+    "origin": [
+      "https://kamweflex.com",
+      "https://www.kamweflex.com",
+      "https://kamweflex.vercel.app",
+      "https://kamweflex-bf4ae.web.app",
+      "https://kamweflex-bf4ae.firebaseapp.com",
+      "https://ais-dev-7k4sfjfawqghxv2d3i4ars-691858673901.europe-west1.run.app",
+      "https://ais-pre-7k4sfjfawqghxv2d3i4ars-691858673901.europe-west1.run.app",
+      "http://localhost:3000",
+      "http://127.0.0.1:3000"
+    ],
+    "method": ["GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS"],
+    "responseHeader": [
+      "Content-Type",
+      "Content-Length",
+      "Content-Range",
+      "Accept-Ranges",
+      "Range",
+      "ETag",
+      "Cache-Control",
+      "Authorization",
+      "X-Goog-Upload-Command",
+      "X-Goog-Upload-Offset",
+      "X-Goog-Upload-Protocol",
+      "X-Goog-Upload-Status",
+      "X-Goog-Upload-URL",
+      "X-Goog-Upload-Chunk-Granularity",
+      "X-Goog-Upload-Control-URL",
+      "X-Firebase-Storage-Version"
+    ],
+    "maxAgeSeconds": 3600
+  }
+]

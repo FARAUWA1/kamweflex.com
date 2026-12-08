@@ -1,0 +1,4 @@
+-keep class com.kamweflex.app.** { *; }
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
