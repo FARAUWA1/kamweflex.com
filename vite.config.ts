@@ -1,10 +1,32 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {defineConfig, type Plugin} from 'vite';
+
+function stripApkFromHostingDistPlugin(): Plugin {
+  const outDir = path.resolve(import.meta.dirname, 'dist');
+  const scrubDir = (dir: string) => {
+    if (!fs.existsSync(dir)) return;
+    for (const entry of fs.readdirSync(dir, {withFileTypes: true})) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        scrubDir(fullPath);
+      } else if (/\.(apk|aab)$/i.test(entry.name)) {
+        fs.unlinkSync(fullPath);
+      }
+    }
+  };
+  return {
+    name: 'strip-apk-from-hosting-dist',
+    closeBundle() {
+      scrubDir(outDir);
+    },
+  };
+}
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), stripApkFromHostingDistPlugin()],
   resolve: {
     alias: {
       '@': path.resolve(import.meta.dirname, '.'),

@@ -2116,24 +2116,18 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </section>
       )}
 
-      {/* 5. PROMINENT LIVE TV SECTION (Right After Trending; Displays Live Broadcasts When Active + Clean CTA Otherwise) */}
-      {!isStylePage && !debouncedQuery.trim() && (
+      {/* 5. PROMINENT LIVE TV SECTION (Shown Only When Active Artists Are Live) */}
+      {!isStylePage && !debouncedQuery.trim() && activeLiveBroadcasts.length > 0 && (
         <section id="kfx-livetv-section" aria-label="Kamweflex Live TV" className="space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
-              <span
-                className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-                  activeLiveBroadcasts.length > 0 ? 'bg-rose-500 animate-pulse' : 'bg-[#1DB954]'
-                }`}
-              />
+              <span className="w-2.5 h-2.5 rounded-full shrink-0 bg-rose-500 animate-pulse" />
               <h2 className="font-display text-lg sm:text-2xl font-extrabold text-zinc-900 dark:text-white tracking-tight truncate">
                 Live TV on Kamweflex
               </h2>
-              {activeLiveBroadcasts.length > 0 && (
-                <span className="text-xs font-mono-num font-bold text-rose-600 dark:text-rose-400 shrink-0">
-                  {activeLiveBroadcasts.length} live
-                </span>
-              )}
+              <span className="text-xs font-mono-num font-bold text-rose-600 dark:text-rose-400 shrink-0">
+                {activeLiveBroadcasts.length} live
+              </span>
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
@@ -2163,17 +2157,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-rose-600/10 dark:bg-rose-500/15 hover:bg-rose-500/20 border border-rose-500/35 text-xs sm:text-sm font-extrabold text-rose-600 dark:text-rose-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Radio className="w-3.5 h-3.5" />
-                <span>{activeLiveBroadcasts.length > 0 ? 'Watch Live TV' : 'Open Live TV'}</span>
+                <span>Watch Live TV</span>
                 <ChevronRight className="w-4 h-4" />
               </button>
             </div>
           </div>
 
-          {activeLiveBroadcasts.length > 0 ? (
-            <div
-              ref={liveScrollRef}
-              className="flex gap-3 sm:gap-4 kfx-carousel-scroll pb-1"
-            >
+          <div
+            ref={liveScrollRef}
+            className="flex gap-3 sm:gap-4 kfx-carousel-scroll pb-1"
+          >
               {activeLiveBroadcasts.map((bc) => (
                 <button
                   key={`live_card_${bc.id}`}
@@ -2210,48 +2203,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   </div>
                 </button>
               ))}
-            </div>
-          ) : (
-            <div
-              onClick={() => openLiveBroadcastPage()}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  openLiveBroadcastPage();
-                }
-              }}
-              className={`${themeSettings.cardCornerRadius} bg-gradient-to-r from-[#181818] via-[#1C241E] to-[#1E1418] border border-[#282828] hover:border-[#1DB954]/55 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-white cursor-pointer transition-colors`}
-            >
-              <div className="flex items-center gap-3.5 min-w-0">
-                <div className="w-12 h-12 rounded-2xl bg-rose-600/20 border border-rose-500/45 flex items-center justify-center text-rose-400 shrink-0">
-                  <Radio className="w-6 h-6" />
-                </div>
-                <div className="min-w-0">
-                  <div className="font-display font-extrabold text-sm sm:text-base text-white truncate">
-                    Kamweflex Live TV &amp; Gifting Studio
-                  </div>
-                  <p className="text-xs text-[#B3B3B3] mt-0.5">
-                    Go live with your fans, send &amp; receive KM Coin gifts, or watch live sessions whenever artists broadcast.
-                  </p>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  openLiveBroadcastPage();
-                }}
-                style={{ backgroundColor: themeSettings.primaryAccent || '#1DB954' }}
-                className="px-4 py-2.5 rounded-full text-[#050505] font-extrabold text-xs inline-flex items-center justify-center gap-1.5 shrink-0 hover:opacity-90 cursor-pointer"
-              >
-                <Radio className="w-3.5 h-3.5" />
-                <span>Launch Live TV</span>
-              </button>
-            </div>
-          )}
+          </div>
         </section>
       )}
 

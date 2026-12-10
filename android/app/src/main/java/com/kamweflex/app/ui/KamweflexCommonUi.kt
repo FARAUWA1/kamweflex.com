@@ -96,14 +96,12 @@ import com.kamweflex.app.formatCompactCount
 @Composable
 fun KamweflexTopHeader(
     brandTitle: String,
-    coins: Double?,
     unreadNotifications: Int,
     onlineCount: Int,
     allowThemeToggle: Boolean,
     isDark: Boolean,
     onOpenMenu: () -> Unit,
     onOpenSearch: () -> Unit,
-    onOpenWallet: () -> Unit,
     onOpenNotifications: () -> Unit,
     onToggleTheme: () -> Unit,
     onLogoClick: () -> Unit

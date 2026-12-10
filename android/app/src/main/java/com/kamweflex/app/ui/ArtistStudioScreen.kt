@@ -335,7 +335,7 @@ fun ArtistStudioScreen(
                                 }
                             }
                             Text(
-                                text = "${myReleases.size} Releases · ${profile.kmCoins.toInt()} KM Coins · ${formatNairaFromCoins(profile.kmCoins, coinEconomy.nairaPerCoin)}",
+                                text = "${myReleases.size} Releases · ${profile.role.uppercase()}",
                                 color = palette.textMuted,
                                 fontSize = 11.sp
                             )

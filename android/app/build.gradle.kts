@@ -23,7 +23,7 @@ val kamweflexApiUrl = (project.findProperty("KAMWEFLEX_WEB_URL") as? String)
     ?.trim()
     ?.trimEnd('/')
     ?.takeIf { it.isNotEmpty() }
-    ?: "https://kamwefl.netlify.app"
+    ?: "https://kamweflex-bf4ae.web.app"
 
 android {
     namespace = "com.kamweflex.app"
@@ -33,8 +33,8 @@ android {
         applicationId = "com.kamweflex.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 240
-        versionName = "2.4.0"
+        versionCode = 251
+        versionName = "2.5.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true

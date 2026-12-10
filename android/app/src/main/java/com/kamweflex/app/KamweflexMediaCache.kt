@@ -1,9 +1,12 @@
 package com.kamweflex.app
 
 import android.app.DownloadManager
+import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
+import android.provider.MediaStore
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
@@ -14,7 +17,6 @@ import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import java.io.File
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,6 +33,7 @@ object KamweflexMediaCache {
     private const val MEDIA_CACHE_BYTES = 256L * 1024L * 1024L
     private const val OFFLINE_INDEX_FILE = "offline_lru_index.json"
     private const val MAX_LRU_OFFLINE_TRACKS = 2
+    private const val VAULT_CACHE_MARKER = ".vault_cache_v1"
 
     @Volatile
     private var simpleCache: SimpleCache? = null
@@ -44,11 +47,8 @@ object KamweflexMediaCache {
     private val _offlineTracks = MutableStateFlow<List<OfflineCachedTrack>>(emptyList())
     val offlineTracks: StateFlow<List<OfflineCachedTrack>> = _offlineTracks.asStateFlow()
 
-    private val okHttp = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(45, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .build()
+    private fun getOkHttp(context: Context): OkHttpClient =
+        KamweflexMediaVault.getOkHttpClient(context)
 
     fun ensureInitialized(context: Context) {
         if (simpleCache != null) return
@@ -56,6 +56,15 @@ object KamweflexMediaCache {
             if (simpleCache != null) return
             val appCtx = context.applicationContext
             val cacheFolder = File(appCtx.cacheDir, "kamweflex_exo_cache").apply { mkdirs() }
+            val marker = File(cacheFolder, VAULT_CACHE_MARKER)
+            if (!marker.exists()) {
+                cacheFolder.listFiles()?.forEach { child ->
+                    if (child.name != VAULT_CACHE_MARKER) {
+                        runCatching { child.deleteRecursively() }
+                    }
+                }
+                runCatching { marker.createNewFile() }
+            }
             val evictor = LeastRecentlyUsedCacheEvictor(MEDIA_CACHE_BYTES)
             val dbProvider = StandaloneDatabaseProvider(appCtx)
             val cache = SimpleCache(cacheFolder, evictor, dbProvider)
@@ -63,7 +72,8 @@ object KamweflexMediaCache {
 
             val upstreamFactory = DefaultDataSource.Factory(
                 appCtx,
-                OkHttpDataSource.Factory(okHttp).setUserAgent("KamweflexNativeAndroid/${BuildConfig.VERSION_NAME}")
+                OkHttpDataSource.Factory(getOkHttp(appCtx))
+                    .setUserAgent("KamweflexNativeAndroid/${BuildConfig.VERSION_NAME}")
             )
             cacheDataSourceFactory = CacheDataSource.Factory()
                 .setCache(cache)
@@ -100,8 +110,10 @@ object KamweflexMediaCache {
                 val dest = File(dir, "$safeName.mp3")
                 if (!dest.exists() || dest.length() < 1024L) {
                     val req = Request.Builder().url(remoteUrl).get().build()
-                    okHttp.newCall(req).execute().use { resp ->
+                    getOkHttp(context).newCall(req).execute().use { resp ->
                         if (!resp.isSuccessful) return@withContext
+                        val contentType = resp.header("Content-Type")?.lowercase().orEmpty()
+                        if (contentType.contains("text/html")) return@withContext
                         val body = resp.body ?: return@withContext
                         val tmp = File(dir, "$safeName.mp3.tmp")
                         body.byteStream().use { input ->
@@ -149,6 +161,74 @@ object KamweflexMediaCache {
         }
         _offlineTracks.value = current.filterNot { it.id == trackId }
         saveOfflineIndex()
+    }
+
+    suspend fun saveVaultFileToDownloads(
+        context: Context,
+        track: Track,
+        sourceFile: File,
+        mimeType: String
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!sourceFile.exists() || sourceFile.length() <= 0L) return@withContext false
+        val safeTitle = "${track.artistName} - ${track.title}"
+            .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+            .trim()
+            .ifBlank { track.id }
+            .take(72)
+        val ext = when {
+            mimeType.contains("mp4", ignoreCase = true) || track.isVideo -> "mp4"
+            mimeType.contains("m4a", ignoreCase = true) -> "m4a"
+            mimeType.contains("wav", ignoreCase = true) -> "wav"
+            mimeType.contains("ogg", ignoreCase = true) -> "ogg"
+            else -> "mp3"
+        }
+        val finalMime = mimeType.ifBlank { if (track.isVideo) "video/mp4" else "audio/mpeg" }
+        val fileName = "$safeTitle.$ext"
+
+        return@withContext try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val resolver = context.contentResolver
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                    put(MediaStore.Downloads.MIME_TYPE, finalMime)
+                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Kamweflex")
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: return@withContext false
+                resolver.openOutputStream(itemUri)?.use { out ->
+                    sourceFile.inputStream().use { input ->
+                        input.copyTo(out, bufferSize = 32_768)
+                    }
+                } ?: run {
+                    resolver.delete(itemUri, null, null)
+                    return@withContext false
+                }
+                val doneValues = ContentValues().apply {
+                    put(MediaStore.Downloads.IS_PENDING, 0)
+                }
+                resolver.update(itemUri, doneValues, null, null)
+                true
+            } else {
+                val publicDir = File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                    "Kamweflex"
+                )
+                val targetDir = if (publicDir.exists() || publicDir.mkdirs()) {
+                    publicDir
+                } else {
+                    File(
+                        context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir,
+                        "Kamweflex"
+                    ).apply { mkdirs() }
+                }
+                val dest = File(targetDir, fileName)
+                sourceFile.copyTo(dest, overwrite = true)
+                dest.exists() && dest.length() > 0L
+            }
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     fun enqueueAuthorizedDeviceDownload(context: Context, track: Track, downloadUrl: String): Boolean {

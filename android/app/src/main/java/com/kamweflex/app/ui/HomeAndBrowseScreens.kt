@@ -652,46 +652,27 @@ fun HomeScreen(
             }
         }
 
-        // 6. Live TV Spotlight
-        item {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Live TV Stages",
-                        color = palette.textPrimary,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 19.sp
-                    )
-                    TextButton(onClick = { vm.navigateTo(KamweflexPage.LIVE_TV) }) {
-                        Text("Show all", color = palette.textMuted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-                if (liveBroadcasts.isEmpty()) {
+        // 6. Live TV Spotlight (Visible only when at least one artist broadcast is actively live)
+        if (liveBroadcasts.isNotEmpty()) {
+            item {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(palette.surface)
-                            .clickable { vm.navigateTo(KamweflexPage.LIVE_TV) }
-                            .padding(14.dp),
+                            .padding(horizontal = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.LiveTv, null, tint = palette.primaryAccent)
-                        Spacer(Modifier.width(10.dp))
                         Text(
-                            text = "No artist broadcast is live right now — open Live TV stages.",
-                            color = palette.textMuted,
-                            fontSize = 12.sp
+                            text = "Live TV Stages",
+                            color = palette.textPrimary,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 19.sp
                         )
+                        TextButton(onClick = { vm.navigateTo(KamweflexPage.LIVE_TV) }) {
+                            Text("Show all", color = palette.textMuted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
-                } else {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 14.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)

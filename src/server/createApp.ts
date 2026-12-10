@@ -530,18 +530,17 @@ export async function createServerApp(options: CreateServerOptions = {}) {
     });
   }
 
-  // CORS & OPTIONS preflight support for Kamweflex custom domains, Vercel previews, AI Studio, and local dev
+  // CORS & OPTIONS preflight support for Kamweflex Firebase Hosting, custom domains, AI Studio, and local dev
   const isAllowedOrigin = (originHeader: string): boolean => {
     if (!originHeader) return false;
     try {
       const parsed = new URL(originHeader);
       const host = parsed.hostname.toLowerCase();
       if (
+        host === 'kamweflex-bf4ae.web.app' ||
+        host === 'kamweflex-bf4ae.firebaseapp.com' ||
         host === 'kamweflex.com' ||
         host.endsWith('.kamweflex.com') ||
-        host.endsWith('.netlify.app') ||
-        host.endsWith('.netlify.live') ||
-        host.endsWith('.vercel.app') ||
         host.endsWith('.run.app') ||
         host.endsWith('.ai.studio') ||
         host.endsWith('.aistudio.google.com') ||
@@ -552,14 +551,9 @@ export async function createServerApp(options: CreateServerOptions = {}) {
       }
       const envUrls = [
         process.env.APP_URL,
-        process.env.URL,
-        process.env.DEPLOY_PRIME_URL,
-        process.env.DEPLOY_URL,
+        process.env.FIREBASE_HOSTING_URL,
         process.env.SITE_URL,
-        process.env.VERCEL_PROJECT_PRODUCTION_URL
-          ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
-          : '',
-        process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '',
+        'https://kamweflex-bf4ae.web.app',
       ].filter(Boolean) as string[];
       return envUrls.some((u) => {
         try {
@@ -572,18 +566,6 @@ export async function createServerApp(options: CreateServerOptions = {}) {
       return false;
     }
   };
-
-  // Normalize Netlify Function prefix (`/.netlify/functions/api/...`) when invoked directly or via redirect
-  app.use((req, _res, next) => {
-    const rawUrl = String(req.url || '/');
-    if (rawUrl === '/.netlify/functions/api' || rawUrl.startsWith('/.netlify/functions/api/')) {
-      const stripped = rawUrl.slice('/.netlify/functions/api'.length) || '/';
-      req.url = stripped.startsWith('/') ? stripped : `/${stripped}`;
-    } else if (rawUrl.startsWith('/.netlify/functions/api?')) {
-      req.url = `/${rawUrl.slice('/.netlify/functions/api'.length)}`;
-    }
-    next();
-  });
 
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -615,7 +597,6 @@ export async function createServerApp(options: CreateServerOptions = {}) {
   });
 
   // Safe built-in zlib gzip/brotli compression for API JSON payloads (> 1 KB) on full Node servers
-  // (Serverless gateways like Netlify Functions & Vercel compress at the edge and expect UTF-8 JSON strings)
   app.use((req, res, next) => {
     if (serverless || IS_SERVERLESS_RUNTIME) {
       next();
@@ -12818,7 +12799,7 @@ Live Public State: ${JSON.stringify({
       appName: 'kamweflex',
       buildId,
       liveUrl: getSafeBaseUrl(req),
-      runtime: serverless ? 'vercel-serverless' : 'express-server',
+      runtime: serverless ? 'serverless-runtime' : 'express-server',
       timestamp: new Date().toISOString(),
     });
   });
@@ -13522,31 +13503,51 @@ Live Public State: ${JSON.stringify({
     });
   });
 
-  const readApkReleaseManifest = (): { versionName: string; versionCode: number; sha256: string | null } => {
+  const readApkReleaseManifest = (): {
+    versionName: string;
+    versionCode: number;
+    compiledVersionName: string;
+    compiledVersionCode: number;
+    binaryBuildPending: boolean;
+    sha256: string | null;
+  } => {
     try {
       const manifestPath = path.join(process.cwd(), 'android', 'release', 'apk-manifest.json');
       if (fs.existsSync(manifestPath)) {
         const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+        const versionName = String(parsed?.versionName || '2.5.1');
+        const versionCode = Number(parsed?.versionCode || 251);
         return {
-          versionName: String(parsed?.versionName || '2.4.0'),
-          versionCode: Number(parsed?.versionCode || 240),
+          versionName,
+          versionCode,
+          compiledVersionName: String(parsed?.binaryIntegrity?.compiledVersionName || versionName),
+          compiledVersionCode: Number(parsed?.binaryIntegrity?.compiledVersionCode || versionCode),
+          binaryBuildPending: Boolean(parsed?.binaryBuildPending),
           sha256: parsed?.binaryIntegrity?.sha256 ? String(parsed.binaryIntegrity.sha256) : null,
         };
       }
     } catch {
       // Fallback safely to compiled release metadata
     }
-    return { versionName: '2.4.0', versionCode: 240, sha256: null };
+    return {
+      versionName: '2.5.1',
+      versionCode: 251,
+      compiledVersionName: '2.5.1',
+      compiledVersionCode: 251,
+      binaryBuildPending: false,
+      sha256: null,
+    };
   };
 
   const resolveLocalApkBinary = (): { filePath: string; sizeBytes: number; updatedAt: string } | null => {
     const candidates = [
-      path.join(process.cwd(), 'public', 'kamweflex.apk'),
       path.join(uploadsDir, 'kamweflex.apk'),
-      path.join(process.cwd(), 'android', 'release', 'Kamweflex-v2.4.0-signed.apk'),
-      path.join(process.cwd(), 'android', 'release', 'Kamweflex-v2.3.0-signed.apk'),
+      path.join(process.cwd(), 'android', 'release', 'Kamweflex-v2.5.1-signed.apk'),
+      path.join(process.cwd(), 'public', 'kamweflex.apk'),
       path.join(process.cwd(), 'android', 'app', 'build', 'outputs', 'apk', 'release', 'app-release.apk'),
       path.join(process.cwd(), 'android', 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk'),
+      path.join(process.cwd(), 'android', 'release', 'Kamweflex-v2.5.0-signed.apk'),
+      path.join(process.cwd(), 'android', 'release', 'Kamweflex-v2.4.0-signed.apk'),
     ];
     for (const candidate of candidates) {
       try {
@@ -13574,6 +13575,11 @@ Live Public State: ${JSON.stringify({
     const rawExternal = String(process.env.ANDROID_APK_URL || '').trim();
     const externalUrl = isSafeExternalHttpUrl(rawExternal) ? rawExternal : '';
     const available = Boolean(localApk || externalUrl || serverless);
+    const usesUploadedOverride = Boolean(
+      localApk &&
+        (localApk.filePath === path.join(uploadsDir, 'kamweflex.apk') ||
+          localApk.filePath.includes('Kamweflex-v2.5.1-signed.apk'))
+    );
     res.json({
       ok: true,
       available,
@@ -13592,6 +13598,9 @@ Live Public State: ${JSON.stringify({
       updatedAt: localApk?.updatedAt || null,
       versionName: manifest.versionName,
       versionCode: manifest.versionCode,
+      compiledVersionName: usesUploadedOverride ? manifest.versionName : manifest.compiledVersionName,
+      compiledVersionCode: usesUploadedOverride ? manifest.versionCode : manifest.compiledVersionCode,
+      binaryBuildPending: usesUploadedOverride ? false : manifest.binaryBuildPending,
       sha256: manifest.sha256,
       packageName: 'com.kamweflex.app',
     });

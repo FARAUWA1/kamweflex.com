@@ -49,7 +49,8 @@ class KamweflexApiClient(
         .writeTimeout(25, TimeUnit.SECONDS)
         .build()
 ) {
-    private val baseUrl = BuildConfig.KAMWEFLEX_API_URL.trimEnd('/')
+    private val baseUrl: String
+        get() = KamweflexRuntimeConfig.apiBaseUrl.trimEnd('/')
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
 
     private suspend fun getFirebaseIdToken(): String? {
@@ -414,16 +415,47 @@ class KamweflexApiClient(
 
     private fun defaultNigerianBanks(): List<PaystackBankItem> = listOf(
         PaystackBankItem("Access Bank", "044"),
-        PaystackBankItem("GTBank (Guaranty Trust Bank)", "058"),
-        PaystackBankItem("First Bank of Nigeria", "011"),
-        PaystackBankItem("Zenith Bank", "057"),
-        PaystackBankItem("United Bank for Africa (UBA)", "033"),
-        PaystackBankItem("OPay Digital Services", "999992"),
-        PaystackBankItem("PalmPay", "999991"),
-        PaystackBankItem("Kuda Microfinance Bank", "50211"),
-        PaystackBankItem("Moniepoint MFB", "50515"),
+        PaystackBankItem("Access Bank (Diamond)", "063"),
+        PaystackBankItem("ALAT by WEMA", "035A"),
+        PaystackBankItem("Carbon", "565"),
+        PaystackBankItem("Citibank Nigeria", "023"),
+        PaystackBankItem("Ecobank Nigeria", "050"),
+        PaystackBankItem("Eyowo", "50126"),
+        PaystackBankItem("Fairmoney Microfinance Bank", "51318"),
         PaystackBankItem("Fidelity Bank", "070"),
+        PaystackBankItem("First Bank of Nigeria", "011"),
+        PaystackBankItem("First City Monument Bank (FCMB)", "214"),
+        PaystackBankItem("Globus Bank", "103"),
+        PaystackBankItem("GoMoney", "100022"),
+        PaystackBankItem("GTBank (Guaranty Trust Bank)", "058"),
+        PaystackBankItem("Heritage Bank", "030"),
+        PaystackBankItem("Jaiz Bank", "301"),
+        PaystackBankItem("Keystone Bank", "082"),
+        PaystackBankItem("Kuda Microfinance Bank", "50211"),
+        PaystackBankItem("Lotus Bank", "303"),
+        PaystackBankItem("Moniepoint MFB", "50515"),
+        PaystackBankItem("OPay Digital Services", "999992"),
+        PaystackBankItem("Optimus Bank", "107"),
+        PaystackBankItem("PalmPay", "999991"),
+        PaystackBankItem("Parallex Bank", "104"),
+        PaystackBankItem("Paycom (Opay)", "100004"),
+        PaystackBankItem("Polaris Bank", "076"),
+        PaystackBankItem("PremiumTrust Bank", "105"),
+        PaystackBankItem("Providus Bank", "101"),
+        PaystackBankItem("Rubies MFB", "125"),
+        PaystackBankItem("Signature Bank", "106"),
+        PaystackBankItem("Sparkle Microfinance Bank", "51310"),
+        PaystackBankItem("Stanbic IBTC Bank", "221"),
+        PaystackBankItem("Standard Chartered Bank", "068"),
         PaystackBankItem("Sterling Bank", "232"),
-        PaystackBankItem("Wema Bank", "035")
+        PaystackBankItem("SunTrust Bank", "100"),
+        PaystackBankItem("TAJ Bank", "302"),
+        PaystackBankItem("Titan Trust Bank", "102"),
+        PaystackBankItem("Union Bank of Nigeria", "032"),
+        PaystackBankItem("United Bank for Africa (UBA)", "033"),
+        PaystackBankItem("Unity Bank", "215"),
+        PaystackBankItem("VFD Microfinance Bank", "566"),
+        PaystackBankItem("Wema Bank", "035"),
+        PaystackBankItem("Zenith Bank", "057")
     )
 }

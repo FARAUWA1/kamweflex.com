@@ -35,6 +35,8 @@ class KamweflexRepository(
     private val userRegistrations = mutableListOf<ListenerRegistration>()
     private val adminRegistrations = mutableListOf<ListenerRegistration>()
     private var liveRoomCommentsReg: ListenerRegistration? = null
+    private var liveRoomViewersReg: ListenerRegistration? = null
+    private var liveUserBroadcastsReg: ListenerRegistration? = null
 
     private val _currentUser = MutableStateFlow<FirebaseUser?>(auth.currentUser)
     val currentUser: StateFlow<FirebaseUser?> = _currentUser.asStateFlow()
@@ -72,11 +74,11 @@ class KamweflexRepository(
     private val _liveBroadcasts = MutableStateFlow<List<LiveBroadcastSession>>(emptyList())
     val liveBroadcasts: StateFlow<List<LiveBroadcastSession>> = _liveBroadcasts.asStateFlow()
 
-    private val _inactiveLiveBroadcasts = MutableStateFlow<List<LiveBroadcastSession>>(emptyList())
-    val inactiveLiveBroadcasts: StateFlow<List<LiveBroadcastSession>> = _inactiveLiveBroadcasts.asStateFlow()
-
     private val _activeBroadcastComments = MutableStateFlow<List<LiveBroadcastComment>>(emptyList())
     val activeBroadcastComments: StateFlow<List<LiveBroadcastComment>> = _activeBroadcastComments.asStateFlow()
+
+    private val _activeBroadcastViewers = MutableStateFlow<List<LiveBroadcastViewer>>(emptyList())
+    val activeBroadcastViewers: StateFlow<List<LiveBroadcastViewer>> = _activeBroadcastViewers.asStateFlow()
 
     private val _repairRequests = MutableStateFlow<List<MediaRepairRequestItem>>(emptyList())
     val repairRequests: StateFlow<List<MediaRepairRequestItem>> = _repairRequests.asStateFlow()
@@ -151,6 +153,10 @@ class KamweflexRepository(
         auth.removeAuthStateListener(authStateListener)
         liveRoomCommentsReg?.remove()
         liveRoomCommentsReg = null
+        liveRoomViewersReg?.remove()
+        liveRoomViewersReg = null
+        liveUserBroadcastsReg?.remove()
+        liveUserBroadcastsReg = null
         publicRegistrations.forEach { it.remove() }
         publicRegistrations.clear()
         unbindUserListeners()
@@ -213,6 +219,10 @@ class KamweflexRepository(
             }
 
         publicRegistrations += db.collection("distributionReleases")
+            .whereIn(
+                "overallStatus",
+                listOf("queued_ddex", "submitted_to_aggregator", "api_submitted", "live_verified")
+            )
             .limit(150)
             .addSnapshotListener { snap, _ ->
                 if (snap == null) return@addSnapshotListener
@@ -225,10 +235,23 @@ class KamweflexRepository(
                 _distributionReleases.value = next
             }
 
+        publicRegistrations += db.collection("users")
+            .whereEqualTo("status", "active")
+            .limit(120)
+            .addSnapshotListener { snap, _ ->
+                if (snap == null || activeAdminUid != null) return@addSnapshotListener
+                _allUsers.value = snap.documents.map { parseUserPublicProfile(it, null) }
+            }
+
         publicRegistrations += db.collection("settings").document("master-controls")
             .addSnapshotListener { doc, _ ->
                 if (doc == null || !doc.exists()) return@addSnapshotListener
                 val map = unwrapSettingsMap(doc) ?: return@addSnapshotListener
+                val customBase = (map["firebaseHostingUrl"] as? String)
+                    ?: (map["webAppUrl"] as? String)
+                    ?: (map["apiBaseUrl"] as? String)
+                    ?: (map["backendUrl"] as? String)
+                KamweflexRuntimeConfig.updateApiBaseUrl(customBase)
                 _masterControls.value = MasterControls(
                     maintenanceMode = (map["maintenanceMode"] as? Boolean) ?: false,
                     allowUploads = (map["allowUploads"] as? Boolean)
@@ -268,20 +291,22 @@ class KamweflexRepository(
             }
 
         publicRegistrations += db.collection("liveBroadcasts")
-            .whereIn("status", listOf("live", "ended"))
+            .whereEqualTo("status", "live")
             .limit(40)
-            .addSnapshotListener { snap, _ ->
-                if (snap == null) return@addSnapshotListener
-                val parsed = snap.documents.mapNotNull { parseLiveBroadcast(it) }
-                _liveBroadcasts.value = parsed
-                    .filter { it.status == "live" }
+            .addSnapshotListener { snap, error ->
+                if (error != null || snap == null) {
+                    if (error != null) _liveBroadcasts.value = emptyList()
+                    return@addSnapshotListener
+                }
+                val now = System.currentTimeMillis()
+                _liveBroadcasts.value = snap.documents
+                    .mapNotNull { parseLiveBroadcast(it) }
+                    .filter { it.isLiveBroadcastActive(now) }
                     .sortedByDescending { it.viewerCount }
-                _inactiveLiveBroadcasts.value = parsed
-                    .filter { it.status == "ended" }
-                    .sortedByDescending { if (it.endedAtMs > 0L) it.endedAtMs else it.startedAtMs }
             }
 
         publicRegistrations += db.collection("giftCatalog")
+            .whereEqualTo("enabled", true)
             .addSnapshotListener { snap, _ ->
                 if (snap == null || snap.isEmpty) return@addSnapshotListener
                 val list = snap.documents.mapNotNull { d ->
@@ -292,21 +317,24 @@ class KamweflexRepository(
                         name = d.getString("name") ?: return@mapNotNull null,
                         iconEmoji = d.getString("iconEmoji") ?: "🎁",
                         category = d.getString("category") ?: "Popular",
-                        priceCoins = d.getDouble("priceCoins") ?: 10.0,
+                        priceCoins = safeDouble(d, "priceCoins", 10.0),
                         animationStyle = d.getString("animationStyle") ?: "sparkle",
                         enabled = true,
                         description = d.getString("description") ?: "",
-                        sortOrder = (d.getLong("sortOrder") ?: 99L).toInt()
+                        sortOrder = safeLong(d, "sortOrder", 99L).toInt()
                     )
                 }.sortedWith(compareBy({ it.sortOrder }, { it.priceCoins }))
                 if (list.isNotEmpty()) _giftCatalog.value = list
             }
 
         publicRegistrations += db.collection("socialPosts")
+            .whereEqualTo("status", "active")
             .limit(40)
             .addSnapshotListener { snap, _ ->
                 if (snap == null) return@addSnapshotListener
                 val posts = snap.documents.mapNotNull { d ->
+                    val createdMs = safeLong(d, "createdAtMs", 0L).takeIf { it > 0L }
+                        ?: safeTimestampMs(d, "createdAt", 0L)
                     SocialPostItem(
                         id = d.id,
                         authorId = d.getString("authorId") ?: "",
@@ -321,10 +349,8 @@ class KamweflexRepository(
                         trackId = d.getString("trackId") ?: "",
                         trackTitle = d.getString("trackTitle") ?: "",
                         trackCoverUrl = resolveKamweflexUrl(d.getString("trackCoverUrl")),
-                        likesCount = d.getLong("likesCount") ?: 0L,
-                        createdAtMs = d.getLong("createdAtMs")
-                            ?: d.getTimestamp("createdAt")?.toDate()?.time
-                            ?: 0L
+                        likesCount = safeLong(d, "likesCount", 0L),
+                        createdAtMs = createdMs
                     )
                 }.sortedByDescending { it.createdAtMs }
                 _socialPosts.value = posts
@@ -346,6 +372,8 @@ class KamweflexRepository(
         userRegistrations.clear()
         adminRegistrations.forEach { it.remove() }
         adminRegistrations.clear()
+        liveUserBroadcastsReg?.remove()
+        liveUserBroadcastsReg = null
         ownTracksCache.clear()
         adminTracksCache.clear()
         activeBoundUid = null
@@ -408,7 +436,7 @@ class KamweflexRepository(
                         description = d.getString("description") ?: "",
                         trackIds = ids,
                         coverUrl = resolveKamweflexUrl(d.getString("coverUrl")),
-                        updatedAtMs = d.getTimestamp("updatedAt")?.toDate()?.time ?: 0L
+                        updatedAtMs = safeTimestampMs(d, "updatedAt", 0L)
                     )
                 }.sortedByDescending { it.updatedAtMs }
             }
@@ -451,7 +479,22 @@ class KamweflexRepository(
             .whereEqualTo("followerId", uid)
             .addSnapshotListener { snap, _ ->
                 if (snap == null) return@addSnapshotListener
-                _followedArtistIds.value = snap.documents.mapNotNull { it.getString("artistId") }.toSet()
+                _followedArtistIds.value = snap.documents.mapNotNull {
+                    it.getString("followingId") ?: it.getString("artistId")
+                }.toSet()
+            }
+
+        liveUserBroadcastsReg?.remove()
+        liveUserBroadcastsReg = db.collection("liveBroadcasts")
+            .whereEqualTo("status", "live")
+            .limit(40)
+            .addSnapshotListener { snap, _ ->
+                if (snap == null) return@addSnapshotListener
+                val now = System.currentTimeMillis()
+                _liveBroadcasts.value = snap.documents
+                    .mapNotNull { parseLiveBroadcast(it) }
+                    .filter { it.isLiveBroadcastActive(now) }
+                    .sortedByDescending { it.viewerCount }
             }
 
         userRegistrations += db.collection("userNotifications")
@@ -499,9 +542,9 @@ class KamweflexRepository(
                         proposedProducer = d.getString("proposedProducer") ?: "",
                         proposedAlbum = d.getString("proposedAlbum") ?: "",
                         note = d.getString("note") ?: "",
-                        chargedCoins = d.getDouble("chargedCoins") ?: 0.0,
+                        chargedCoins = safeDouble(d, "chargedCoins", 0.0),
                         rejectionReason = d.getString("rejectionReason") ?: "",
-                        createdAtMs = d.getTimestamp("createdAt")?.toDate()?.time ?: System.currentTimeMillis()
+                        createdAtMs = safeTimestampMs(d, "createdAt", System.currentTimeMillis())
                     )
                 }.sortedByDescending { it.createdAtMs }
             }
@@ -706,13 +749,16 @@ class KamweflexRepository(
             if (_followedArtistIds.value.contains(artistId)) {
                 ref.delete().await()
             } else {
+                val cleanTargetName = artistName.trim().ifBlank { "Kamweflex Artist" }.take(120)
+                val followerName = (_currentProfile.value?.effectiveName ?: "Listener").trim().ifBlank { "Listener" }.take(120)
                 ref.set(
                     mapOf(
                         "id" to docId,
                         "followerId" to uid,
-                        "followerName" to (_currentProfile.value?.effectiveName ?: "Listener"),
-                        "artistId" to artistId,
-                        "artistName" to artistName.take(120),
+                        "followerName" to followerName,
+                        "followingId" to artistId,
+                        "followingName" to cleanTargetName,
+                        "status" to "active",
                         "createdAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
@@ -733,7 +779,7 @@ class KamweflexRepository(
         bankName: String,
         accountNumber: String,
         accountName: String,
-        bankCode: String = ""
+        @Suppress("UNUSED_PARAMETER") bankCode: String = ""
     ): Result<Unit> {
         val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
         return try {
@@ -753,16 +799,13 @@ class KamweflexRepository(
             val privRef = userRef.collection("private").document("info")
             val privPayload = mutableMapOf<String, Any>(
                 "uid" to user.uid,
-                "email" to (user.email ?: "user@kamweflex.com"),
+                "email" to (user.email ?: "user@kamweflex.com").take(200),
                 "phone" to phone.trim().take(40),
                 "bankName" to bankName.trim().take(120),
                 "accountNumber" to accountNumber.trim().take(30),
                 "accountName" to accountName.trim().take(120),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            if (bankCode.isNotBlank()) {
-                privPayload["bankCode"] = bankCode.trim().take(20)
-            }
             batch.set(privRef, privPayload, SetOptions.merge())
             batch.commit().await()
             Result.success(Unit)
@@ -843,6 +886,10 @@ class KamweflexRepository(
                 cachedThemePayload[k] = v
             }
         }
+        val customBase = (map["firebaseHostingUrl"] as? String)
+            ?: (map["webAppUrl"] as? String)
+            ?: (map["apiBaseUrl"] as? String)
+        KamweflexRuntimeConfig.updateApiBaseUrl(customBase)
         val rawPrimary = (map["primaryAccent"] as? String)?.trim().orEmpty()
         val rawDarkBg = (map["darkBgColor"] as? String)?.trim().orEmpty()
         val rawDarkCard = ((map["darkCardColor"] ?: map["darkCardSurface"]) as? String)?.trim().orEmpty()
@@ -1082,6 +1129,19 @@ class KamweflexRepository(
         }
     }
 
+    suspend fun incrementTrackDownload(trackId: String) {
+        auth.currentUser ?: return
+        runCatching {
+            db.collection("tracks").document(trackId)
+                .update(
+                    mapOf(
+                        "downloads" to FieldValue.increment(1L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+        }
+    }
+
     fun observeBroadcastComments(broadcastId: String) {
         liveRoomCommentsReg?.remove()
         if (broadcastId.isBlank()) {
@@ -1091,10 +1151,13 @@ class KamweflexRepository(
         liveRoomCommentsReg = db.collection("liveBroadcasts")
             .document(broadcastId)
             .collection("comments")
-            .limit(80)
+            .limit(100)
             .addSnapshotListener { snap, _ ->
                 if (snap == null) return@addSnapshotListener
                 _activeBroadcastComments.value = snap.documents.mapNotNull { d ->
+                    if (d.getBoolean("hiddenByHost") == true) return@mapNotNull null
+                    val rawKind = d.getString("kind") ?: "chat"
+                    val normalizedType = if (rawKind == "comment") "chat" else rawKind
                     LiveBroadcastComment(
                         id = d.id,
                         broadcastId = broadcastId,
@@ -1102,16 +1165,233 @@ class KamweflexRepository(
                         userName = d.getString("senderName") ?: "Listener",
                         avatarUrl = resolveKamweflexUrl(d.getString("senderAvatarUrl")),
                         role = d.getString("senderRole") ?: "listener",
-                        type = d.getString("kind") ?: "comment",
+                        type = normalizedType,
                         text = d.getString("body") ?: "",
                         giftId = d.getString("giftId") ?: "",
                         giftName = d.getString("giftName") ?: "",
                         giftIcon = d.getString("giftEmoji") ?: "",
                         giftCoins = d.getDouble("giftCoins") ?: 0.0,
+                        pinned = d.getBoolean("isPinned") ?: false,
                         createdAtMs = d.getLong("createdAtMs") ?: 0L
                     )
                 }.sortedBy { it.createdAtMs }
             }
+    }
+
+    fun observeBroadcastViewers(broadcastId: String) {
+        liveRoomViewersReg?.remove()
+        if (broadcastId.isBlank()) {
+            _activeBroadcastViewers.value = emptyList()
+            return
+        }
+        liveRoomViewersReg = db.collection("liveBroadcasts")
+            .document(broadcastId)
+            .collection("viewers")
+            .limit(80)
+            .addSnapshotListener { snap, _ ->
+                if (snap == null) return@addSnapshotListener
+                val cutoff = System.currentTimeMillis() - LIVE_VIEWER_STALE_MS
+                _activeBroadcastViewers.value = snap.documents.mapNotNull { d ->
+                    val uid = d.getString("uid") ?: d.id
+                    val lastSeen = d.getLong("lastSeenMs") ?: d.getLong("joinedAtMs") ?: 0L
+                    if (lastSeen in 1L until cutoff) return@mapNotNull null
+                    LiveBroadcastViewer(
+                        uid = uid,
+                        broadcastId = broadcastId,
+                        displayName = d.getString("displayName") ?: "Listener",
+                        avatarUrl = resolveKamweflexUrl(d.getString("avatarUrl")),
+                        role = d.getString("role") ?: "listener",
+                        joinedAtMs = d.getLong("joinedAtMs") ?: lastSeen,
+                        lastSeenMs = lastSeen
+                    )
+                }.sortedByDescending { it.joinedAtMs }
+            }
+    }
+
+    suspend fun joinLiveViewer(broadcastId: String, joinedAtMs: Long) {
+        val user = auth.currentUser ?: return
+        val prof = _currentProfile.value ?: return
+        val nowMs = System.currentTimeMillis()
+        val safeRole = prof.role.takeIf { it in listOf("listener", "artist", "admin") } ?: "listener"
+        val payload = mutableMapOf<String, Any>(
+            "uid" to user.uid,
+            "broadcastId" to broadcastId,
+            "displayName" to prof.effectiveName.ifBlank { "Kamweflex Listener" }.take(120),
+            "role" to safeRole,
+            "joinedAtMs" to minOf(joinedAtMs, nowMs),
+            "lastSeenMs" to maxOf(joinedAtMs, nowMs),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        if (prof.avatarUrl.isNotBlank()) {
+            payload["avatarUrl"] = prof.avatarUrl.take(500)
+        }
+        runCatching {
+            db.collection("liveBroadcasts").document(broadcastId)
+                .collection("viewers").document(user.uid)
+                .set(payload, SetOptions.merge())
+                .await()
+        }
+    }
+
+    suspend fun leaveLiveViewer(broadcastId: String) {
+        val user = auth.currentUser ?: return
+        runCatching {
+            db.collection("liveBroadcasts").document(broadcastId)
+                .collection("viewers").document(user.uid)
+                .delete()
+                .await()
+        }
+    }
+
+    suspend fun startNativeLiveBroadcast(
+        title: String,
+        category: String,
+        description: String,
+        mode: String
+    ): Result<LiveBroadcastSession> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in to go live."))
+        val prof = _currentProfile.value ?: return Result.failure(IllegalStateException("Profile loading."))
+        if (prof.status != "active") {
+            return Result.failure(IllegalStateException("Your account is currently suspended."))
+        }
+        if (!prof.isPrivilegedAdmin && prof.role != "artist") {
+            return Result.failure(IllegalStateException("Artist or Admin account required to start a Live TV stage."))
+        }
+        val nowMs = System.currentTimeMillis()
+        val broadcastId = "live_${nowMs}_${user.uid.take(6)}"
+        val roomId = "room_${nowMs}_${user.uid.take(6)}"
+        val cleanTitle = title.trim().ifBlank { "${prof.effectiveName} Live Showcase" }.take(140)
+        val cleanCategory = category.trim().ifBlank { "Music Showcase" }
+        val cleanDesc = description.trim().take(500)
+        val hasVideo = !mode.equals("audio", ignoreCase = true)
+        val payload = mutableMapOf<String, Any>(
+            "id" to broadcastId,
+            "roomId" to roomId,
+            "artistId" to user.uid,
+            "artistName" to prof.effectiveName.ifBlank { "Kamweflex Artist" }.take(120),
+            "title" to cleanTitle,
+            "category" to cleanCategory,
+            "description" to cleanDesc,
+            "status" to "live",
+            "viewerCount" to 1,
+            "peakViewerCount" to 1,
+            "totalGiftsCoins" to 0.0,
+            "platformCommissionCoins" to 0.0,
+            "creatorEarnedCoins" to 0.0,
+            "giftsCount" to 0,
+            "totalLikes" to 0,
+            "hasVideo" to hasVideo,
+            "hasAudio" to true,
+            "startedAtMs" to nowMs,
+            "lastHeartbeatMs" to nowMs,
+            "mutedUserIds" to emptyList<String>(),
+            "blockedUserIds" to emptyList<String>(),
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        if (prof.avatarUrl.isNotBlank()) {
+            payload["artistAvatarUrl"] = prof.avatarUrl.take(500)
+        }
+        return try {
+            db.collection("liveBroadcasts").document(broadcastId).set(payload).await()
+            val session = LiveBroadcastSession(
+                id = broadcastId,
+                roomId = roomId,
+                artistId = user.uid,
+                artistName = prof.effectiveName,
+                artistAvatarUrl = prof.resolvedAvatarUrl,
+                artistVerified = prof.artistVerified,
+                title = cleanTitle,
+                description = cleanDesc,
+                genre = cleanCategory,
+                category = cleanCategory,
+                mode = if (hasVideo) "video" else "audio",
+                status = "live",
+                viewerCount = 1,
+                totalLikes = 0,
+                totalGiftsCoins = 0.0,
+                thumbnailUrl = prof.resolvedAvatarUrl,
+                startedAtMs = nowMs,
+                lastHeartbeatMs = nowMs,
+                peakViewerCount = 1,
+                isLiveNow = true
+            )
+            _liveBroadcasts.value = (listOf(session) + _liveBroadcasts.value.filterNot { it.id == broadcastId })
+            Result.success(session)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun sendLiveHeartbeat(broadcastId: String, activeViewerCount: Int? = null) {
+        if (broadcastId.isBlank() || auth.currentUser == null) return
+        val updates = mutableMapOf<String, Any>(
+            "lastHeartbeatMs" to System.currentTimeMillis(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        if (activeViewerCount != null && activeViewerCount >= 0) {
+            updates["viewerCount"] = activeViewerCount
+        }
+        runCatching {
+            db.collection("liveBroadcasts").document(broadcastId).update(updates).await()
+        }
+    }
+
+    suspend fun endNativeLiveBroadcast(broadcastId: String, reason: String = "host_ended"): Result<Unit> {
+        if (broadcastId.isBlank() || auth.currentUser == null) {
+            return Result.failure(IllegalStateException("No active broadcast."))
+        }
+        val nowMs = System.currentTimeMillis()
+        return try {
+            db.collection("liveBroadcasts").document(broadcastId).update(
+                mapOf(
+                    "status" to "ended",
+                    "endedAtMs" to nowMs,
+                    "endedReason" to reason.take(80),
+                    "viewerCount" to 0,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            _liveBroadcasts.value = _liveBroadcasts.value.filterNot { it.id == broadcastId }
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun reportLiveBroadcast(
+        broadcast: LiveBroadcastSession,
+        reason: String,
+        details: String,
+        commentId: String = "",
+        commentText: String = ""
+    ): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in to submit a report."))
+        val prof = _currentProfile.value
+        val reportId = "rep_${System.currentTimeMillis()}_${user.uid.take(6)}"
+        val payload = mutableMapOf<String, Any>(
+            "id" to reportId,
+            "broadcastId" to broadcast.id,
+            "broadcastTitle" to broadcast.title.ifBlank { "Live Broadcast" }.take(140),
+            "artistId" to broadcast.artistId,
+            "artistName" to broadcast.artistName.ifBlank { "Artist" }.take(120),
+            "reporterId" to user.uid,
+            "reporterName" to (prof?.effectiveName ?: user.displayName ?: "Listener").take(120),
+            "reason" to reason.trim().ifBlank { "Inappropriate content" }.take(120),
+            "status" to "open",
+            "adminAclUids" to emptyList<String>(),
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        if (details.isNotBlank()) payload["details"] = details.trim().take(800)
+        if (commentId.isNotBlank()) payload["commentId"] = commentId.take(120)
+        if (commentText.isNotBlank()) payload["commentText"] = commentText.take(400)
+        return try {
+            db.collection("broadcastReports").document(reportId).set(payload).await()
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
     }
 
     suspend fun sendLiveComment(broadcast: LiveBroadcastSession, text: String): Result<Unit> {
@@ -1120,29 +1400,31 @@ class KamweflexRepository(
         val clean = text.trim().take(500)
         if (clean.isEmpty()) return Result.failure(IllegalArgumentException("Enter a message."))
         val cId = "c_${System.currentTimeMillis()}_${user.uid.take(6)}"
+        val safeRole = prof.role.takeIf { it in listOf("listener", "artist", "admin") } ?: "listener"
+        val docPayload = mutableMapOf<String, Any>(
+            "id" to cId,
+            "broadcastId" to broadcast.id,
+            "senderId" to user.uid,
+            "senderName" to prof.effectiveName.ifBlank { "Listener" }.take(120),
+            "senderRole" to safeRole,
+            "kind" to "chat",
+            "body" to clean,
+            "createdAtMs" to System.currentTimeMillis(),
+            "createdAt" to FieldValue.serverTimestamp()
+        )
+        if (prof.avatarUrl.isNotBlank()) {
+            docPayload["senderAvatarUrl"] = prof.avatarUrl.take(500)
+        }
         return try {
             db.collection("liveBroadcasts").document(broadcast.id)
                 .collection("comments").document(cId)
-                .set(
-                    mapOf(
-                        "id" to cId,
-                        "broadcastId" to broadcast.id,
-                        "senderId" to user.uid,
-                        "senderName" to prof.effectiveName.take(120),
-                        "senderAvatarUrl" to prof.avatarUrl,
-                        "senderRole" to prof.role,
-                        "kind" to "comment",
-                        "body" to clean,
-                        "createdAtMs" to System.currentTimeMillis(),
-                        "createdAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                .set(docPayload).await()
             scope.launch {
                 apiClient.publishLiveBroadcastComment(
                     broadcast.id,
                     prof.effectiveName,
                     prof.avatarUrl,
-                    prof.role,
+                    safeRole,
                     clean
                 )
             }
@@ -1472,6 +1754,52 @@ class KamweflexRepository(
         }
     }
 
+    fun buildFallbackDistributionRecord(trackId: String): TrackDistributionRecord? {
+        val track = _tracks.value.firstOrNull { it.id == trackId } ?: return null
+        val hash = trackId.hashCode().toUInt().toString(16).uppercase().padStart(8, '0').take(7)
+        val isrc = "NGKFX26$hash"
+        val upc = "8901${Math.abs(trackId.hashCode()).toString().padStart(8, '0').take(8)}"
+        val now = System.currentTimeMillis()
+        val dspList = listOf(
+            "spotify" to "Spotify",
+            "apple_music" to "Apple Music",
+            "audiomack" to "Audiomack",
+            "boomplay" to "Boomplay",
+            "youtube_music" to "YouTube Music",
+            "deezer" to "Deezer",
+            "tidal" to "Tidal",
+            "amazon_music" to "Amazon Music",
+            "tiktok" to "TikTok Sounds",
+            "instagram" to "Instagram Audio",
+            "shazam" to "Shazam",
+            "pandora" to "Pandora",
+            "anghami" to "Anghami",
+            "jiosaavn" to "JioSaavn",
+            "napster" to "Napster",
+            "kamweflex" to "Kamweflex Showcase"
+        ).map { (pid, pname) ->
+            DistributionPlatformEntry(
+                platformId = pid,
+                platformName = pname,
+                status = if (pid == "kamweflex") "live_verified" else "queued_ddex",
+                externalUrl = if (pid == "kamweflex") "${KamweflexRuntimeConfig.apiBaseUrl.trimEnd('/')}/?track=$trackId" else "",
+                note = if (pid == "kamweflex") "Live on Kamweflex" else "Queued for store delivery",
+                lastCheckedAtMs = now
+            )
+        }
+        return TrackDistributionRecord(
+            id = trackId,
+            trackId = trackId,
+            uploaderId = track.uploaderId,
+            artistName = track.artistName,
+            title = track.title,
+            isrc = isrc,
+            upc = upc,
+            overallStatus = "queued_ddex",
+            platforms = dspList
+        )
+    }
+
     suspend fun updateManualDistributionLink(
         trackId: String,
         platformId: String,
@@ -1486,6 +1814,7 @@ class KamweflexRepository(
         }
         val base = _distributionReleases.value[trackId]
             ?: apiClient.distributeTrackGlobally(trackId)
+            ?: buildFallbackDistributionRecord(trackId)
             ?: return Result.failure(IllegalStateException("Could not initialize distribution package first."))
         val now = System.currentTimeMillis()
         val updatedPlatforms = base.platforms.map { entry ->
@@ -1852,13 +2181,39 @@ class KamweflexRepository(
                 if (audioUrl.isNotBlank()) resolved = resolved.copy(audioUrl = audioUrl)
             }
 
+            if (track.isVideo) {
+                val rawVideo = track.videoUrl.trim()
+                val videoNeedsBucketLookup = rawVideo.isBlank() ||
+                    (!rawVideo.startsWith("https://", true) &&
+                     !rawVideo.startsWith("http://", true) &&
+                     !rawVideo.startsWith("/", true) &&
+                     !rawVideo.startsWith("firestore://", true))
+                if (videoNeedsBucketLookup) {
+                    val videoPath = rawVideo.ifBlank { resolved.audioUrl.ifBlank { track.storagePath } }
+                    val videoUrl = resolveExistingBucketObject(videoPath)
+                    if (videoUrl.isNotBlank()) resolved = resolved.copy(videoUrl = videoUrl)
+                }
+            }
+
+            val rawCanvas = track.canvasVideoUrl.trim()
+            val canvasNeedsBucketLookup = rawCanvas.isNotBlank() &&
+                !rawCanvas.startsWith("https://", true) &&
+                !rawCanvas.startsWith("http://", true) &&
+                !rawCanvas.startsWith("/", true) &&
+                !rawCanvas.startsWith("firestore://", true)
+            if (canvasNeedsBucketLookup) {
+                val canvasUrl = resolveExistingBucketObject(rawCanvas)
+                if (canvasUrl.isNotBlank()) resolved = resolved.copy(canvasVideoUrl = canvasUrl)
+            }
+
             val rawCover = track.coverUrl.ifBlank {
                 track.processedCoverUrl.ifBlank { track.originalCoverUrl }
             }.trim()
             val coverNeedsBucketLookup = rawCover.isBlank() ||
                 (!rawCover.startsWith("https://", true) &&
                  !rawCover.startsWith("http://", true) &&
-                 !rawCover.startsWith("/", true))
+                 !rawCover.startsWith("/", true) &&
+                 !rawCover.startsWith("firestore://", true))
             if (coverNeedsBucketLookup) {
                 val coverPath = rawCover.ifBlank { track.coverStoragePath }
                 val coverUrl = resolveExistingBucketObject(coverPath)
@@ -1934,19 +2289,19 @@ class KamweflexRepository(
             mediaType = doc.getString("mediaType") ?: "audio",
             duration = doc.get("duration")?.toString() ?: "3:00",
             bitrate = "320kbps",
-            streams = doc.getLong("streams") ?: 0L,
-            downloads = doc.getLong("downloads") ?: 0L,
-            kmCoinsEarned = doc.getDouble("kmCoinsEarned") ?: 0.0,
+            streams = safeLong(doc, "streams", 0L),
+            downloads = safeLong(doc, "downloads", 0L),
+            kmCoinsEarned = safeDouble(doc, "kmCoinsEarned", 0.0),
             isPremium = doc.getBoolean("isPremium") ?: false,
             isFeatured = doc.getBoolean("featured") ?: false,
-            isTrending = (doc.getLong("streams") ?: 0L) >= 10L,
+            isTrending = safeLong(doc, "streams", 0L) >= 10L,
             flagged = doc.getBoolean("flagged") ?: false,
             status = doc.getString("status") ?: "approved",
             rejectionReason = doc.getString("rejectionReason") ?: "",
             uploaderId = doc.getString("uploaderId") ?: "",
             uploaderName = doc.getString("uploaderName") ?: "Kamweflex Artist",
             lyrics = doc.getString("lyrics") ?: "",
-            createdAtMs = doc.getTimestamp("createdAt")?.toDate()?.time ?: System.currentTimeMillis()
+            createdAtMs = safeTimestampMs(doc, "createdAt", System.currentTimeMillis())
         )
     }
 
@@ -1993,7 +2348,7 @@ class KamweflexRepository(
             syncStatus = doc.getString("lastAiSyncStatus") ?: doc.getString("syncStatus") ?: "synced",
             syncMode = doc.getString("synchronizationMethod") ?: doc.getString("syncMode") ?: "ai",
             language = doc.getString("language") ?: "English",
-            updatedAtMs = doc.getTimestamp("updatedAt")?.toDate()?.time ?: 0L
+            updatedAtMs = safeTimestampMs(doc, "updatedAt", 0L)
         )
     }
 
@@ -2012,15 +2367,15 @@ class KamweflexRepository(
             status = doc.getString("status") ?: "active",
             artistVerified = (doc.getBoolean("artistVerified") ?: false) || isSuper,
             artistActivationStatus = doc.getString("artistActivationStatus") ?: "none",
-            kmCoins = doc.getDouble("kmCoins") ?: 0.0,
-            nonWithdrawableCoins = doc.getDouble("nonWithdrawableCoins") ?: 0.0,
-            favoritesCount = doc.getLong("favoritesCount") ?: 0L,
-            tracksCount = doc.getLong("tracksCount") ?: 0L,
+            kmCoins = safeDouble(doc, "kmCoins", 0.0),
+            nonWithdrawableCoins = safeDouble(doc, "nonWithdrawableCoins", 0.0),
+            favoritesCount = safeLong(doc, "favoritesCount", 0L),
+            tracksCount = safeLong(doc, "tracksCount", 0L),
             freeUploadAllowed = doc.getBoolean("freeUploadAllowed") ?: false,
             freePremiumUpload = doc.getBoolean("freePremiumUpload") ?: false,
-            freePremiumUploadSlots = doc.getLong("freePremiumUploadSlots") ?: 0L,
+            freePremiumUploadSlots = safeLong(doc, "freePremiumUploadSlots", 0L),
             lastDepositTxId = doc.getString("lastDepositTxId") ?: "",
-            updatedAtMs = doc.getTimestamp("updatedAt")?.toDate()?.time ?: 0L
+            updatedAtMs = safeTimestampMs(doc, "updatedAt", 0L)
         )
     }
 
@@ -2031,8 +2386,8 @@ class KamweflexRepository(
             userId = doc.getString("userId") ?: "",
             userName = doc.getString("userName") ?: "",
             type = type,
-            amountCoins = doc.getDouble("amountCoins") ?: 0.0,
-            amountNaira = doc.getDouble("amountNaira") ?: 0.0,
+            amountCoins = safeDouble(doc, "amountCoins", 0.0),
+            amountNaira = safeDouble(doc, "amountNaira", 0.0),
             status = doc.getString("status") ?: "completed",
             description = doc.getString("payoutDestination") ?: doc.getString("reference") ?: type,
             reference = doc.getString("reference") ?: doc.id,
@@ -2041,36 +2396,54 @@ class KamweflexRepository(
             accountName = doc.getString("accountName") ?: "",
             verifiedAccountName = doc.getString("verifiedAccountName") ?: "",
             rejectionReason = doc.getString("rejectionReason") ?: "",
-            createdAtMs = doc.getTimestamp("createdAt")?.toDate()?.time ?: System.currentTimeMillis()
+            createdAtMs = safeTimestampMs(doc, "createdAt", System.currentTimeMillis())
         )
     }
 
     private fun parseLiveBroadcast(doc: DocumentSnapshot): LiveBroadcastSession? {
         val status = doc.getString("status") ?: return null
         if (status != "live" && status != "ended") return null
+        val categoryVal = doc.getString("category")?.ifBlank { null } ?: "Music Showcase"
+        @Suppress("UNCHECKED_CAST")
+        val mutedList = (doc.get("mutedUserIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
+        @Suppress("UNCHECKED_CAST")
+        val blockedList = (doc.get("blockedUserIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
+        val startedMs = safeLong(doc, "startedAtMs", 0L).takeIf { it > 0L }
+            ?: safeTimestampMs(doc, "createdAt", System.currentTimeMillis())
+        val endedMs = safeLong(doc, "endedAtMs", 0L).takeIf { it > 0L }
+            ?: safeTimestampMs(doc, "endedAt", 0L)
+        val heartbeatMs = safeLong(doc, "lastHeartbeatMs", 0L).takeIf { it > 0L }
+            ?: safeLong(doc, "startedAtMs", 0L).takeIf { it > 0L }
+            ?: safeTimestampMs(doc, "updatedAt", 0L)
+        val viewersCount = safeLong(doc, "viewerCount", 0L)
+        val peakCount = safeLong(doc, "peakViewerCount", viewersCount)
         return LiveBroadcastSession(
             id = doc.id,
+            roomId = doc.getString("roomId") ?: doc.id,
             artistId = doc.getString("artistId") ?: "",
             artistName = doc.getString("artistName") ?: "Kamweflex Artist",
             artistAvatarUrl = resolveKamweflexUrl(doc.getString("artistAvatarUrl")),
             artistVerified = true,
             title = doc.getString("title") ?: "Live Session",
             description = doc.getString("description") ?: "",
-            genre = doc.getString("category") ?: "Afrobeats",
+            genre = categoryVal,
+            category = categoryVal,
             mode = if (doc.getBoolean("hasVideo") == false) "audio" else "video",
             status = status,
-            viewerCount = (doc.getLong("viewerCount") ?: 0L).toInt(),
-            totalLikes = (doc.getLong("totalLikes") ?: 0L).toInt(),
-            totalGiftsCoins = doc.getDouble("totalGiftsCoins") ?: 0.0,
+            viewerCount = viewersCount.toInt(),
+            totalLikes = safeLong(doc, "totalLikes", 0L).toInt(),
+            totalGiftsCoins = safeDouble(doc, "totalGiftsCoins", 0.0),
             thumbnailUrl = resolveKamweflexUrl(doc.getString("artistAvatarUrl")),
-            startedAtMs = doc.getLong("startedAtMs")
-                ?: doc.getTimestamp("createdAt")?.toDate()?.time
-                ?: System.currentTimeMillis(),
-            endedAtMs = doc.getLong("endedAtMs")
-                ?: doc.getTimestamp("endedAt")?.toDate()?.time
-                ?: doc.getTimestamp("updatedAt")?.toDate()?.time
-                ?: 0L,
-            peakViewerCount = (doc.getLong("peakViewerCount") ?: doc.getLong("viewerCount") ?: 0L).toInt(),
+            startedAtMs = startedMs,
+            endedAtMs = endedMs,
+            lastHeartbeatMs = heartbeatMs,
+            endedReason = doc.getString("endedReason") ?: "",
+            pinnedCommentId = doc.getString("pinnedCommentId") ?: "",
+            pinnedCommentText = doc.getString("pinnedCommentText") ?: "",
+            pinnedCommentAuthor = doc.getString("pinnedCommentAuthor") ?: "",
+            mutedUserIds = mutedList,
+            blockedUserIds = blockedList,
+            peakViewerCount = peakCount.toInt(),
             isLiveNow = status == "live"
         )
     }
@@ -2089,8 +2462,61 @@ class KamweflexRepository(
             relatedTrackId = doc.getString("relatedTrackId") ?: "",
             deepLinkPage = doc.getString("deepLinkPage") ?: "home",
             readByUids = reads,
-            createdAtMs = doc.getTimestamp("createdAt")?.toDate()?.time ?: System.currentTimeMillis()
+            createdAtMs = safeTimestampMs(doc, "createdAt", System.currentTimeMillis())
         )
+    }
+
+    private fun safeTimestampMs(doc: DocumentSnapshot, field: String, fallback: Long = 0L): Long {
+        val raw = runCatching { doc.get(field) }.getOrNull() ?: return fallback
+        return when (raw) {
+            is com.google.firebase.Timestamp -> raw.toDate().time
+            is Number -> raw.toLong()
+            is String -> parseIsoDateMs(raw) ?: fallback
+            is java.util.Date -> raw.time
+            else -> fallback
+        }
+    }
+
+    private fun parseIsoDateMs(raw: String): Long? {
+        val clean = raw.trim()
+        if (clean.isEmpty()) return null
+        clean.toLongOrNull()?.let { return it }
+        val patterns = arrayOf(
+            "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+            "yyyy-MM-dd'T'HH:mm:ss'Z'",
+            "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+            "yyyy-MM-dd'T'HH:mm:ssXXX",
+            "yyyy-MM-dd'T'HH:mm:ss",
+            "yyyy-MM-dd"
+        )
+        for (pattern in patterns) {
+            val parsed = runCatching {
+                java.text.SimpleDateFormat(pattern, java.util.Locale.US).apply {
+                    timeZone = java.util.TimeZone.getTimeZone("UTC")
+                    isLenient = true
+                }.parse(clean)?.time
+            }.getOrNull()
+            if (parsed != null) return parsed
+        }
+        return null
+    }
+
+    private fun safeLong(doc: DocumentSnapshot, field: String, fallback: Long = 0L): Long {
+        val raw = runCatching { doc.get(field) }.getOrNull() ?: return fallback
+        return when (raw) {
+            is Number -> raw.toLong()
+            is String -> raw.trim().toLongOrNull() ?: fallback
+            else -> fallback
+        }
+    }
+
+    private fun safeDouble(doc: DocumentSnapshot, field: String, fallback: Double = 0.0): Double {
+        val raw = runCatching { doc.get(field) }.getOrNull() ?: return fallback
+        return when (raw) {
+            is Number -> raw.toDouble()
+            is String -> raw.trim().toDoubleOrNull() ?: fallback
+            else -> fallback
+        }
     }
 
     private fun parseDistributionDoc(doc: DocumentSnapshot): TrackDistributionRecord? {

@@ -24,26 +24,19 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-enum class PlaybackSessionOwner {
-    COMPOSE,
-    WEBVIEW
-}
-
 data class PlaybackTickEvent(
     val track: Track,
     val positionSec: Double,
     val durationSec: Double,
     val deltaSec: Double,
     val playbackRate: Float,
-    val sessionId: String,
-    val owner: PlaybackSessionOwner
+    val sessionId: String
 )
 
 data class PlaybackCompletedEvent(
     val track: Track,
     val durationSec: Double,
-    val sessionId: String,
-    val owner: PlaybackSessionOwner
+    val sessionId: String
 )
 
 object KamweflexPlaybackBus {
@@ -67,7 +60,6 @@ object KamweflexPlaybackBus {
     private var queueTracks: List<Track> = emptyList()
     private var pendingPlaybackTracks: List<Track>? = null
     private var currentSessionId: String = ""
-    private var currentSessionOwner: PlaybackSessionOwner = PlaybackSessionOwner.COMPOSE
     private var lastTickTrackId: String = ""
     private var lastTickPosMs: Long = 0L
     private var lastTickWallMs: Long = 0L
@@ -107,8 +99,7 @@ object KamweflexPlaybackBus {
 
     fun playTrack(
         track: Track,
-        catalogQueue: List<Track>,
-        owner: PlaybackSessionOwner = PlaybackSessionOwner.COMPOSE
+        catalogQueue: List<Track>
     ) {
         val ctx = appContext
         if (ctx != null && controller == null) {
@@ -125,7 +116,6 @@ object KamweflexPlaybackBus {
 
         queueTracks = playableList
         currentSessionId = "kfx_${track.id}_${System.currentTimeMillis()}"
-        currentSessionOwner = owner
         lastTickTrackId = track.id
         lastTickPosMs = 0L
         lastTickWallMs = 0L
@@ -352,7 +342,16 @@ object KamweflexPlaybackBus {
         }
         if (uriStr.isBlank()) return null
 
-        val coverUri = track.resolvedCoverUrl.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+        val cachedCoverFile = KamweflexMediaVault.getCachedFileForUrl(
+            appContext,
+            track.resolvedCoverUrl,
+            track.coverStoragePath
+        )
+        val coverUri = when {
+            cachedCoverFile != null -> Uri.fromFile(cachedCoverFile)
+            track.resolvedCoverUrl.isNotBlank() -> Uri.parse(track.resolvedCoverUrl)
+            else -> null
+        }
         val meta = MediaMetadata.Builder()
             .setTitle(track.title.ifBlank { "Kamweflex Track" })
             .setArtist(track.artistDisplay.ifBlank { "Kamweflex Artist" })
@@ -379,7 +378,7 @@ object KamweflexPlaybackBus {
                     if (active != null) {
                         val durSec = (ctrl.duration.takeIf { it > 0L } ?: 0L) / 1000.0
                         _completedTracks.tryEmit(
-                            PlaybackCompletedEvent(active, durSec, currentSessionId, currentSessionOwner)
+                            PlaybackCompletedEvent(active, durSec, currentSessionId)
                         )
                     }
                 }
@@ -391,7 +390,7 @@ object KamweflexPlaybackBus {
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && prevTrack != null) {
                     val prevDur = (_snapshot.value.durationMs.takeIf { it > 0L } ?: 0L) / 1000.0
                     _completedTracks.tryEmit(
-                        PlaybackCompletedEvent(prevTrack, prevDur, currentSessionId, currentSessionOwner)
+                        PlaybackCompletedEvent(prevTrack, prevDur, currentSessionId)
                     )
                 }
                 lastTickPosMs = 0L
@@ -452,8 +451,7 @@ object KamweflexPlaybackBus {
                     durationSec = durMs / 1000.0,
                     deltaSec = posDeltaSec,
                     playbackRate = rate,
-                    sessionId = currentSessionId.ifBlank { "kfx_${active.id}" },
-                    owner = currentSessionOwner
+                    sessionId = currentSessionId.ifBlank { "kfx_${active.id}" }
                 )
             )
         }

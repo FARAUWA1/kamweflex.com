@@ -54,8 +54,12 @@ import { KfxWallet } from './KfxWallet';
 import { KaraokeLyricsViewer } from './KaraokeLyricsViewer';
 import { useRegisterBackOverlay } from '../utils/backNavigation';
 import {
+  AndroidApkServerInfo,
   downloadAndroidApkFile,
+  fetchAndroidApkInfo,
+  formatApkSizeMb,
   isRunningInsideIframe,
+  probeApkBinaryAvailable,
   resolveDashboardApkUrl,
 } from '../utils/apkDownload';
 
@@ -222,28 +226,36 @@ export const AuthAndProfileModals: React.FC = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [submittingAuth, setSubmittingAuth] = useState(false);
   const [androidApkAvailable, setAndroidApkAvailable] = useState(false);
+  const [androidApkInfo, setAndroidApkInfo] = useState<AndroidApkServerInfo | null>(null);
   const [checkingAndroidApk, setCheckingAndroidApk] = useState(false);
 
   useEffect(() => {
     if (!showAuthModal) return;
+    let active = true;
     const controller = new AbortController();
     setCheckingAndroidApk(true);
-    const apkHeadUrl = resolveDashboardApkUrl(null);
-    fetch(apkHeadUrl, {
-      method: 'HEAD',
-      cache: 'no-store',
-      signal: controller.signal,
-    })
-      .then((response) => {
-        setAndroidApkAvailable(response.ok);
+    fetchAndroidApkInfo()
+      .then(async (info) => {
+        if (!active) return;
+        if (info && info.available) {
+          setAndroidApkInfo(info);
+          setAndroidApkAvailable(true);
+          return;
+        }
+        const apkHeadUrl = resolveDashboardApkUrl(null, info);
+        const reachable = apkHeadUrl ? await probeApkBinaryAvailable(apkHeadUrl) : false;
+        if (active) setAndroidApkAvailable(reachable);
       })
       .catch(() => {
-        if (!controller.signal.aborted) setAndroidApkAvailable(false);
+        if (active && !controller.signal.aborted) setAndroidApkAvailable(false);
       })
       .finally(() => {
-        if (!controller.signal.aborted) setCheckingAndroidApk(false);
+        if (active && !controller.signal.aborted) setCheckingAndroidApk(false);
       });
-    return () => controller.abort();
+    return () => {
+      active = false;
+      controller.abort();
+    };
   }, [showAuthModal]);
 
   // Profile Modal: Password Change, Theme, Notifications, Direct Message Reply & Listener Upgrade State
@@ -436,13 +448,13 @@ export const AuthAndProfileModals: React.FC = () => {
             <div className="mt-3.5">
               {androidApkAvailable ? (
                 <a
-                  href={resolveDashboardApkUrl(null)}
+                  href={resolveDashboardApkUrl(null, androidApkInfo)}
                   download="Kamweflex-Android.apk"
                   onClick={(e) => {
                     if (isRunningInsideIframe()) {
                       e.preventDefault();
                       void downloadAndroidApkFile(
-                        resolveDashboardApkUrl(null),
+                        resolveDashboardApkUrl(null, androidApkInfo),
                         'Kamweflex-Android.apk'
                       );
                     }
@@ -451,7 +463,12 @@ export const AuthAndProfileModals: React.FC = () => {
                   aria-label="Download Kamweflex Android application"
                 >
                   <Download className="w-4 h-4 text-[#1DB954]" />
-                  <span>Download Kamweflex Android App</span>
+                  <span>
+                    Download Kamweflex Android App (v{androidApkInfo?.versionName || '2.5.1'}
+                    {formatApkSizeMb(androidApkInfo?.sizeBytes)
+                      ? ` • ${formatApkSizeMb(androidApkInfo?.sizeBytes)}`
+                      : ''})
+                  </span>
                 </a>
               ) : (
                 <div

@@ -101,7 +101,7 @@ export const DEFAULT_MASTER_CONTROLS: MasterControls = {
   allowArtistSupportRequests: true,
   allowFreeGuestDownload: true,
   androidApkUrl: '/kamweflex.apk',
-  androidApkVersion: '2.4.0',
+  androidApkVersion: '2.5.1',
 };
 
 export const COUNTRIES_LIST: string[] = [

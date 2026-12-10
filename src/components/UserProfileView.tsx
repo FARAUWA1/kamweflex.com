@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   BarChart2,
@@ -26,7 +26,12 @@ import { usePlatform } from '../context/PlatformContext';
 import { ActivePageView, ArtistSectionTab, formatNairaFromCoins } from '../types';
 import { ResilientImage } from './ResilientImage';
 import {
+  AndroidApkServerInfo,
   downloadAndroidApkFile,
+  fetchAndroidApkInfo,
+  formatApkSizeMb,
+  isExplicitExternalApkUrl,
+  isLocalApkPath,
   isRunningInsideIframe,
   resolveDashboardApkUrl,
 } from '../utils/apkDownload';
@@ -62,6 +67,19 @@ export const UserProfileView: React.FC = () => {
     playPlaylist,
     pushToast,
   } = usePlatform();
+
+  const [profileApkInfo, setProfileApkInfo] = useState<AndroidApkServerInfo | null>(null);
+  useEffect(() => {
+    let active = true;
+    fetchAndroidApkInfo()
+      .then((data) => {
+        if (active && data) setProfileApkInfo(data);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const displayName =
     currentProfile?.stageName ||
@@ -321,8 +339,17 @@ export const UserProfileView: React.FC = () => {
 
         {/* Native Android App (APK) Download Card */}
         {(() => {
-          const apkHref = resolveDashboardApkUrl(masterControls.androidApkUrl);
-          const apkVersion = String(masterControls.androidApkVersion || '2.4.0').trim();
+          const apkHref = resolveDashboardApkUrl(masterControls.androidApkUrl, profileApkInfo);
+          const hasExplicitExternal = isExplicitExternalApkUrl(masterControls.androidApkUrl);
+          const usesLocalApk = isLocalApkPath(apkHref);
+          const apkVersion = String(
+            (usesLocalApk ? profileApkInfo?.versionName : masterControls.androidApkVersion) ||
+              profileApkInfo?.versionName ||
+              masterControls.androidApkVersion ||
+              '2.5.1'
+          ).trim();
+          const apkReady = Boolean(apkHref) && (hasExplicitExternal || profileApkInfo?.available !== false);
+          const sizeMb = formatApkSizeMb(profileApkInfo?.sizeBytes);
           return (
             <section className="rounded-2xl bg-white dark:bg-[#181818] border border-[#1DB954]/35 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
@@ -335,7 +362,7 @@ export const UserProfileView: React.FC = () => {
                       Kamweflex Android App (APK)
                     </span>
                     <span className="px-2 py-0.5 rounded-full bg-[#1DB954]/20 text-[#15803D] dark:text-[#1DB954] text-[10px] font-extrabold uppercase">
-                      v{apkVersion}
+                      v{apkVersion}{sizeMb ? ` • ${sizeMb}` : ''}
                     </span>
                   </div>
                   <p className="text-[11px] text-zinc-500 dark:text-[#B3B3B3] truncate">
@@ -345,14 +372,26 @@ export const UserProfileView: React.FC = () => {
               </div>
 
               <a
-                href={apkHref}
-                download="Kamweflex-Android.apk"
+                href={apkReady ? apkHref : '#apk-unavailable'}
+                download={apkReady ? 'Kamweflex-Android.apk' : undefined}
                 onClick={async (e) => {
-                  if (isRunningInsideIframe()) {
+                  if (!apkReady) {
+                    e.preventDefault();
+                    pushToast(
+                      'APK binary is hosted separately from Firebase Hosting. Ask an admin to link the release URL or download via the backend server.',
+                      'warning'
+                    );
+                    return;
+                  }
+                  if (isRunningInsideIframe() || usesLocalApk) {
                     e.preventDefault();
                     pushToast('Preparing signed Kamweflex-Android.apk download...', 'info');
-                    await downloadAndroidApkFile(apkHref, 'Kamweflex-Android.apk');
-                    pushToast('Downloading Kamweflex-Android.apk!', 'success');
+                    const result = await downloadAndroidApkFile(apkHref, 'Kamweflex-Android.apk');
+                    if (result === 'unavailable') {
+                      pushToast('APK binary is not hosted on this static domain yet.', 'warning');
+                    } else {
+                      pushToast('Downloading Kamweflex-Android.apk!', 'success');
+                    }
                   } else {
                     pushToast('Downloading Kamweflex-Android.apk...', 'success');
                   }

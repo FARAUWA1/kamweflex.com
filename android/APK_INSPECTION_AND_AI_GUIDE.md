@@ -24,7 +24,7 @@ All three paths below hold the **exact same zipaligned, R8-minified, APK Signatu
 - **Signing Verification**: `apksigner verify` passed (APK Signature Scheme **v2** + **v3**, 2048-bit RSA)
 - **Signer Certificate DN**: `CN=Kamweflex, OU=Mobile Engineering, O=Kamweflex, L=Lagos, ST=Lagos, C=NG`
 - **Signer Certificate SHA-256**: `72853c0edd7ca7de84cd2eee089648934b2ac19511b534bb288dc676225de3eb`
-- **Embedded Backend Gateway**: `https://kamwefl.netlify.app`
+- **Embedded Backend & Web Gateway**: `https://kamweflex-bf4ae.web.app`
 - **Shared Firebase Config**: Loaded at build time from `/firebase-applet-config.json` (`projectId = kamweflex-bf4ae`, named Firestore database `ai-studio-kamweflex-3a1b0c5d-6a53-4e4c-9e4b-8a971949c167`, bucket `kamweflex-bf4ae.firebasestorage.app`)
 
 *(Note: Never decompile the `.apk` to reconstruct code — always edit the full Kotlin/Compose source files in `/android/app/src/` directly, then rebuild.)*
@@ -75,7 +75,7 @@ If you are continuing design or feature work in **ChatGPT** or another AI tool, 
    ```bash
    export ANDROID_HOME=/opt/android-sdk
    export ANDROID_SDK_ROOT=/opt/android-sdk
-   /opt/gradle/gradle-8.9/bin/gradle -p android :app:testDebugUnitTest :app:assembleRelease -PKAMWEFLEX_WEB_URL=https://kamwefl.netlify.app --no-daemon
+   /opt/gradle/gradle-8.9/bin/gradle -p android :app:testDebugUnitTest :app:assembleRelease -PKAMWEFLEX_WEB_URL=https://kamweflex-bf4ae.web.app --no-daemon
    ```
 2. Zipalign and sign with your private release keystore (stored outside git, e.g. `/root/.android/kamweflex-release.jks`):
    ```bash

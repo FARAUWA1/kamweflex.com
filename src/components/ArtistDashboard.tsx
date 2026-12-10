@@ -58,7 +58,10 @@ import { resolveApiUrl } from '../utils/apiUrl';
 import {
   AndroidApkServerInfo,
   downloadAndroidApkFile,
+  fetchAndroidApkInfo,
   formatApkSizeMb,
+  isExplicitExternalApkUrl,
+  isLocalApkPath,
   isRunningInsideIframe,
   resolveDashboardApkUrl,
 } from '../utils/apkDownload';
@@ -331,10 +334,9 @@ export const ArtistDashboard: React.FC = () => {
 
   useEffect(() => {
     let active = true;
-    fetch(resolveApiUrl('/api/android-apk/info'), { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : null))
+    fetchAndroidApkInfo()
       .then((data) => {
-        if (active && data && data.ok) {
+        if (active && data) {
           setApkInfo(data);
         }
       })
@@ -837,11 +839,11 @@ export const ArtistDashboard: React.FC = () => {
           <button
             type="button"
             onClick={() => openArtistSection(ArtistSectionTab.EDIT_PROFILE)}
-            className={`py-3 px-3.5 rounded-full border bg-[#EAEAEA] hover:bg-[#E0E0E0] border-[#D4D4D8] text-[#111827] dark:bg-[#282828] dark:hover:bg-[#333333] dark:border-[#383838] dark:text-white font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all cursor-pointer shadow-sm ${
-              artistTab === ArtistSectionTab.EDIT_PROFILE ? 'ring-2 ring-[#1DB954]' : ''
+            className={`py-3 px-3.5 rounded-full border bg-[#2563EB] hover:bg-[#1D4ED8] border-[#3B82F6] text-white font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all cursor-pointer shadow-sm ${
+              artistTab === ArtistSectionTab.EDIT_PROFILE ? 'ring-2 ring-[#93C5FD]' : ''
             }`}
           >
-            <Music className="w-4 h-4 text-[#15803D] dark:text-[#1DB954] shrink-0" />
+            <Music className="w-4 h-4 text-white shrink-0" />
             <span>My Profile</span>
           </button>
 
@@ -857,9 +859,9 @@ export const ArtistDashboard: React.FC = () => {
           <button
             type="button"
             onClick={() => openArtistSection(ArtistSectionTab.WALLET_PAYSTACK, 'withdraw')}
-            className="py-3 px-3.5 rounded-full border bg-[#EAEAEA] hover:bg-[#E0E0E0] border-[#D4D4D8] text-[#111827] dark:bg-[#282828] dark:hover:bg-[#333333] dark:border-[#383838] dark:text-white font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all cursor-pointer shadow-sm"
+            className="py-3 px-3.5 rounded-full border bg-[#0284C7] hover:bg-[#0369A1] border-[#38BDF8] text-white font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all cursor-pointer shadow-sm"
           >
-            <ArrowDownLeft className="w-4 h-4 text-[#15803D] dark:text-[#1DB954] shrink-0" />
+            <ArrowDownLeft className="w-4 h-4 text-white shrink-0" />
             <span>Withdraw Funds</span>
           </button>
 
@@ -895,14 +897,15 @@ export const ArtistDashboard: React.FC = () => {
         {/* Native Android App (APK) Download Link Card */}
         {(() => {
           const apkHref = resolveDashboardApkUrl(masterControls.androidApkUrl, apkInfo);
-          const usesLocalApk = apkHref.includes('/kamweflex.apk') || apkHref.includes('/api/android-apk/download');
+          const hasExplicitExternal = isExplicitExternalApkUrl(masterControls.androidApkUrl);
+          const usesLocalApk = isLocalApkPath(apkHref);
           const apkVersion = String(
             (usesLocalApk ? apkInfo?.versionName : masterControls.androidApkVersion) ||
               apkInfo?.versionName ||
               masterControls.androidApkVersion ||
-              '2.4.0'
+              '2.5.1'
           ).trim();
-          const apkReady = Boolean(apkHref);
+          const apkReady = Boolean(apkHref) && (hasExplicitExternal || apkInfo?.available !== false);
           const sizeMb = formatApkSizeMb(apkInfo?.sizeBytes);
           const fullShareUrl =
             typeof window !== 'undefined' && apkHref.startsWith('/')
@@ -940,14 +943,14 @@ export const ArtistDashboard: React.FC = () => {
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <a
-                  href={apkHref}
-                  download="Kamweflex-Android.apk"
+                  href={apkReady ? apkHref : '#apk-unavailable'}
+                  download={apkReady ? 'Kamweflex-Android.apk' : undefined}
                   aria-busy={downloadingApk}
                   onClick={async (e) => {
                     if (!apkReady) {
                       e.preventDefault();
                       pushToast(
-                        'The APK has not been published yet. Please contact the administrator or try again later.',
+                        'The APK package is hosted separately from Firebase Hosting. Contact an administrator to configure the external release URL or download directly from the server.',
                         'warning'
                       );
                       return;
@@ -956,13 +959,20 @@ export const ArtistDashboard: React.FC = () => {
                       e.preventDefault();
                       return;
                     }
-                    if (isRunningInsideIframe()) {
+                    if (isRunningInsideIframe() || usesLocalApk) {
                       e.preventDefault();
                       setDownloadingApk(true);
                       pushToast('Preparing signed Kamweflex-Android.apk download...', 'info');
                       try {
-                        await downloadAndroidApkFile(apkHref, 'Kamweflex-Android.apk');
-                        pushToast('Downloading Kamweflex-Android.apk!', 'success');
+                        const result = await downloadAndroidApkFile(apkHref, 'Kamweflex-Android.apk');
+                        if (result === 'unavailable') {
+                          pushToast(
+                            'APK binary is not hosted on this static domain. Configure an external release URL in Admin Master Controls.',
+                            'warning'
+                          );
+                        } else {
+                          pushToast('Downloading Kamweflex-Android.apk!', 'success');
+                        }
                       } catch {
                         pushToast('Could not download APK file. Try Copy Link in Chrome.', 'warning');
                       } finally {

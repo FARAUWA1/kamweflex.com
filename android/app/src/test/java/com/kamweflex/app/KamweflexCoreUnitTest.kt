@@ -14,13 +14,21 @@ class KamweflexCoreUnitTest {
     fun extractVaultMediaId_handlesFirestoreAndApiMediaUrls() {
         assertEquals(
             "abc123",
-            extractVaultMediaId("https://kamweflex.com/api/media/abc123?download=1", null)
+            extractVaultMediaId("https://kamweflex-bf4ae.web.app/api/media/abc123?download=1", null)
         )
         assertEquals(
             "vault_99",
             extractVaultMediaId("", "firestore://mediaFiles/vault_99")
         )
+        assertEquals(
+            "med_vid_1",
+            extractVaultMediaId("/api/media/med_vid_1", null)
+        )
         assertNull(extractVaultMediaId("https://cdn.example.com/song.mp3", null))
+
+        assertEquals("audio/mpeg", KamweflexMediaVault.inferPlayableMimeType("application/octet-stream", "track.mp3"))
+        assertEquals("video/mp4", KamweflexMediaVault.inferPlayableMimeType("", "video.mp4"))
+        assertEquals("image/jpeg", KamweflexMediaVault.inferPlayableMimeType(null, "cover.jpg"))
     }
 
     @Test
@@ -130,5 +138,60 @@ class KamweflexCoreUnitTest {
         assertEquals("ended", ended.status)
         assertEquals(42, ended.peakViewerCount)
         assertFalse(ended.isLiveNow)
+        assertFalse(ended.isLiveBroadcastActive(nowMs = 6000L))
+    }
+
+    @Test
+    fun liveBroadcastActiveFilter_enforcesStatusEndedReasonAndFreshHeartbeat() {
+        val now = 1_700_000_000_000L
+        val activeRoom = LiveBroadcastSession(
+            id = "room_active",
+            status = "live",
+            startedAtMs = now - 30_000L,
+            lastHeartbeatMs = now - 15_000L
+        )
+        assertTrue(activeRoom.isLiveBroadcastActive(nowMs = now))
+
+        val staleRoom = activeRoom.copy(
+            id = "room_stale",
+            lastHeartbeatMs = now - LIVE_BROADCAST_HEARTBEAT_STALE_MS - 5_000L
+        )
+        assertFalse(staleRoom.isLiveBroadcastActive(nowMs = now))
+
+        val hostEndedReason = activeRoom.copy(endedReason = "host_ended")
+        assertFalse(hostEndedReason.isLiveBroadcastActive(nowMs = now))
+
+        val endedTimestamp = activeRoom.copy(endedAtMs = now - 1_000L)
+        assertFalse(endedTimestamp.isLiveBroadcastActive(nowMs = now))
+
+        val viewer = LiveBroadcastViewer(
+            uid = "user_1",
+            broadcastId = "room_active",
+            displayName = "Tolu",
+            role = "listener",
+            joinedAtMs = now - 10_000L,
+            lastSeenMs = now
+        )
+        assertEquals("user_1", viewer.uid)
+        assertEquals("Tolu", viewer.displayName)
+    }
+
+    @Test
+    fun runtimeConfig_updatesBaseUrlForFirebaseHostingAndRejectsDisconnectedHosts() {
+        val original = KamweflexRuntimeConfig.apiBaseUrl
+        try {
+            KamweflexRuntimeConfig.updateApiBaseUrl("https://kamweflex-bf4ae.web.app/")
+            assertEquals("https://kamweflex-bf4ae.web.app", KamweflexRuntimeConfig.apiBaseUrl)
+            assertEquals(
+                "https://kamweflex-bf4ae.web.app/images/logo.png",
+                resolveKamweflexUrl("/images/logo.png", null)
+            )
+            KamweflexRuntimeConfig.updateApiBaseUrl("https://kamwefl.netlify.app/")
+            KamweflexRuntimeConfig.updateApiBaseUrl("https://kamweflex.pages.dev/")
+            KamweflexRuntimeConfig.updateApiBaseUrl("https://kamweflex.vercel.app/")
+            assertEquals("https://kamweflex-bf4ae.web.app", KamweflexRuntimeConfig.apiBaseUrl)
+        } finally {
+            KamweflexRuntimeConfig.updateApiBaseUrl(original)
+        }
     }
 }

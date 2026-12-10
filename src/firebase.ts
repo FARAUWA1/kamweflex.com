@@ -62,7 +62,7 @@ import {
   mapFolderToCloudStorageDirectory,
   validateUploadFile,
 } from './utils/uploadHelpers';
-import { isNetlifyFunctionsRuntime, resolveApiUrl } from './utils/apiUrl';
+import { isFirebaseHostingRuntime, resolveApiUrl } from './utils/apiUrl';
 
 export type { UploadErrorCode, UploadFileOptions, UploadFileResult, UploadFolder, UploadProgressDetail, UploadStage } from './utils/uploadHelpers';
 export {
@@ -1880,13 +1880,13 @@ async function probeServerMediaEndpointStatus(
     const isVaultHeader = resp.headers.get('x-kamweflex-media-vault') === '1';
     const isServerlessHeader = resp.headers.get('x-kamweflex-serverless-media') === '1';
     const active = !contentType.includes('text/html') && resp.ok;
-    const serverless = isServerlessHeader || isNetlifyFunctionsRuntime();
+    const serverless = isServerlessHeader || isFirebaseHostingRuntime();
     if (resp.ok || contentType.includes('text/html') || isVaultHeader) {
       cachedServerMediaEndpointStatus = { active, serverless, checkedAtMs: Date.now() };
     }
     return { active, serverless };
   } catch {
-    return { active: false, serverless: isNetlifyFunctionsRuntime() };
+    return { active: false, serverless: isFirebaseHostingRuntime() };
   }
 }
 
@@ -1972,8 +1972,7 @@ export interface ResolvePlayableMediaOptions {
 /**
  * Resolves a permanent playable URL for audio, video, covers, and downloads across:
  * 1) Stateful server (`/api/media/:mediaId` byte-range streaming),
- * 2) Serverless Netlify Functions (prefers direct client-side Firestore vault blob assembly to avoid
- *    6MB Lambda caps & cold-start latency, with clamped serverless byte-range fallback), and
+ * 2) Firebase Hosting static CDN (prefers direct client-side Firestore vault blob assembly for 0ms seeking), and
  * 3) Firebase Cloud Storage (`gs://...` refresh).
  */
 export async function resolvePlayableMediaUrl(
@@ -1992,9 +1991,9 @@ export async function resolvePlayableMediaUrl(
       : undefined;
     if (cachedBlob) return cachedBlob;
 
-    // On Netlify (.netlify.app / custom domain flagged serverless) or explicit direct fallback,
-    // assemble in-browser directly from Firestore first for 0ms seeking & zero 6MB payload limits.
-    if (options?.forceDirectVault || isNetlifyFunctionsRuntime()) {
+    // On Firebase Hosting or explicit direct fallback,
+    // assemble in-browser directly from Firestore first for 0ms seeking.
+    if (options?.forceDirectVault || isFirebaseHostingRuntime()) {
       const directBlobUrl = await reconstructVaultBlobUrl(vaultMediaId, Boolean(options?.forceRefresh));
       if (directBlobUrl) return directBlobUrl;
       const endpoint = await probeServerMediaEndpointStatus(vaultMediaId);

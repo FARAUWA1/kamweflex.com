@@ -1209,7 +1209,7 @@ fun ProfileScreen(
                             Icon(Icons.Default.Verified, null, tint = palette.primaryAccent, modifier = Modifier.size(16.dp))
                         }
                     }
-                    Text("${profile.role.uppercase()} · ${profile.kmCoins.toInt()} KM Coins", color = palette.secondaryAccent, fontSize = 12.sp)
+                    Text(profile.role.uppercase(), color = palette.secondaryAccent, fontSize = 12.sp)
                 }
                 IconButton(onClick = { vm.signOut() }) {
                     Icon(Icons.Default.Logout, contentDescription = "Sign Out", tint = palette.danger)

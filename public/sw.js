@@ -335,6 +335,7 @@ self.addEventListener('fetch', (event) => {
     url.protocol === 'wss:' ||
     url.pathname === '/sw.js' ||
     url.pathname === '/api/app-version' ||
+    url.pathname === '/apk-info.json' ||
     url.pathname.startsWith('/api/android-apk/') ||
     url.pathname === '/kamweflex.apk' ||
     url.pathname === '/kamwflex.apk' ||

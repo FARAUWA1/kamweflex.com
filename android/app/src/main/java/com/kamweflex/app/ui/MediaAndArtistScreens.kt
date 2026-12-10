@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -62,6 +63,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -190,8 +193,28 @@ fun NativeHdVideoPlayerDialog(
             }
     }
 
+    var isBuffering by remember(video.id, videoUrl) { mutableStateOf(videoUrl.isNotBlank()) }
+    var playbackError by remember(video.id, videoUrl) {
+        mutableStateOf(if (videoUrl.isBlank()) "Video source is unavailable." else null)
+    }
+
     DisposableEffect(exo) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                isBuffering = playbackState == Player.STATE_BUFFERING
+                if (playbackState == Player.STATE_READY) {
+                    playbackError = null
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                isBuffering = false
+                playbackError = "Unable to play this video right now. Check your connection and try again."
+            }
+        }
+        exo.addListener(listener)
         onDispose {
+            exo.removeListener(listener)
             exo.release()
         }
     }
@@ -264,6 +287,29 @@ fun NativeHdVideoPlayerDialog(
                         },
                         modifier = Modifier.fillMaxSize()
                     )
+                    if (isBuffering && playbackError == null) {
+                        CircularProgressIndicator(
+                            color = palette.primaryAccent,
+                            strokeWidth = 3.dp,
+                            modifier = Modifier.size(40.dp)
+                        )
+                    }
+                    playbackError?.let { msg ->
+                        Box(
+                            modifier = Modifier
+                                .padding(horizontal = 24.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xDD181818))
+                                .padding(16.dp)
+                        ) {
+                            Text(
+                                text = msg,
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
                 }
             }
         }

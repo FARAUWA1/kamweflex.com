@@ -1,11 +1,11 @@
-name: Build Kamweflex Android WebView + Media3 APK
+name: Build Kamweflex Native Android APK
 
 permissions:
   contents: write
 
 on:
   push:
-    branches: [ main, master, android-webview-hybrid-dev ]
+    branches: [ main, master ]
     paths:
       - "android/**"
       - "firebase-applet-config.json"
@@ -45,53 +45,144 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      - name: Run unit tests and build native debug APK
+      - name: Run unit tests and build Android APK
         working-directory: android
-        run: gradle :app:testDebugUnitTest :app:assembleDebug -PKAMWEFLEX_WEB_URL=https://kamwefl.netlify.app --no-daemon
-
-      - name: Publish APK into the website's public download folder
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          gradle :app:testDebugUnitTest -PKAMWEFLEX_WEB_URL=https://kamweflex-bf4ae.web.app --no-daemon
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > /tmp/kamweflex-release.jks
+            gradle :app:assembleRelease -PKAMWEFLEX_WEB_URL=https://kamweflex-bf4ae.web.app --no-daemon
+            UNSIGNED_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+            if [ -f "app/build/outputs/apk/release/app-release.apk" ]; then
+              cp app/build/outputs/apk/release/app-release.apk /tmp/Kamweflex-Android.apk
+            else
+              "$ANDROID_SDK_ROOT/build-tools/35.0.0/zipalign" -p -f 4 "$UNSIGNED_APK" /tmp/kamweflex-aligned.apk
+              "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner" sign \
+                --ks /tmp/kamweflex-release.jks \
+                --ks-pass "pass:${ANDROID_KEYSTORE_PASSWORD}" \
+                --ks-key-alias "$ANDROID_KEY_ALIAS" \
+                --key-pass "pass:${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}" \
+                --out /tmp/Kamweflex-Android.apk \
+                /tmp/kamweflex-aligned.apk
+            fi
+            echo "BUILT_SIGNED_RELEASE=true" >> "$GITHUB_ENV"
+          else
+            gradle :app:assembleDebug -PKAMWEFLEX_WEB_URL=https://kamweflex-bf4ae.web.app --no-daemon
+            cp app/build/outputs/apk/debug/app-debug.apk /tmp/Kamweflex-Android.apk
+            echo "BUILT_SIGNED_RELEASE=false" >> "$GITHUB_ENV"
+          fi
+
+      - name: Update public/kamweflex.apk and release manifests without deploying APK to Hosting
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+        run: |
+          BRANCH_NAME="${GITHUB_REF_NAME:-main}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          # Rebase the APK publication on the current main branch so overlapping
-          # Android builds do not try to push from an older workflow checkout.
           for attempt in 1 2 3; do
-            git fetch origin main
-            git checkout -B main origin/main
-            mkdir -p public
-            cp android/app/build/outputs/apk/debug/app-debug.apk public/kamweflex.apk
-            git add public/kamweflex.apk
+            git fetch origin "$BRANCH_NAME"
+            git checkout -B "$BRANCH_NAME" "origin/$BRANCH_NAME"
+            mkdir -p public android/release
+            cp /tmp/Kamweflex-Android.apk public/kamweflex.apk
+
+            node -e '
+              const fs = require("fs");
+              const crypto = require("crypto");
+              const gradle = fs.readFileSync("android/app/build.gradle.kts", "utf8");
+              const versionName = (gradle.match(/versionName\s*=\s*"([^"]+)"/) || [])[1] || "2.5.1";
+              const versionCode = Number((gradle.match(/versionCode\s*=\s*(\d+)/) || [])[1] || 251);
+              const apkBuf = fs.readFileSync("public/kamweflex.apk");
+              const sizeBytes = apkBuf.length;
+              const sha256 = crypto.createHash("sha256").update(apkBuf).digest("hex");
+              const nowIso = new Date().toISOString();
+              const repo = process.env.GITHUB_REPOSITORY || "";
+              const externalUrl = repo ? `https://github.com/${repo}/releases/latest/download/Kamweflex-Android.apk` : "";
+              const isSignedRelease = process.env.BUILT_SIGNED_RELEASE === "true";
+
+              const apkInfo = {
+                ok: true,
+                available: true,
+                source: "static_cdn_apk",
+                downloadPath: "/kamweflex.apk",
+                apiDownloadPath: "/api/android-apk/download",
+                externalUrl,
+                fileName: "Kamweflex-Android.apk",
+                versionName,
+                versionCode,
+                compiledVersionName: versionName,
+                compiledVersionCode: versionCode,
+                binaryBuildPending: false,
+                sizeBytes,
+                sha256,
+                packageName: "com.kamweflex.app",
+                updatedAt: nowIso
+              };
+              fs.writeFileSync("public/apk-info.json", JSON.stringify(apkInfo, null, 2) + "\n");
+
+              const manifestPath = "android/release/apk-manifest.json";
+              let manifest = {};
+              try {
+                manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+              } catch {}
+              manifest.versionName = versionName;
+              manifest.versionCode = versionCode;
+              manifest.binaryBuildPending = false;
+              manifest.builtAtUtc = nowIso;
+              manifest.binaryIntegrity = {
+                ...(manifest.binaryIntegrity || {}),
+                fileName: isSignedRelease ? `Kamweflex-v${versionName}-signed.apk` : `Kamweflex-v${versionName}-debug.apk`,
+                compiledVersionName: versionName,
+                compiledVersionCode: versionCode,
+                sizeBytes,
+                sha256
+              };
+              if (isSignedRelease) {
+                const signedPath = `android/release/Kamweflex-v${versionName}-signed.apk`;
+                fs.copyFileSync("public/kamweflex.apk", signedPath);
+                manifest.apkLocations = {
+                  ...(manifest.apkLocations || {}),
+                  aiLocatorRelease: signedPath
+                };
+              }
+              fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
+            '
+
+            git add public/kamweflex.apk public/apk-info.json android/release/apk-manifest.json android/release/*.apk 2>/dev/null || git add public/kamweflex.apk public/apk-info.json android/release/apk-manifest.json
             if git diff --cached --quiet; then
-              echo "The website already contains this APK."
+              echo "The repository already contains this APK."
               break
             fi
             git commit -m "Publish KamweFlex Android APK build ${GITHUB_RUN_NUMBER}"
-            if git push origin main; then
+            if git push origin "$BRANCH_NAME"; then
               break
             fi
             if [ "$attempt" -eq 3 ]; then
-              echo "Could not publish APK after 3 attempts."
+              echo "Could not save APK after 3 attempts."
               exit 1
             fi
-            echo "main changed during APK publication; retrying against latest main."
+            echo "Branch changed during APK commit; retrying against latest origin."
           done
 
       - name: Upload APK build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: kamweflex-android-hybrid-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: kamweflex-android-native-apk
+          path: /tmp/Kamweflex-Android.apk
           if-no-files-found: error
           retention-days: 30
 
       - name: Publish installable APK to the latest GitHub Release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
         uses: softprops/action-gh-release@v2
         with:
           tag_name: kamweflex-android-build-${{ github.run_number }}
           name: KamweFlex Android APK build ${{ github.run_number }}
-          files: android/app/build/outputs/apk/debug/app-debug.apk
+          files: /tmp/Kamweflex-Android.apk
           make_latest: true
           generate_release_notes: false
+
 

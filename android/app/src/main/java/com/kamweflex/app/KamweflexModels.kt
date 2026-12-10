@@ -227,8 +227,12 @@ data class StreamChargeState(
     val paidCoinsTotal: Double = 0.0
 )
 
+const val LIVE_BROADCAST_HEARTBEAT_STALE_MS: Long = 95_000L
+const val LIVE_VIEWER_STALE_MS: Long = 65_000L
+
 data class LiveBroadcastSession(
     val id: String = "",
+    val roomId: String = "",
     val artistId: String = "",
     val artistName: String = "",
     val artistAvatarUrl: String = "",
@@ -236,6 +240,7 @@ data class LiveBroadcastSession(
     val title: String = "",
     val description: String = "",
     val genre: String = "Afrobeats",
+    val category: String = "Music Showcase",
     val mode: String = "video",
     val status: String = "live",
     val viewerCount: Int = 0,
@@ -244,8 +249,35 @@ data class LiveBroadcastSession(
     val thumbnailUrl: String = "",
     val startedAtMs: Long = 0L,
     val endedAtMs: Long = 0L,
+    val lastHeartbeatMs: Long = 0L,
+    val endedReason: String = "",
+    val pinnedCommentId: String = "",
+    val pinnedCommentText: String = "",
+    val pinnedCommentAuthor: String = "",
+    val mutedUserIds: List<String> = emptyList(),
+    val blockedUserIds: List<String> = emptyList(),
     val peakViewerCount: Int = 0,
     val isLiveNow: Boolean = true
+) {
+    fun isLiveBroadcastActive(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (id.isBlank()) return false
+        if (status != "live") return false
+        if (endedAtMs > 0L) return false
+        if (endedReason.isNotBlank()) return false
+        val lastActivityMs = if (lastHeartbeatMs > 0L) lastHeartbeatMs else startedAtMs
+        if (lastActivityMs <= 0L) return false
+        return (nowMs - lastActivityMs) <= LIVE_BROADCAST_HEARTBEAT_STALE_MS
+    }
+}
+
+data class LiveBroadcastViewer(
+    val uid: String = "",
+    val broadcastId: String = "",
+    val displayName: String = "Listener",
+    val avatarUrl: String = "",
+    val role: String = "listener",
+    val joinedAtMs: Long = 0L,
+    val lastSeenMs: Long = 0L
 )
 
 data class MediaRepairRequestItem(
@@ -461,9 +493,39 @@ fun extractVaultMediaId(rawUrl: String?, storagePath: String?): String? {
     return null
 }
 
+object KamweflexRuntimeConfig {
+    private val DISCONNECTED_HOSTS = listOf(
+        ".netlify.app",
+        ".netlify.live",
+        ".pages.dev",
+        ".workers.dev",
+        ".vercel.app"
+    )
+
+    @Volatile
+    var apiBaseUrl: String = BuildConfig.KAMWEFLEX_API_URL.trimEnd('/')
+
+    fun updateApiBaseUrl(rawUrl: String?) {
+        val clean = rawUrl?.trim()?.trimEnd('/').orEmpty()
+        if (clean.startsWith("https://", ignoreCase = true) ||
+            clean.startsWith("http://", ignoreCase = true)
+        ) {
+            val host = try {
+                java.net.URI(clean).host?.lowercase().orEmpty()
+            } catch (_: Throwable) {
+                ""
+            }
+            if (host.isNotEmpty() && DISCONNECTED_HOSTS.any { host == it.removePrefix(".") || host.endsWith(it) }) {
+                return
+            }
+            apiBaseUrl = clean
+        }
+    }
+}
+
 fun resolveKamweflexUrl(rawUrl: String?, storagePath: String? = null): String {
     val vaultId = extractVaultMediaId(rawUrl, storagePath)
-    val baseUrl = BuildConfig.KAMWEFLEX_API_URL.trimEnd('/')
+    val baseUrl = KamweflexRuntimeConfig.apiBaseUrl.trimEnd('/')
     if (vaultId != null) {
         return "$baseUrl/api/media/$vaultId"
     }

@@ -119,6 +119,12 @@ class KamweflexRealtimeSync(
         send("platform:event", payload)
     }
 
+    fun updateOnlineUsersFromFirestore(users: List<OnlinePresenceUser>) {
+        if (!_connected.value || _onlineUsers.value.isEmpty()) {
+            _onlineUsers.value = users
+        }
+    }
+
     fun send(type: String, payload: JSONObject): Boolean {
         val ws = activeSocket ?: return false
         return try {
@@ -133,14 +139,16 @@ class KamweflexRealtimeSync(
     }
 
     private suspend fun probeAndConnectLoop() {
-        val baseHttpUrl = BuildConfig.KAMWEFLEX_API_URL.trimEnd('/')
-        if (baseHttpUrl.isEmpty()) return
-
         while (shouldRun) {
+            val baseHttpUrl = KamweflexRuntimeConfig.apiBaseUrl.trimEnd('/')
+            if (baseHttpUrl.isEmpty()) {
+                delay(10_000L)
+                continue
+            }
             val supportsWs = checkWsSupport(baseHttpUrl)
             _wsSupported.value = supportsWs
             if (!supportsWs) {
-                // Serverless backend uses Firestore snapshot listeners directly
+                // Serverless / Cloudflare static backend uses Firestore snapshot listeners directly
                 delay(30_000L)
                 continue
             }

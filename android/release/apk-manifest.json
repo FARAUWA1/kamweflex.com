@@ -1,13 +1,13 @@
 {
   "appName": "Kamweflex",
   "applicationId": "com.kamweflex.app",
-  "versionName": "2.4.0",
-  "versionCode": 240,
+  "versionName": "2.5.1",
+  "versionCode": 251,
   "minSdk": 24,
   "targetSdk": 35,
   "compileSdk": 35,
   "architecture": "pure-kotlin-jetpack-compose-media3-exoplayer-no-webview",
-  "apiBaseUrl": "https://kamwefl.netlify.app",
+  "apiBaseUrl": "https://kamweflex-bf4ae.web.app",
   "firebase": {
     "configFile": "firebase-applet-config.json",
     "projectId": "kamweflex-bf4ae",
@@ -16,18 +16,24 @@
   },
   "apkLocations": {
     "websitePublicDownload": "public/kamweflex.apk",
-    "aiLocatorRelease": "android/release/Kamweflex-v2.4.0-signed.apk",
+    "cloudflareApkInfo": "public/apk-info.json",
+    "aiLocatorRelease": "android/release/Kamweflex-v2.5.1-signed.apk",
+    "previousSignedRelease": "android/release/Kamweflex-v2.5.0-signed.apk",
     "gradleReleaseOutput": "android/app/build/outputs/apk/release/app-release.apk",
     "webEndpoints": [
       "/kamweflex.apk",
+      "/apk-info.json",
       "/api/android-apk/download",
       "/api/android-apk/info"
     ]
   },
+  "binaryBuildPending": true,
   "binaryIntegrity": {
-    "fileName": "Kamweflex-v2.4.0-signed.apk",
-    "sizeBytes": 5705134,
-    "sha256": "6807d8dc921b764ac90db7f2e6ce194c773292975d960f527de28b0cde3e4036",
+    "fileName": "Kamweflex-v2.5.0-signed.apk",
+    "compiledVersionName": "2.5.0",
+    "compiledVersionCode": 250,
+    "sizeBytes": 5721518,
+    "sha256": "af84747eb530cc4ede0fb7425217286ad4218588c912b63aaff36eabca80e6b3",
     "zipAligned": true,
     "r8Minified": true,
     "resourceShrinking": true,
@@ -38,8 +44,8 @@
     "signingCertificate": {
       "dn": "CN=Kamweflex, OU=Mobile Engineering, O=Kamweflex, L=Lagos, ST=Lagos, C=NG",
       "algorithm": "RSA-2048 (SHA256withRSA)",
-      "certSha256": "72853c0edd7ca7de84cd2eee089648934b2ac19511b534bb288dc676225de3eb",
-      "publicKeySha256": "594b2bbd1e3f3344898cd4cb898fa84e2f37fe8e236fa91e95620f1386178999"
+      "certSha256": "65ad57d5aec36a8b8ce5d6bc5d9a744b9713affd7339e69d37371a951770c780",
+      "publicKeySha256": "3f3243d8479604133021ceeb019cd9a56c382984976a04c968c308f262586395"
     }
   },
   "editableSourceEntryPoints": {
@@ -60,6 +66,7 @@
       "android/app/src/main/java/com/kamweflex/app/KamweflexPlaybackBus.kt",
       "android/app/src/main/java/com/kamweflex/app/KamweflexPlaybackService.kt",
       "android/app/src/main/java/com/kamweflex/app/KamweflexMediaCache.kt",
+      "android/app/src/main/java/com/kamweflex/app/KamweflexMediaVault.kt",
       "android/app/src/main/java/com/kamweflex/app/KamweflexRealtimeSync.kt",
       "android/app/src/main/java/com/kamweflex/app/KamweflexFirebaseMessagingService.kt"
     ],
@@ -78,5 +85,5 @@
       "android/app/src/test/java/com/kamweflex/app/KamweflexCoreUnitTest.kt"
     ]
   },
-  "builtAtUtc": "2026-12-08T11:43:29Z"
+  "builtAtUtc": "2026-12-09T09:30:44Z"
 }

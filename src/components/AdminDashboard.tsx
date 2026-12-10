@@ -65,7 +65,10 @@ import { resolveApiUrl } from '../utils/apiUrl';
 import {
   AndroidApkServerInfo,
   downloadAndroidApkFile,
+  fetchAndroidApkInfo,
   formatApkSizeMb,
+  isExplicitExternalApkUrl,
+  isLocalApkPath,
   isRunningInsideIframe,
   resolveDashboardApkUrl,
 } from '../utils/apkDownload';
@@ -416,22 +419,21 @@ export const AdminDashboard: React.FC = () => {
   const [pushTrackId, setPushTrackId] = useState('');
   const [sendingPushBroadcast, setSendingPushBroadcast] = useState(false);
   const [apkUrlInput, setApkUrlInput] = useState('/kamweflex.apk');
-  const [apkVersionInput, setApkVersionInput] = useState('2.4.0');
+  const [apkVersionInput, setApkVersionInput] = useState('2.5.1');
   const [savingApkSettings, setSavingApkSettings] = useState(false);
   const [uploadingApkBinary, setUploadingApkBinary] = useState(false);
   const [liveApkInfo, setLiveApkInfo] = useState<AndroidApkServerInfo | null>(null);
 
   useEffect(() => {
     setApkUrlInput(masterControls.androidApkUrl || '/kamweflex.apk');
-    setApkVersionInput(masterControls.androidApkVersion || '2.4.0');
+    setApkVersionInput(masterControls.androidApkVersion || '2.5.1');
   }, [masterControls.androidApkUrl, masterControls.androidApkVersion]);
 
   useEffect(() => {
     let active = true;
-    fetch(resolveApiUrl('/api/android-apk/info'), { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : null))
+    fetchAndroidApkInfo()
       .then((data) => {
-        if (active && data?.ok) setLiveApkInfo(data);
+        if (active && data) setLiveApkInfo(data);
       })
       .catch(() => undefined);
     return () => {
@@ -4617,33 +4619,58 @@ export const AdminDashboard: React.FC = () => {
                 <p className="text-xs text-zinc-500 mt-1">
                   Configure the download URL shown inside every Artist Dashboard, or download/upload the compiled <code>.apk</code> at <code>/kamweflex.apk</code>
                   {liveApkInfo?.available
-                    ? ` (Connected: v${liveApkInfo.versionName || '2.4.0'}${
-                        formatApkSizeMb(liveApkInfo.sizeBytes)
-                          ? ` • ${formatApkSizeMb(liveApkInfo.sizeBytes)}`
-                          : ''
-                      }).`
+                    ? liveApkInfo.binaryBuildPending
+                      ? ` (Target: v${liveApkInfo.versionName || '2.5.1'} — currently serving v${liveApkInfo.compiledVersionName || '2.5.0'} until GitHub Actions or Admin Upload updates the compiled .apk${
+                          formatApkSizeMb(liveApkInfo.sizeBytes)
+                            ? ` • ${formatApkSizeMb(liveApkInfo.sizeBytes)}`
+                            : ''
+                        }).`
+                      : ` (Connected: v${liveApkInfo.versionName || '2.5.1'}${
+                          formatApkSizeMb(liveApkInfo.sizeBytes)
+                            ? ` • ${formatApkSizeMb(liveApkInfo.sizeBytes)}`
+                            : ''
+                        }).`
                     : '.'}
                 </p>
               </div>
-              <a
-                href={resolveDashboardApkUrl(masterControls.androidApkUrl, liveApkInfo)}
-                download="Kamweflex-Android.apk"
-                onClick={async (e) => {
-                  const targetUrl = resolveDashboardApkUrl(masterControls.androidApkUrl, liveApkInfo);
-                  if (isRunningInsideIframe()) {
-                    e.preventDefault();
-                    pushToast('Preparing signed Kamweflex-Android.apk download...', 'info');
-                    await downloadAndroidApkFile(targetUrl, 'Kamweflex-Android.apk');
-                    pushToast('Downloading Kamweflex-Android.apk!', 'success');
-                  } else {
-                    pushToast('Downloading Kamweflex-Android.apk...', 'success');
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-600 dark:text-emerald-400 text-xs font-extrabold cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Download Connected APK</span>
-              </a>
+              {(() => {
+                const targetUrl = resolveDashboardApkUrl(masterControls.androidApkUrl, liveApkInfo);
+                const ready =
+                  Boolean(targetUrl) &&
+                  (isExplicitExternalApkUrl(masterControls.androidApkUrl) || liveApkInfo?.available !== false);
+                return (
+                  <a
+                    href={ready ? targetUrl : '#apk-unavailable'}
+                    download={ready ? 'Kamweflex-Android.apk' : undefined}
+                    onClick={async (e) => {
+                      if (!ready) {
+                        e.preventDefault();
+                        pushToast(
+                          'APK binary is excluded from Firebase Hosting. Enter an external https:// release URL below or download from the local/Express server.',
+                          'warning'
+                        );
+                        return;
+                      }
+                      if (isRunningInsideIframe() || isLocalApkPath(targetUrl)) {
+                        e.preventDefault();
+                        pushToast('Preparing signed Kamweflex-Android.apk download...', 'info');
+                        const res = await downloadAndroidApkFile(targetUrl, 'Kamweflex-Android.apk');
+                        if (res === 'unavailable') {
+                          pushToast('APK binary is not hosted on this static domain yet.', 'warning');
+                        } else {
+                          pushToast('Downloading Kamweflex-Android.apk!', 'success');
+                        }
+                      } else {
+                        pushToast('Downloading Kamweflex-Android.apk...', 'success');
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-600 dark:text-emerald-400 text-xs font-extrabold cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Download Connected APK</span>
+                  </a>
+                );
+              })()}
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -4667,7 +4694,7 @@ export const AdminDashboard: React.FC = () => {
                   type="text"
                   value={apkVersionInput}
                   onChange={(e) => setApkVersionInput(e.target.value)}
-                  placeholder="2.4.0"
+                  placeholder="2.5.1"
                   className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs font-mono-num"
                 />
               </div>
@@ -4715,6 +4742,8 @@ export const AdminDashboard: React.FC = () => {
                       } else {
                         setApkUrlInput('/kamweflex.apk');
                         await saveAndroidApkSettings('/kamweflex.apk', apkVersionInput);
+                        const refreshedInfo = await fetchAndroidApkInfo().catch(() => null);
+                        if (refreshedInfo) setLiveApkInfo(refreshedInfo);
                         pushToast('Uploaded Kamweflex-Android.apk to /kamweflex.apk!', 'success');
                       }
                     } catch (err: any) {

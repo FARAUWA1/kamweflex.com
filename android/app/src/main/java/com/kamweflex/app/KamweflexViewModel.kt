@@ -7,6 +7,8 @@ import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.firebase.auth.UserProfileChangeRequest
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -14,6 +16,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
@@ -45,8 +48,8 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     val streamCharges = repository.streamCharges
     val transactions = repository.transactions
     val liveBroadcasts = repository.liveBroadcasts
-    val inactiveLiveBroadcasts = repository.inactiveLiveBroadcasts
     val activeBroadcastComments = repository.activeBroadcastComments
+    val activeBroadcastViewers = repository.activeBroadcastViewers
     val repairRequests = repository.repairRequests
     val karaokeRequireApproval = repository.karaokeRequireApproval
     val giftCatalog = repository.giftCatalog
@@ -126,6 +129,10 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val freeCreditedSessionTracks = mutableSetOf<String>()
 
+    private var liveHeartbeatJob: Job? = null
+    private var liveJoinedBroadcastId: String? = null
+    private var liveJoinedAtMs: Long = 0L
+
     init {
         KamweflexPlaybackBus.connect(application)
         repository.start()
@@ -133,8 +140,6 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
 
         viewModelScope.launch {
             KamweflexPlaybackBus.playbackTicks.collectLatest { tick ->
-                // WebView-owned sessions are billed only by the website verifier.
-                if (tick.owner != PlaybackSessionOwner.COMPOSE) return@collectLatest
                 val (_, unlocked25) = apiClient.reportPlaybackProgress(
                     trackId = tick.track.id,
                     deltaPlayedSec = tick.deltaSec,
@@ -163,8 +168,6 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
 
         viewModelScope.launch {
             KamweflexPlaybackBus.completedTracks.collectLatest { comp ->
-                // Do not settle WebView-owned sessions through native accounting.
-                if (comp.owner != PlaybackSessionOwner.COMPOSE) return@collectLatest
                 if (comp.track.isPremium) {
                     repository.processPremiumMilestone(comp.track, 100)
                 }
@@ -209,8 +212,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         }
         _activePage.value = page
         if (page != KamweflexPage.LIVE_TV) {
-            _selectedBroadcastId.value = null
-            repository.observeBroadcastComments("")
+            leaveLiveBroadcastRoom()
         }
         pushRealtimePresence(currentProfile.value, page, playerSnapshot.value.currentTrack)
     }
@@ -254,8 +256,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
             _selectedAlbumName.value = prev.albumName
             _activePage.value = prev.page
             if (prev.page != KamweflexPage.LIVE_TV) {
-                _selectedBroadcastId.value = null
-                repository.observeBroadcastComments("")
+                leaveLiveBroadcastRoom()
             }
             pushRealtimePresence(currentProfile.value, prev.page, playerSnapshot.value.currentTrack)
             return true
@@ -304,15 +305,104 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun joinLiveBroadcast(broadcastId: String) {
+        val prevId = liveJoinedBroadcastId
+        if (!prevId.isNullOrBlank() && prevId != broadcastId) {
+            viewModelScope.launch { repository.leaveLiveViewer(prevId) }
+        }
         _selectedBroadcastId.value = broadcastId
         repository.observeBroadcastComments(broadcastId)
+        repository.observeBroadcastViewers(broadcastId)
         KamweflexPlaybackBus.pausePlayback()
-        navigateTo(KamweflexPage.LIVE_TV)
+        if (_activePage.value != KamweflexPage.LIVE_TV) {
+            navigateTo(KamweflexPage.LIVE_TV)
+        }
+        liveJoinedBroadcastId = broadcastId
+        liveJoinedAtMs = System.currentTimeMillis()
+        liveHeartbeatJob?.cancel()
+        liveHeartbeatJob = viewModelScope.launch {
+            while (isActive) {
+                val room = liveBroadcasts.value.firstOrNull { it.id == broadcastId }
+                val isHost = room?.artistId == currentUser.value?.uid
+                if (isHost) {
+                    repository.sendLiveHeartbeat(broadcastId, activeBroadcastViewers.value.size + 1)
+                } else {
+                    repository.joinLiveViewer(broadcastId, liveJoinedAtMs)
+                }
+                delay(20_000L)
+            }
+        }
     }
 
     fun leaveLiveBroadcastRoom() {
+        val prevId = liveJoinedBroadcastId ?: _selectedBroadcastId.value
+        liveHeartbeatJob?.cancel()
+        liveHeartbeatJob = null
+        liveJoinedBroadcastId = null
+        if (!prevId.isNullOrBlank()) {
+            viewModelScope.launch { repository.leaveLiveViewer(prevId) }
+        }
         _selectedBroadcastId.value = null
         repository.observeBroadcastComments("")
+        repository.observeBroadcastViewers("")
+    }
+
+    fun startNativeLiveBroadcast(
+        title: String,
+        category: String,
+        description: String,
+        mode: String,
+        onDone: (Boolean, String?) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = repository.startNativeLiveBroadcast(title, category, description, mode)
+            if (res.isSuccess) {
+                val session = res.getOrNull()!!
+                joinLiveBroadcast(session.id)
+                pushToast("Live broadcast started!", ToastTone.SUCCESS)
+                onDone(true, null)
+            } else {
+                val msg = KamweflexFirebase.sanitizeErrorMessage(res.exceptionOrNull()?.message, "Could not start live room.")
+                pushToast(msg, ToastTone.ERROR)
+                onDone(false, msg)
+            }
+        }
+    }
+
+    fun endNativeLiveBroadcast(broadcastId: String, onDone: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val res = repository.endNativeLiveBroadcast(broadcastId)
+            if (res.isSuccess) {
+                leaveLiveBroadcastRoom()
+                pushToast("Live broadcast ended.", ToastTone.INFO)
+                onDone(true)
+            } else {
+                pushToast(
+                    KamweflexFirebase.sanitizeErrorMessage(res.exceptionOrNull()?.message, "Could not end broadcast."),
+                    ToastTone.ERROR
+                )
+                onDone(false)
+            }
+        }
+    }
+
+    fun reportLiveBroadcast(
+        broadcast: LiveBroadcastSession,
+        reason: String,
+        details: String,
+        commentId: String = "",
+        commentText: String = "",
+        onDone: (Boolean) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = repository.reportLiveBroadcast(broadcast, reason, details, commentId, commentText)
+            if (res.isSuccess) {
+                pushToast("Report submitted to moderation.", ToastTone.SUCCESS)
+                onDone(true)
+            } else {
+                pushToast(KamweflexFirebase.sanitizeErrorMessage(res.exceptionOrNull()?.message), ToastTone.ERROR)
+                onDone(false)
+            }
+        }
     }
 
     fun sendLiveHeartTap(broadcastId: String) {
@@ -488,6 +578,12 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             KamweflexMediaCache.cacheTrackForOfflineLru(getApplication(), track)
         }
+        val coverVaultId = extractVaultMediaId(track.resolvedCoverUrl, track.coverStoragePath)
+        if (coverVaultId != null) {
+            viewModelScope.launch {
+                KamweflexMediaVault.resolveVaultMedia(getApplication(), coverVaultId)
+            }
+        }
     }
 
     fun playVideo(track: Track) {
@@ -530,14 +626,75 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
             pushToast("Sign in to download 320kbps MP3 / HD Music Videos.", ToastTone.WARNING)
             return
         }
+        val prof = currentProfile.value
+        val isCreatorOrAdmin = prof?.isPrivilegedAdmin == true || prof?.uid == track.uploaderId
+        if (track.isPremium && !isCreatorOrAdmin) {
+            val paidPct = streamCharges.value[track.id]?.highestMilestonePaid ?: 0
+            if (paidPct < 25) {
+                pushToast("Stream at least 25% of this release first to unlock download.", ToastTone.WARNING)
+                return
+            }
+        }
         viewModelScope.launch {
-            val res = apiClient.authorizeDownload(track)
-            if (!res.authorized || res.downloadUrl.isBlank()) {
-                pushToast(res.error.ifBlank { "Listen a little longer first to unlock download." }, ToastTone.WARNING)
+            val rawMediaUrl = if (track.isVideo) track.resolvedVideoUrl else track.resolvedAudioUrl
+            val vaultId = extractVaultMediaId(rawMediaUrl, track.storagePath)
+            if (vaultId != null) {
+                pushToast("Downloading \"${track.title}\" from Firebase...", ToastTone.INFO)
+                val vaultMedia = KamweflexMediaVault.resolveVaultMedia(getApplication(), vaultId)
+                when (vaultMedia) {
+                    is VaultResolvedMedia.LocalFile -> {
+                        val saved = KamweflexMediaCache.saveVaultFileToDownloads(
+                            getApplication(),
+                            track,
+                            vaultMedia.file,
+                            vaultMedia.mimeType
+                        )
+                        if (saved) {
+                            repository.incrementTrackDownload(track.id)
+                            pushToast("Saved \"${track.title}\" to Downloads/Kamweflex!", ToastTone.SUCCESS)
+                        } else {
+                            pushToast("Could not save file to device Downloads.", ToastTone.ERROR)
+                        }
+                        return@launch
+                    }
+                    is VaultResolvedMedia.RemoteUrl -> {
+                        val queued = KamweflexMediaCache.enqueueAuthorizedDeviceDownload(
+                            getApplication(),
+                            track,
+                            vaultMedia.url
+                        )
+                        if (queued) {
+                            repository.incrementTrackDownload(track.id)
+                            pushToast("Downloading \"${track.title}\" to Downloads/Kamweflex!", ToastTone.SUCCESS)
+                        } else {
+                            pushToast("Could not start system download manager.", ToastTone.ERROR)
+                        }
+                        return@launch
+                    }
+                    null -> {
+                        // Fall through to gateway check if not found in Firestore Vault
+                    }
+                }
+            }
+
+            val needsGatewayAuth = rawMediaUrl.contains("/api/media/") || rawMediaUrl.contains("/api/audio/")
+            val downloadUrl = if (needsGatewayAuth) {
+                val res = apiClient.authorizeDownload(track)
+                if (res.authorized && res.downloadUrl.isNotBlank()) res.downloadUrl
+                else {
+                    pushToast(res.error.ifBlank { "Media file is unavailable in Firebase right now." }, ToastTone.WARNING)
+                    return@launch
+                }
+            } else {
+                rawMediaUrl
+            }
+            if (downloadUrl.isBlank()) {
+                pushToast("No downloadable media file available yet.", ToastTone.WARNING)
                 return@launch
             }
-            val queued = KamweflexMediaCache.enqueueAuthorizedDeviceDownload(getApplication(), track, res.downloadUrl)
+            val queued = KamweflexMediaCache.enqueueAuthorizedDeviceDownload(getApplication(), track, downloadUrl)
             if (queued) {
+                repository.incrementTrackDownload(track.id)
                 pushToast("Downloading \"${track.title}\" to Downloads/Kamweflex!", ToastTone.SUCCESS)
             } else {
                 pushToast("Could not start system download manager.", ToastTone.ERROR)
@@ -546,7 +703,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun shareTrack(track: Track) {
-        val url = "${BuildConfig.KAMWEFLEX_API_URL.trimEnd('/')}/?${if (track.isVideo) "video" else "track"}=${track.id}"
+        val url = "${KamweflexRuntimeConfig.apiBaseUrl.trimEnd('/')}/?${if (track.isVideo) "video" else "track"}=${track.id}"
         val text = "Stream \"${track.title}\" by ${track.artistDisplay} on Kamweflex!\n$url"
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
@@ -831,6 +988,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
                 if (autoDistribute) {
                     launch {
                         val dist = apiClient.distributeTrackGlobally(tr.id)
+                            ?: repository.buildFallbackDistributionRecord(tr.id)
                         if (dist != null) {
                             repository.persistDistributionRelease(dist)
                         }
@@ -858,6 +1016,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         }
         viewModelScope.launch {
             val dist = apiClient.distributeTrackGlobally(trackId)
+                ?: repository.buildFallbackDistributionRecord(trackId)
             if (dist != null) {
                 repository.persistDistributionRelease(dist)
                 pushToast("Global distribution queued for 16 platforms (ISRC ${dist.isrc}).", ToastTone.SUCCESS)

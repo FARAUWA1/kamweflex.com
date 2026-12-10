@@ -83,7 +83,7 @@ const REPORT_REASONS = [
   'Other Safety Concern',
 ];
 
-type LiveFeedTab = 'for_you' | 'following' | 'popular' | 'past_lives';
+type LiveFeedTab = 'for_you' | 'following' | 'popular';
 
 const BLOCKED_CREATORS_STORAGE_KEY = 'kfx_blocked_broadcasters_v1';
 
@@ -125,7 +125,6 @@ export const LiveBroadcastView: React.FC = () => {
     isAdmin,
     setActivePage,
     liveBroadcasts,
-    inactiveLiveBroadcasts,
     activeLiveBroadcast,
     isBroadcastingLive,
     broadcastConnectionStatus,
@@ -1551,10 +1550,6 @@ export const LiveBroadcastView: React.FC = () => {
                 { id: 'for_you', label: 'For You' },
                 { id: 'following', label: 'Following' },
                 { id: 'popular', label: 'Popular' },
-                {
-                  id: 'past_lives',
-                  label: `Past Lives${inactiveLiveBroadcasts.length > 0 ? ` (${inactiveLiveBroadcasts.length})` : ''}`,
-                },
               ] as const
             ).map((tab) => {
               const active = feedTab === tab.id;
@@ -1673,164 +1668,67 @@ export const LiveBroadcastView: React.FC = () => {
         </div>
       )}
 
-      {/* Main Snap-Scrolling Live Feed or Scrollable Inactive / Past Lives */}
-      {feedTab === 'past_lives' || feedStreams.length === 0 ? (
-        <div className="h-[100dvh] w-full overflow-y-auto pt-28 sm:pt-24 pb-16 px-4 sm:px-6">
-          <div className="max-w-2xl mx-auto space-y-6">
-            {feedTab !== 'past_lives' && (
-              <div className="rounded-3xl bg-zinc-950/90 border border-zinc-800 p-7 text-center space-y-4 shadow-2xl">
-                <div className="w-14 h-14 rounded-2xl bg-rose-500/15 border border-rose-500/35 text-rose-400 mx-auto flex items-center justify-center">
-                  <Radio className="w-7 h-7" />
-                </div>
-                <h1 className="font-display text-xl font-extrabold text-white">
-                  {feedTab === 'following'
-                    ? 'No Followed Artists Live Right Now'
-                    : selectedCategory !== 'All'
-                    ? `No Live Streams in ${selectedCategory}`
-                    : 'No Artists Are Live Right Now'}
-                </h1>
-                <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
-                  {feedTab === 'following'
-                    ? 'No followed artists are live right now. They will appear here immediately when they go live.'
-                    : 'No artists are currently live. Browse recent ended broadcasts below or check back soon.'}
-                </p>
-                <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
-                  {(feedTab !== 'for_you' || selectedCategory !== 'All') && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setFeedTab('for_you');
-                        setSelectedCategory('All');
-                      }}
-                      className="min-h-[44px] px-4 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-extrabold text-white cursor-pointer"
-                    >
-                      Show For You Feed
-                    </button>
-                  )}
-                  {blockedCreatorIds.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={handleUnblockAllCreators}
-                      className="min-h-[44px] px-4 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-xs font-bold text-zinc-300 cursor-pointer"
-                    >
-                      Unblock Hidden Creators ({blockedCreatorIds.length})
-                    </button>
-                  )}
-                  {canBroadcastLive ? (
-                    <button
-                      type="button"
-                      onClick={() => setStudioOpen(true)}
-                      className="min-h-[44px] px-5 py-2 rounded-xl bg-gradient-to-r from-rose-600 to-[#F59E0B] text-white text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer"
-                    >
-                      <Video className="w-4 h-4" />
-                      <span>Go Live Now</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => void handleExitLivePage()}
-                      className="kfx-neon-btn min-h-[44px] px-5 py-2 rounded-xl bg-gradient-to-r from-[#1DB954] to-[#1ED760] text-[#050505] text-xs font-extrabold cursor-pointer"
-                    >
-                      Back to Music Home
-                    </button>
-                  )}
-                </div>
+      {/* Main Snap-Scrolling Active Live Feed */}
+      {feedStreams.length === 0 ? (
+        <div className="h-[100dvh] w-full overflow-y-auto pt-28 sm:pt-24 pb-16 px-4 sm:px-6 flex items-center justify-center">
+          <div className="w-full max-w-2xl mx-auto">
+            <div className="rounded-3xl bg-zinc-950/90 border border-zinc-800 p-7 text-center space-y-4 shadow-2xl">
+              <div className="w-14 h-14 rounded-2xl bg-rose-500/15 border border-rose-500/35 text-rose-400 mx-auto flex items-center justify-center">
+                <Radio className="w-7 h-7" />
               </div>
-            )}
-
-            {/* Inactive / Past Broadcasts Scrollable Section */}
-            <div className="rounded-3xl bg-zinc-950/85 border border-zinc-800/90 p-5 space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <h2 className="font-display text-base font-extrabold text-white">
-                    Inactive &amp; Past Broadcasts
-                  </h2>
-                  <p className="text-[11px] text-zinc-400">
-                    Recent artist live sessions that have ended
-                  </p>
-                </div>
-                <span className="px-2.5 py-1 rounded-full bg-zinc-900 border border-zinc-800 text-[11px] font-mono-num font-bold text-zinc-400">
-                  {inactiveLiveBroadcasts.length} ended
-                </span>
+              <h1 className="font-display text-xl font-extrabold text-white">
+                {feedTab === 'following'
+                  ? 'No Followed Artists Live Right Now'
+                  : selectedCategory !== 'All'
+                  ? `No Live Streams in ${selectedCategory}`
+                  : 'No Artists Are Live Right Now'}
+              </h1>
+              <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
+                {feedTab === 'following'
+                  ? 'No followed artists are live right now. They will appear here immediately when they go live.'
+                  : 'No artists are currently live. Live stages appear automatically whenever an artist goes live.'}
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                {(feedTab !== 'for_you' || selectedCategory !== 'All') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFeedTab('for_you');
+                      setSelectedCategory('All');
+                    }}
+                    className="min-h-[44px] px-4 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-extrabold text-white cursor-pointer"
+                  >
+                    Show For You Feed
+                  </button>
+                )}
+                {blockedCreatorIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleUnblockAllCreators}
+                    className="min-h-[44px] px-4 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-xs font-bold text-zinc-300 cursor-pointer"
+                  >
+                    Unblock Hidden Creators ({blockedCreatorIds.length})
+                  </button>
+                )}
+                {canBroadcastLive ? (
+                  <button
+                    type="button"
+                    onClick={() => setStudioOpen(true)}
+                    className="min-h-[44px] px-5 py-2 rounded-xl bg-gradient-to-r from-rose-600 to-[#F59E0B] text-white text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer"
+                  >
+                    <Video className="w-4 h-4" />
+                    <span>Go Live Now</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void handleExitLivePage()}
+                    className="kfx-neon-btn min-h-[44px] px-5 py-2 rounded-xl bg-gradient-to-r from-[#1DB954] to-[#1ED760] text-[#050505] text-xs font-extrabold cursor-pointer"
+                  >
+                    Back to Music Home
+                  </button>
+                )}
               </div>
-
-              {inactiveLiveBroadcasts.length === 0 ? (
-                <div className="py-8 text-center text-xs text-zinc-500">
-                  No recent ended broadcasts yet. Past artist streams will show here automatically when sessions conclude.
-                </div>
-              ) : (
-                <div className="space-y-2.5">
-                  {inactiveLiveBroadcasts
-                    .filter((item) => selectedCategory === 'All' || item.category === selectedCategory)
-                    .map((past) => {
-                      const isFollowingPast = followingIds.has(past.artistId);
-                      return (
-                        <div
-                          key={past.id}
-                          className="p-3.5 rounded-2xl bg-zinc-900/90 border border-zinc-800 flex items-center justify-between gap-3"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => setProfileSheetBroadcast(past)}
-                            className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
-                          >
-                            <ResilientImage
-                              src={past.artistAvatarUrl}
-                              kind="avatar"
-                              alt={past.artistName}
-                              className="w-12 h-12 rounded-full object-cover border border-zinc-700 shrink-0"
-                            />
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5">
-                                <span className="text-xs font-extrabold text-white truncate">
-                                  {past.artistName}
-                                </span>
-                                <CheckCircle2 className="w-3.5 h-3.5 text-[#1DB954] shrink-0" />
-                                <span className="px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 text-[9px] font-extrabold uppercase shrink-0">
-                                  ENDED
-                                </span>
-                              </div>
-                              <div className="text-xs text-zinc-200 font-semibold truncate mt-0.5">
-                                {past.title}
-                              </div>
-                              <div className="text-[10px] text-zinc-400 flex items-center gap-2 mt-0.5">
-                                <span>{past.category || 'Music Showcase'}</span>
-                                <span>·</span>
-                                <span>{(past.peakViewerCount ?? past.viewerCount ?? 0).toLocaleString()} peak</span>
-                                <span>·</span>
-                                <span>♥ {(past.totalLikes || 0).toLocaleString()}</span>
-                              </div>
-                            </div>
-                          </button>
-
-                          {currentProfile?.uid !== past.artistId && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (!firebaseUser) {
-                                  setShowAuthModal(true);
-                                  return;
-                                }
-                                void toggleFollowUser({
-                                  uid: past.artistId,
-                                  displayName: past.artistName,
-                                  avatarUrl: past.artistAvatarUrl,
-                                });
-                              }}
-                              className={`min-h-[34px] px-3 py-1.5 rounded-full text-[11px] font-extrabold shrink-0 cursor-pointer ${
-                                isFollowingPast
-                                  ? 'bg-zinc-800 text-white border border-zinc-700'
-                                  : 'kfx-neon-btn bg-gradient-to-r from-[#1DB954] to-[#1ED760] text-[#050505]'
-                              }`}
-                            >
-                              {isFollowingPast ? 'Following' : 'Follow'}
-                            </button>
-                          )}
-                        </div>
-                      );
-                    })}
-                </div>
-              )}
             </div>
           </div>
         </div>

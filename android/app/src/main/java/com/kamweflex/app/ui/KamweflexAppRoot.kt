@@ -96,8 +96,8 @@ fun KamweflexAppRoot(
     val streamCharges by vm.streamCharges.collectAsState()
     val transactions by vm.transactions.collectAsState()
     val liveBroadcasts by vm.liveBroadcasts.collectAsState()
-    val inactiveLiveBroadcasts by vm.inactiveLiveBroadcasts.collectAsState()
     val activeComments by vm.activeBroadcastComments.collectAsState()
+    val activeBroadcastViewers by vm.activeBroadcastViewers.collectAsState()
     val repairRequests by vm.repairRequests.collectAsState()
     val karaokeRequireApproval by vm.karaokeRequireApproval.collectAsState()
     val giftCatalog by vm.giftCatalog.collectAsState()
@@ -296,14 +296,12 @@ fun KamweflexAppRoot(
                         Column {
                             KamweflexTopHeader(
                                 brandTitle = themeSettings.brandTitle,
-                                coins = currentProfile?.kmCoins,
                                 unreadNotifications = unreadCount,
                                 onlineCount = onlineUsers.size,
                                 allowThemeToggle = themeSettings.allowUserThemeToggle,
                                 isDark = palette.isDark,
                                 onOpenMenu = { scope.launch { drawerState.open() } },
                                 onOpenSearch = { vm.navigateTo(KamweflexPage.SEARCH) },
-                                onOpenWallet = { vm.openWalletModal(true, "deposit") },
                                 onOpenNotifications = { vm.navigateTo(KamweflexPage.PROFILE) },
                                 onToggleTheme = { vm.toggleThemeMode() },
                                 onLogoClick = { vm.navigateTo(KamweflexPage.HOME) }
@@ -392,11 +390,12 @@ fun KamweflexAppRoot(
                             KamweflexPage.LIVE_TV -> LiveTvScreen(
                                 vm = vm,
                                 broadcasts = liveBroadcasts,
-                                inactiveBroadcasts = inactiveLiveBroadcasts,
                                 selectedBroadcastId = selectedBroadcastId,
                                 comments = activeComments,
+                                viewers = activeBroadcastViewers,
                                 giftCatalog = giftCatalog,
-                                followedIds = followedIds
+                                followedIds = followedIds,
+                                currentProfile = currentProfile
                             )
                             KamweflexPage.SOCIAL_FEED -> SocialFeedScreen(
                                 vm = vm,

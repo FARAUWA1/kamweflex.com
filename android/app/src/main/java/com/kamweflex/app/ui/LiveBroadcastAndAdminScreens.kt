@@ -45,13 +45,19 @@ import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -81,8 +87,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -90,12 +98,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
-import com.kamweflex.app.BuildConfig
 import com.kamweflex.app.GiftCatalogItem
 import com.kamweflex.app.KamweflexFirebase
+import com.kamweflex.app.KamweflexRuntimeConfig
 import com.kamweflex.app.KamweflexViewModel
 import com.kamweflex.app.LiveBroadcastComment
 import com.kamweflex.app.LiveBroadcastSession
+import com.kamweflex.app.LiveBroadcastViewer
 import com.kamweflex.app.OnlinePresenceUser
 import com.kamweflex.app.R
 import com.kamweflex.app.ThemeSettings
@@ -117,29 +126,60 @@ private data class FloatingHeartBurst(
 fun LiveTvScreen(
     vm: KamweflexViewModel,
     broadcasts: List<LiveBroadcastSession>,
-    inactiveBroadcasts: List<LiveBroadcastSession> = emptyList(),
     selectedBroadcastId: String?,
     comments: List<LiveBroadcastComment>,
+    viewers: List<LiveBroadcastViewer>,
     giftCatalog: List<GiftCatalogItem>,
-    followedIds: Set<String>
+    followedIds: Set<String>,
+    currentProfile: UserPublicProfile?
 ) {
     val palette = LocalKamweflexColors.current
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
+    val currentUid = currentProfile?.uid.orEmpty()
+
     var categoryTab by remember { mutableStateOf("For You") }
     var commentDraft by remember { mutableStateOf("") }
     var showGiftDrawer by remember { mutableStateOf(false) }
+    var selectedGiftCategory by remember { mutableStateOf("All") }
+    var showViewersSheet by remember { mutableStateOf(false) }
+    var showReportModal by remember { mutableStateOf(false) }
+    var showGoLiveModal by remember { mutableStateOf(false) }
+    var reportReason by remember { mutableStateOf("Inappropriate or harmful content") }
+    var reportDetails by remember { mutableStateOf("") }
+    var userExitedStage by remember { mutableStateOf(false) }
     var localHeartTapCount by remember(selectedBroadcastId) { mutableIntStateOf(0) }
     val heartBursts = remember { mutableStateListOf<FloatingHeartBurst>() }
 
-    val activeRoom = remember(broadcasts, selectedBroadcastId) {
+    // Go Live form state
+    var goLiveTitle by remember { mutableStateOf("") }
+    var goLiveCategory by remember { mutableStateOf("Music Showcase") }
+    var goLiveDesc by remember { mutableStateOf("") }
+    var goLiveMode by remember { mutableStateOf("video") }
+    var goLiveSubmitting by remember { mutableStateOf(false) }
+
+    val visibleBroadcasts = remember(broadcasts, currentUid) {
+        broadcasts.filter { room ->
+            currentUid.isBlank() || !room.blockedUserIds.contains(currentUid)
+        }
+    }
+
+    // Automatically open the first active live room when entering Live TV unless the user stepped back to browse
+    LaunchedEffect(visibleBroadcasts.size, selectedBroadcastId, userExitedStage) {
+        if (selectedBroadcastId.isNullOrBlank() && visibleBroadcasts.isNotEmpty() && !userExitedStage) {
+            vm.joinLiveBroadcast(visibleBroadcasts.first().id)
+        }
+    }
+
+    val activeRoom = remember(visibleBroadcasts, selectedBroadcastId) {
         if (selectedBroadcastId.isNullOrBlank()) null
-        else broadcasts.firstOrNull { it.id == selectedBroadcastId }
+        else visibleBroadcasts.firstOrNull { it.id == selectedBroadcastId }
     }
 
     if (activeRoom != null) {
-        val pagerRooms = remember(broadcasts, activeRoom.id) {
-            if (broadcasts.any { it.id == activeRoom.id }) broadcasts else listOf(activeRoom)
+        val pagerRooms = remember(visibleBroadcasts, activeRoom.id) {
+            if (visibleBroadcasts.any { it.id == activeRoom.id }) visibleBroadcasts else listOf(activeRoom)
         }
         val initialIdx = remember(pagerRooms, activeRoom.id) {
             pagerRooms.indexOfFirst { it.id == activeRoom.id }.coerceAtLeast(0)
@@ -179,9 +219,15 @@ fun LiveTvScreen(
                 }
             }
             val isFollowed = followedIds.contains(room.artistId)
+            val isHostOrAdmin = currentUid.isNotBlank() &&
+                (currentUid == room.artistId || currentProfile?.isPrivilegedAdmin == true)
             val displayLikes = room.totalLikes.toLong() + if (room.id == activeRoom.id) localHeartTapCount.toLong() else 0L
+            val displayViewers = maxOf(room.viewerCount, if (room.id == activeRoom.id) viewers.size else 0)
             val latestGift = remember(comments) {
                 comments.lastOrNull { it.type == "gift" }
+            }
+            val shareLiveUrl = remember(room.id) {
+                "${KamweflexRuntimeConfig.apiBaseUrl.trimEnd('/')}/?broadcast=${room.id}"
             }
 
             Box(
@@ -265,7 +311,7 @@ fun LiveTvScreen(
                         maxLines = 2
                     )
                     Text(
-                        text = "${room.genre} · Tap screen for hearts · Swipe up/down for more stages",
+                        text = "${room.category.ifBlank { room.genre }} · Tap for hearts · Swipe up/down",
                         color = Color(0xFFD0D0D0),
                         fontSize = 11.sp
                     )
@@ -282,7 +328,7 @@ fun LiveTvScreen(
                     }
                 }
 
-                // Top TikTok Creator Pill + Viewer & Like Counters + Close
+                // Top TikTok Creator Pill + Viewer Pill + End Live / Back
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -307,7 +353,8 @@ fun LiveTvScreen(
                                 modifier = Modifier
                                     .size(34.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFF282828)),
+                                    .background(Color(0xFF282828))
+                                    .clickable { vm.openArtistProfile(room.artistId, room.artistName) },
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (room.artistAvatarUrl.isNotBlank()) {
@@ -322,7 +369,11 @@ fun LiveTvScreen(
                                 }
                             }
                             Spacer(Modifier.width(7.dp))
-                            Column(modifier = Modifier.weight(1f, fill = false)) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .clickable { vm.openArtistProfile(room.artistId, room.artistName) }
+                            ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
                                         text = room.artistName,
@@ -344,28 +395,30 @@ fun LiveTvScreen(
                                     maxLines = 1
                                 )
                             }
-                            Spacer(Modifier.width(8.dp))
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(if (isFollowed) Color(0xFF333333) else palette.danger)
-                                    .clickable {
-                                        if (vm.currentUser.value == null) {
-                                            vm.openAuthModal(true)
-                                        } else {
-                                            scope.launch {
-                                                vm.repository.toggleFollowArtist(room.artistId, room.artistName)
+                            if (currentUid != room.artistId) {
+                                Spacer(Modifier.width(8.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(if (isFollowed) Color(0xFF333333) else palette.danger)
+                                        .clickable {
+                                            if (vm.currentUser.value == null) {
+                                                vm.openAuthModal(true)
+                                            } else {
+                                                scope.launch {
+                                                    vm.repository.toggleFollowArtist(room.artistId, room.artistName)
+                                                }
                                             }
                                         }
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 4.dp)
-                            ) {
-                                Text(
-                                    text = if (isFollowed) "Following" else "+ Follow",
-                                    color = Color.White,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 10.sp
-                                )
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = if (isFollowed) "Following" else "+ Follow",
+                                        color = Color.White,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 10.sp
+                                    )
+                                }
                             }
                         }
 
@@ -377,17 +430,33 @@ fun LiveTvScreen(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(50))
                                     .background(palette.danger)
+                                    .clickable { showViewersSheet = true }
                                     .padding(horizontal = 8.dp, vertical = 4.dp)
                             ) {
                                 Text("LIVE", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 9.sp)
                                 Spacer(Modifier.width(5.dp))
                                 Icon(Icons.Default.Visibility, null, tint = Color.White, modifier = Modifier.size(12.dp))
                                 Spacer(Modifier.width(2.dp))
-                                Text(formatCompactCount(room.viewerCount.toLong()), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                                Text(formatCompactCount(displayViewers.toLong()), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                            }
+                            if (isHostOrAdmin) {
+                                Spacer(Modifier.width(4.dp))
+                                IconButton(
+                                    onClick = { vm.endNativeLiveBroadcast(room.id) },
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background(palette.danger)
+                                ) {
+                                    Icon(Icons.Default.StopCircle, contentDescription = "End Live", tint = Color.White, modifier = Modifier.size(18.dp))
+                                }
                             }
                             Spacer(Modifier.width(4.dp))
                             IconButton(
-                                onClick = { vm.leaveLiveBroadcastRoom() },
+                                onClick = {
+                                    userExitedStage = true
+                                    vm.leaveLiveBroadcastRoom()
+                                },
                                 modifier = Modifier
                                     .size(32.dp)
                                     .clip(CircleShape)
@@ -395,6 +464,29 @@ fun LiveTvScreen(
                             ) {
                                 Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(18.dp))
                             }
+                        }
+                    }
+
+                    if (room.pinnedCommentText.isNotBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .padding(top = 8.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xB318181B))
+                                .border(1.dp, palette.primaryAccent.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Icon(Icons.Default.PushPin, null, tint = palette.primaryAccent, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "${room.pinnedCommentAuthor.ifBlank { room.artistName }}: ${room.pinnedCommentText}",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
 
@@ -454,7 +546,7 @@ fun LiveTvScreen(
                             if (comments.isEmpty()) {
                                 item {
                                     Text(
-                                        text = "Tap the heart or send a gift & comment to ${room.artistName}!",
+                                        text = "Tap the screen for hearts or send a gift & comment to ${room.artistName}!",
                                         color = Color.White,
                                         fontSize = 12.sp,
                                         modifier = Modifier
@@ -498,10 +590,10 @@ fun LiveTvScreen(
 
                         Spacer(Modifier.width(10.dp))
 
-                        // Right TikTok Vertical Action Rail (Heart, Gift, Comments, Share)
+                        // Right TikTok Vertical Action Rail (Heart, Gift, Comments, Viewers, Share, Report)
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.padding(bottom = 6.dp)
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -533,7 +625,7 @@ fun LiveTvScreen(
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Box(
                                     modifier = Modifier
-                                        .size(42.dp)
+                                        .size(40.dp)
                                         .clip(CircleShape)
                                         .background(Color(0x99000000))
                                         .clickable {
@@ -543,21 +635,33 @@ fun LiveTvScreen(
                                         },
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Default.ChatBubble, contentDescription = "Comments", tint = Color.White, modifier = Modifier.size(20.dp))
+                                    Icon(Icons.Default.ChatBubble, contentDescription = "Comments", tint = Color.White, modifier = Modifier.size(19.dp))
                                 }
                                 Text(formatCompactCount(comments.size.toLong()), color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                             }
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Box(
                                     modifier = Modifier
-                                        .size(42.dp)
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0x99000000))
+                                        .clickable { showViewersSheet = true },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.Group, contentDescription = "Viewers", tint = Color.White, modifier = Modifier.size(19.dp))
+                                }
+                                Text(formatCompactCount(displayViewers.toLong()), color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
                                         .clip(CircleShape)
                                         .background(Color(0x99000000))
                                         .clickable {
-                                            val shareUrl = "${BuildConfig.KAMWEFLEX_API_URL.trimEnd('/')}/?broadcast=${room.id}"
                                             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                                 type = "text/plain"
-                                                putExtra(Intent.EXTRA_TEXT, "Watch ${room.artistName} LIVE on Kamweflex!\n$shareUrl")
+                                                putExtra(Intent.EXTRA_TEXT, "Watch ${room.artistName} LIVE on Kamweflex!\n$shareLiveUrl")
                                                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                             }
                                             context.startActivity(Intent.createChooser(sendIntent, "Share Live").apply {
@@ -566,16 +670,31 @@ fun LiveTvScreen(
                                         },
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Default.Share, contentDescription = "Share Live", tint = Color.White, modifier = Modifier.size(20.dp))
+                                    Icon(Icons.Default.Share, contentDescription = "Share Live", tint = Color.White, modifier = Modifier.size(19.dp))
                                 }
                                 Text("Share", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0x99000000))
+                                        .clickable {
+                                            if (vm.currentUser.value == null) vm.openAuthModal(true)
+                                            else showReportModal = true
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.Flag, contentDescription = "Report", tint = Color(0xFFFCA5A5), modifier = Modifier.size(18.dp))
+                                }
                             }
                         }
                     }
 
                     Spacer(Modifier.height(10.dp))
 
-                    // Bottom Sleek Chat Input + Send + Gift CTA
+                    // Bottom Sleek Chat Input + Copy Link + Gift + Send CTA
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -588,7 +707,7 @@ fun LiveTvScreen(
                         OutlinedTextField(
                             value = commentDraft,
                             onValueChange = { commentDraft = it },
-                            placeholder = { Text("Add a live comment...", color = Color(0xFFB3B3B3), fontSize = 13.sp) },
+                            placeholder = { Text("Say something nice...", color = Color(0xFFB3B3B3), fontSize = 13.sp) },
                             singleLine = true,
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedTextColor = Color.White,
@@ -598,6 +717,14 @@ fun LiveTvScreen(
                             ),
                             modifier = Modifier.weight(1f)
                         )
+                        IconButton(
+                            onClick = {
+                                clipboardManager.setText(AnnotatedString(shareLiveUrl))
+                                vm.pushToast("Live broadcast link copied!", ToastTone.SUCCESS)
+                            }
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy Live Link", tint = Color(0xFFD4D4D8), modifier = Modifier.size(18.dp))
+                        }
                         IconButton(onClick = { showGiftDrawer = true }) {
                             Icon(Icons.Default.CardGiftcard, contentDescription = "Send Gift", tint = palette.secondaryAccent)
                         }
@@ -626,6 +753,13 @@ fun LiveTvScreen(
         }
 
         if (showGiftDrawer) {
+            val giftCategories = remember(giftCatalog) {
+                listOf("All") + giftCatalog.map { it.category.ifBlank { "Popular" } }.distinct()
+            }
+            val visibleGifts = remember(giftCatalog, selectedGiftCategory) {
+                if (selectedGiftCategory == "All") giftCatalog
+                else giftCatalog.filter { it.category.equals(selectedGiftCategory, ignoreCase = true) }
+            }
             Dialog(onDismissRequest = { showGiftDrawer = false }) {
                 Surface(
                     color = palette.surface,
@@ -635,15 +769,62 @@ fun LiveTvScreen(
                         .border(1.dp, palette.border, RoundedCornerShape(16.dp))
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = "Send Gift to ${activeRoom.artistName}",
-                            color = palette.secondaryAccent,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 16.sp
-                        )
-                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Send Gift to ${activeRoom.artistName}",
+                                    color = palette.secondaryAccent,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 15.sp
+                                )
+                                Text(
+                                    text = "Balance: ${(currentProfile?.kmCoins ?: 0.0).toInt()} KM Coins",
+                                    color = palette.textMuted,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    showGiftDrawer = false
+                                    vm.openWalletModal(true, "deposit")
+                                }
+                            ) {
+                                Text("+ Top Up", color = palette.primaryAccent, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            giftCategories.forEach { cat ->
+                                val active = selectedGiftCategory == cat
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(if (active) palette.primaryAccent else palette.surfaceElevated)
+                                        .clickable { selectedGiftCategory = cat }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = cat,
+                                        color = if (active) Color.Black else palette.textPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        }
+
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(giftCatalog, key = { it.id }) { gift ->
+                            items(visibleGifts, key = { it.id }) { gift ->
                                 Column(
                                     modifier = Modifier
                                         .width(96.dp)
@@ -688,17 +869,149 @@ fun LiveTvScreen(
                 }
             }
         }
+
+        if (showViewersSheet) {
+            Dialog(onDismissRequest = { showViewersSheet = false }) {
+                Surface(
+                    color = palette.surface,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Watching Now (${viewers.size})", color = palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                            IconButton(onClick = { showViewersSheet = false }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "Close", tint = palette.textMuted)
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        if (viewers.isEmpty()) {
+                            Text("Listeners joining this live room appear here in real time.", color = palette.textMuted, fontSize = 12.sp)
+                        } else {
+                            LazyColumn(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.heightIn(max = 280.dp)
+                            ) {
+                                items(viewers, key = { it.uid }) { viewer ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(palette.surfaceElevated)
+                                            .padding(10.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(CircleShape)
+                                                .background(palette.surface),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (viewer.avatarUrl.isNotBlank()) {
+                                                AsyncImage(
+                                                    model = viewer.avatarUrl,
+                                                    contentDescription = viewer.displayName,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                    contentScale = ContentScale.Crop
+                                                )
+                                            } else {
+                                                Icon(Icons.Default.Group, null, tint = palette.primaryAccent, modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+                                        Spacer(Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(viewer.displayName, color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
+                                            Text(viewer.role.uppercase(), color = palette.primaryAccent, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (showReportModal) {
+            Dialog(onDismissRequest = { showReportModal = false }) {
+                Surface(
+                    color = palette.surface,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text("Report Live Broadcast", color = palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                        Spacer(Modifier.height(8.dp))
+                        listOf(
+                            "Inappropriate or harmful content",
+                            "Copyright / unauthorized audio",
+                            "Spam or scam activity",
+                            "Harassment in live room"
+                        ).forEach { reason ->
+                            val selected = reportReason == reason
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 3.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (selected) palette.danger.copy(alpha = 0.2f) else palette.surfaceElevated)
+                                    .clickable { reportReason = reason }
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(reason, color = palette.textPrimary, fontSize = 12.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = reportDetails,
+                            onValueChange = { reportDetails = it },
+                            label = { Text("Extra details (optional)") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = { showReportModal = false }) {
+                                Text("Cancel", color = palette.textMuted)
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Button(
+                                onClick = {
+                                    vm.reportLiveBroadcast(activeRoom, reportReason, reportDetails) { ok ->
+                                        if (ok) {
+                                            showReportModal = false
+                                            reportDetails = ""
+                                        }
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = palette.danger, contentColor = Color.White)
+                            ) {
+                                Text("Submit Report", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
         return
     }
 
-    val pastLivesTabLabel = "Past Lives (${inactiveBroadcasts.size})"
-    val filteredRooms = remember(broadcasts, categoryTab, followedIds) {
+    val filteredRooms = remember(visibleBroadcasts, categoryTab, followedIds) {
         when (categoryTab) {
-            "Following" -> broadcasts.filter { followedIds.contains(it.artistId) }
-            "Popular" -> broadcasts.sortedByDescending { it.viewerCount }
-            "Audio" -> broadcasts.filter { it.mode == "audio" }
-            "Video" -> broadcasts.filter { it.mode != "audio" }
-            else -> broadcasts
+            "Following" -> visibleBroadcasts.filter { followedIds.contains(it.artistId) }
+            "Popular" -> visibleBroadcasts.sortedByDescending { it.viewerCount }
+            "Audio" -> visibleBroadcasts.filter { it.mode == "audio" }
+            "Video" -> visibleBroadcasts.filter { it.mode != "audio" }
+            else -> visibleBroadcasts
         }
     }
 
@@ -716,18 +1029,35 @@ fun LiveTvScreen(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text("Live TV", color = palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 24.sp)
-                Text("Interactive artist rooms · swipe between live stages", color = palette.textMuted, fontSize = 12.sp)
+                Text("Only live stages on air right now", color = palette.textMuted, fontSize = 12.sp)
             }
-            if (filteredRooms.isNotEmpty() && categoryTab != pastLivesTabLabel) {
-                Button(
-                    onClick = { vm.joinLiveBroadcast(filteredRooms.first().id) },
-                    shape = RoundedCornerShape(50),
-                    colors = ButtonDefaults.buttonColors(containerColor = palette.danger, contentColor = Color.White),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-                ) {
-                    Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Watch Live", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (currentProfile != null && (currentProfile.role == "artist" || currentProfile.isPrivilegedAdmin || currentProfile.artistVerified)) {
+                    Button(
+                        onClick = { showGoLiveModal = true },
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Default.Videocam, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Go Live", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                    }
+                }
+                if (filteredRooms.isNotEmpty()) {
+                    Button(
+                        onClick = {
+                            userExitedStage = false
+                            vm.joinLiveBroadcast(filteredRooms.first().id)
+                        },
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.danger, contentColor = Color.White),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Watch Live", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                    }
                 }
             }
         }
@@ -739,7 +1069,7 @@ fun LiveTvScreen(
                 .padding(vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            listOf("For You", "Following", "Popular", "Video", "Audio", pastLivesTabLabel).forEach { tab ->
+            listOf("For You", "Following", "Popular", "Video", "Audio").forEach { tab ->
                 val active = categoryTab == tab
                 Box(
                     modifier = Modifier
@@ -758,114 +1088,163 @@ fun LiveTvScreen(
             contentPadding = PaddingValues(bottom = 110.dp),
             modifier = Modifier.weight(1f)
         ) {
-            if (categoryTab == pastLivesTabLabel) {
-                if (inactiveBroadcasts.isEmpty()) {
-                    item {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(palette.surface)
-                                .padding(20.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Icon(Icons.Default.History, null, tint = palette.textMuted, modifier = Modifier.size(34.dp))
-                            Spacer(Modifier.height(8.dp))
-                            Text("No Past Live Broadcasts Yet", color = palette.textPrimary, fontWeight = FontWeight.Bold)
-                            Text("Completed live shows will appear here automatically.", color = palette.textMuted, fontSize = 12.sp)
-                        }
-                    }
-                } else {
-                    items(inactiveBroadcasts, key = { it.id }) { room ->
-                        InactiveLiveBroadcastRow(room)
+            if (filteredRooms.isEmpty()) {
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(palette.surface)
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(Icons.Default.LiveTv, null, tint = palette.primaryAccent, modifier = Modifier.size(38.dp))
+                        Spacer(Modifier.height(10.dp))
+                        Text("No Artists Are Live Right Now", color = palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Active live stages appear here automatically the moment an artist starts broadcasting.",
+                            color = palette.textMuted,
+                            fontSize = 12.sp
+                        )
                     }
                 }
             } else {
-                if (filteredRooms.isEmpty()) {
-                    item {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(palette.surface)
-                                .padding(20.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Icon(Icons.Default.LiveTv, null, tint = palette.primaryAccent, modifier = Modifier.size(34.dp))
-                            Spacer(Modifier.height(8.dp))
-                            Text("No Active Live Broadcasts in \"$categoryTab\"", color = palette.textPrimary, fontWeight = FontWeight.Bold)
-                            Text("Whenever an artist goes live, their portrait stage appears right here.", color = palette.textMuted, fontSize = 12.sp)
-                        }
-                    }
-                } else {
-                    items(filteredRooms, key = { it.id }) { room ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(palette.surface)
-                                .clickable { vm.joinLiveBroadcast(room.id) }
-                                .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(56.dp)
-                                    .clip(CircleShape)
-                                    .border(2.dp, palette.danger, CircleShape)
-                                    .background(palette.surfaceElevated),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (room.artistAvatarUrl.isNotBlank()) {
-                                    AsyncImage(
-                                        model = room.artistAvatarUrl,
-                                        contentDescription = room.artistName,
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentScale = ContentScale.Crop
-                                    )
-                                } else {
-                                    Icon(Icons.Default.LiveTv, null, tint = palette.primaryAccent)
-                                }
+                items(filteredRooms, key = { it.id }) { room ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(palette.surface)
+                            .clickable {
+                                userExitedStage = false
+                                vm.joinLiveBroadcast(room.id)
                             }
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "LIVE · ${room.viewerCount} watching · ${formatCompactCount(room.totalLikes.toLong())} ❤️",
-                                    color = palette.danger,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.ExtraBold
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(CircleShape)
+                                .border(2.dp, palette.danger, CircleShape)
+                                .background(palette.surfaceElevated),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (room.artistAvatarUrl.isNotBlank()) {
+                                AsyncImage(
+                                    model = room.artistAvatarUrl,
+                                    contentDescription = room.artistName,
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Crop
                                 )
-                                Text(room.title, color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
-                                Text("${room.artistName} · ${room.genre}", color = palette.textMuted, fontSize = 12.sp)
+                            } else {
+                                Icon(Icons.Default.LiveTv, null, tint = palette.primaryAccent)
                             }
-                            Button(
-                                onClick = { vm.joinLiveBroadcast(room.id) },
-                                shape = RoundedCornerShape(50),
-                                colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
-                                contentPadding = PaddingValues(horizontal = 14.dp)
-                            ) {
-                                Text("Watch", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
-                            }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "LIVE · ${room.viewerCount} watching · ${formatCompactCount(room.totalLikes.toLong())} ❤️",
+                                color = palette.danger,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(room.title, color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
+                            Text("${room.artistName} · ${room.category.ifBlank { room.genre }}", color = palette.textMuted, fontSize = 12.sp)
+                        }
+                        Button(
+                            onClick = {
+                                userExitedStage = false
+                                vm.joinLiveBroadcast(room.id)
+                            },
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
+                            contentPadding = PaddingValues(horizontal = 14.dp)
+                        ) {
+                            Text("Watch", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
                         }
                     }
                 }
+            }
+        }
+    }
 
-                if (inactiveBroadcasts.isNotEmpty()) {
-                    item {
-                        Spacer(Modifier.height(6.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.History, null, tint = palette.textMuted, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = "Inactive & Past Broadcasts (${inactiveBroadcasts.size})",
-                                color = palette.textPrimary,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 14.sp
-                            )
+    if (showGoLiveModal) {
+        Dialog(onDismissRequest = { if (!goLiveSubmitting) showGoLiveModal = false }) {
+            Surface(
+                color = palette.surface,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text("Start Live Broadcast", color = palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = goLiveTitle,
+                        onValueChange = { goLiveTitle = it },
+                        label = { Text("Stage Title") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = goLiveCategory,
+                        onValueChange = { goLiveCategory = it },
+                        label = { Text("Category (e.g. Acoustic, Studio, Q&A)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = goLiveDesc,
+                        onValueChange = { goLiveDesc = it },
+                        label = { Text("Description") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("video" to "Video Stage", "audio" to "Audio Stage").forEach { (m, lbl) ->
+                            val active = goLiveMode == m
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (active) palette.primaryAccent else palette.surfaceElevated)
+                                    .clickable { goLiveMode = m }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(lbl, color = if (active) Color.Black else palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
                         }
                     }
-                    items(inactiveBroadcasts.take(15), key = { "ended_${it.id}" }) { room ->
-                        InactiveLiveBroadcastRow(room)
+                    Spacer(Modifier.height(12.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = { if (!goLiveSubmitting) showGoLiveModal = false }) {
+                            Text("Cancel", color = palette.textMuted)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            enabled = !goLiveSubmitting && goLiveTitle.trim().length >= 3,
+                            onClick = {
+                                goLiveSubmitting = true
+                                userExitedStage = false
+                                vm.startNativeLiveBroadcast(goLiveTitle, goLiveCategory, goLiveDesc, goLiveMode) { ok, _ ->
+                                    goLiveSubmitting = false
+                                    if (ok) {
+                                        showGoLiveModal = false
+                                        goLiveTitle = ""
+                                        goLiveDesc = ""
+                                    }
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = palette.danger, contentColor = Color.White)
+                        ) {
+                            Text(if (goLiveSubmitting) "Starting..." else "Go Live Now", fontWeight = FontWeight.ExtraBold)
+                        }
                     }
                 }
             }
@@ -894,59 +1273,6 @@ private fun FloatingHeartAnimatedBadge(offsetX: Int) {
             .offset { IntOffset(offsetX, riseDp.roundToInt()) }
             .alpha(fade)
     )
-}
-
-@Composable
-private fun InactiveLiveBroadcastRow(room: LiveBroadcastSession) {
-    val palette = LocalKamweflexColors.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(palette.surface.copy(alpha = 0.72f))
-            .padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clip(CircleShape)
-                .background(palette.surfaceElevated),
-            contentAlignment = Alignment.Center
-        ) {
-            if (room.artistAvatarUrl.isNotBlank()) {
-                AsyncImage(
-                    model = room.artistAvatarUrl,
-                    contentDescription = room.artistName,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
-                )
-            } else {
-                Icon(Icons.Default.History, null, tint = palette.textMuted)
-            }
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "ENDED · ${room.peakViewerCount} peak · ${formatCompactCount(room.totalLikes.toLong())} ❤️ · ${room.totalGiftsCoins.toInt()} KM",
-                color = palette.textMuted,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Text(room.title, color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("${room.artistName} · ${room.genre}", color = palette.textMuted, fontSize = 12.sp)
-        }
-        Text(
-            text = "OFFLINE",
-            color = palette.textMuted,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.ExtraBold,
-            modifier = Modifier
-                .clip(RoundedCornerShape(6.dp))
-                .background(palette.surfaceElevated)
-                .padding(horizontal = 8.dp, vertical = 4.dp)
-        )
-    }
 }
 
 @Composable

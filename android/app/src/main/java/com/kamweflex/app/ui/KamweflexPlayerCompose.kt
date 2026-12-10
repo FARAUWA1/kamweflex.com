@@ -93,9 +93,11 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import com.kamweflex.app.KamweflexMediaCache
 import com.kamweflex.app.KamweflexPlaybackBus
 import com.kamweflex.app.PlayerSnapshot
 import com.kamweflex.app.R
@@ -857,12 +859,15 @@ private fun CanvasLoopingVideoBackdrop(
 ) {
     val context = LocalContext.current
     val canvasPlayer = remember(url) {
-        ExoPlayer.Builder(context).build().apply {
-            setMediaItem(MediaItem.fromUri(url))
-            repeatMode = Player.REPEAT_MODE_ONE
-            volume = 0f
-            prepare()
-        }
+        val factory = KamweflexMediaCache.getMediaSourceDataSourceFactory(context)
+        ExoPlayer.Builder(context)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(factory))
+            .build().apply {
+                setMediaItem(MediaItem.fromUri(url))
+                repeatMode = Player.REPEAT_MODE_ONE
+                volume = 0f
+                prepare()
+            }
     }
     LaunchedEffect(isPlaying, canvasPlayer) {
         canvasPlayer.playWhenReady = isPlaying
