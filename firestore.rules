@@ -1815,22 +1815,6 @@ service cloud.firestore {
             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' && (
               (incoming().type in ['deposit', 'withdrawal'] && incoming().status == 'pending') ||
               (
-                incoming().type == 'deposit' &&
-                incoming().status == 'completed' &&
-                txId.matches('^tx_dep_[a-zA-Z0-9_\\-]+$') &&
-                asFloat(incoming().amountNaira) >= 100.0 &&
-                (
-                  (
-                    exists(/databases/$(database)/documents/settings/coin-economy) &&
-                    'nairaPerCoin' in get(/databases/$(database)/documents/settings/coin-economy).data.payload &&
-                    asFloat(get(/databases/$(database)/documents/settings/coin-economy).data.payload.nairaPerCoin) > 0.0
-                  )
-                    ? (asFloat(incoming().amountCoins) <= (asFloat(incoming().amountNaira) / asFloat(get(/databases/$(database)/documents/settings/coin-economy).data.payload.nairaPerCoin)) + 1.0)
-                    : (asFloat(incoming().amountCoins) <= asFloat(incoming().amountNaira) + 1.0)
-                ) &&
-                getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastDepositTxId == txId
-              ) ||
-              (
                 incoming().type in ['tip', 'sync_entry', 'standard_upload', 'premium_upload', 'stream_charge', 'download_charge', 'ai_lyrics_sync'] &&
                 incoming().status == 'completed' &&
                 asFloat(getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.kmCoins) <=
