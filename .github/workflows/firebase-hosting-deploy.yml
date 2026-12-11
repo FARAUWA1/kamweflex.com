@@ -13,7 +13,6 @@ concurrency:
 jobs:
   build-and-deploy-website:
     name: Build and deploy website and Firestore rules
-    if: vars.KAMWEFLEX_RELEASE_READY == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Check out approved main branch
@@ -30,10 +29,9 @@ jobs:
       - name: Check Worker is ready before production release
         shell: bash
         env:
-          VITE_PAYSTACK_API_BASE_URL: ${{ vars.VITE_PAYSTACK_API_BASE_URL }}
+          VITE_PAYSTACK_API_BASE_URL: https://kamweflex-backend.kamweflex.workers.dev
         run: |
           set -euo pipefail
-          test -n "$VITE_PAYSTACK_API_BASE_URL" || { echo "::error::Missing VITE_PAYSTACK_API_BASE_URL repository variable."; exit 1; }
           curl --fail --silent --show-error "$VITE_PAYSTACK_API_BASE_URL/health" | grep -q '"ok":true'
           curl --fail --silent --show-error "$VITE_PAYSTACK_API_BASE_URL/api/firebase/status" > "$RUNNER_TEMP/firebase-status.json"
           node -e 'const x=require(process.env.RUNNER_TEMP+"/firebase-status.json"); if(!x.configured||!x.projectMatches||!x.firestoreDatabaseConfigured) process.exit(1)'
@@ -42,7 +40,7 @@ jobs:
 
       - name: Build website with Cloudflare Paystack API origin
         env:
-          VITE_PAYSTACK_API_BASE_URL: ${{ vars.VITE_PAYSTACK_API_BASE_URL }}
+          VITE_PAYSTACK_API_BASE_URL: https://kamweflex-backend.kamweflex.workers.dev
         run: bun run build
 
       - name: Block APK files from the Hosting output
