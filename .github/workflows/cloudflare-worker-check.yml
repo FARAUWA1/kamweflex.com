@@ -20,6 +20,12 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
+      - name: Install application dependencies
+        run: bun install --frozen-lockfile
+      - name: Type-check application
+        run: bun run lint
+      - name: Build application
+        run: bun run build
       - name: Validate Worker bundle
         run: bunx --yes wrangler@4.171.1 deploy --dry-run
       - name: Run Worker locally
