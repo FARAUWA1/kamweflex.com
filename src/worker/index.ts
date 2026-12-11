@@ -127,7 +127,6 @@ async function handle(request: Request, env: Env): Promise<Response> {
     const body = await request.json().catch(() => ({})) as any;
     const amount = Number(body.amountNaira);
     if (!Number.isSafeInteger(amount) || amount < 100 || amount > 50_000_000) return json({ ok: false, error: "Amount must be between ₦100 and ₦50,000,000." }, 400);
-    const origin = env.APP_ORIGIN?.split(",")[0]?.trim() || "https://kamweflex-bf4ae.web.app";
     const result = await paystack("/transaction/initialize", env, {
       method: "POST",
       body: JSON.stringify({
@@ -162,7 +161,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
     }
     return json({ ok: true, mode: "live", publicKey: env.PAYSTACK_PUBLIC_KEY || "", accessCode: result.body.data.access_code, authorizationUrl: result.body.data.authorization_url, reference: result.body.data.reference, amountNaira: amount, amountCoins: amount, channels: resolvedChannels });
   }
-  const statusMatch = path.match(/^\\/api\\/paystack\\/status\\/([^/]+)$/);
+  const statusMatch = path.match(/^\/api\/paystack\/status\/([^/]+)$/);
   if (request.method === "GET" && statusMatch) {
     const caller = await firebaseCaller(request, env);
     if (!caller) return json({ ok: false, verified: false, error: "Authentication required." }, 401);
