@@ -1779,42 +1779,6 @@ service cloud.firestore {
             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' && (
               (incoming().type in ['deposit', 'withdrawal'] && incoming().status == 'pending') ||
               (
-                                  // Action 5: User flags violating track
-                  existing().status == 'approved' &&
-                  incoming().flagged == true &&
-                  incoming().diff(existing()).affectedKeys().hasOnly(['flagged', 'updatedAt'])
-                )
-              )
-            )
-          )
-        )
-      )
-    );
-
-      allow delete: if isValidId(trackId) && (
-        isSuperAdminEmail() || (
-          !('isPremium' in existing() && existing().isPremium == true && existing().status == 'approved') && (
-            isAdmin() || (isAuthenticatedAccount() && existing().uploaderId == request.auth.uid && existing().status == 'pending')
-          )
-        )
-      );
-    }
-
-    // 4. /transactions/{txId}
-    match /transactions/{txId} {
-      allow get: if isSignedIn() && isValidId(txId) && (resource == null || existing().userId == request.auth.uid || ('recipientId' in existing() && existing().recipientId == request.auth.uid) || isAdmin());
-      allow list: if isSignedIn() && (existing().userId == request.auth.uid || ('recipientId' in existing() && existing().recipientId == request.auth.uid) || isSuperAdminEmail() || isInAdminAcl(existing()));
-
-      allow create: if isAuthenticatedAccount() && isValidId(txId) && isValidTransaction(incoming()) &&
-        incoming().id == txId &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time && (
-          isAdmin() || (
-            incoming().userId == request.auth.uid &&
-            exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' && (
-              (incoming().type in ['deposit', 'withdrawal'] && incoming().status == 'pending') ||
-              (
                 incoming().type in ['tip', 'sync_entry', 'standard_upload', 'premium_upload', 'stream_charge', 'download_charge', 'ai_lyrics_sync'] &&
                 incoming().status == 'completed' &&
                 asFloat(getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.kmCoins) <=
