@@ -1,0 +1,44 @@
+const base = "http://127.0.0.1:8787";
+const origin = "https://kamweflex-bf4ae.web.app";
+
+async function waitForWorker() {
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    try {
+      const response = await fetch(base + "/health");
+      if (response.ok) return;
+    } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  throw new Error("Cloudflare Worker did not start on port 8787.");
+}
+
+function assert(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+await waitForWorker();
+
+const health = await fetch(base + "/health");
+const healthBody = await health.json();
+assert(health.status === 200 && healthBody.ok === true, "Health endpoint failed.");
+
+const config = await fetch(base + "/api/paystack/config");
+const configBody = await config.json();
+assert(config.status === 200 && configBody.hasSecretKey === false && configBody.hasPublicKey === false, "Paystack config must safely report missing local secrets.");
+
+const callback = await fetch(base + "/auth/paystack/callback?reference=TEST_REF_123");
+assert(callback.status === 200 && (callback.headers.get("content-type") || "").includes("text/html"), "Paystack callback did not return HTML.");
+assert((callback.headers.get("cache-control") || "").includes("no-store"), "Paystack callback must not be cached.");
+
+const webhook = await fetch(base + "/api/paystack/webhook", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ event: "charge.success" }) });
+const webhookBody = await webhook.json();
+assert(webhook.status === 503 && webhookBody.code === "WEBHOOK_FULFILLMENT_NOT_CONFIGURED", "Webhook must fail closed until durable fulfillment exists.");
+
+const missing = await fetch(base + "/api/not-yet-migrated");
+const missingBody = await missing.json();
+assert(missing.status === 501 && missingBody.code === "ROUTE_NOT_MIGRATED", "Unmigrated APIs must return an explicit 501 response.");
+
+const options = await fetch(base + "/api/paystack/config", { method: "OPTIONS", headers: { origin, "access-control-request-method": "GET" } });
+assert(options.status === 204 && options.headers.get("access-control-allow-origin") === origin, "CORS preflight failed.");
+
+console.log("Worker smoke tests passed: health, Paystack config, callback, fail-closed webhook, unmigrated route, and CORS.");
