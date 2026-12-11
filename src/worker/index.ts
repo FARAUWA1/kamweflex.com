@@ -147,7 +147,10 @@ async function firestoreRequest(url: string, token: string, init: RequestInit = 
 }
 
 function firestoreFields(fields: Record<string, any>): Record<string, any> {
-  return Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, firestoreValue(value)]));
+  return Object.fromEntries(Object.entries(fields).map(([key, value]) => [
+    key,
+    key === "createdAt" || key === "updatedAt" ? { timestampValue: value } : firestoreValue(value)
+  ]));
 }
 
 async function fulfillVerifiedPaystackDeposit(reference: string, userId: string, channel: string, amountKobo: number, env: Env): Promise<any> {
