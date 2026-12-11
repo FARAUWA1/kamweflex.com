@@ -22,6 +22,10 @@ const health = await fetch(base + "/health");
 const healthBody = await health.json();
 assert(health.status === 200 && healthBody.ok === true, "Health endpoint failed.");
 
+const firebaseStatus = await fetch(base + "/api/firebase/status");
+const firebaseStatusBody = await firebaseStatus.json();
+assert(firebaseStatus.status === 200 && firebaseStatusBody.hasServiceAccount === false, "Firebase service-account diagnostic must not claim a local secret exists.");
+
 const config = await fetch(base + "/api/paystack/config");
 const configBody = await config.json();
 assert(config.status === 200 && configBody.hasSecretKey === false && configBody.hasPublicKey === false, "Paystack config must safely report missing local secrets.");
