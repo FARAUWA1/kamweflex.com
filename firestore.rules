@@ -1495,21 +1495,6 @@ service cloud.firestore {
                   'updatedAt'
                 ])
               ) || (
-                // Action 5: Owner auto-credits verified Paystack deposit atomically (Pillar 7 existsAfter + anti-replay)
-                isOwner(userId) &&
-                existing().status == 'active' &&
-                incoming().role == existing().role &&
-                incoming().status == existing().status &&
-                incoming().artistVerified == existing().artistVerified &&
-                'lastDepositTxId' in incoming() &&
-                isValidId(incoming().lastDepositTxId) &&
-                incoming().lastDepositTxId.matches('^tx_dep_[a-zA-Z0-9_\\-]+$') &&
-                (!('lastDepositTxId' in existing()) || incoming().lastDepositTxId != existing().lastDepositTxId) &&
-                !exists(/databases/$(database)/documents/transactions/$(incoming().lastDepositTxId)) &&
-                existsAfter(/databases/$(database)/documents/transactions/$(incoming().lastDepositTxId)) &&
-                matchesUserTxAfter(getAfter(/databases/$(database)/documents/transactions/$(incoming().lastDepositTxId)).data, userId, 'deposit', incoming(), existing()) &&
-                incoming().diff(existing()).affectedKeys().hasOnly(['kmCoins', 'lastDepositTxId', 'updatedAt'])
-              ) || (
                 // Action 6: Owner auto-refunds failed AI Sync KM Coin charge atomically when failedRequestRefund is enabled (non-replayable 1:1 tx_airf_ binding)
                 isOwner(userId) &&
                 existing().status == 'active' &&
@@ -1793,22 +1778,6 @@ service cloud.firestore {
             exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' && (
               (incoming().type in ['deposit', 'withdrawal'] && incoming().status == 'pending') ||
-              (
-                incoming().type == 'deposit' &&
-                incoming().status == 'completed' &&
-                txId.matches('^tx_dep_[a-zA-Z0-9_\\-]+$') &&
-                asFloat(incoming().amountNaira) >= 100.0 &&
-                (
-                  (
-                    exists(/databases/$(database)/documents/settings/coin-economy) &&
-                    'nairaPerCoin' in get(/databases/$(database)/documents/settings/coin-economy).data.payload &&
-                    asFloat(get(/databases/$(database)/documents/settings/coin-economy).data.payload.nairaPerCoin) > 0.0
-                  )
-                    ? (asFloat(incoming().amountCoins) <= (asFloat(incoming().amountNaira) / asFloat(get(/databases/$(database)/documents/settings/coin-economy).data.payload.nairaPerCoin)) + 1.0)
-                    : (asFloat(incoming().amountCoins) <= asFloat(incoming().amountNaira) + 1.0)
-                ) &&
-                getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastDepositTxId == txId
-              ) ||
               (
                 incoming().type in ['tip', 'sync_entry', 'standard_upload', 'premium_upload', 'stream_charge', 'download_charge', 'ai_lyrics_sync'] &&
                 incoming().status == 'completed' &&
