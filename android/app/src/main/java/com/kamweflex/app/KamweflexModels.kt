@@ -512,7 +512,7 @@ object KamweflexRuntimeConfig {
     )
 
     @Volatile
-    var apiBaseUrl: String = BuildConfig.KAMWEFLEX_API_URL.trimEnd('/')
+    var apiBaseUrl: String = BuildConfig.KAMWEFLEX_MEDIA_BASE_URL.trimEnd('/')
 
     fun updateApiBaseUrl(rawUrl: String?) {
         val clean = rawUrl?.trim()?.trimEnd('/').orEmpty()
