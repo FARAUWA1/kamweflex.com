@@ -55,7 +55,7 @@ jobs:
       - name: Set up Node.js for Firebase CLI
         uses: actions/setup-node@v7
         with:
-          node-version: "22.23.1"
+          node-version: "24.18.0"
 
       - name: Install Firebase CLI
         run: npm install --global firebase-tools@15.39.0
