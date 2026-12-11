@@ -1,5 +1,8 @@
 export interface Env {
   PAYSTACK_SECRET_KEY?: string;
+  // Backward-compatible aliases for secrets already configured in the Cloudflare dashboard.
+  PAYSTACK_SECRET_KEY_SECURE?: string;
+  PAYSTACK_WEBHOOK_SECRET?: string;
   PAYSTACK_PUBLIC_KEY?: string;
   FIREBASE_API_KEY?: string;
   FIREBASE_PROJECT_ID?: string;
@@ -36,11 +39,16 @@ async function firebaseCaller(request: Request, env: Env) {
   return user?.localId ? { uid: user.localId, email: user.email || "" } : null;
 }
 
+function getPaystackSecret(env: Env): string {
+  return (env.PAYSTACK_SECRET_KEY || env.PAYSTACK_SECRET_KEY_SECURE || "").trim();
+}
+
 async function paystack(path: string, env: Env, init: RequestInit = {}) {
-  if (!env.PAYSTACK_SECRET_KEY) return json({ ok: false, code: "PAYSTACK_SECRET_NOT_CONFIGURED", error: "Paystack server key is not configured." }, 503);
+  const secret = getPaystackSecret(env);
+  if (!secret) return json({ ok: false, code: "PAYSTACK_SECRET_NOT_CONFIGURED", error: "Paystack server key is not configured." }, 503);
   const response = await fetch(`https://api.paystack.co${path}`, {
     ...init,
-    headers: { authorization: `Bearer ${env.PAYSTACK_SECRET_KEY}`, accept: "application/json", ...(init.body ? { "content-type": "application/json" } : {}), ...init.headers },
+    headers: { authorization: `Bearer ${secret}`, accept: "application/json", ...(init.body ? { "content-type": "application/json" } : {}), ...init.headers },
   });
   const body = await response.json().catch(() => null);
   return { response, body };
@@ -50,11 +58,45 @@ async function handle(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname;
   if (request.method === "GET" && path === "/health") return json({ ok: true, service: "kamweflex-backend", runtime: "cloudflare-workers" });
+  if (request.method === "GET" && path === "/api/paystack/config") {
+    const secretConfigured = Boolean(getPaystackSecret(env));
+    const publicKey = (env.PAYSTACK_PUBLIC_KEY || "").trim();
+    const mode = publicKey.startsWith("pk_live") || getPaystackSecret(env).startsWith("sk_live")
+      ? "live"
+      : publicKey.startsWith("pk_test") || getPaystackSecret(env).startsWith("sk_test")
+      ? "test"
+      : "unconfigured";
+    return json({
+      configured: secretConfigured || Boolean(publicKey),
+      hasSecretKey: secretConfigured,
+      hasPublicKey: Boolean(publicKey),
+      mode,
+      publicKey,
+      currency: "NGN",
+      googlePayEnabled: secretConfigured || Boolean(publicKey),
+      supportedChannels: ["card", "google_pay", "bank", "ussd", "qr", "bank_transfer"],
+    });
+  }
   if (request.method === "GET" && path === "/api/paystack/banks") {
-    const result = await paystack("/bank?country=nigeria&perPage=1000", env);
-    if (result instanceof Response) return result;
-    if (!result.response.ok || !result.body?.status) return json({ ok: false, error: result.body?.message || "Could not load banks." }, 502);
-    return json({ ok: true, banks: (result.body.data || []).filter((b: any) => b.active).map((b: any) => ({ name: b.name, code: String(b.code), slug: b.slug })) });
+    const banks: Array<{ name: string; code: string; slug?: string }> = [];
+    const seen = new Set<string>();
+    for (let page = 1; page <= 10; page++) {
+      const result = await paystack(`/bank?country=nigeria&perPage=100&page=${page}`, env);
+      if (result instanceof Response) return result;
+      if (!result.response.ok || !result.body?.status || !Array.isArray(result.body.data)) {
+        return json({ configured: true, banks: [], ok: false, error: result.body?.message || "Could not load banks." }, 502);
+      }
+      const rows = result.body.data as Array<any>;
+      for (const bank of rows) {
+        const name = String(bank?.name || "").trim();
+        const code = String(bank?.code || "").trim();
+        if (!bank?.active || !name || !/^\d{1,12}$/.test(code) || seen.has(code)) continue;
+        seen.add(code);
+        banks.push({ name, code, ...(bank.slug ? { slug: String(bank.slug) } : {}) });
+      }
+      if (rows.length < 100) break;
+    }
+    return json({ ok: true, configured: true, banks });
   }
   if ((request.method === "GET" || request.method === "POST") && path === "/api/paystack/resolve-account") {
     const body = request.method === "POST" ? await request.json().catch(() => ({})) as any : {};
