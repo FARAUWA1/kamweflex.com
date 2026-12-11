@@ -1,6 +1,9 @@
 name: Deploy KamweFlex Cloudflare API Worker
 
 on:
+  push:
+    branches:
+      - cloudflare-native-backend
   workflow_dispatch:
 
 permissions:
