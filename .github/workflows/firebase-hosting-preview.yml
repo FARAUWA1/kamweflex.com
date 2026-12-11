@@ -1,0 +1,63 @@
+name: Create KamweFlex Firebase Hosting Preview
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kamweflex-firebase-preview
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    name: Build and deploy isolated Firebase Hosting preview
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the reviewed repair branch
+        uses: actions/checkout@v4
+        with:
+          ref: cloudflare-native-backend
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.4"
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build preview using the Cloudflare Worker API
+        env:
+          VITE_PAYSTACK_API_BASE_URL: ${{ vars.VITE_PAYSTACK_API_BASE_URL }}
+        run: |
+          test -n "$VITE_PAYSTACK_API_BASE_URL" || { echo "::error::Missing VITE_PAYSTACK_API_BASE_URL repository variable."; exit 1; }
+          bun run build
+
+      - name: Block Android packages from Hosting output
+        shell: bash
+        run: |
+          find dist -type f \( -iname '*.apk' -o -iname '*.aab' \) -print -delete
+
+      - name: Set up Node.js for Firebase CLI
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Firebase CLI
+        run: npm install --global firebase-tools
+
+      - name: Authenticate to Firebase
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_KAMWEFLEX_BF4AE }}
+        run: |
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT_JSON" ]; then
+            echo "::error::Missing GitHub Actions secret FIREBASE_SERVICE_ACCOUNT_KAMWEFLEX_BF4AE."
+            exit 1
+          fi
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT_JSON" > "$RUNNER_TEMP/firebase-service-account.json"
+          echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/firebase-service-account.json" >> "$GITHUB_ENV"
+
+      - name: Deploy Hosting preview only (no production release, no Firestore rules)
+        run: firebase hosting:channel:deploy kamweflex-repair --project kamweflex-bf4ae --expires 7d --non-interactive
