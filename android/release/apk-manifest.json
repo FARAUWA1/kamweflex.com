@@ -33,7 +33,7 @@
     "compiledVersionName": "2.5.1",
     "compiledVersionCode": 251,
     "sizeBytes": 27116161,
-    "sha256": "71397fcd97045015947f3e79e758bb24240d1fc8fe96c531237fecf5d5348a63",
+    "sha256": "671a2acd611582366da3995dc3859581983e55a2550440b78933caa35d8f1ab8",
     "zipAligned": true,
     "r8Minified": true,
     "resourceShrinking": true,
@@ -85,5 +85,5 @@
       "android/app/src/test/java/com/kamweflex/app/KamweflexCoreUnitTest.kt"
     ]
   },
-  "builtAtUtc": "2026-12-11T04:46:05.675Z"
+  "builtAtUtc": "2026-12-11T20:46:00.250Z"
 }
