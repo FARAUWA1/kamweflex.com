@@ -1,9 +1,6 @@
 name: Deploy KamweFlex website to Firebase Hosting
 
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
 
 permissions:
@@ -11,39 +8,42 @@ permissions:
 
 concurrency:
   group: firebase-hosting-production
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build-and-deploy-website:
-    name: Build and deploy website only
+    name: Build and deploy website and Firestore rules
+    if: vars.KAMWEFLEX_RELEASE_READY == 'true'
     runs-on: ubuntu-latest
     steps:
-      - name: Require explicit production release approval
-        shell: bash
-        env:
-          RELEASE_READY: ${{ vars.KAMWEFLEX_RELEASE_READY }}
-        run: |
-          if [ "$RELEASE_READY" != "true" ]; then
-            echo "::error::Production Firebase Hosting deployment is locked. Set repository variable KAMWEFLEX_RELEASE_READY=true only when an intentional production release is approved."
-            exit 1
-          fi
-      - name: Check out repository
+      - name: Check out approved main branch
         uses: actions/checkout@v4
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: "1.4.4"
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Build website
+      - name: Check Worker is ready before production release
+        shell: bash
         env:
           VITE_PAYSTACK_API_BASE_URL: ${{ vars.VITE_PAYSTACK_API_BASE_URL }}
         run: |
+          set -euo pipefail
           test -n "$VITE_PAYSTACK_API_BASE_URL" || { echo "::error::Missing VITE_PAYSTACK_API_BASE_URL repository variable."; exit 1; }
-          bun run build
+          curl --fail --silent --show-error "$VITE_PAYSTACK_API_BASE_URL/health" | grep -q '"ok":true'
+          curl --fail --silent --show-error "$VITE_PAYSTACK_API_BASE_URL/api/firebase/status" > "$RUNNER_TEMP/firebase-status.json"
+          node -e 'const x=require(process.env.RUNNER_TEMP+"/firebase-status.json"); if(!x.configured||!x.projectMatches||!x.firestoreDatabaseConfigured) process.exit(1)'
+          curl --fail --silent --show-error "$VITE_PAYSTACK_API_BASE_URL/api/paystack/config" > "$RUNNER_TEMP/paystack-config.json"
+          node -e 'const x=require(process.env.RUNNER_TEMP+"/paystack-config.json"); if(!x.hasSecretKey||!x.hasPublicKey||x.mode!=="live") process.exit(1)'
+
+      - name: Build website with Cloudflare Paystack API origin
+        env:
+          VITE_PAYSTACK_API_BASE_URL: ${{ vars.VITE_PAYSTACK_API_BASE_URL }}
+        run: bun run build
 
       - name: Block APK files from the Hosting output
         shell: bash
@@ -57,7 +57,7 @@ jobs:
       - name: Set up Node.js for Firebase CLI
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: "22"
 
       - name: Install Firebase CLI
         run: npm install --global firebase-tools
@@ -67,11 +67,11 @@ jobs:
           FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_KAMWEFLEX_BF4AE }}
         run: |
           if [ -z "$FIREBASE_SERVICE_ACCOUNT_JSON" ]; then
-            echo "Missing GitHub Actions secret FIREBASE_SERVICE_ACCOUNT_KAMWEFLEX_BF4AE."
+            echo "::error::Missing GitHub Actions secret FIREBASE_SERVICE_ACCOUNT_KAMWEFLEX_BF4AE."
             exit 1
           fi
           printf '%s' "$FIREBASE_SERVICE_ACCOUNT_JSON" > "$RUNNER_TEMP/firebase-service-account.json"
           echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/firebase-service-account.json" >> "$GITHUB_ENV"
 
-      - name: Deploy Firebase Hosting only
-        run: firebase deploy --only hosting --project kamweflex-bf4ae --non-interactive
+      - name: Deploy Firebase Hosting and Firestore security rules
+        run: firebase deploy --only hosting,firestore:rules --project kamweflex-bf4ae --non-interactive
