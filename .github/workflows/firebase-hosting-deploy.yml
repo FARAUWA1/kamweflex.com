@@ -39,7 +39,11 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Build website
-        run: bun run build
+        env:
+          VITE_PAYSTACK_API_BASE_URL: ${{ vars.VITE_PAYSTACK_API_BASE_URL }}
+        run: |
+          test -n "$VITE_PAYSTACK_API_BASE_URL" || { echo "::error::Missing VITE_PAYSTACK_API_BASE_URL repository variable."; exit 1; }
+          bun run build
 
       - name: Block APK files from the Hosting output
         shell: bash
