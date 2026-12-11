@@ -123,8 +123,8 @@ object KamweflexMediaVault {
     }
 
     /**
-     * Uploads a local Android content URI directly into the shared Firestore Media Vault
-     * (`/mediaFiles/{mediaId}/chunks/chunk_{i}`) matching the web app's exact schema and security rules.
+     * Uploads a selected Android file directly to the existing Firebase Cloud Storage bucket.
+     * Firestore remains the metadata/catalog database; large binary files are not stored as Firestore chunks.
      */
     suspend fun uploadUriToMediaVault(
         context: Context,
@@ -161,151 +161,65 @@ object KamweflexMediaVault {
                 }
             }
         }
-        if (resolvedName.isBlank()) {
-            resolvedName = uri.lastPathSegment?.substringAfterLast('/')?.trim().orEmpty()
-        }
-        val cleanFileName = resolvedName
-            .ifBlank {
-                when (safeFolder) {
-                    "videos" -> "video.mp4"
-                    "covers", "avatars" -> "cover.jpg"
-                    else -> "track.mp3"
-                }
+        if (resolvedName.isBlank()) resolvedName = uri.lastPathSegment?.substringAfterLast('/')?.trim().orEmpty()
+        val cleanFileName = resolvedName.ifBlank {
+            when (safeFolder) {
+                "videos" -> "video.mp4"
+                "covers", "avatars" -> "cover.jpg"
+                else -> "track.mp3"
             }
-            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
-            .take(180)
-        val rawMime = preferredMimeType?.trim().orEmpty().ifBlank {
-            appCtx.contentResolver.getType(uri).orEmpty()
-        }
-        val safeMime = inferPlayableMimeType(rawMime, cleanFileName).take(115)
+        }.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(180)
 
-        val dir = vaultDir(appCtx)
-        val tempUploadFile = File(dir, "upload_${System.nanoTime()}.tmp")
-        var mediaId: String? = null
-        var createdManifest = false
-        val db = KamweflexFirebase.db
+        val rawMime = preferredMimeType?.trim().orEmpty().ifBlank { appCtx.contentResolver.getType(uri).orEmpty() }
+        val safeMime = inferPlayableMimeType(rawMime, cleanFileName).take(115)
+        val pathFolder = when (safeFolder) {
+            "tracks" -> "media/audio"
+            "videos" -> "media/video"
+            "covers", "avatars" -> "media/images"
+            "documents" -> "media/documents"
+            else -> "media/audio"
+        }
+        val prefix = when (safeFolder) {
+            "covers" -> "cover_"
+            "avatars" -> "avatar_"
+            else -> ""
+        }
+        val mediaId = "med_${safeFolder.take(3).lowercase(Locale.US)}_${System.currentTimeMillis()}_${(System.nanoTime() and 0xFFFFFFL).toString(36)}"
+        val objectPath = "$pathFolder/$uploaderUid/$prefix${mediaId}_$cleanFileName"
+        val storagePath = "gs://${BuildConfig.FIREBASE_STORAGE_BUCKET}/$objectPath"
 
         try {
-            var totalBytes = 0L
             appCtx.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(tempUploadFile).use { fos ->
-                    val copyBuf = ByteArray(64 * 1024)
-                    while (true) {
-                        val n = input.read(copyBuf)
-                        if (n <= 0) break
-                        totalBytes += n.toLong()
-                        if (totalBytes > MAX_VAULT_FILE_BYTES) {
-                            return@withContext Result.failure(
-                                IllegalArgumentException("File exceeds maximum 135 MB cloud vault upload limit.")
-                            )
-                        }
-                        fos.write(copyBuf, 0, n)
-                    }
-                    fos.flush()
-                }
+                val firstByte = input.read()
+                if (firstByte < 0) return@withContext Result.failure(IllegalArgumentException("Selected file is empty."))
             } ?: return@withContext Result.failure(IllegalStateException("Could not open selected file."))
 
-            if (totalBytes <= 0L) {
-                return@withContext Result.failure(IllegalStateException("Selected file is empty."))
+            if (reportedSize > 150L * 1024L * 1024L) {
+                return@withContext Result.failure(IllegalArgumentException("Selected file exceeds the 150 MB upload limit."))
             }
-
-            val finalTotal = if (totalBytes > 0L) totalBytes else reportedSize
-            val (chunkSizeBytes, chunkCount) = computeChunkGeometry(finalTotal)
-            val prefix = safeFolder.take(3).lowercase(Locale.US)
-            val rand = ((System.nanoTime() and 0xFFFFFFL).toString(36)).take(6)
-            val newMediaId = "med_${prefix}_${System.currentTimeMillis()}_${cleanFileName.take(24)}_$rand"
-                .replace(Regex("[^a-zA-Z0-9_-]"), "_")
-                .take(120)
-            mediaId = newMediaId
-            val storagePath = "firestore://mediaFiles/$newMediaId"
-
-            val manifestRef = db.collection("mediaFiles").document(newMediaId)
-            manifestRef.set(
-                mapOf(
-                    "id" to newMediaId,
-                    "folder" to safeFolder,
-                    "fileName" to cleanFileName,
-                    "mimeType" to safeMime,
-                    "sizeBytes" to finalTotal,
-                    "chunkCount" to chunkCount,
-                    "status" to "uploading",
-                    "uploaderId" to uploaderUid,
-                    "storagePath" to storagePath,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            createdManifest = true
-
-            RandomAccessFile(tempUploadFile, "r").use { raf ->
-                val sliceBuf = ByteArray(chunkSizeBytes)
-                var chunkIndex = 0
-                while (chunkIndex < chunkCount) {
-                    val offset = chunkIndex.toLong() * chunkSizeBytes.toLong()
-                    val remaining = (finalTotal - offset).coerceAtLeast(0L)
-                    if (remaining <= 0L) break
-                    val len = minOf(chunkSizeBytes.toLong(), remaining).toInt()
-                    raf.seek(offset)
-                    raf.readFully(sliceBuf, 0, len)
-                    val chunkBytes = if (len == sliceBuf.size) sliceBuf.copyOf() else sliceBuf.copyOf(len)
-
-                    manifestRef.collection("chunks").document("chunk_$chunkIndex")
-                        .set(
-                            mapOf(
-                                "mediaId" to newMediaId,
-                                "index" to chunkIndex.toLong(),
-                                "byteLength" to len.toLong(),
-                                "uploaderId" to uploaderUid,
-                                "data" to Blob.fromBytes(chunkBytes),
-                                "createdAt" to FieldValue.serverTimestamp()
-                            )
-                        )
-                        .await()
-                    chunkIndex++
-                }
-            }
-
-            manifestRef.update(
-                mapOf(
-                    "status" to "ready",
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-
-            val key = safeCacheFileKey(newMediaId)
-            val cacheDest = File(dir, "$key.bin")
-            if (tempUploadFile.renameTo(cacheDest)) {
-                writeDiskMeta(
-                    dir,
-                    key,
-                    VaultFileMeta(
-                        mimeType = safeMime,
-                        fileName = cleanFileName,
-                        expectedSizeBytes = finalTotal
-                    )
-                )
-                pruneVaultCacheIfNeeded(dir, keepKey = key)
-            }
+            val metadata = com.google.firebase.storage.StorageMetadata.Builder()
+                .setContentType(safeMime)
+                .setCustomMetadata("uploadedBy", uploaderUid)
+                .setCustomMetadata("folder", safeFolder)
+                .setCustomMetadata("originalFileName", cleanFileName)
+                .setCustomMetadata("uploadId", mediaId)
+                .build()
+            val storageRef = KamweflexFirebase.storage.reference.child(objectPath)
+            storageRef.putFile(uri, metadata).await()
+            val downloadUrl = storageRef.downloadUrl.await().toString()
 
             Result.success(
                 VaultUploadResult(
-                    mediaId = newMediaId,
-                    url = "/api/media/$newMediaId",
+                    mediaId = mediaId,
+                    url = downloadUrl,
                     storagePath = storagePath,
                     fileName = cleanFileName,
                     mimeType = safeMime,
-                    sizeBytes = finalTotal
+                    sizeBytes = reportedSize
                 )
             )
         } catch (t: Throwable) {
-            if (createdManifest && !mediaId.isNullOrBlank()) {
-                runCatching { db.collection("mediaFiles").document(mediaId!!).delete().await() }
-            }
             Result.failure(t)
-        } finally {
-            if (tempUploadFile.exists()) {
-                runCatching { tempUploadFile.delete() }
-            }
         }
     }
 
