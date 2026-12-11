@@ -19,15 +19,22 @@ export function resolveApiUrl(rawPath: string): string {
   if (!rawPath || /^https?:\/\//i.test(rawPath)) return rawPath;
   const normalized = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
 
-  const configuredBase =
+  const env =
     typeof import.meta !== 'undefined'
-      ? String(
-          (import.meta as { env?: Record<string, unknown> }).env?.VITE_API_BASE_URL || ''
-        )
-          .trim()
-          .replace(/\/+$/, '')
-      : '';
+      ? (import.meta as { env?: Record<string, unknown> }).env || {}
+      : {};
 
+  // Keep the existing API origin for every service except Paystack. This allows
+  // the Cloudflare Worker to receive migrated Paystack routes without sending
+  // unrelated Firebase/media/Spotify/AI routes to endpoints it does not serve.
+  const paystackBase = String(env.VITE_PAYSTACK_API_BASE_URL || '')
+    .trim()
+    .replace(/\/+$/, '');
+  if (paystackBase && normalized.startsWith('/api/paystack/')) {
+    return `${paystackBase}${normalized}`;
+  }
+
+  const configuredBase = String(env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
   if (
     configuredBase &&
     (normalized.startsWith('/api/') ||
