@@ -58,6 +58,19 @@ async function handle(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname;
   if (request.method === "GET" && path === "/health") return json({ ok: true, service: "kamweflex-backend", runtime: "cloudflare-workers" });
+
+  // Paystack redirects here after checkout. The callback never credits a wallet;
+  // the signed-in app must independently verify the reference before fulfillment.
+  if (request.method === "GET" && path === "/auth/paystack/callback") {
+    const reference = String(url.searchParams.get("reference") || url.searchParams.get("trxref") || "").trim();
+    const platform = String(url.searchParams.get("platform") || "").toLowerCase();
+    const safeReference = /^[a-zA-Z0-9._-]{4,150}$/.test(reference) ? reference : "";
+    const deepLink = `kamweflex://payment?reference=${encodeURIComponent(safeReference)}&trxref=${encodeURIComponent(safeReference)}&status=pending`;
+    const html = platform === "android"
+      ? `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="font-family:system-ui;background:#121212;color:#fff;padding:32px;text-align:center"><h2>Returning to KamweFlex</h2><p>Open your wallet to verify this payment.</p><a href="${deepLink}">Return to KamweFlex App</a><script>setTimeout(()=>location.href=${JSON.stringify(deepLink)},150)</script></body></html>`
+      : `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="font-family:system-ui;background:#121212;color:#fff;padding:24px"><p>Returning to KamweFlex. Your wallet will verify the payment.</p><script>if(window.opener){window.opener.postMessage({type:"PAYSTACK_PAYMENT_RETURNED",reference:${JSON.stringify(safeReference)}},${JSON.stringify(env.APP_ORIGIN?.split(",")[0]?.trim() || "https://kamweflex-bf4ae.web.app")});window.close()}else{location.href="/"};</script></body></html>`;
+    return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+  }
   if (request.method === "GET" && path === "/api/paystack/config") {
     const secretConfigured = Boolean(getPaystackSecret(env));
     const publicKey = (env.PAYSTACK_PUBLIC_KEY || "").trim();
@@ -121,14 +134,48 @@ async function handle(request: Request, env: Env): Promise<Response> {
         email: caller.email || (typeof body.email === "string" ? body.email : ""),
         amount: amount * 100,
         currency: "NGN",
-        callback_url: `${origin}/auth/paystack/callback`,
+        callback_url: `${url.origin}/auth/paystack/callback${body.platform === "android" ? "?platform=android" : ""}`,
         channels: ["card", "bank", "ussd", "qr", "bank_transfer"],
         metadata: { ...(body.metadata && typeof body.metadata === "object" ? body.metadata : {}), userId: caller.uid, platform: body.platform === "android" ? "android" : "web", integration: "kamweflex_paystack_worker" },
       }),
     });
     if (result instanceof Response) return result;
-    if (!result.response.ok || !result.body?.status) return json({ ok: false, error: result.body?.message || "Paystack initialization failed." }, 502);
-    return json({ ok: true, mode: "live", publicKey: env.PAYSTACK_PUBLIC_KEY || "", accessCode: result.body.data.access_code, authorizationUrl: result.body.data.authorization_url, reference: result.body.data.reference, amountNaira: amount, amountCoins: amount, channels: ["card", "bank", "ussd", "qr", "bank_transfer"] });
+    let resolvedChannels = ["card", "bank", "ussd", "qr", "bank_transfer"];
+    if (!result.response.ok || !result.body?.status) {
+      const providerMessage = String(result.body?.message || "Paystack initialization failed.");
+      if (/channel/i.test(providerMessage)) {
+        const fallback = await paystack("/transaction/initialize", env, {
+          method: "POST",
+          body: JSON.stringify({
+            email: caller.email || (typeof body.email === "string" ? body.email : ""),
+            amount: amount * 100,
+            currency: "NGN",
+            callback_url: `${url.origin}/auth/paystack/callback${body.platform === "android" ? "?platform=android" : ""}`,
+            metadata: { ...(body.metadata && typeof body.metadata === "object" ? body.metadata : {}), userId: caller.uid, platform: body.platform === "android" ? "android" : "web", integration: "kamweflex_paystack_worker" },
+          }),
+        });
+        if (fallback instanceof Response) return fallback;
+        if (!fallback.response.ok || !fallback.body?.status) return json({ ok: false, error: fallback.body?.message || providerMessage }, 502);
+        return json({ ok: true, mode: "live", publicKey: env.PAYSTACK_PUBLIC_KEY || "", accessCode: fallback.body.data.access_code, authorizationUrl: fallback.body.data.authorization_url, reference: fallback.body.data.reference, amountNaira: amount, amountCoins: amount, channels: resolvedChannels, channelFallback: true });
+      }
+      return json({ ok: false, error: providerMessage }, 502);
+    }
+    return json({ ok: true, mode: "live", publicKey: env.PAYSTACK_PUBLIC_KEY || "", accessCode: result.body.data.access_code, authorizationUrl: result.body.data.authorization_url, reference: result.body.data.reference, amountNaira: amount, amountCoins: amount, channels: resolvedChannels });
+  }
+  const statusMatch = path.match(/^\\/api\\/paystack\\/status\\/([^/]+)$/);
+  if (request.method === "GET" && statusMatch) {
+    const caller = await firebaseCaller(request, env);
+    if (!caller) return json({ ok: false, verified: false, error: "Authentication required." }, 401);
+    const reference = decodeURIComponent(statusMatch[1]);
+    if (!/^[a-zA-Z0-9._-]{4,150}$/.test(reference)) return json({ ok: false, verified: false, error: "Invalid transaction reference." }, 400);
+    const result = await paystack(`/transaction/verify/${encodeURIComponent(reference)}`, env);
+    if (result instanceof Response) return result;
+    const tx = result.body?.data;
+    if (!result.response.ok || !result.body?.status) return json({ reference, paymentStatus: "pending", verified: false, error: result.body?.message || "Unable to check payment status." }, 502);
+    if (String(tx?.metadata?.userId || "") !== caller.uid) return json({ ok: false, verified: false, error: "Payment account mismatch." }, 403);
+    const paid = tx?.status === "success" && String(tx.currency || "").toUpperCase() === "NGN";
+    const amountNaira = paid ? Math.floor(Number(tx.amount) / 100) : 0;
+    return json({ reference, paymentStatus: paid ? "paid" : tx?.status === "abandoned" ? "cancelled" : tx?.status || "pending", verified: paid, ...(paid ? { amountNaira, channel: tx.channel } : {}) });
   }
   const verifyMatch = path.match(/^\/api\/paystack\/verify\/([^/]+)$/);
   if ((request.method === "GET" && verifyMatch) || (request.method === "POST" && path === "/api/paystack/verify")) {
