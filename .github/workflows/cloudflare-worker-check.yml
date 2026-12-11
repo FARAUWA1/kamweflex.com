@@ -22,3 +22,13 @@ jobs:
           bun-version: latest
       - name: Validate Worker bundle
         run: bunx --yes wrangler@4.171.1 deploy --dry-run
+      - name: Run Worker locally
+        run: |
+          bunx --yes wrangler@4.171.1 dev --local --ip 127.0.0.1 --port 8787 --log-level error > /tmp/kamweflex-worker.log 2>&1 &
+          echo $! > /tmp/kamweflex-worker.pid
+      - name: Test Worker endpoints
+        run: node scripts/test-cloudflare-worker.mjs
+      - name: Stop local Worker
+        if: always()
+        run: |
+          if [ -f /tmp/kamweflex-worker.pid ]; then kill "$(cat /tmp/kamweflex-worker.pid)" || true; fi
