@@ -160,7 +160,7 @@ async function fulfillVerifiedPaystackDeposit(reference: string, userId: string,
   }
   const { token } = await getGoogleAccessToken(env);
   const base = firestoreBase(env);
-  const txId = "tx_dep_" + reference.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 100);
+  const txId = ("tx_dep_" + reference.replace(/[^a-zA-Z0-9_-]/g, "_")).slice(0, 100);
   const userPath = base + "/users/" + encodeURIComponent(userId);
   const txPath = base + "/transactions/" + encodeURIComponent(txId);
   try {
