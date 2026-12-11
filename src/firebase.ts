@@ -1542,7 +1542,6 @@ export async function uploadFileToStorageBucket(
   let activeFile: File = file;
   let activeMime = mimeType;
   let activeSafeName = safeBaseName;
-  let originalFileToPreserve: File | null = null;
 
   if ((folder === 'covers' || folder === 'avatars') && mimeType.startsWith('image/')) {
     try {
@@ -1562,10 +1561,6 @@ export async function uploadFileToStorageBucket(
         });
         const opt = await perfMod.optimizeImageFileInBrowser(file);
         if (!opt.skippedBecauseSmallerOriginal && opt.optimizedFile.size < file.size) {
-          const settings = perfMod.getCachedPerformanceSettings();
-          if (settings.preserveOriginals) {
-            originalFileToPreserve = file;
-          }
           activeFile = opt.optimizedFile;
           activeMime = opt.mimeType;
           activeSafeName =
@@ -1577,225 +1572,27 @@ export async function uploadFileToStorageBucket(
     }
   }
 
-  // Firebase Cloud Storage is the sole default upload destination.
-  // Do not silently route new uploads into Firestore documents/chunks when the bucket is unavailable.
-  const bucketReady = await checkFirebaseBucketAvailable();
-  if (!bucketReady) {
-    throw new UploadError(
-      'STORAGE_BUCKET_UNAVAILABLE',
-      'Kamweflex Cloud Storage is not reachable. Confirm Cloud Storage is enabled for the existing Firebase project and that storage.rules are deployed, then retry.',
-      'uploading',
-      true
-    );
-  }
-  if (bucketReady) {
-    const cloudDir = mapFolderToCloudStorageDirectory(folder);
-    const fileTag = folder === 'covers' ? 'cover_' : folder === 'avatars' ? 'avatar_' : '';
-    const objectPath = `${cloudDir}/${ownerUid}/${fileTag}${uploadId}_${activeSafeName}`;
-    const storageRef = ref(storage, objectPath);
-    const maxAttempts = 2;
+  // Firestore media vault is the default media destination.
+  // This uses the existing mediaFiles/{mediaId}/chunks structure so the web app
+  // and native Android app can share media without requiring a Firebase Storage bucket.
+  emitUploadTelemetry(opts, {
+    uploadId,
+    fileName: activeFile.name,
+    fileSizeBytes: activeFile.size,
+    bytesTransferred: 0,
+    totalBytes: activeFile.size,
+    percent: 0,
+    speedBytesPerSec: 0,
+    etaSeconds: null,
+    stage: 'preparing',
+    statusText: 'Preparing upload to the shared Kamweflex Firestore media vault...',
+    storageKind: 'firestore_vault',
+  });
 
-    if (originalFileToPreserve) {
-      const origBackupPath = `media/images/${ownerUid}/orig_${uploadId}_${safeBaseName}`;
-      void uploadBytes(ref(storage, origBackupPath), originalFileToPreserve, {
-        contentType: mimeType,
-        cacheControl: 'public, max-age=31536000, immutable',
-        customMetadata: {
-          copiedFrom: objectPath,
-          originalFileName: originalFileToPreserve.name.slice(0, 180),
-          uploadedBy: ownerUid,
-        },
-      }).catch(() => undefined);
-    }
-
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      throwIfUploadCanceled(opts.signal);
-      try {
-        const snapshot = await new Promise<ReturnType<typeof uploadBytesResumable>['snapshot']>((resolve, reject) => {
-          const uploadTask = uploadBytesResumable(storageRef, activeFile, {
-            contentType: activeMime,
-            cacheControl: 'public, max-age=31536000, immutable',
-            customMetadata: {
-              originalFileName: file.name.slice(0, 180),
-              folder,
-              uploadId,
-              uploadedBy: ownerUid,
-              ...(originalFileToPreserve ? { optimizedFromBytes: String(file.size) } : {}),
-            },
-          });
-
-          const speedTracker = new TransferSpeedTracker(0);
-          let lastProgressAt = Date.now();
-          let lastBytesSeen = 0;
-
-          const onAbort = () => {
-            uploadTask.cancel();
-          };
-          opts.signal?.addEventListener('abort', onAbort, { once: true });
-
-          // Stall Watchdog: prevents indefinite 0% / 3% / mid-stream silent hangs (e.g. missing CORS or dead mobile socket)
-          const stallTimer = window.setInterval(() => {
-            const idleMs = Date.now() - lastProgressAt;
-            if (lastBytesSeen === 0 && idleMs > 18_000) {
-              window.clearInterval(stallTimer);
-              uploadTask.cancel();
-              reject(
-                new UploadError(
-                  'STORAGE_CORS_OR_NETWORK',
-                  'Direct cloud bucket did not respond within 18s (possible CORS or network block).',
-                  'uploading',
-                  true
-                )
-              );
-            } else if (lastBytesSeen > 0 && idleMs > 40_000) {
-              window.clearInterval(stallTimer);
-              uploadTask.cancel();
-              reject(
-                new UploadError(
-                  'NETWORK_STALLED',
-                  'Upload stalled with no progress for 40 seconds. Check your internet connection and retry.',
-                  'uploading',
-                  true
-                )
-              );
-            }
-          }, 2500);
-
-          uploadTask.on(
-            'state_changed',
-            (snap) => {
-              if (snap.bytesTransferred > lastBytesSeen) {
-                lastBytesSeen = snap.bytesTransferred;
-                lastProgressAt = Date.now();
-              }
-              const total = snap.totalBytes || activeFile.size;
-              const { speedBytesPerSec, etaSeconds } = speedTracker.update(snap.bytesTransferred, total);
-              const pct =
-                total > 0 ? Math.min(98, Math.round((snap.bytesTransferred / total) * 98)) : 0;
-
-              emitUploadTelemetry(opts, {
-                uploadId,
-                fileName: activeFile.name,
-                fileSizeBytes: activeFile.size,
-                bytesTransferred: snap.bytesTransferred,
-                totalBytes: total,
-                percent: pct,
-                speedBytesPerSec,
-                etaSeconds,
-                stage: snap.state === 'paused' ? 'preparing' : 'uploading',
-                statusText:
-                  snap.bytesTransferred === 0
-                    ? 'Connecting to Kamweflex Media Server...'
-                    : `Uploading ${activeFile.name}... ${pct}%`,
-                storageKind: 'firebase_bucket',
-                attempt,
-              });
-            },
-            (err) => {
-              window.clearInterval(stallTimer);
-              opts.signal?.removeEventListener('abort', onAbort);
-              reject(classifyStorageSdkError(err));
-            },
-            () => {
-              window.clearInterval(stallTimer);
-              opts.signal?.removeEventListener('abort', onAbort);
-              resolve(uploadTask.snapshot);
-            }
-          );
-        });
-
-        emitUploadTelemetry(opts, {
-          uploadId,
-          fileName: activeFile.name,
-          fileSizeBytes: activeFile.size,
-          bytesTransferred: activeFile.size,
-          totalBytes: activeFile.size,
-          percent: 99,
-          speedBytesPerSec: 0,
-          etaSeconds: 0,
-          stage: 'verifying',
-          statusText: 'Generating verified download URL...',
-          storageKind: 'firebase_bucket',
-        });
-
-        const downloadUrl = await getDownloadURL(snapshot.ref);
-        const createdAt = new Date().toISOString();
-
-        emitUploadTelemetry(opts, {
-          uploadId,
-          fileName: activeFile.name,
-          fileSizeBytes: activeFile.size,
-          bytesTransferred: activeFile.size,
-          totalBytes: activeFile.size,
-          percent: 100,
-          speedBytesPerSec: 0,
-          etaSeconds: 0,
-          stage: 'completed',
-          statusText: `${activeFile.name} uploaded & verified.`,
-          storageKind: 'firebase_bucket',
-        });
-
-        return {
-          url: downloadUrl,
-          downloadUrl,
-          storagePath: `gs://${FIREBASE_STORAGE_BUCKET}/${objectPath}`,
-          objectPath,
-          storageKind: 'firebase_bucket',
-          uploadId,
-          fileName: activeFile.name,
-          contentType: activeMime,
-          sizeBytes: activeFile.size,
-          fileSizeBytes: activeFile.size,
-          mimeType: activeMime,
-          createdAt,
-        };
-      } catch (bucketErr) {
-        if (opts.signal?.aborted || (bucketErr instanceof UploadError && bucketErr.code === 'UPLOAD_CANCELED')) {
-          throw new UploadError('UPLOAD_CANCELED', 'Upload canceled by user.', 'canceled', true);
-        }
-
-        const classified =
-          bucketErr instanceof UploadError ? bucketErr : classifyStorageSdkError(bucketErr);
-
-        // If auth token was stale, force refresh once and retry
-        if (classified.code === 'AUTH_EXPIRED' && attempt === 1) {
-          await getFreshAuthTokenForUpload(true);
-          continue;
-        }
-
-        // If storage rules denied or quota exceeded, surface real error instead of hiding it
-        if (classified.code === 'STORAGE_UNAUTHORIZED' || classified.code === 'STORAGE_QUOTA') {
-          throw classified;
-        }
-
-        // Keep Firebase Storage as the single source of truth for new media uploads.
-        // Surface bucket/network problems instead of silently writing large binary chunks to Firestore.
-        if (classified.code === 'STORAGE_CORS_OR_NETWORK') {
-          const bucketProbe = await probeFirebaseStorageStatus(true);
-          cachedBucketProbe = { ...bucketProbe, available: false, checkedAtMs: Date.now() };
-          throw new UploadError(
-            'STORAGE_BUCKET_UNAVAILABLE',
-            'Upload could not reach the Firebase Storage bucket. Check that Cloud Storage is enabled, the configured bucket exists, and storage.rules are deployed.',
-            'uploading',
-            true
-          );
-        }
-
-        if (attempt < maxAttempts && classified.recoverable) {
-          await sleepWithAbortMs(1200 * attempt, opts.signal);
-          continue;
-        }
-        throw classified;
-      }
-    }
-  }
-
-  throw new UploadError(
-    'STORAGE_BUCKET_UNAVAILABLE',
-    'Upload could not be saved to the Firebase Storage bucket. Please check the bucket configuration and storage rules, then retry.',
-    'uploading',
-    true
-  );
+  return uploadToPermanentMediaVault(activeFile, folder, ownerUid, {
+    ...opts,
+    uploadId,
+  });
 }
 
 export function extractVaultMediaId(rawUrl?: string, storagePath?: string): string | null {
