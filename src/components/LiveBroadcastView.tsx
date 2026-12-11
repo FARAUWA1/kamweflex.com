@@ -1888,7 +1888,7 @@ export const LiveBroadcastView: React.FC = () => {
                         key={heart.id}
                         aria-hidden="true"
                         style={{ left: heart.x, top: heart.y }}
-                        className="kfx-double-tap-heart pointer-events-none absolute z-30 text-rose-500 drop-shadow-[0_0_18px_rgba(244,63,94,0.85)]"
+                        className="kfx-double-tap-heart kfx-live-heart-burst pointer-events-none absolute z-30 text-rose-500 drop-shadow-[0_0_18px_rgba(244,63,94,0.85)]"
                       >
                         <Heart className="w-16 h-16 fill-current" />
                       </div>
