@@ -15,7 +15,8 @@ concurrency:
 
 jobs:
   build-and-deploy-website:
-    name: Build and deploy website only
+    name: Build and deploy website and Firestore rules
+    if: vars.KAMWEFLEX_RELEASE_READY == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -29,10 +30,15 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Check release configuration
+        env:
+          KAMWEFLEX_RELEASE_READY: ${{ vars.KAMWEFLEX_RELEASE_READY }}
+          VITE_PAYSTACK_API_BASE_URL: ${{ vars.VITE_PAYSTACK_API_BASE_URL }}
+        run: |
+          test "$KAMWEFLEX_RELEASE_READY" = "true"
+          test -n "$VITE_PAYSTACK_API_BASE_URL" || { echo "Set repository variable VITE_PAYSTACK_API_BASE_URL to the deployed Worker origin first."; exit 1; }
       - name: Build website
         env:
-          # Optional: point only Paystack API calls at the Cloudflare Worker.
-          # Leave the GitHub repository variable unset until the Worker is deployed.
           VITE_PAYSTACK_API_BASE_URL: ${{ vars.VITE_PAYSTACK_API_BASE_URL }}
         run: bun run build
 
@@ -64,5 +70,5 @@ jobs:
           printf '%s' "$FIREBASE_SERVICE_ACCOUNT_JSON" > "$RUNNER_TEMP/firebase-service-account.json"
           echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/firebase-service-account.json" >> "$GITHUB_ENV"
 
-      - name: Deploy Firebase Hosting only
-        run: firebase deploy --only hosting --project kamweflex-bf4ae --non-interactive
+      - name: Deploy Firebase Hosting and Firestore security rules
+        run: firebase deploy --only hosting,firestore:rules --project kamweflex-bf4ae --non-interactive
