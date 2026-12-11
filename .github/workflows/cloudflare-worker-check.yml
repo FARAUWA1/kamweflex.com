@@ -1,0 +1,24 @@
+name: Validate KamweFlex Cloudflare Worker
+
+on:
+  push:
+    branches:
+      - cloudflare-native-backend
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  worker-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Validate Worker bundle
+        run: bunx --yes wrangler@4.171.1 deploy --dry-run
