@@ -146,8 +146,11 @@ export async function resolveNigerianBankAccount(
       error: 'Enter a valid 10-digit account number and select a bank.',
     };
   }
-  const params = new URLSearchParams({ account_number: cleanAcct, bank_code: cleanBank });
-  const response = await fetch(resolveApiUrl(`/api/paystack/resolve-account?${params.toString()}`), {
+  const headers = await getFirebaseAuthHeaders({ 'Content-Type': 'application/json' });
+  const response = await fetch(resolveApiUrl('/api/paystack/resolve-account'), {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ accountNumber: cleanAcct, bankCode: cleanBank }),
     cache: 'no-store',
   });
   const data = await response.json();
