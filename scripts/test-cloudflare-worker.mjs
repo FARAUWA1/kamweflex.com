@@ -26,6 +26,14 @@ const firebaseStatus = await fetch(base + "/api/firebase/status");
 const firebaseStatusBody = await firebaseStatus.json();
 assert(firebaseStatus.status === 200 && firebaseStatusBody.hasServiceAccount === false, "Firebase service-account diagnostic must not claim a local secret exists.");
 
+const unauthenticatedBankResolve = await fetch(base + "/api/paystack/resolve-account", {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ accountNumber: "1234567890", bankCode: "999992" }),
+});
+const unauthenticatedBankResolveBody = await unauthenticatedBankResolve.json();
+assert(unauthenticatedBankResolve.status === 401 && unauthenticatedBankResolveBody.error === "Authentication required.", "Bank account resolution must require Firebase authentication.");
+
 const config = await fetch(base + "/api/paystack/config");
 const configBody = await config.json();
 assert(config.status === 200 && configBody.hasSecretKey === false && configBody.hasPublicKey === false, "Paystack config must safely report missing local secrets.");
