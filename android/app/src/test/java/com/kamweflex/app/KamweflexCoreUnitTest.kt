@@ -33,13 +33,14 @@ class KamweflexCoreUnitTest {
 
     @Test
     fun resolveKamweflexUrl_normalizesRelativeAndVaultUrls() {
-        val base = BuildConfig.KAMWEFLEX_API_URL.trimEnd('/')
+        val apiBase = BuildConfig.KAMWEFLEX_API_URL.trimEnd('/')
+        val mediaBase = BuildConfig.KAMWEFLEX_MEDIA_BASE_URL.trimEnd('/')
         assertEquals(
-            "$base/api/media/track_1",
+            "$apiBase/api/media/track_1",
             resolveKamweflexUrl("", "firestore://mediaFiles/track_1")
         )
         assertEquals(
-            "$base/images/cover.png",
+            "$mediaBase/images/cover.png",
             resolveKamweflexUrl("/images/cover.png", null)
         )
         assertEquals(
@@ -177,21 +178,31 @@ class KamweflexCoreUnitTest {
     }
 
     @Test
-    fun runtimeConfig_updatesBaseUrlForFirebaseHostingAndRejectsDisconnectedHosts() {
-        val original = KamweflexRuntimeConfig.apiBaseUrl
+    fun runtimeConfig_separatesCloudflareApiAndFirebaseMediaOrigins() {
+        val originalApi = KamweflexRuntimeConfig.apiBaseUrl
+        val originalMedia = KamweflexRuntimeConfig.mediaBaseUrl
         try {
-            KamweflexRuntimeConfig.updateApiBaseUrl("https://kamweflex-bf4ae.web.app/")
-            assertEquals("https://kamweflex-bf4ae.web.app", KamweflexRuntimeConfig.apiBaseUrl)
+            KamweflexRuntimeConfig.updateApiBaseUrl("https://kamweflex-backend.kamweflex.workers.dev/")
+            assertEquals("https://kamweflex-backend.kamweflex.workers.dev", KamweflexRuntimeConfig.apiBaseUrl)
+
+            KamweflexRuntimeConfig.updateMediaBaseUrl("https://kamweflex-bf4ae.web.app/")
+            assertEquals("https://kamweflex-bf4ae.web.app", KamweflexRuntimeConfig.mediaBaseUrl)
             assertEquals(
                 "https://kamweflex-bf4ae.web.app/images/logo.png",
                 resolveKamweflexUrl("/images/logo.png", null)
             )
-            KamweflexRuntimeConfig.updateApiBaseUrl("https://kamwefl.netlify.app/")
-            KamweflexRuntimeConfig.updateApiBaseUrl("https://kamweflex.pages.dev/")
-            KamweflexRuntimeConfig.updateApiBaseUrl("https://kamweflex.vercel.app/")
-            assertEquals("https://kamweflex-bf4ae.web.app", KamweflexRuntimeConfig.apiBaseUrl)
+            assertEquals(
+                "https://kamweflex-backend.kamweflex.workers.dev/api/media/track_1",
+                resolveKamweflexUrl("", "firestore://mediaFiles/track_1")
+            )
+
+            KamweflexRuntimeConfig.updateMediaBaseUrl("https://kamwefl.netlify.app/")
+            KamweflexRuntimeConfig.updateMediaBaseUrl("https://kamweflex.pages.dev/")
+            KamweflexRuntimeConfig.updateMediaBaseUrl("https://kamweflex.vercel.app/")
+            assertEquals("https://kamweflex-bf4ae.web.app", KamweflexRuntimeConfig.mediaBaseUrl)
         } finally {
-            KamweflexRuntimeConfig.updateApiBaseUrl(original)
+            KamweflexRuntimeConfig.updateApiBaseUrl(originalApi)
+            KamweflexRuntimeConfig.updateMediaBaseUrl(originalMedia)
         }
     }
 
