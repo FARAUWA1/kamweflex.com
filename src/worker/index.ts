@@ -7,6 +7,7 @@ export interface Env {
   FIREBASE_API_KEY?: string;
   FIREBASE_PROJECT_ID?: string;
   FIREBASE_DATABASE_ID?: string;
+  FIREBASE_SERVICE_ACCOUNT_JSON?: string;
   APP_ORIGIN?: string;
   GEMINI_API_KEY?: string;
   SPOTIFY_CLIENT_ID?: string;
@@ -115,6 +116,27 @@ async function handle(request: Request, env: Env): Promise<Response> {
       ? `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="font-family:system-ui;background:#121212;color:#fff;padding:32px;text-align:center"><h2>Returning to KamweFlex</h2><p>Open your wallet to verify this payment.</p><a href="${deepLink}">Return to KamweFlex App</a><script>setTimeout(()=>location.href=${JSON.stringify(deepLink)},150)</script></body></html>`
       : `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="font-family:system-ui;background:#121212;color:#fff;padding:24px"><p>Returning to KamweFlex. Your wallet will verify the payment.</p><script>if(window.opener){window.opener.postMessage({type:"PAYSTACK_PAYMENT_RETURNED",reference:${JSON.stringify(safeReference)}},${JSON.stringify(env.APP_ORIGIN?.split(",")[0]?.trim() || "https://kamweflex-bf4ae.web.app")});window.close()}else{location.href="/"};</script></body></html>`;
     return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+  }
+  if (request.method === "GET" && path === "/api/firebase/status") {
+    let serviceAccountConfigured = false;
+    let serviceAccountProjectMatches = false;
+    try {
+      const raw = (env.FIREBASE_SERVICE_ACCOUNT_JSON || "").trim();
+      if (raw) {
+        const account = JSON.parse(raw) as { type?: string; project_id?: string; client_email?: string; private_key?: string };
+        serviceAccountConfigured = account.type === "service_account" && Boolean(account.client_email && account.private_key);
+        serviceAccountProjectMatches = serviceAccountConfigured && account.project_id === (env.FIREBASE_PROJECT_ID || "");
+      }
+    } catch {
+      serviceAccountConfigured = false;
+      serviceAccountProjectMatches = false;
+    }
+    return json({
+      configured: serviceAccountConfigured && serviceAccountProjectMatches,
+      hasServiceAccount: serviceAccountConfigured,
+      projectMatches: serviceAccountProjectMatches,
+      firestoreDatabaseConfigured: Boolean((env.FIREBASE_PROJECT_ID || "").trim() && (env.FIREBASE_DATABASE_ID || "").trim()),
+    });
   }
   if (request.method === "GET" && path === "/api/paystack/config") {
     const secretConfigured = Boolean(getPaystackSecret(env));
