@@ -40,24 +40,11 @@ jobs:
         run: |
           find dist -type f \( -iname '*.apk' -o -iname '*.aab' \) -print -delete
 
-      - name: Set up Node.js for Firebase CLI
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-
-      - name: Install Firebase CLI
-        run: npm install --global firebase-tools
-
-      - name: Authenticate to Firebase
-        env:
-          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_KAMWEFLEX_BF4AE }}
-        run: |
-          if [ -z "$FIREBASE_SERVICE_ACCOUNT_JSON" ]; then
-            echo "::error::Missing GitHub Actions secret FIREBASE_SERVICE_ACCOUNT_KAMWEFLEX_BF4AE."
-            exit 1
-          fi
-          printf '%s' "$FIREBASE_SERVICE_ACCOUNT_JSON" > "$RUNNER_TEMP/firebase-service-account.json"
-          echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/firebase-service-account.json" >> "$GITHUB_ENV"
-
       - name: Deploy Hosting preview only (no production release, no Firestore rules)
-        run: firebase hosting:channel:deploy kamweflex-repair --project kamweflex-bf4ae --expires 7d --non-interactive
+        uses: FirebaseExtended/action-hosting-deploy@v0
+        with:
+          repoToken: ${{ secrets.GITHUB_TOKEN }}
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_KAMWEFLEX_BF4AE }}
+          projectId: kamweflex-bf4ae
+          channelId: kamweflex-repair
+          expires: 7d
