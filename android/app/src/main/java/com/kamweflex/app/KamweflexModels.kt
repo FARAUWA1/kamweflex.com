@@ -337,9 +337,15 @@ data class UserNotificationItem(
     val imageUrl: String = "",
     val relatedTrackId: String = "",
     val deepLinkPage: String = "home",
+    val read: Boolean = false,
     val readByUids: List<String> = emptyList(),
     val createdAtMs: Long = 0L
-)
+) {
+    fun isReadFor(uid: String): Boolean {
+        if (uid.isBlank()) return false
+        return read || readByUids.contains(uid)
+    }
+}
 
 data class DirectMessageItem(
     val id: String = "",
@@ -360,13 +366,16 @@ data class SocialPostItem(
     val authorRole: String = "artist",
     val authorVerified: Boolean = false,
     val type: String = "post",
+    val postType: String = "",
     val title: String = "",
     val body: String = "",
     val mediaUrl: String = "",
     val trackId: String = "",
     val trackTitle: String = "",
+    val trackArtist: String = "",
     val trackCoverUrl: String = "",
     val likesCount: Long = 0L,
+    val commentsCount: Long = 0L,
     val createdAtMs: Long = 0L
 )
 
@@ -532,7 +541,13 @@ fun resolveKamweflexUrl(rawUrl: String?, storagePath: String? = null): String {
     val clean = rawUrl?.trim().orEmpty()
     if (clean.isEmpty()) return ""
     return when {
-        clean.startsWith("https://") || clean.startsWith("http://") -> clean
+        clean.startsWith("https://", ignoreCase = true) ||
+            clean.startsWith("http://", ignoreCase = true) ||
+            clean.startsWith("file://", ignoreCase = true) ||
+            clean.startsWith("content://", ignoreCase = true) ||
+            clean.startsWith("data:", ignoreCase = true) ||
+            clean.startsWith("/data/") ||
+            clean.startsWith("/storage/") -> clean
         clean.startsWith("/") -> "$baseUrl$clean"
         else -> clean
     }

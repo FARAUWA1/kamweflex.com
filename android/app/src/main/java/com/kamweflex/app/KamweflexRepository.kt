@@ -117,10 +117,15 @@ class KamweflexRepository(
     private val ownLyricsCache = mutableMapOf<String, SongLyricsRecord>()
     private val broadcastNotifCache = mutableListOf<UserNotificationItem>()
     private val personalNotifCache = mutableListOf<UserNotificationItem>()
+    private val notificationReadStateCache = mutableSetOf<String>()
     private val cachedThemePayload = mutableMapOf<String, Any>()
 
     private var activeBoundUid: String? = null
     private var activeAdminUid: String? = null
+    @Volatile private var storageBucketUnavailable = false
+    @Volatile private var approvedTracksGeneration = 0L
+    @Volatile private var ownTracksGeneration = 0L
+    @Volatile private var adminTracksGeneration = 0L
 
     private val authStateListener = FirebaseAuthStateListenerAdapter { user ->
         _currentUser.value = user
@@ -137,6 +142,7 @@ class KamweflexRepository(
             ownLyricsCache.clear()
             rebuildMergedLyrics()
             personalNotifCache.clear()
+            notificationReadStateCache.clear()
             mergeNotifications()
         } else {
             bindUserListeners(user)
@@ -182,8 +188,9 @@ class KamweflexRepository(
                     return@addSnapshotListener
                 }
                 approvedTracksCache.clear()
+                val gen = ++approvedTracksGeneration
                 snap.documents.forEach { d ->
-                    parseTrack(d)?.let { cacheTrackWithBucketMedia(it, approvedTracksCache) }
+                    parseTrack(d)?.let { cacheTrackWithBucketMedia(it, approvedTracksCache) { approvedTracksGeneration == gen } }
                 }
                 rebuildMergedTracks()
             }
@@ -330,11 +337,31 @@ class KamweflexRepository(
         publicRegistrations += db.collection("socialPosts")
             .whereEqualTo("status", "active")
             .limit(40)
-            .addSnapshotListener { snap, _ ->
+            .addSnapshotListener { snap, error ->
+                if (error != null) {
+                    android.util.Log.w("KamweflexSocial", "Could not read socialPosts from Firestore", error)
+                    return@addSnapshotListener
+                }
                 if (snap == null) return@addSnapshotListener
                 val posts = snap.documents.mapNotNull { d ->
                     val createdMs = safeLong(d, "createdAtMs", 0L).takeIf { it > 0L }
                         ?: safeTimestampMs(d, "createdAt", 0L)
+                    val resolvedPostType = d.getString("postType") ?: d.getString("type") ?: "post"
+                    val resolvedTrackTitle = d.getString("trackTitle")
+                        ?: d.getString("spotifyPlaylistName")
+                        ?: ""
+                    val resolvedArtist = d.getString("trackArtist") ?: ""
+                    val resolvedTitle = d.getString("title")?.takeIf { it.isNotBlank() }
+                        ?: when {
+                            resolvedTrackTitle.isNotBlank() && resolvedArtist.isNotBlank() ->
+                                "$resolvedTrackTitle — $resolvedArtist"
+                            resolvedTrackTitle.isNotBlank() -> resolvedTrackTitle
+                            else -> ""
+                        }
+                    val resolvedBody = d.getString("caption")?.takeIf { it.isNotBlank() }
+                        ?: d.getString("body")
+                        ?: d.getString("spotifyPlaylistDescription")
+                        ?: ""
                     SocialPostItem(
                         id = d.id,
                         authorId = d.getString("authorId") ?: "",
@@ -342,14 +369,21 @@ class KamweflexRepository(
                         authorAvatarUrl = resolveKamweflexUrl(d.getString("authorAvatarUrl")),
                         authorRole = d.getString("authorRole") ?: "artist",
                         authorVerified = d.getBoolean("authorVerified") ?: false,
-                        type = d.getString("type") ?: "post",
-                        title = d.getString("title") ?: "",
-                        body = d.getString("body") ?: "",
-                        mediaUrl = resolveKamweflexUrl(d.getString("mediaUrl")),
+                        type = resolvedPostType,
+                        postType = resolvedPostType,
+                        title = resolvedTitle,
+                        body = resolvedBody,
+                        mediaUrl = resolveKamweflexUrl(
+                            d.getString("mediaUrl")
+                                ?: d.getString("trackCoverUrl")
+                                ?: d.getString("spotifyPlaylistImageUrl")
+                        ),
                         trackId = d.getString("trackId") ?: "",
-                        trackTitle = d.getString("trackTitle") ?: "",
+                        trackTitle = resolvedTrackTitle,
+                        trackArtist = resolvedArtist,
                         trackCoverUrl = resolveKamweflexUrl(d.getString("trackCoverUrl")),
                         likesCount = safeLong(d, "likesCount", 0L),
+                        commentsCount = safeLong(d, "commentsCount", 0L),
                         createdAtMs = createdMs
                     )
                 }.sortedByDescending { it.createdAtMs }
@@ -376,6 +410,7 @@ class KamweflexRepository(
         liveUserBroadcastsReg = null
         ownTracksCache.clear()
         adminTracksCache.clear()
+        notificationReadStateCache.clear()
         activeBoundUid = null
         activeAdminUid = null
         rebuildMergedTracks()
@@ -461,7 +496,10 @@ class KamweflexRepository(
             .addSnapshotListener { snap, _ ->
                 if (snap == null) return@addSnapshotListener
                 ownTracksCache.clear()
-                snap.documents.forEach { d -> parseTrack(d)?.let { cacheTrackWithBucketMedia(it, ownTracksCache) } }
+                val gen = ++ownTracksGeneration
+                snap.documents.forEach { d ->
+                    parseTrack(d)?.let { cacheTrackWithBucketMedia(it, ownTracksCache) { ownTracksGeneration == gen } }
+                }
                 rebuildMergedTracks()
             }
 
@@ -504,6 +542,20 @@ class KamweflexRepository(
                 if (snap == null) return@addSnapshotListener
                 personalNotifCache.clear()
                 snap.documents.forEach { d -> parseNotification(d)?.let { personalNotifCache.add(it) } }
+                mergeNotifications()
+            }
+
+        userRegistrations += db.collection("users").document(uid)
+            .collection("notificationStates")
+            .limit(100)
+            .addSnapshotListener { snap, _ ->
+                if (snap == null) return@addSnapshotListener
+                notificationReadStateCache.clear()
+                snap.documents.forEach { d ->
+                    if (d.getBoolean("read") == true) {
+                        notificationReadStateCache.add(d.id)
+                    }
+                }
                 mergeNotifications()
             }
 
@@ -562,7 +614,10 @@ class KamweflexRepository(
             .addSnapshotListener { snap, _ ->
                 if (snap == null) return@addSnapshotListener
                 adminTracksCache.clear()
-                snap.documents.forEach { d -> parseTrack(d)?.let { cacheTrackWithBucketMedia(it, adminTracksCache) } }
+                val gen = ++adminTracksGeneration
+                snap.documents.forEach { d ->
+                    parseTrack(d)?.let { cacheTrackWithBucketMedia(it, adminTracksCache) { adminTracksGeneration == gen } }
+                }
                 rebuildMergedTracks()
             }
 
@@ -1065,7 +1120,8 @@ class KamweflexRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
-            val chargeTxId = "tx_st_${user.uid.take(6)}_${track.id.take(8)}_$milestonePct"
+            val safeTrackPart = track.id.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(8)
+            val chargeTxId = "tx_st_${user.uid.take(6)}_${safeTrackPart}_$milestonePct"
             batch.set(
                 db.collection("transactions").document(chargeTxId),
                 mapOf(
@@ -1581,21 +1637,25 @@ class KamweflexRepository(
 
         val mediaInfo = fileInfo(mediaUri)
         val mediaExtension = safeExtension(mediaInfo.first, if (isVideo) "mp4" else "mp3")
-        val mediaMimeType = mediaInfo.third
-        val mediaStoragePath = if (isVideo) {
+        val mediaStoragePathHint = if (isVideo) {
             "media/video/${user.uid}/$trackId.$mediaExtension"
         } else {
             "media/audio/${user.uid}/$trackId.$mediaExtension"
         }
         return@withContext try {
-            val mediaRef = storage.reference.child(mediaStoragePath)
-            context.contentResolver.openInputStream(mediaUri)?.use { stream ->
-                mediaRef.putStream(
-                    stream,
-                    StorageMetadata.Builder().setContentType(mediaMimeType).build()
-                ).await()
-            } ?: return@withContext Result.failure(IllegalStateException("Could not open selected media file."))
-            val mediaDownloadUrl = mediaRef.downloadUrl.await().toString()
+            val uploadedMedia = uploadUriWithVaultFallback(
+                uri = mediaUri,
+                bucketPath = mediaStoragePathHint,
+                vaultFolder = if (isVideo) "videos" else "tracks",
+                uploaderUid = user.uid,
+                fileNameHint = mediaInfo.first,
+                mimeTypeHint = mediaInfo.third
+            )
+            val mediaDownloadUrl = uploadedMedia.url
+            val resolvedStoragePath = uploadedMedia.storagePath
+            val resolvedFileName = uploadedMedia.fileName
+            val resolvedContentType = uploadedMedia.mimeType
+            val resolvedSizeBytes = maxOf(mediaInfo.second, uploadedMedia.sizeBytes)
 
             var coverDownloadUrl = ""
             var coverStoragePath = ""
@@ -1604,19 +1664,21 @@ class KamweflexRepository(
             var coverSizeBytes = 0L
             if (coverUri != null) {
                 val coverInfo = fileInfo(coverUri)
-                coverFileName = coverInfo.first
-                coverContentType = coverInfo.third
-                coverSizeBytes = coverInfo.second
-                val coverExtension = safeExtension(coverFileName, "jpg")
-                coverStoragePath = "media/images/${user.uid}/${trackId}_cover.$coverExtension"
-                val coverRef = storage.reference.child(coverStoragePath)
-                context.contentResolver.openInputStream(coverUri)?.use { stream ->
-                    coverRef.putStream(
-                        stream,
-                        StorageMetadata.Builder().setContentType(coverContentType).build()
-                    ).await()
-                } ?: return@withContext Result.failure(IllegalStateException("Could not open selected cover artwork."))
-                coverDownloadUrl = coverRef.downloadUrl.await().toString()
+                val coverExtension = safeExtension(coverInfo.first, "jpg")
+                val coverStoragePathHint = "media/images/${user.uid}/${trackId}_cover.$coverExtension"
+                val uploadedCover = uploadUriWithVaultFallback(
+                    uri = coverUri,
+                    bucketPath = coverStoragePathHint,
+                    vaultFolder = "covers",
+                    uploaderUid = user.uid,
+                    fileNameHint = coverInfo.first,
+                    mimeTypeHint = coverInfo.third
+                )
+                coverDownloadUrl = uploadedCover.url
+                coverStoragePath = uploadedCover.storagePath
+                coverFileName = uploadedCover.fileName
+                coverContentType = uploadedCover.mimeType
+                coverSizeBytes = maxOf(coverInfo.second, uploadedCover.sizeBytes)
             }
 
             val requireApproval = _masterControls.value.requireTrackApproval && !prof.isPrivilegedAdmin
@@ -1632,12 +1694,12 @@ class KamweflexRepository(
                 "duration" to "3:20",
                 "description" to "",
                 "mediaType" to if (isVideo) "video" else "audio",
-                "audioUrl" to mediaDownloadUrl,
-                "originalAudioUrl" to mediaDownloadUrl,
-                "storagePath" to mediaStoragePath,
-                "fileName" to mediaInfo.first.take(250),
-                "contentType" to mediaMimeType.take(115),
-                "sizeBytes" to mediaInfo.second,
+                "audioUrl" to mediaDownloadUrl.take(1500),
+                "originalAudioUrl" to mediaDownloadUrl.take(1500),
+                "storagePath" to resolvedStoragePath,
+                "fileName" to resolvedFileName.take(250),
+                "contentType" to resolvedContentType.take(115),
+                "sizeBytes" to resolvedSizeBytes,
                 "uploaderId" to user.uid,
                 "uploaderName" to resolvedUploaderName,
                 "status" to initialStatus,
@@ -1652,25 +1714,38 @@ class KamweflexRepository(
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            if (isVideo) docData["videoUrl"] = mediaDownloadUrl
+            if (isVideo) docData["videoUrl"] = mediaDownloadUrl.take(1500)
             if (featuring.isNotBlank()) docData["featuring"] = featuring.trim().take(140)
             if (album.isNotBlank()) docData["album"] = album.trim().take(140)
             if (lyrics.isNotBlank()) docData["lyrics"] = lyrics.trim().take(5000)
             if (isPremium) docData["permanentRetention"] = true
             if (coverDownloadUrl.isNotBlank()) {
-                docData["coverUrl"] = coverDownloadUrl
-                docData["originalCoverUrl"] = coverDownloadUrl
+                docData["coverUrl"] = coverDownloadUrl.take(5000)
+                docData["originalCoverUrl"] = coverDownloadUrl.take(5000)
                 docData["coverStoragePath"] = coverStoragePath
                 docData["coverFileName"] = coverFileName.take(250)
                 docData["coverContentType"] = coverContentType.take(115)
                 docData["coverSizeBytes"] = coverSizeBytes
             }
 
+            val consumesFreeSlot = !prof.isPrivilegedAdmin &&
+                prof.role != "artist" &&
+                !prof.freeUploadAllowed &&
+                !prof.freePremiumUpload &&
+                prof.freePremiumUploadSlots > 0
+            val userUpdates = mutableMapOf<String, Any>(
+                "tracksCount" to FieldValue.increment(1L),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (consumesFreeSlot) {
+                userUpdates["freePremiumUploadSlots"] = FieldValue.increment(-1L)
+            }
+
             val trackRef = db.collection("tracks").document(trackId)
             val userRef = db.collection("users").document(user.uid)
             db.runBatch { batch ->
                 batch.set(trackRef, docData)
-                batch.update(userRef, "tracksCount", FieldValue.increment(1L))
+                batch.update(userRef, userUpdates)
             }.await()
 
             realtimeSync.emitPlatformEvent("track_uploaded") {
@@ -1690,7 +1765,7 @@ class KamweflexRepository(
                 audioUrl = mediaDownloadUrl,
                 originalAudioUrl = mediaDownloadUrl,
                 videoUrl = if (isVideo) mediaDownloadUrl else "",
-                storagePath = mediaStoragePath,
+                storagePath = resolvedStoragePath,
                 coverStoragePath = coverStoragePath,
                 mediaType = if (isVideo) "video" else "audio",
                 isPremium = isPremium,
@@ -1949,12 +2024,16 @@ class KamweflexRepository(
                 val mime = context.contentResolver.getType(mediaUri).orEmpty().ifBlank {
                     if (isVideo) "video/mp4" else "audio/mpeg"
                 }
-                proposedStoragePath = "media/${if (isVideo) "video" else "audio"}/${user.uid}/repair_${reqId}.$ext"
-                val ref = storage.reference.child(proposedStoragePath)
-                context.contentResolver.openInputStream(mediaUri)?.use { stream ->
-                    ref.putStream(stream, StorageMetadata.Builder().setContentType(mime).build()).await()
-                } ?: return@withContext Result.failure(IllegalStateException("Could not read selected media file."))
-                proposedMediaUrl = ref.downloadUrl.await().toString().take(4800)
+                val uploaded = uploadUriWithVaultFallback(
+                    uri = mediaUri,
+                    bucketPath = "media/${if (isVideo) "video" else "audio"}/${user.uid}/repair_${reqId}.$ext",
+                    vaultFolder = if (isVideo) "videos" else "tracks",
+                    uploaderUid = user.uid,
+                    fileNameHint = "repair_${reqId}.$ext",
+                    mimeTypeHint = mime
+                )
+                proposedMediaUrl = uploaded.url.take(4800)
+                proposedStoragePath = uploaded.storagePath
             }
 
             var proposedCoverUrl = ""
@@ -1962,12 +2041,16 @@ class KamweflexRepository(
             if (coverUri != null) {
                 val ext = fileExt(coverUri, "jpg")
                 val mime = context.contentResolver.getType(coverUri).orEmpty().ifBlank { "image/jpeg" }
-                proposedCoverStoragePath = "media/images/${user.uid}/repair_${reqId}_cover.$ext"
-                val ref = storage.reference.child(proposedCoverStoragePath)
-                context.contentResolver.openInputStream(coverUri)?.use { stream ->
-                    ref.putStream(stream, StorageMetadata.Builder().setContentType(mime).build()).await()
-                } ?: return@withContext Result.failure(IllegalStateException("Could not read selected cover image."))
-                proposedCoverUrl = ref.downloadUrl.await().toString().take(4800)
+                val uploadedCover = uploadUriWithVaultFallback(
+                    uri = coverUri,
+                    bucketPath = "media/images/${user.uid}/repair_${reqId}_cover.$ext",
+                    vaultFolder = "covers",
+                    uploaderUid = user.uid,
+                    fileNameHint = "repair_${reqId}_cover.$ext",
+                    mimeTypeHint = mime
+                )
+                proposedCoverUrl = uploadedCover.url.take(4800)
+                proposedCoverStoragePath = uploadedCover.storagePath
             }
 
             val curMedia = (if (isVideo) track.videoUrl.ifBlank { track.audioUrl } else track.audioUrl).take(4800)
@@ -2149,78 +2232,144 @@ class KamweflexRepository(
         }
     }
 
+    private suspend fun uploadUriWithVaultFallback(
+        uri: Uri,
+        bucketPath: String,
+        vaultFolder: String,
+        uploaderUid: String,
+        fileNameHint: String,
+        mimeTypeHint: String
+    ): VaultUploadResult {
+        if (!storageBucketUnavailable && BuildConfig.FIREBASE_STORAGE_BUCKET.isNotBlank()) {
+            val bucketResult = runCatching {
+                val ref = storage.reference.child(bucketPath)
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    ref.putStream(
+                        stream,
+                        StorageMetadata.Builder().setContentType(mimeTypeHint).build()
+                    ).await()
+                } ?: throw IllegalStateException("Could not open selected media file.")
+                val downloadUrl = ref.downloadUrl.await().toString()
+                VaultUploadResult(
+                    mediaId = bucketPath.substringAfterLast('/').substringBefore('.'),
+                    url = downloadUrl,
+                    storagePath = bucketPath,
+                    fileName = fileNameHint,
+                    mimeType = mimeTypeHint,
+                    sizeBytes = 0L
+                )
+            }
+            if (bucketResult.isSuccess) {
+                return bucketResult.getOrThrow()
+            }
+            storageBucketUnavailable = true
+            android.util.Log.w(
+                "KamweflexUpload",
+                "Storage bucket upload failed; falling back to shared Firestore Media Vault ($vaultFolder)",
+                bucketResult.exceptionOrNull()
+            )
+        }
+        return KamweflexMediaVault.uploadUriToMediaVault(
+            context = context,
+            uri = uri,
+            folder = vaultFolder,
+            uploaderUid = uploaderUid,
+            preferredFileName = fileNameHint,
+            preferredMimeType = mimeTypeHint
+        ).getOrThrow()
+    }
+
     suspend fun markNotificationRead(notifId: String) {
         val uid = auth.currentUser?.uid ?: return
+        if (notifId.isBlank()) return
+        notificationReadStateCache.add(notifId)
+        mergeNotifications()
         runCatching {
-            db.collection("userNotifications").document(notifId)
-                .update("readByUids", FieldValue.arrayUnion(uid))
+            db.collection("users").document(uid)
+                .collection("notificationStates").document(notifId)
+                .set(
+                    mapOf(
+                        "userId" to uid,
+                        "notifId" to notifId,
+                        "read" to true,
+                        "readAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ),
+                    SetOptions.merge()
+                )
                 .await()
+        }
+        val target = _notifications.value.firstOrNull { it.id == notifId }
+        if (target != null && target.recipientUid == uid) {
+            runCatching {
+                db.collection("userNotifications").document(notifId)
+                    .update("read", true)
+                    .await()
+            }
         }
     }
 
     /**
-     * Resolve media paths written by the website against the SAME configured Firebase Storage bucket.
-     * Older records can contain only storagePath/coverStoragePath, while newer website records usually
-     * also contain a download URL. Keep existing URLs untouched and hydrate only path-based records.
+     * Resolve media paths written by the website against the SAME configured Firebase Storage bucket
+     * only when records use raw bucket object paths (instead of HTTPS URLs or Firestore Vault refs).
      */
-    private fun cacheTrackWithBucketMedia(track: Track, target: MutableMap<String, Track>) {
+    private fun needsBucketLookup(rawValue: String, fallbackStoragePath: String): Boolean {
+        val clean = rawValue.trim()
+        if (clean.startsWith("https://", true) ||
+            clean.startsWith("http://", true) ||
+            clean.startsWith("/", true) ||
+            clean.startsWith("firestore://", true)
+        ) {
+            return false
+        }
+        val effective = clean.ifBlank { fallbackStoragePath.trim() }
+        if (effective.isBlank() || effective.startsWith("firestore://", true)) return false
+        return !storageBucketUnavailable
+    }
+
+    private fun cacheTrackWithBucketMedia(
+        track: Track,
+        target: MutableMap<String, Track>,
+        isStillCurrent: () -> Boolean = { true }
+    ) {
         target[track.id] = track
+        val rawAudio = track.audioUrl.ifBlank {
+            track.processedAudioUrl.ifBlank { track.originalAudioUrl }
+        }
+        val rawCover = track.coverUrl.ifBlank {
+            track.processedCoverUrl.ifBlank { track.originalCoverUrl }
+        }
+        val resolveAudio = needsBucketLookup(rawAudio, track.storagePath)
+        val resolveVideo = track.isVideo && needsBucketLookup(track.videoUrl, track.storagePath)
+        val resolveCanvas = track.canvasVideoUrl.isNotBlank() && needsBucketLookup(track.canvasVideoUrl, "")
+        val resolveCover = needsBucketLookup(rawCover, track.coverStoragePath)
+        if (!resolveAudio && !resolveVideo && !resolveCanvas && !resolveCover) {
+            return
+        }
+
         scope.launch {
             var resolved = track
-            val rawAudio = track.audioUrl.ifBlank {
-                track.processedAudioUrl.ifBlank { track.originalAudioUrl }
-            }.trim()
-            val audioNeedsBucketLookup = rawAudio.isBlank() ||
-                (!rawAudio.startsWith("https://", true) &&
-                 !rawAudio.startsWith("http://", true) &&
-                 !rawAudio.startsWith("/", true) &&
-                 !rawAudio.startsWith("firestore://", true))
-            if (audioNeedsBucketLookup) {
-                val audioPath = rawAudio.ifBlank { track.storagePath }
+            if (resolveAudio) {
+                val audioPath = rawAudio.trim().ifBlank { track.storagePath }
                 val audioUrl = resolveExistingBucketObject(audioPath)
                 if (audioUrl.isNotBlank()) resolved = resolved.copy(audioUrl = audioUrl)
             }
-
-            if (track.isVideo) {
-                val rawVideo = track.videoUrl.trim()
-                val videoNeedsBucketLookup = rawVideo.isBlank() ||
-                    (!rawVideo.startsWith("https://", true) &&
-                     !rawVideo.startsWith("http://", true) &&
-                     !rawVideo.startsWith("/", true) &&
-                     !rawVideo.startsWith("firestore://", true))
-                if (videoNeedsBucketLookup) {
-                    val videoPath = rawVideo.ifBlank { resolved.audioUrl.ifBlank { track.storagePath } }
-                    val videoUrl = resolveExistingBucketObject(videoPath)
-                    if (videoUrl.isNotBlank()) resolved = resolved.copy(videoUrl = videoUrl)
-                }
+            if (resolveVideo) {
+                val videoPath = track.videoUrl.trim().ifBlank { resolved.audioUrl.ifBlank { track.storagePath } }
+                val videoUrl = resolveExistingBucketObject(videoPath)
+                if (videoUrl.isNotBlank()) resolved = resolved.copy(videoUrl = videoUrl)
             }
-
-            val rawCanvas = track.canvasVideoUrl.trim()
-            val canvasNeedsBucketLookup = rawCanvas.isNotBlank() &&
-                !rawCanvas.startsWith("https://", true) &&
-                !rawCanvas.startsWith("http://", true) &&
-                !rawCanvas.startsWith("/", true) &&
-                !rawCanvas.startsWith("firestore://", true)
-            if (canvasNeedsBucketLookup) {
-                val canvasUrl = resolveExistingBucketObject(rawCanvas)
+            if (resolveCanvas) {
+                val canvasUrl = resolveExistingBucketObject(track.canvasVideoUrl.trim())
                 if (canvasUrl.isNotBlank()) resolved = resolved.copy(canvasVideoUrl = canvasUrl)
             }
-
-            val rawCover = track.coverUrl.ifBlank {
-                track.processedCoverUrl.ifBlank { track.originalCoverUrl }
-            }.trim()
-            val coverNeedsBucketLookup = rawCover.isBlank() ||
-                (!rawCover.startsWith("https://", true) &&
-                 !rawCover.startsWith("http://", true) &&
-                 !rawCover.startsWith("/", true) &&
-                 !rawCover.startsWith("firestore://", true))
-            if (coverNeedsBucketLookup) {
-                val coverPath = rawCover.ifBlank { track.coverStoragePath }
+            if (resolveCover) {
+                val coverPath = rawCover.trim().ifBlank { track.coverStoragePath }
                 val coverUrl = resolveExistingBucketObject(coverPath)
                 if (coverUrl.isNotBlank()) resolved = resolved.copy(coverUrl = coverUrl)
             }
 
-            if (resolved != track) {
+            if (resolved != track && isStillCurrent()) {
                 target[track.id] = resolved
                 rebuildMergedTracks()
             }
@@ -2235,6 +2384,7 @@ class KamweflexRepository(
         if (cleanPath.startsWith("https://", true) || cleanPath.startsWith("http://", true)) {
             return cleanPath
         }
+        if (storageBucketUnavailable) return ""
         return runCatching {
             storage.reference.child(cleanPath).downloadUrl.await().toString()
         }.onFailure { error ->
@@ -2259,8 +2409,14 @@ class KamweflexRepository(
 
     private fun mergeNotifications() {
         val map = LinkedHashMap<String, UserNotificationItem>()
-        personalNotifCache.forEach { map[it.id] = it }
-        broadcastNotifCache.forEach { if (!map.containsKey(it.id)) map[it.id] = it }
+        personalNotifCache.forEach { item ->
+            map[item.id] = item.copy(read = item.read || notificationReadStateCache.contains(item.id))
+        }
+        broadcastNotifCache.forEach { item ->
+            if (!map.containsKey(item.id)) {
+                map[item.id] = item.copy(read = item.read || notificationReadStateCache.contains(item.id))
+            }
+        }
         _notifications.value = map.values.sortedByDescending { it.createdAtMs }
     }
 
@@ -2461,6 +2617,7 @@ class KamweflexRepository(
             imageUrl = resolveKamweflexUrl(doc.getString("imageUrl")),
             relatedTrackId = doc.getString("relatedTrackId") ?: "",
             deepLinkPage = doc.getString("deepLinkPage") ?: "home",
+            read = doc.getBoolean("read") ?: false,
             readByUids = reads,
             createdAtMs = safeTimestampMs(doc, "createdAt", System.currentTimeMillis())
         )

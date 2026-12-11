@@ -194,4 +194,47 @@ class KamweflexCoreUnitTest {
             KamweflexRuntimeConfig.updateApiBaseUrl(original)
         }
     }
+
+    @Test
+    fun resolveKamweflexUrl_preservesLocalOfflinePathsAndContentUris() {
+        assertEquals(
+            "/data/user/0/com.kamweflex.app/files/kamweflex_offline/tr1.mp3",
+            resolveKamweflexUrl("/data/user/0/com.kamweflex.app/files/kamweflex_offline/tr1.mp3", null)
+        )
+        assertEquals(
+            "file:///data/local/tmp/song.mp3",
+            resolveKamweflexUrl("file:///data/local/tmp/song.mp3", null)
+        )
+        assertEquals(
+            "content://media/external/audio/media/42",
+            resolveKamweflexUrl("content://media/external/audio/media/42", null)
+        )
+    }
+
+    @Test
+    fun notificationReadState_handlesBothPersonalReadAndBroadcastReadState() {
+        val personalRead = UserNotificationItem(id = "n1", recipientUid = "u1", read = true)
+        assertTrue(personalRead.isReadFor("u1"))
+        assertFalse(personalRead.isReadFor(""))
+
+        val broadcastUnread = UserNotificationItem(id = "n2", recipientUid = "all", read = false)
+        assertFalse(broadcastUnread.isReadFor("u1"))
+
+        val legacyRead = UserNotificationItem(id = "n3", recipientUid = "all", readByUids = listOf("u1"))
+        assertTrue(legacyRead.isReadFor("u1"))
+        assertFalse(legacyRead.isReadFor("u2"))
+    }
+
+    @Test
+    fun vaultChunkGeometry_respectsFirestoreRulesLimits() {
+        val (smallChunk, smallCount) = KamweflexMediaVault.computeChunkGeometry(1_500_000L)
+        assertTrue(smallChunk <= 800_000)
+        assertTrue(smallCount in 1..200)
+        assertTrue(smallChunk.toLong() * smallCount >= 1_500_000L)
+
+        val (largeChunk, largeCount) = KamweflexMediaVault.computeChunkGeometry(130L * 1024L * 1024L)
+        assertTrue(largeChunk <= 800_000)
+        assertTrue(largeCount in 1..200)
+        assertTrue(largeChunk.toLong() * largeCount >= 130L * 1024L * 1024L)
+    }
 }

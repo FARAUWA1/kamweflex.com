@@ -335,10 +335,17 @@ object KamweflexPlaybackBus {
 
     private fun toMediaItem(track: Track): MediaItem? {
         val offlineFile = KamweflexMediaCache.getOfflineFileIfAvailable(track.id)
-        val uriStr = if (offlineFile != null) {
-            Uri.fromFile(offlineFile).toString()
-        } else {
-            track.resolvedAudioUrl
+        val cachedAudioFile = if (offlineFile == null) {
+            KamweflexMediaVault.getCachedFileForUrl(
+                appContext,
+                track.resolvedAudioUrl,
+                track.storagePath
+            )
+        } else null
+        val uriStr = when {
+            offlineFile != null -> Uri.fromFile(offlineFile).toString()
+            cachedAudioFile != null -> Uri.fromFile(cachedAudioFile).toString()
+            else -> track.resolvedAudioUrl
         }
         if (uriStr.isBlank()) return null
 

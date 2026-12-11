@@ -25,7 +25,7 @@ import com.kamweflex.app.ui.KamweflexAppRoot
 class MainActivity : ComponentActivity() {
 
     private val viewModel: KamweflexViewModel by viewModels()
-    private lateinit var googleSignInClient: GoogleSignInClient
+    private var googleSignInClient: GoogleSignInClient? = null
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -78,11 +78,14 @@ class MainActivity : ComponentActivity() {
         requestPushNotificationPermission()
         refreshFcmToken()
 
-        val options = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
-            .requestIdToken(BuildConfig.FIREBASE_OAUTH_CLIENT_ID)
-            .requestEmail()
-            .build()
-        googleSignInClient = GoogleSignIn.getClient(this, options)
+        val clientId = BuildConfig.FIREBASE_OAUTH_CLIENT_ID.trim()
+        if (clientId.isNotEmpty()) {
+            val options = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+                .requestIdToken(clientId)
+                .requestEmail()
+                .build()
+            googleSignInClient = GoogleSignIn.getClient(this, options)
+        }
 
         setContent {
             KamweflexAppRoot(
@@ -110,8 +113,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun launchGoogleSignIn() {
+        val client = googleSignInClient
+        if (client == null) {
+            viewModel.pushToast("Google Sign-In is not configured for this build.", ToastTone.ERROR)
+            return
+        }
         runCatching {
-            googleSignInLauncher.launch(googleSignInClient.signInIntent)
+            googleSignInLauncher.launch(client.signInIntent)
         }.onFailure {
             viewModel.pushToast("Google Sign-In unavailable on this device.", ToastTone.ERROR)
         }

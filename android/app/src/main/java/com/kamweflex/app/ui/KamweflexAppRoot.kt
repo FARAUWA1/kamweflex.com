@@ -156,7 +156,7 @@ fun KamweflexAppRoot(
 
         val unreadCount = notifications.count { n ->
             val uid = currentProfile?.uid.orEmpty()
-            uid.isNotBlank() && !n.readByUids.contains(uid)
+            uid.isNotBlank() && !n.isReadFor(uid)
         }
 
         val drawerNavItems = buildList {
