@@ -387,10 +387,12 @@ async function handle(request: Request, env: Env): Promise<Response> {
     }
     return json({ ok: true, configured: true, banks });
   }
-  if ((request.method === "GET" || request.method === "POST") && path === "/api/paystack/resolve-account") {
-    const body = request.method === "POST" ? await request.json().catch(() => ({})) as any : {};
-    const account = String(body.accountNumber || url.searchParams.get("account_number") || "").replace(/\D/g, "");
-    const bank = String(body.bankCode || url.searchParams.get("bank_code") || "").trim();
+  if (request.method === "POST" && path === "/api/paystack/resolve-account") {
+    const caller = await firebaseCaller(request, env);
+    if (!caller) return json({ ok: false, resolved: false, error: "Authentication required." }, 401);
+    const body = await request.json().catch(() => ({})) as any;
+    const account = String(body.accountNumber || "").replace(/\D/g, "");
+    const bank = String(body.bankCode || "").trim();
     if (!/^\d{10}$/.test(account) || !/^\d{1,12}$/.test(bank)) return json({ ok: false, resolved: false, error: "Enter a valid 10-digit account number and bank." }, 400);
     const result = await paystack(`/bank/resolve?account_number=${encodeURIComponent(account)}&bank_code=${encodeURIComponent(bank)}`, env);
     if (result instanceof Response) return result;
