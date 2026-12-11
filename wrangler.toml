@@ -1,0 +1,10 @@
+name = "kamweflex-backend"
+main = "src/worker/index.ts"
+compatibility_date = "2026-12-11"
+
+[vars]
+FIREBASE_PROJECT_ID = "kamweflex-bf4ae"
+FIREBASE_DATABASE_ID = "ai-studio-kamweflex-3a1b0c5d-6a53-4e4c-9e4b-8a971949c167"
+# Public Firebase Web API key already used by the website client; not a service-account credential.
+FIREBASE_API_KEY = "AIzaSyBRYg1zDd2JQhYjxXLaFP94J1PPQ47n8Qo"
+APP_ORIGIN = "https://kamweflex-bf4ae.web.app"
