@@ -45,6 +45,9 @@ export interface PaystackVerifyServerResult {
   paymentStatus?: 'paid' | 'pending' | 'failed' | 'cancelled';
   channel?: string;
   amountNaira?: number;
+  amountCoins?: number;
+  balance?: number;
+  transactionId?: string;
   error?: string;
 }
 
@@ -189,6 +192,9 @@ export async function verifyPaystackReferenceWithServer(params: {
     paymentStatus?: 'paid' | 'pending' | 'failed' | 'cancelled';
     channel?: string;
     amountNaira?: number;
+    amountCoins?: number;
+    balance?: number;
+    transactionId?: string;
     error?: string;
   };
   return {
@@ -199,6 +205,9 @@ export async function verifyPaystackReferenceWithServer(params: {
     paymentStatus: data?.paymentStatus,
     channel: data?.channel,
     amountNaira: data?.amountNaira,
+    amountCoins: data?.amountCoins,
+    balance: data?.balance,
+    transactionId: data?.transactionId,
     error: data?.error,
   };
 }
