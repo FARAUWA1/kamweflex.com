@@ -165,7 +165,12 @@ async function fulfillVerifiedPaystackDeposit(reference: string, userId: string,
   const txPath = base + "/transactions/" + encodeURIComponent(txId);
   try {
     const existing = await firestoreRequest(txPath, token);
-    if (existing?.fields?.reference && readFirestoreValue(existing.fields.reference) === reference) {
+    if (
+      existing?.fields?.reference &&
+      readFirestoreValue(existing.fields.reference) === reference &&
+      readFirestoreValue(existing.fields.userId) === userId &&
+      readFirestoreValue(existing.fields.status) === "completed"
+    ) {
       const user = await firestoreRequest(userPath, token);
       return {
         alreadyVerified: true,
