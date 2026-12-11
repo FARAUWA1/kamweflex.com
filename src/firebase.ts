@@ -1577,8 +1577,17 @@ export async function uploadFileToStorageBucket(
     }
   }
 
-  // Tier 1: Firebase Cloud Storage Bucket (Primary Bucket)
+  // Firebase Cloud Storage is the sole default upload destination.
+  // Do not silently route new uploads into Firestore documents/chunks when the bucket is unavailable.
   const bucketReady = await checkFirebaseBucketAvailable();
+  if (!bucketReady) {
+    throw new UploadError(
+      'STORAGE_BUCKET_UNAVAILABLE',
+      'Kamweflex Cloud Storage is not reachable. Confirm Cloud Storage is enabled for the existing Firebase project and that storage.rules are deployed, then retry.',
+      'uploading',
+      true
+    );
+  }
   if (bucketReady) {
     const cloudDir = mapFolderToCloudStorageDirectory(folder);
     const fileTag = folder === 'covers' ? 'cover_' : folder === 'avatars' ? 'avatar_' : '';
@@ -1759,16 +1768,17 @@ export async function uploadFileToStorageBucket(
           throw classified;
         }
 
-        // Only fall back to Tier 2 when the GCS bucket is unprovisioned / CORS blocked before any bytes moved
-        const bucketProbe = await probeFirebaseStorageStatus(true);
-        if (!bucketProbe.available || classified.code === 'STORAGE_CORS_OR_NETWORK') {
-          console.warn('Bucket upload fallback notice:', classified.message);
-          cachedBucketProbe = {
-            ...bucketProbe,
-            available: false,
-            checkedAtMs: Date.now(),
-          };
-          break;
+        // Keep Firebase Storage as the single source of truth for new media uploads.
+        // Surface bucket/network problems instead of silently writing large binary chunks to Firestore.
+        if (classified.code === 'STORAGE_CORS_OR_NETWORK') {
+          const bucketProbe = await probeFirebaseStorageStatus(true);
+          cachedBucketProbe = { ...bucketProbe, available: false, checkedAtMs: Date.now() };
+          throw new UploadError(
+            'STORAGE_BUCKET_UNAVAILABLE',
+            'Upload could not reach the Firebase Storage bucket. Check that Cloud Storage is enabled, the configured bucket exists, and storage.rules are deployed.',
+            'uploading',
+            true
+          );
         }
 
         if (attempt < maxAttempts && classified.recoverable) {
@@ -1780,32 +1790,12 @@ export async function uploadFileToStorageBucket(
     }
   }
 
-  // Tier 2: Resumable Chunked Permanent Media Vault via direct HTTPS REST (survives restarts, never hangs at 3%)
-  try {
-    return await uploadToPermanentMediaVault(activeFile, folder, ownerUid, {
-      ...opts,
-      uploadId,
-    });
-  } catch (vaultErr) {
-    if (vaultErr instanceof UploadError) {
-      throw new UploadError(
-        vaultErr.code,
-        sanitizeKamweflexText(vaultErr.message),
-        vaultErr.stage,
-        vaultErr.recoverable
-      );
-    }
-    throw new UploadError(
-      'VAULT_TIMEOUT',
-      sanitizeKamweflexText(
-        vaultErr instanceof Error
-          ? vaultErr.message
-          : 'Unable to save media file to Kamweflex cloud storage. Please check your connection and retry.'
-      ),
-      'error',
-      true
-    );
-  }
+  throw new UploadError(
+    'STORAGE_BUCKET_UNAVAILABLE',
+    'Upload could not be saved to the Firebase Storage bucket. Please check the bucket configuration and storage rules, then retry.',
+    'uploading',
+    true
+  );
 }
 
 export function extractVaultMediaId(rawUrl?: string, storagePath?: string): string | null {
