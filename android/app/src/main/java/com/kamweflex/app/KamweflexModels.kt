@@ -507,36 +507,45 @@ object KamweflexRuntimeConfig {
         ".netlify.app",
         ".netlify.live",
         ".pages.dev",
-        ".workers.dev",
         ".vercel.app"
     )
 
     @Volatile
-    var apiBaseUrl: String = BuildConfig.KAMWEFLEX_MEDIA_BASE_URL.trimEnd('/')
+    var apiBaseUrl: String = BuildConfig.KAMWEFLEX_API_URL.trimEnd('/')
+
+    @Volatile
+    var mediaBaseUrl: String = BuildConfig.KAMWEFLEX_MEDIA_BASE_URL.trimEnd('/')
+
+    private fun isValidHttpBaseUrl(clean: String): Boolean {
+        if (!clean.startsWith("https://", ignoreCase = true) &&
+            !clean.startsWith("http://", ignoreCase = true)
+        ) return false
+        val host = try {
+            java.net.URI(clean).host?.lowercase().orEmpty()
+        } catch (_: Throwable) {
+            ""
+        }
+        return host.isNotEmpty() &&
+            DISCONNECTED_HOSTS.none { host == it.removePrefix(".") || host.endsWith(it) }
+    }
 
     fun updateApiBaseUrl(rawUrl: String?) {
         val clean = rawUrl?.trim()?.trimEnd('/').orEmpty()
-        if (clean.startsWith("https://", ignoreCase = true) ||
-            clean.startsWith("http://", ignoreCase = true)
-        ) {
-            val host = try {
-                java.net.URI(clean).host?.lowercase().orEmpty()
-            } catch (_: Throwable) {
-                ""
-            }
-            if (host.isNotEmpty() && DISCONNECTED_HOSTS.any { host == it.removePrefix(".") || host.endsWith(it) }) {
-                return
-            }
-            apiBaseUrl = clean
+        if (isValidHttpBaseUrl(clean)) apiBaseUrl = clean
+    }
+
+    fun updateMediaBaseUrl(rawUrl: String?) {
+        val clean = rawUrl?.trim()?.trimEnd('/').orEmpty()
+        if (isValidHttpBaseUrl(clean) && !clean.contains(".workers.dev", ignoreCase = true)) {
+            mediaBaseUrl = clean
         }
     }
 }
 
 fun resolveKamweflexUrl(rawUrl: String?, storagePath: String? = null): String {
     val vaultId = extractVaultMediaId(rawUrl, storagePath)
-    val baseUrl = KamweflexRuntimeConfig.apiBaseUrl.trimEnd('/')
     if (vaultId != null) {
-        return "$baseUrl/api/media/$vaultId"
+        return "${KamweflexRuntimeConfig.apiBaseUrl.trimEnd('/')}/api/media/$vaultId"
     }
     val clean = rawUrl?.trim().orEmpty()
     if (clean.isEmpty()) return ""
@@ -548,7 +557,7 @@ fun resolveKamweflexUrl(rawUrl: String?, storagePath: String? = null): String {
             clean.startsWith("data:", ignoreCase = true) ||
             clean.startsWith("/data/") ||
             clean.startsWith("/storage/") -> clean
-        clean.startsWith("/") -> "$baseUrl$clean"
+        clean.startsWith("/") -> "${KamweflexRuntimeConfig.mediaBaseUrl.trimEnd('/')}$clean"
         else -> clean
     }
 }
