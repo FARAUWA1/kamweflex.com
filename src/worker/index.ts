@@ -59,6 +59,201 @@ async function paystack(path: string, env: Env, init: RequestInit = {}) {
   return { response, body };
 }
 
+
+function base64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function encodeBase64UrlText(value: string): string {
+  return base64Url(new TextEncoder().encode(value));
+}
+
+function firestoreValue(value: any): any {
+  if (value === null) return { nullValue: null };
+  if (typeof value === "string") return { stringValue: value };
+  if (typeof value === "boolean") return { booleanValue: value };
+  if (typeof value === "number") return { doubleValue: value };
+  if (Array.isArray(value)) return { arrayValue: { values: value.map(firestoreValue) } };
+  return { mapValue: { fields: Object.fromEntries(Object.entries(value).map(([k, v]) => [k, firestoreValue(v)])) } };
+}
+
+function readFirestoreValue(value: any): any {
+  if (!value || typeof value !== "object") return undefined;
+  if ("stringValue" in value) return value.stringValue;
+  if ("integerValue" in value) return Number(value.integerValue);
+  if ("doubleValue" in value) return Number(value.doubleValue);
+  if ("booleanValue" in value) return value.booleanValue;
+  if ("timestampValue" in value) return value.timestampValue;
+  if ("mapValue" in value) return Object.fromEntries(Object.entries(value.mapValue.fields || {}).map(([k, v]) => [k, readFirestoreValue(v)]));
+  if ("arrayValue" in value) return (value.arrayValue.values || []).map(readFirestoreValue);
+  return undefined;
+}
+
+async function getGoogleAccessToken(env: Env): Promise<{ token: string; account: any }> {
+  const raw = (env.FIREBASE_SERVICE_ACCOUNT_JSON || "").trim();
+  if (!raw) throw new Error("Firebase service account is not configured.");
+  const account = JSON.parse(raw);
+  const projectId = (env.FIREBASE_PROJECT_ID || "").trim();
+  if (account.type !== "service_account" || !account.client_email || !account.private_key || account.project_id !== projectId) {
+    throw new Error("Firebase service account does not match the configured project.");
+  }
+  const pem = String(account.private_key).replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g, "");
+  const binary = Uint8Array.from(atob(pem), c => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey("pkcs8", binary, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
+  const now = Math.floor(Date.now() / 1000);
+  const header = encodeBase64UrlText(JSON.stringify({ alg: "RS256", typ: "JWT" }));
+  const claim = encodeBase64UrlText(JSON.stringify({
+    iss: account.client_email,
+    scope: "https://www.googleapis.com/auth/datastore",
+    aud: "https://oauth2.googleapis.com/token",
+    iat: now,
+    exp: now + 3600
+  }));
+  const unsigned = header + "." + claim;
+  const signature = new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(unsigned)));
+  const assertion = unsigned + "." + base64Url(signature);
+  const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion })
+  });
+  const tokenBody: any = await tokenResponse.json().catch(() => ({}));
+  if (!tokenResponse.ok || !tokenBody.access_token) throw new Error("Google service authorization failed.");
+  return { token: tokenBody.access_token, account };
+}
+
+function firestoreBase(env: Env): string {
+  const project = encodeURIComponent(String(env.FIREBASE_PROJECT_ID || "").trim());
+  const database = encodeURIComponent(String(env.FIREBASE_DATABASE_ID || "").trim());
+  if (!project || !database) throw new Error("Firestore project or database is not configured.");
+  return "https://firestore.googleapis.com/v1/projects/" + project + "/databases/" + database + "/documents";
+}
+
+async function firestoreRequest(url: string, token: string, init: RequestInit = {}): Promise<any> {
+  const response = await fetch(url, {
+    ...init,
+    headers: { authorization: "Bearer " + token, "content-type": "application/json", ...(init.headers || {}) }
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error: any = new Error("Firestore request failed.");
+    error.status = response.status;
+    error.body = body;
+    throw error;
+  }
+  return body;
+}
+
+function firestoreFields(fields: Record<string, any>): Record<string, any> {
+  return Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, firestoreValue(value)]));
+}
+
+async function fulfillVerifiedPaystackDeposit(reference: string, userId: string, channel: string, amountKobo: number, env: Env): Promise<any> {
+  const amountNaira = amountKobo / 100;
+  if (!Number.isSafeInteger(amountKobo) || amountKobo < 10000 || amountKobo % 100 !== 0 || !Number.isSafeInteger(amountNaira)) {
+    throw new Error("Verified payment amount is invalid.");
+  }
+  const { token } = await getGoogleAccessToken(env);
+  const base = firestoreBase(env);
+  const txId = "tx_dep_" + reference.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 100);
+  const userPath = base + "/users/" + encodeURIComponent(userId);
+  const txPath = base + "/transactions/" + encodeURIComponent(txId);
+  try {
+    const existing = await firestoreRequest(txPath, token);
+    if (existing?.fields?.reference && readFirestoreValue(existing.fields.reference) === reference) {
+      const user = await firestoreRequest(userPath, token);
+      return {
+        alreadyVerified: true,
+        transactionId: txId,
+        amountNaira,
+        amountCoins: Number(readFirestoreValue(existing.fields.amountCoins) || 0),
+        balance: Number(readFirestoreValue(user.fields?.kmCoins) || 0),
+        channel
+      };
+    }
+    throw new Error("Deposit reference is already recorded.");
+  } catch (error: any) {
+    if (error?.status !== 404) throw error;
+  }
+
+  const [user, settings] = await Promise.all([
+    firestoreRequest(userPath, token),
+    firestoreRequest(base + "/settings/coin-economy", token).catch((error: any) => error?.status === 404 ? null : Promise.reject(error))
+  ]);
+  const currentBalance = Number(readFirestoreValue(user.fields?.kmCoins) || 0);
+  const nairaPerCoinRaw = readFirestoreValue(settings?.fields?.payload?.mapValue?.fields?.nairaPerCoin);
+  const nairaPerCoin = Number(nairaPerCoinRaw || 1);
+  if (!Number.isFinite(currentBalance) || currentBalance < 0 || !Number.isFinite(nairaPerCoin) || nairaPerCoin <= 0) {
+    throw new Error("Wallet balance or coin conversion setting is invalid.");
+  }
+  const amountCoins = Number((amountNaira / nairaPerCoin).toFixed(2));
+  if (!Number.isFinite(amountCoins) || amountCoins <= 0) throw new Error("Calculated wallet credit is invalid.");
+  const balance = Number((currentBalance + amountCoins).toFixed(2));
+  const now = new Date().toISOString();
+  const userName = String(readFirestoreValue(user.fields?.stageName) || readFirestoreValue(user.fields?.displayName) || "KamweFlex User").slice(0, 130);
+  const txName = "projects/" + env.FIREBASE_PROJECT_ID + "/databases/" + env.FIREBASE_DATABASE_ID + "/documents/transactions/" + txId;
+  const userNamePath = "projects/" + env.FIREBASE_PROJECT_ID + "/databases/" + env.FIREBASE_DATABASE_ID + "/documents/users/" + userId;
+  const txFields = firestoreFields({
+    id: txId, userId, userName, type: "deposit", amountCoins, amountNaira,
+    status: "completed", reference, payoutDestination: "Paystack Verified (" + String(channel || "PAYSTACK").replace(/_/g, " ").toUpperCase() + ")",
+    currencyCode: "NGN", amountLocal: amountNaira, exchangeRateToNgn: 1,
+    createdAt: now, updatedAt: now
+  });
+  const userFields = firestoreFields({ kmCoins: balance, lastDepositTxId: txId, updatedAt: now });
+  const commitUrl = base + ":commit";
+  try {
+    await firestoreRequest(commitUrl, token, {
+      method: "POST",
+      body: JSON.stringify({
+        writes: [
+          { update: { name: userNamePath, fields: userFields }, updateMask: { fieldPaths: ["kmCoins", "lastDepositTxId", "updatedAt"] }, currentDocument: { updateTime: user.updateTime } },
+          { update: { name: txName, fields: txFields }, currentDocument: { exists: false } }
+        ]
+      })
+    });
+    return { alreadyVerified: false, transactionId: txId, amountNaira, amountCoins, balance, channel };
+  } catch (error) {
+    try {
+      const duplicate = await firestoreRequest(txPath, token);
+      if (readFirestoreValue(duplicate.fields?.reference) === reference) {
+        const latestUser = await firestoreRequest(userPath, token);
+        return {
+          alreadyVerified: true, transactionId: txId, amountNaira,
+          amountCoins: Number(readFirestoreValue(duplicate.fields?.amountCoins) || amountCoins),
+          balance: Number(readFirestoreValue(latestUser.fields?.kmCoins) || balance), channel
+        };
+      }
+    } catch {}
+    throw error;
+  }
+}
+
+async function verifyAndFulfillPaystack(reference: string, expectedUserId: string | null, env: Env): Promise<any> {
+  const result = await paystack("/transaction/verify/" + encodeURIComponent(reference), env);
+  if (result instanceof Response) throw new Error("Paystack server key is not configured.");
+  const tx = result.body?.data;
+  if (!result.response.ok || !result.body?.status || tx?.status !== "success") throw new Error("Paystack has not confirmed this payment.");
+  if (String(tx.reference || "") !== reference || String(tx.currency || "").toUpperCase() !== "NGN") throw new Error("Paystack reference or currency does not match.");
+  const metadataUserId = String(tx.metadata?.userId || "");
+  if (!metadataUserId || (expectedUserId && metadataUserId !== expectedUserId)) throw new Error("Payment account mismatch.");
+  const amountKobo = Number(tx.amount);
+  if (!Number.isSafeInteger(amountKobo) || amountKobo < 10000 || amountKobo % 100 !== 0) throw new Error("Verified payment amount is invalid.");
+  return await fulfillVerifiedPaystackDeposit(reference, metadataUserId, String(tx.channel || "paystack"), amountKobo, env);
+}
+
+async function verifyPaystackWebhookSignature(rawBody: string, signature: string, secret: string): Promise<boolean> {
+  if (!signature || !secret) return false;
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-512" }, false, ["sign"]);
+  const digest = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(rawBody)));
+  const expected = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
+  if (expected.length !== signature.length) return false;
+  let diff = 0;
+  for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ signature.toLowerCase().charCodeAt(i);
+  return diff === 0;
+}
+
 async function handle(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname;
@@ -250,18 +445,37 @@ async function handle(request: Request, env: Env): Promise<Response> {
     const body = request.method === "POST" ? await request.json().catch(() => ({})) as any : {};
     const reference = String(verifyMatch ? decodeURIComponent(verifyMatch[1]) : body.reference || "").trim();
     if (!/^[a-zA-Z0-9._-]{4,150}$/.test(reference)) return json({ ok: false, paid: false, verified: false, error: "Invalid transaction reference." }, 400);
-    const result = await paystack(`/transaction/verify/${encodeURIComponent(reference)}`, env);
-    if (result instanceof Response) return result;
-    const tx = result.body?.data;
-    if (!result.response.ok || !result.body?.status || tx?.status !== "success") return json({ ok: false, paid: false, verified: false, paymentStatus: tx?.status || "pending", error: result.body?.message || "Payment is not confirmed." }, 409);
-    if (String(tx.currency || "").toUpperCase() !== "NGN" || String(tx.metadata?.userId || "") !== caller.uid) return json({ ok: false, paid: false, verified: false, error: "Payment account or currency mismatch." }, 403);
-    const amountNaira = Math.floor(Number(tx.amount) / 100);
-    if (!Number.isSafeInteger(amountNaira) || amountNaira < 100) return json({ ok: false, paid: false, verified: false, error: "Invalid verified payment amount." }, 400);
-    return json({ ok: true, paid: true, verified: true, paymentStatus: "paid", status: "success", reference, amountNaira, amountCoins: amountNaira, coins: amountNaira, channel: tx.channel });
+    try {
+      const fulfilled = await verifyAndFulfillPaystack(reference, caller.uid, env);
+      return json({
+        ok: true, paid: true, verified: true, paymentStatus: "paid", status: "success",
+        reference, amountNaira: fulfilled.amountNaira, amountCoins: fulfilled.amountCoins,
+        coins: fulfilled.amountCoins, balance: fulfilled.balance, channel: fulfilled.channel,
+        alreadyVerified: fulfilled.alreadyVerified, transactionId: fulfilled.transactionId
+      });
+    } catch (error: any) {
+      const message = String(error?.message || "Payment verification failed.");
+      const status = /not confirmed/i.test(message) ? 409 : /account mismatch/i.test(message) ? 403 : /invalid/i.test(message) ? 400 : 502;
+      return json({ ok: false, paid: false, verified: false, paymentStatus: status === 409 ? "pending" : "failed", error: message }, status);
+    }
   }
   if (path === "/api/paystack/webhook" && request.method === "POST") {
-    // Deliberately fail closed until durable Firestore idempotency and wallet-credit processing are installed.
-    return json({ received: false, code: "WEBHOOK_FULFILLMENT_NOT_CONFIGURED", error: "Webhook fulfillment is not enabled yet. Use authenticated transaction verification." }, 503);
+    const rawBody = await request.text();
+    const signature = request.headers.get("x-paystack-signature") || "";
+    const webhookSecret = (env.PAYSTACK_WEBHOOK_SECRET || getPaystackSecret(env)).trim();
+    const validSignature = await verifyPaystackWebhookSignature(rawBody, signature, webhookSecret);
+    if (!validSignature) return json({ received: false, error: "Invalid Paystack webhook signature." }, 401);
+    let event: any;
+    try { event = JSON.parse(rawBody); } catch { return json({ received: false, error: "Invalid webhook JSON." }, 400); }
+    if (event?.event !== "charge.success") return json({ received: true, ignored: true });
+    const reference = String(event?.data?.reference || "").trim();
+    if (!/^[a-zA-Z0-9._-]{4,150}$/.test(reference)) return json({ received: false, error: "Invalid Paystack reference." }, 400);
+    try {
+      const fulfilled = await verifyAndFulfillPaystack(reference, null, env);
+      return json({ received: true, verified: true, alreadyVerified: fulfilled.alreadyVerified, transactionId: fulfilled.transactionId });
+    } catch (error: any) {
+      return json({ received: false, error: String(error?.message || "Webhook fulfillment failed.") }, 502);
+    }
   }
   return json({ ok: false, code: "ROUTE_NOT_MIGRATED", error: "This API route has not yet been migrated to the Cloudflare Worker." }, 501);
 }
