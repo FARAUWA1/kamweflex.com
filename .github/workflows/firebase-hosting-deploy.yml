@@ -18,6 +18,15 @@ jobs:
     name: Build and deploy website only
     runs-on: ubuntu-latest
     steps:
+      - name: Require explicit production release approval
+        shell: bash
+        env:
+          RELEASE_READY: ${{ vars.KAMWEFLEX_RELEASE_READY }}
+        run: |
+          if [ "$RELEASE_READY" != "true" ]; then
+            echo "::error::Production Firebase Hosting deployment is locked. Set repository variable KAMWEFLEX_RELEASE_READY=true only when an intentional production release is approved."
+            exit 1
+          fi
       - name: Check out repository
         uses: actions/checkout@v4
 
