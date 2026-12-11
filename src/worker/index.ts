@@ -185,6 +185,9 @@ async function fulfillVerifiedPaystackDeposit(reference: string, userId: string,
     firestoreRequest(userPath, token),
     firestoreRequest(base + "/settings/coin-economy", token).catch((error: any) => error?.status === 404 ? null : Promise.reject(error))
   ]);
+  if (readFirestoreValue(user.fields?.status) !== "active") {
+    throw new Error("The KamweFlex account is not active and cannot receive wallet credit.");
+  }
   if (readFirestoreValue(user.fields?.lastDepositTxId) === txId) {
     throw new Error("This deposit reference was previously processed; its ledger record needs administrator review.");
   }
