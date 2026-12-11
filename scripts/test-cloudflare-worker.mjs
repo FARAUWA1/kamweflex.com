@@ -26,6 +26,22 @@ const config = await fetch(base + "/api/paystack/config");
 const configBody = await config.json();
 assert(config.status === 200 && configBody.hasSecretKey === false && configBody.hasPublicKey === false, "Paystack config must safely report missing local secrets.");
 
+const ping = await fetch(base + "/api/ping");
+const pingBody = await ping.json();
+assert(ping.status === 200 && pingBody.ok === true && pingBody.wsSupported === false, "Ping endpoint failed.");
+
+const version = await fetch(base + "/api/app-version");
+const versionBody = await version.json();
+assert(version.status === 200 && versionBody.appName === "kamweflex", "App version endpoint failed.");
+
+const gemini = await fetch(base + "/api/gemini/status");
+const geminiBody = await gemini.json();
+assert(gemini.status === 200 && geminiBody.provider === "gemini", "Gemini status endpoint failed.");
+
+const spotify = await fetch(base + "/api/spotify/status");
+const spotifyBody = await spotify.json();
+assert(spotify.status === 200 && spotifyBody.configured === false, "Spotify status endpoint failed when credentials are absent.");
+
 const callback = await fetch(base + "/auth/paystack/callback?reference=TEST_REF_123");
 assert(callback.status === 200 && (callback.headers.get("content-type") || "").includes("text/html"), "Paystack callback did not return HTML.");
 assert((callback.headers.get("cache-control") || "").includes("no-store"), "Paystack callback must not be cached.");
@@ -41,4 +57,4 @@ assert(missing.status === 501 && missingBody.code === "ROUTE_NOT_MIGRATED", "Unm
 const options = await fetch(base + "/api/paystack/config", { method: "OPTIONS", headers: { origin, "access-control-request-method": "GET" } });
 assert(options.status === 204 && options.headers.get("access-control-allow-origin") === origin, "CORS preflight failed.");
 
-console.log("Worker smoke tests passed: health, Paystack config, callback, fail-closed webhook, unmigrated route, and CORS.");
+console.log("Worker smoke tests passed: health, ping, app version, Gemini/Spotify diagnostics, Paystack config/callback, fail-closed webhook, unmigrated route, and CORS.");
