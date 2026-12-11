@@ -15687,23 +15687,24 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const recordedPaystackRefsRef = useRef<Set<string>>(new Set());
 
   const verifyAndRecordPaystackDeposit = useCallback(
-    async (reference: string, fallbackAmountNaira?: number): Promise<boolean> => {
+    async (reference: string, _fallbackAmountNaira?: number): Promise<boolean> => {
       if (!firebaseUser || !currentProfile) {
         setShowAuthModal(true);
         return false;
       }
       const cleanRef = reference.trim().slice(0, 150);
       if (!cleanRef) return false;
-
       if (
         recordedPaystackRefsRef.current.has(cleanRef) ||
         transactions.some((t) => t.reference === cleanRef && t.status === 'completed')
       ) {
-        pushToast(`Paystack reference ${cleanRef} is already credited to your KFX Wallet.`, 'info');
+        pushToast(\`Paystack reference \${cleanRef} is already credited to your KFX Wallet.\`, 'info');
         return true;
       }
 
       try {
+        // The Worker independently verifies Paystack and atomically credits Firestore.
+        // The browser deliberately performs no completed-deposit write or balance increment.
         const verifyRes = await verifyPaystackReferenceWithServer({
           reference: cleanRef,
           userId: currentProfile.uid,
@@ -15712,55 +15713,32 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         if (!verifyRes.ok || !verifyRes.verified) {
           const statusState = verifyRes.paymentStatus;
           if (statusState === 'cancelled') {
-            pushToast(
-              verifyRes.error || 'Payment was cancelled on Paystack before completion.',
-              'info'
-            );
+            pushToast(verifyRes.error || 'Payment was cancelled on Paystack before completion.', 'info');
           } else if (statusState === 'failed') {
-            pushToast(
-              verifyRes.error ||
-                'Paystack reported that this transaction failed. Please retry via Google Pay, Card, or Bank Transfer.',
-              'error'
-            );
+            pushToast(verifyRes.error || 'Paystack reported that this transaction failed. Please retry checkout.', 'error');
           } else {
-            pushToast(
-              verifyRes.error || 'Payment is still pending confirmation on Paystack.',
-              'warning'
-            );
+            pushToast(verifyRes.error || 'Payment is still pending confirmation on Paystack.', 'warning');
           }
           return false;
         }
 
-        // Deterministic deposit ID matching atomic auto-credit rule (^tx_dep_[a-zA-Z0-9_\-]+$)
-        const txId = buildPaystackDepositTxId(cleanRef);
-
-        if (canWriteUserCloudData(firebaseUser)) {
-          try {
-            const existingTxSnap = await getDocFromServer(doc(db, 'transactions', txId)).catch(() => null);
-            if (existingTxSnap?.exists() && existingTxSnap.data()?.status === 'completed') {
-              recordedPaystackRefsRef.current.add(cleanRef);
-              pushToast(
-                `Paystack reference ${cleanRef} is already credited to your KFX Wallet.`,
-                'info'
-              );
-              return true;
-            }
-          } catch {
-            // Continue with standard server checks below
-          }
+        const verifiedAmount = Number(verifyRes.amountNaira);
+        const creditedCoins = Number(verifyRes.amountCoins);
+        const nextBalance = Number(verifyRes.balance);
+        const txId = String(verifyRes.transactionId || '');
+        if (
+          !Number.isSafeInteger(verifiedAmount) || verifiedAmount < 100 ||
+          !Number.isFinite(creditedCoins) || creditedCoins <= 0 ||
+          !Number.isFinite(nextBalance) || nextBalance < 0 ||
+          !/^tx_dep_[a-zA-Z0-9_-]+$/.test(txId)
+        ) {
+          pushToast('The server returned an incomplete wallet confirmation. Please retry verification.', 'error');
+          return false;
         }
 
-        const verifiedAmount = Math.max(
-          100,
-          Math.round(Number(verifyRes.amountNaira || fallbackAmountNaira || 100))
-        );
         const paymentChannel = verifyRes.channel
           ? verifyRes.channel.replace(/_/g, ' ').toUpperCase()
           : 'PAYSTACK';
-        const creditedCoins = Math.max(1, nairaToCoins(verifiedAmount, coinEconomy.nairaPerCoin));
-        recordedPaystackRefsRef.current.add(cleanRef);
-
-        let nextBalance = Number(((currentProfile.kmCoins || 0) + creditedCoins).toFixed(2));
         const txRecord: TransactionRecord = {
           id: txId,
           userId: currentProfile.uid,
@@ -15770,49 +15748,11 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           amountNaira: verifiedAmount,
           status: 'completed',
           reference: cleanRef,
-          payoutDestination: `Paystack Verified (${paymentChannel})`,
+          payoutDestination: \`Paystack Verified (\${paymentChannel})\`,
           adminAclUids: activeAdminAclUids,
+          createdAt: new Date(),
+          updatedAt: new Date(),
         };
-
-        if (canWriteUserCloudData(firebaseUser)) {
-          try {
-            const userRef = doc(db, 'users', currentProfile.uid);
-            const userSnap = await getDocFromServer(userRef);
-            if (!userSnap.exists()) {
-              recordedPaystackRefsRef.current.delete(cleanRef);
-              pushToast(
-                'Could not verify your live Kamweflex profile before crediting deposit. Click Retry Sync and verify reference again.',
-                'error'
-              );
-              return false;
-            }
-
-            const serverCoins = Number(userSnap.data()?.kmCoins || 0);
-            nextBalance = Number((serverCoins + creditedCoins).toFixed(2));
-
-            const batch = writeBatch(db);
-            batch.set(doc(db, 'transactions', txId), {
-              ...txRecord,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-            batch.update(userRef, {
-              kmCoins: increment(creditedCoins),
-              lastDepositTxId: txId,
-              updatedAt: serverTimestamp(),
-            });
-            await batch.commit();
-          } catch (err) {
-            recordedPaystackRefsRef.current.delete(cleanRef);
-            console.warn('Auto-verified deposit ledger sync notice:', err);
-            pushToast(
-              'Paystack verified your payment, but Kamweflex is temporarily unreachable. Keep your reference and click "Verify Reference" once reconnected.',
-              'warning'
-            );
-            return false;
-          }
-        }
-
         const uiTxRecord: TransactionRecord = {
           ...txRecord,
           amountLocal: verifiedAmount,
@@ -15821,6 +15761,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           exchangeRateCapturedAtMs: Date.now(),
         };
 
+        recordedPaystackRefsRef.current.add(cleanRef);
         setCloudTransactions((prev) => [
           uiTxRecord,
           ...prev.filter((t) => t.id !== txId && t.reference !== cleanRef),
@@ -15842,20 +15783,23 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
         await dispatchAdminAlert({
           type: 'deposit',
-          title: `✅ Auto-Credited Paystack Deposit: ₦${verifiedAmount.toLocaleString()}`,
-          body: `Paystack (${paymentChannel}) verified ₦${verifiedAmount.toLocaleString()} and auto-credited +${creditedCoins.toLocaleString()} KM Coins to "${txRecord.userName}" • Ref: ${cleanRef}`,
-          trackBadge: `Auto-Credited +${creditedCoins} KM Coins (${txRecord.userName})`,
+          title: \`✅ Auto-Credited Paystack Deposit: ₦\${verifiedAmount.toLocaleString()}\`,
+          body: \`Paystack (\${paymentChannel}) verified ₦\${verifiedAmount.toLocaleString()} and auto-credited +\${creditedCoins.toLocaleString()} KM Coins to "\${txRecord.userName}" • Ref: \${cleanRef}\`,
+          trackBadge: \`Auto-Credited +\${creditedCoins} KM Coins (\${txRecord.userName})\`,
           uploaderName: txRecord.userName,
           targetTab: AdminSectionTab.ARTISTS_VERIFICATIONS,
         });
 
         pushToast(
-          `Paystack verified (${paymentChannel})! +${creditedCoins.toLocaleString()} KM Coins (₦${verifiedAmount.toLocaleString()}) added directly to your wallet.`,
+          verifyRes.alreadyVerified
+            ? \`Paystack payment already credited. Wallet balance: \${nextBalance.toLocaleString()} KM Coins.\`
+            : \`Paystack verified (\${paymentChannel})! +\${creditedCoins.toLocaleString()} KM Coins (₦\${verifiedAmount.toLocaleString()}) added directly to your wallet.\`,
           'success'
         );
         return true;
-      } catch {
-        pushToast('Unable to reach Paystack verification endpoint.', 'error');
+      } catch (error) {
+        console.warn('Server-side Paystack deposit verification failed:', error);
+        pushToast('Unable to reach the secure Paystack wallet verification endpoint.', 'error');
         return false;
       }
     },
@@ -15864,7 +15808,6 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       currentProfile,
       isAdmin,
       transactions,
-      coinEconomy.nairaPerCoin,
       activeAdminAclUids,
       emitWs,
       dispatchAdminAlert,
