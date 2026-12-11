@@ -50,9 +50,20 @@ const callback = await fetch(base + "/auth/paystack/callback?reference=TEST_REF_
 assert(callback.status === 200 && (callback.headers.get("content-type") || "").includes("text/html"), "Paystack callback did not return HTML.");
 assert((callback.headers.get("cache-control") || "").includes("no-store"), "Paystack callback must not be cached.");
 
-const webhook = await fetch(base + "/api/paystack/webhook", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ event: "charge.success" }) });
+const unauthenticatedVerify = await fetch(base + "/api/paystack/verify", {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ reference: "TEST_REF_123" })
+});
+assert(unauthenticatedVerify.status === 401, "Paystack wallet verification must require Firebase authentication.");
+
+const webhook = await fetch(base + "/api/paystack/webhook", {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ event: "charge.success" })
+});
 const webhookBody = await webhook.json();
-assert(webhook.status === 503 && webhookBody.code === "WEBHOOK_FULFILLMENT_NOT_CONFIGURED", "Webhook must fail closed until durable fulfillment exists.");
+assert(webhook.status === 401 && webhookBody.error === "Invalid Paystack webhook signature.", "Webhook must reject unsigned requests.");
 
 const missing = await fetch(base + "/api/not-yet-migrated");
 const missingBody = await missing.json();
@@ -61,4 +72,4 @@ assert(missing.status === 501 && missingBody.code === "ROUTE_NOT_MIGRATED", "Unm
 const options = await fetch(base + "/api/paystack/config", { method: "OPTIONS", headers: { origin, "access-control-request-method": "GET" } });
 assert(options.status === 204 && options.headers.get("access-control-allow-origin") === origin, "CORS preflight failed.");
 
-console.log("Worker smoke tests passed: health, ping, app version, Gemini/Spotify diagnostics, Paystack config/callback, fail-closed webhook, unmigrated route, and CORS.");
+console.log("Worker smoke tests passed: health, ping, app version, Gemini/Spotify diagnostics, Paystack config/callback, signed webhook rejection, unauthenticated verification, unmigrated route, and CORS.");
