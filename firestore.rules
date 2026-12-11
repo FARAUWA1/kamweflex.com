@@ -1495,21 +1495,6 @@ service cloud.firestore {
                   'updatedAt'
                 ])
               ) || (
-                // Action 5: Owner auto-credits verified Paystack deposit atomically (Pillar 7 existsAfter + anti-replay)
-                isOwner(userId) &&
-                existing().status == 'active' &&
-                incoming().role == existing().role &&
-                incoming().status == existing().status &&
-                incoming().artistVerified == existing().artistVerified &&
-                'lastDepositTxId' in incoming() &&
-                isValidId(incoming().lastDepositTxId) &&
-                incoming().lastDepositTxId.matches('^tx_dep_[a-zA-Z0-9_\\-]+$') &&
-                (!('lastDepositTxId' in existing()) || incoming().lastDepositTxId != existing().lastDepositTxId) &&
-                !exists(/databases/$(database)/documents/transactions/$(incoming().lastDepositTxId)) &&
-                existsAfter(/databases/$(database)/documents/transactions/$(incoming().lastDepositTxId)) &&
-                matchesUserTxAfter(getAfter(/databases/$(database)/documents/transactions/$(incoming().lastDepositTxId)).data, userId, 'deposit', incoming(), existing()) &&
-                incoming().diff(existing()).affectedKeys().hasOnly(['kmCoins', 'lastDepositTxId', 'updatedAt'])
-              ) || (
                 // Action 6: Owner auto-refunds failed AI Sync KM Coin charge atomically when failedRequestRefund is enabled (non-replayable 1:1 tx_airf_ binding)
                 isOwner(userId) &&
                 existing().status == 'active' &&
@@ -1759,6 +1744,42 @@ service cloud.firestore {
                   incoming().diff(existing()).affectedKeys().hasOnly(['downloads', 'updatedAt'])
                 ) || (
                   // Action 5: User flags violating track
+                  existing().status == 'approved' &&
+                  incoming().flagged == true &&
+                  incoming().diff(existing()).affectedKeys().hasOnly(['flagged', 'updatedAt'])
+                )
+              )
+            )
+          )
+        )
+      )
+    );
+
+      allow delete: if isValidId(trackId) && (
+        isSuperAdminEmail() || (
+          !('isPremium' in existing() && existing().isPremium == true && existing().status == 'approved') && (
+            isAdmin() || (isAuthenticatedAccount() && existing().uploaderId == request.auth.uid && existing().status == 'pending')
+          )
+        )
+      );
+    }
+
+    // 4. /transactions/{txId}
+    match /transactions/{txId} {
+      allow get: if isSignedIn() && isValidId(txId) && (resource == null || existing().userId == request.auth.uid || ('recipientId' in existing() && existing().recipientId == request.auth.uid) || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || ('recipientId' in existing() && existing().recipientId == request.auth.uid) || isSuperAdminEmail() || isInAdminAcl(existing()));
+
+      allow create: if isAuthenticatedAccount() && isValidId(txId) && isValidTransaction(incoming()) &&
+        incoming().id == txId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            incoming().userId == request.auth.uid &&
+            exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' && (
+              (incoming().type in ['deposit', 'withdrawal'] && incoming().status == 'pending') ||
+              (
+                                  // Action 5: User flags violating track
                   existing().status == 'approved' &&
                   incoming().flagged == true &&
                   incoming().diff(existing()).affectedKeys().hasOnly(['flagged', 'updatedAt'])
