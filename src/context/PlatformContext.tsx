@@ -15698,7 +15698,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         recordedPaystackRefsRef.current.has(cleanRef) ||
         transactions.some((t) => t.reference === cleanRef && t.status === 'completed')
       ) {
-        pushToast(\`Paystack reference \${cleanRef} is already credited to your KFX Wallet.\`, 'info');
+        pushToast(`Paystack reference ${cleanRef} is already credited to your KFX Wallet.`, 'info');
         return true;
       }
 
@@ -15748,7 +15748,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           amountNaira: verifiedAmount,
           status: 'completed',
           reference: cleanRef,
-          payoutDestination: \`Paystack Verified (\${paymentChannel})\`,
+          payoutDestination: `Paystack Verified (${paymentChannel})`,
           adminAclUids: activeAdminAclUids,
           createdAt: new Date(),
           updatedAt: new Date(),
@@ -15783,17 +15783,17 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
         await dispatchAdminAlert({
           type: 'deposit',
-          title: \`✅ Auto-Credited Paystack Deposit: ₦\${verifiedAmount.toLocaleString()}\`,
-          body: \`Paystack (\${paymentChannel}) verified ₦\${verifiedAmount.toLocaleString()} and auto-credited +\${creditedCoins.toLocaleString()} KM Coins to "\${txRecord.userName}" • Ref: \${cleanRef}\`,
-          trackBadge: \`Auto-Credited +\${creditedCoins} KM Coins (\${txRecord.userName})\`,
+          title: `✅ Auto-Credited Paystack Deposit: ₦${verifiedAmount.toLocaleString()}`,
+          body: `Paystack (${paymentChannel}) verified ₦${verifiedAmount.toLocaleString()} and auto-credited +${creditedCoins.toLocaleString()} KM Coins to "${txRecord.userName}" • Ref: ${cleanRef}`,
+          trackBadge: `Auto-Credited +${creditedCoins} KM Coins (${txRecord.userName})`,
           uploaderName: txRecord.userName,
           targetTab: AdminSectionTab.ARTISTS_VERIFICATIONS,
         });
 
         pushToast(
           verifyRes.alreadyVerified
-            ? \`Paystack payment already credited. Wallet balance: \${nextBalance.toLocaleString()} KM Coins.\`
-            : \`Paystack verified (\${paymentChannel})! +\${creditedCoins.toLocaleString()} KM Coins (₦\${verifiedAmount.toLocaleString()}) added directly to your wallet.\`,
+            ? `Paystack payment already credited. Wallet balance: ${nextBalance.toLocaleString()} KM Coins.`
+            : `Paystack verified (${paymentChannel})! +${creditedCoins.toLocaleString()} KM Coins (₦${verifiedAmount.toLocaleString()}) added directly to your wallet.`,
           'success'
         );
         return true;
