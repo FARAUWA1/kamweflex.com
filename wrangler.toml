@@ -1,0 +1,7 @@
+name = "kamweflex-backend"
+main = "src/worker/index.ts"
+compatibility_date = "2026-12-11"
+
+[vars]
+FIREBASE_PROJECT_ID = "kamweflex-bf4ae"
+APP_ORIGIN = "https://kamweflex-bf4ae.web.app"
