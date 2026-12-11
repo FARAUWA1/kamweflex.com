@@ -8,6 +8,10 @@ export interface Env {
   FIREBASE_PROJECT_ID?: string;
   FIREBASE_DATABASE_ID?: string;
   APP_ORIGIN?: string;
+  GEMINI_API_KEY?: string;
+  SPOTIFY_CLIENT_ID?: string;
+  SPOTIFY_CLIENT_SECRET?: string;
+  SPOTIFY_REDIRECT_URI?: string;
 }
 
 const json = (data: unknown, status = 200, headers: HeadersInit = {}) =>
@@ -57,7 +61,48 @@ async function paystack(path: string, env: Env, init: RequestInit = {}) {
 async function handle(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname;
-  if (request.method === "GET" && path === "/health") return json({ ok: true, service: "kamweflex-backend", runtime: "cloudflare-workers" });
+  if (request.method === "GET" && (path === "/health" || path === "/api/ping")) {
+    return json({
+      ok: true,
+      service: "kamweflex-backend",
+      platform: "kamweflex.com",
+      runtime: "cloudflare-workers",
+      wsSupported: false,
+      serverless: true,
+      timestamp: new Date().toISOString(),
+      ...(path === "/api/ping" ? { presence: { activeListeners: 0, syncParticipants: 0 } } : {}),
+    });
+  }
+  if (request.method === "GET" && path === "/api/app-version") {
+    return json({
+      ok: true,
+      appName: "kamweflex",
+      buildId: "cloudflare-worker",
+      liveUrl: env.APP_ORIGIN?.split(",")[0]?.trim() || "https://kamweflex-bf4ae.web.app",
+      runtime: "cloudflare-workers",
+      timestamp: new Date().toISOString(),
+    });
+  }
+  if (request.method === "GET" && path === "/api/gemini/status") {
+    const configured = Boolean((env.GEMINI_API_KEY || "").trim());
+    return json({
+      configured,
+      available: configured,
+      provider: "gemini",
+      primaryModel: "gemini",
+      capabilities: ["ai-agent", "voice-ask", "tts", "lyrics-sync"],
+      timestamp: new Date().toISOString(),
+    });
+  }
+  if (request.method === "GET" && path === "/api/spotify/status") {
+    const clientId = (env.SPOTIFY_CLIENT_ID || "").trim();
+    const clientSecret = (env.SPOTIFY_CLIENT_SECRET || "").trim();
+    return json({
+      configured: Boolean(clientId && clientSecret),
+      hasClientId: Boolean(clientId),
+      redirectUri: (env.SPOTIFY_REDIRECT_URI || `${url.origin}/api/spotify/callback`).trim(),
+    });
+  }
 
   // Paystack redirects here after checkout. The callback never credits a wallet;
   // the signed-in app must independently verify the reference before fulfillment.
