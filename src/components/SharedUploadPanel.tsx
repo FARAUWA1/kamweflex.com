@@ -28,6 +28,14 @@ import { UploadProgressPanel } from './UploadProgressPanel';
 
 const MAX_CANVAS_DURATION_SECONDS = 10;
 
+function safeUploadMessage(raw: string, fallback: string): string {
+  const cleaned = sanitizeKamweflexText(raw).replace(/https?:\/\/\S+/gi, '[private link]').trim();
+  if (!cleaned || /(api[_ -]?key|secret|token|stack|trace|firebase|firestore|cloud storage|bucket|internal server|service account|authorization|bearer)/i.test(cleaned)) {
+    return fallback;
+  }
+  return cleaned.slice(0, 220);
+}
+
 function detectVideoMetadata(file: File): Promise<{ duration: number; width: number; height: number } | null> {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file);
@@ -527,8 +535,7 @@ export const SharedUploadPanel: React.FC<SharedUploadPanelProps> = ({
         onSuccess?.(publishedTitle);
       } else {
         setUploadErrorMsg(
-          regError ||
-            'Release registration could not be confirmed on Kamweflex yet. Your uploaded media and form details are preserved — click Retry Now.'
+          safeUploadMessage(regError, 'Release registration could not be confirmed. Your selected files are preserved; please retry.')
         );
       }
     } catch (err) {
@@ -538,7 +545,7 @@ export const SharedUploadPanel: React.FC<SharedUploadPanelProps> = ({
       const errText = isCanceled
         ? 'Upload canceled. Any completed upload parts are saved so you can retry safely.'
         : err instanceof Error
-        ? sanitizeKamweflexText(err.message).replace(/(?:https?:\\/\\/|\\b[A-Z0-9_]*(?:API[_-]?KEY|SECRET|TOKEN)[A-Z0-9_]*\\b|\\b(?:stack|trace|internal server|Firestore|Firebase|bucket|service account)\\b)[^ ]*/gi, 'private system detail')
+        ? safeUploadMessage(err.message, 'Release upload failed. Please check your connection and retry.')
         : 'Release upload failed. Please check your connection and retry.';
       setUploadErrorMsg(errText);
       pushToast(errText, isCanceled ? 'warning' : 'error');
