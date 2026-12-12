@@ -1298,11 +1298,13 @@ class KamweflexRepository(
         val cleanReason = reason.trim().ifBlank { "Withdrawal request declined by KamweFlex Admin." }.take(580)
         return try {
             val ref = db.collection("transactions").document(txId)
+            var withdrawalUserId = ""
             db.runTransaction { transaction ->
                 val snap = transaction.get(ref)
                 if (!snap.exists() || snap.getString("type") != "withdrawal" || snap.getString("status") != "pending") {
                     throw IllegalStateException("This withdrawal is no longer pending.")
                 }
+                withdrawalUserId = snap.getString("userId").orEmpty()
                 transaction.update(
                     ref,
                     mapOf(
@@ -1314,7 +1316,7 @@ class KamweflexRepository(
             }.await()
             realtimeSync.emitPlatformEvent("withdrawal_reviewed") {
                 put("txId", txId)
-                put("userId", snap.getString("userId").orEmpty())
+                put("userId", withdrawalUserId)
                 put("status", "rejected")
                 put("rejectionReason", cleanReason)
             }
@@ -3153,11 +3155,13 @@ class KamweflexRepository(
         val cleanReason = reason.trim().ifBlank { "Replacement media did not pass Admin quality review." }.take(580)
         return try {
             val ref = db.collection("mediaRepairRequests").document(reqId)
+            var repairedTrackId = ""
             db.runTransaction { transaction ->
                 val snap = transaction.get(ref)
                 if (!snap.exists() || snap.getString("status") != "pending") {
                     throw IllegalStateException("This repair request is no longer pending.")
                 }
+                repairedTrackId = snap.getString("trackId").orEmpty()
                 transaction.update(
                     ref,
                     mapOf(
@@ -3171,7 +3175,7 @@ class KamweflexRepository(
             }.await()
             realtimeSync.emitPlatformEvent("media_repair_reviewed") {
                 put("reqId", reqId)
-                put("trackId", snap.getString("trackId").orEmpty())
+                put("trackId", repairedTrackId)
                 put("status", "rejected")
                 put("rejectionReason", cleanReason)
             }
