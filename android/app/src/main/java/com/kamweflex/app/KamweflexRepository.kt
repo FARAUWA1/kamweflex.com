@@ -1250,7 +1250,7 @@ class KamweflexRepository(
                     "accountNumber" to accountNumber.take(20),
                     "accountName" to accountName.take(140),
                     "payoutDestination" to "$bankName • $accountNumber • $accountName".take(230),
-                    "adminAclUids" to activeAdminAclUids,
+                    "adminAclUids" to emptyList<String>(),
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -3050,7 +3050,7 @@ class KamweflexRepository(
                 "currentMediaUrl" to curMedia,
                 "status" to "pending",
                 "chargedCoins" to 0,
-                "adminAclUids" to emptyList<String>(),
+                "adminAclUids" to activeAdminAclUids,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
