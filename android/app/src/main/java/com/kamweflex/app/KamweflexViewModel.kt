@@ -47,6 +47,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     val playlists = repository.playlists
     val streamCharges = repository.streamCharges
     val transactions = repository.transactions
+    val verificationRequests = repository.verificationRequests
     val liveBroadcasts = repository.liveBroadcasts
     val activeBroadcastComments = repository.activeBroadcastComments
     val activeBroadcastViewers = repository.activeBroadcastViewers
