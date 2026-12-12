@@ -1507,6 +1507,7 @@ service cloud.firestore {
               isSuperAdminEmail() ||
               (
                 isAdmin() &&
+                existing().role in ['listener', 'artist'] &&
                 incoming().role in ['listener', 'artist'] &&
                 incoming().diff(existing()).affectedKeys().hasOnly([
                   'role', 'artistVerified', 'artistActivationStatus', 'stageName', 'updatedAt'
