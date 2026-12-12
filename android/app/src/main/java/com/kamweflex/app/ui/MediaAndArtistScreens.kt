@@ -643,8 +643,8 @@ fun SocialFeedScreen(
                             enabled = commentDraft.isNotBlank() && !commentSending,
                             onClick = {
                                 commentSending = true
-                                vm.addCommunityPostComment(post.id, commentDraft) {
-                                    commentDraft = ""
+                                vm.addCommunityPostComment(post.id, commentDraft) { success ->
+                                    if (success) commentDraft = ""
                                     commentSending = false
                                 }
                             },
