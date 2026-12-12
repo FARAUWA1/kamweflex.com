@@ -2414,6 +2414,14 @@ export const AdminDashboard: React.FC = () => {
                               ) : (
                                 <audio controls preload="metadata" src={proposedMediaSrc} className="w-full h-9" />
                               ))}
+                        {req.proposedCanvasUrl && (
+                          <div className="mt-3 space-y-1">
+                            <div className="text-[10px] font-extrabold uppercase tracking-wider text-violet-600 dark:text-violet-400">
+                              Proposed Canvas Background Video
+                            </div>
+                            <video controls muted loop playsInline preload="metadata" src={req.proposedCanvasUrl} className="w-full max-h-40 rounded-lg bg-black" />
+                          </div>
+                        )}
                           </div>
                         </div>
 
