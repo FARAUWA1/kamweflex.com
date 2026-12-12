@@ -208,6 +208,7 @@ fun ArtistStudioScreen(
     var lyricsInput by remember { mutableStateOf("") }
     var pickedMediaUri by remember { mutableStateOf<Uri?>(null) }
     var pickedCoverUri by remember { mutableStateOf<Uri?>(null) }
+    var pickedCanvasUri by remember { mutableStateOf<Uri?>(null) }
     var uploading by remember { mutableStateOf(false) }
     var uploadProgress by remember { mutableIntStateOf(0) }
 
@@ -270,6 +271,12 @@ fun ArtistStudioScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) pickedCoverUri = uri
+    }
+
+    val canvasPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) pickedCanvasUri = uri
     }
 
     val repairMediaPickerLauncher = rememberLauncherForActivityResult(
@@ -645,6 +652,7 @@ fun ArtistStudioScreen(
                                         .clickable {
                                             mediaType = id
                                             pickedMediaUri = null
+                                            pickedCanvasUri = null
                                         }
                                         .padding(vertical = 9.dp),
                                     contentAlignment = Alignment.Center
@@ -744,6 +752,19 @@ fun ArtistStudioScreen(
                         }
                         Spacer(Modifier.height(8.dp))
                         OutlinedButton(
+                            onClick = { canvasPickerLauncher.launch(arrayOf("video/*")) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.CloudUpload, null, tint = palette.secondaryAccent, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(text = if (pickedCanvasUri != null) "Canvas Video Selected ✓" else "Select Canvas Video (optional)", color = if (pickedCanvasUri != null) palette.secondaryAccent else palette.textPrimary)
+                        }
+                        pickedCanvasUri?.let { uri ->
+                            val name = remember(uri) { uploadUriDisplayName(uploadContext, uri) ?: "Selected Canvas video" }
+                            Text("Canvas video: $name", color = palette.secondaryAccent, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
                             onClick = { coverPickerLauncher.launch(arrayOf("image/*")) },
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -806,6 +827,7 @@ fun ArtistStudioScreen(
                                     isPremium = isPremium,
                                     mediaUri = uri,
                                     coverUri = pickedCoverUri,
+                                    canvasUri = pickedCanvasUri,
                                     autoDistribute = autoDistribute,
                                     onProgress = { progress -> uploadProgress = progress.coerceIn(0, 100) }
                                 ) { ok, _ ->
@@ -818,6 +840,7 @@ fun ArtistStudioScreen(
                                         lyricsInput = ""
                                         pickedMediaUri = null
                                         pickedCoverUri = null
+                                        pickedCanvasUri = null
                                         uploadProgress = 0
                                         activeTab = "releases"
                                     }
