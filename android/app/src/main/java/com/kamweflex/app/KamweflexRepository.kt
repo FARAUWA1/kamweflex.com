@@ -634,6 +634,7 @@ class KamweflexRepository(
                         proposedCoverUrl = d.getString("proposedCoverUrl") ?: "",
 
                         proposedCoverStoragePath = d.getString("proposedCoverStoragePath") ?: "",
+                        proposedCanvasUrl = d.getString("proposedCanvasUrl") ?: "",
                         note = d.getString("note") ?: "",
                         chargedCoins = safeDouble(d, "chargedCoins", 0.0),
                         rejectionReason = d.getString("rejectionReason") ?: "",
@@ -708,6 +709,7 @@ class KamweflexRepository(
                     proposedCoverUrl = d.getString("proposedCoverUrl") ?: "",
 
                     proposedCoverStoragePath = d.getString("proposedCoverStoragePath") ?: "",
+                        proposedCanvasUrl = d.getString("proposedCanvasUrl") ?: "",
                     note = d.getString("note") ?: "",
                     chargedCoins = safeDouble(d, "chargedCoins", 0.0),
                     rejectionReason = d.getString("rejectionReason") ?: "",
