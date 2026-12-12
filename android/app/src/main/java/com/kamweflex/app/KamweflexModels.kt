@@ -97,6 +97,8 @@ data class SongLyricsRecord(
     val lyricsText: String = "",
     val syncedLyrics: List<KaraokeLyricLine> = emptyList(),
     val status: String = "published",
+    val approvalState: String = "approved",
+    val rejectionReason: String = "",
     val syncStatus: String = "idle",
     val syncMode: String = "ai",
     val language: String = "English",
