@@ -3526,6 +3526,16 @@ class KamweflexRepository(
         }
         val validMethod = syncMethod.takeIf { it in listOf("ai", "tap", "manual", "word") } ?: "manual"
         val nowIso = java.time.Instant.now().toString()
+        val activeAdminAclUids = runCatching {
+            db.collection("users").whereEqualTo("status", "active").limit(500).get().await().documents.mapNotNull { adminDoc ->
+                val role = adminDoc.getString("role").orEmpty()
+                val scopes = adminDoc.get("assignedAdminScopes") as? List<*>
+                val adminUid = adminDoc.getString("uid") ?: adminDoc.id
+                if ((role == "admin" || !scopes.isNullOrEmpty()) && adminUid.matches(Regex("^[A-Za-z0-9_-]{1,128}$"))) adminUid else null
+            }
+        }.getOrDefault(emptyList()).let { found ->
+            (found + if (isAdmin) listOf(user.uid) else emptyList()).distinct().take(20)
+        }
 
         return try {
             val lyricsRef = db.collection("songLyrics").document(track.id)
@@ -3578,6 +3588,7 @@ class KamweflexRepository(
                     "lastEditedByUid" to user.uid,
                     "lastEditedByName" to (prof?.effectiveName ?: "Kamweflex Artist").take(120),
                     "lastEditedByRole" to if (isAdmin) "admin" else "artist",
+                    "adminAclUids" to activeAdminAclUids,
                     "version" to 1,
                     "updatedAtIso" to nowIso,
                     "createdAt" to FieldValue.serverTimestamp(),
