@@ -1125,14 +1125,14 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun createCommunityPost(caption: String, track: Track, onPublished: () -> Unit = {}) {
+    fun createCommunityPost(caption: String, track: Track?, postType: String, onPublished: () -> Unit = {}) {
         if (currentUser.value == null) {
             _showAuthModal.value = true
             pushToast("Sign in to publish a community update.", ToastTone.WARNING)
             return
         }
         viewModelScope.launch {
-            val result = repository.createCommunityPost(caption, track)
+            val result = repository.createCommunityPost(caption, track, postType)
             result.onSuccess {
                 pushToast("Your update has been published to the Community Feed.", ToastTone.SUCCESS)
                 onPublished()
