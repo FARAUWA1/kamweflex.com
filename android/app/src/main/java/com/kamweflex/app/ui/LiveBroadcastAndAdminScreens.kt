@@ -123,6 +123,7 @@ import com.kamweflex.app.LiveBroadcastViewer
 import com.kamweflex.app.LiveMusicChallenge
 import com.kamweflex.app.LiveSongRequest
 import com.kamweflex.app.MediaRepairRequestItem
+import com.kamweflex.app.ArtistVerificationRequestItem
 import com.kamweflex.app.LiveStageGuest
 import com.kamweflex.app.OnlinePresenceUser
 import com.kamweflex.app.PlayerSnapshot
@@ -2681,6 +2682,7 @@ fun AdminCenterScreen(
     allTracks: List<Track>,
     allUsers: List<UserPublicProfile>,
     transactions: List<TransactionRecord>,
+    verificationRequests: List<ArtistVerificationRequestItem>,
     repairRequests: List<MediaRepairRequestItem>,
     songLyricsMap: Map<String, SongLyricsRecord> = emptyMap(),
     onlineUsers: List<OnlinePresenceUser>,
@@ -2738,6 +2740,7 @@ fun AdminCenterScreen(
                 "tracks" to "Tracks (${pendingTracks.count { it.status == "pending" }} pending)",
                 "banner" to "Banner",
                 "artists" to "Artists (${allUsers.size})",
+                "verification" to "Artist Requests (${verificationRequests.size})",
                 "payouts" to "Transactions (${transactions.size})",
                 "repairs" to "Media Repairs (${repairRequests.count { it.status == "pending" }})",
                 "lyrics" to "Lyrics (${songLyricsMap.values.count { it.status == "pending_review" }} pending)",
@@ -2958,6 +2961,64 @@ fun AdminCenterScreen(
                                 modifier = Modifier.height(32.dp)
                             ) {
                                 Text(if (user.artistVerified) "Revoke" else "Verify", color = palette.primaryAccent, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+
+                "verification" -> {
+                    if (verificationRequests.isEmpty()) {
+                        item {
+                            Text("No pending artist activation or verification requests.", color = palette.textMuted, modifier = Modifier.padding(16.dp))
+                        }
+                    } else {
+                        items(verificationRequests, key = { it.id }) { request ->
+                            Column(
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                    .background(palette.surface).padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text(request.stageName, color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Text("Applicant: ${request.legalName}", color = palette.textPrimary, fontSize = 12.sp)
+                                Text(request.email, color = palette.textMuted, fontSize = 11.sp)
+                                if (request.phone.isNotBlank()) Text("Phone: ${request.phone}", color = palette.textMuted, fontSize = 11.sp)
+                                Text("${request.country} · ${request.genre}", color = palette.primaryAccent, fontSize = 11.sp)
+                                if (request.note.isNotBlank()) Text("Applicant note: ${request.note}", color = palette.textMuted, fontSize = 11.sp)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = {
+                                            scope.launch {
+                                                vm.repository.reviewArtistVerificationRequest(request, "approved")
+                                                    .onSuccess { vm.pushToast("${request.stageName} approved as an artist.", ToastTone.SUCCESS) }
+                                                    .onFailure { vm.pushToast(it.message ?: "Could not approve artist request.", ToastTone.ERROR) }
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(50),
+                                        colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
+                                        contentPadding = PaddingValues(horizontal = 12.dp),
+                                        modifier = Modifier.height(34.dp)
+                                    ) {
+                                        Icon(Icons.Default.CheckCircle, null, modifier = Modifier.size(14.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Approve", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            scope.launch {
+                                                vm.repository.reviewArtistVerificationRequest(request, "rejected")
+                                                    .onSuccess { vm.pushToast("${request.stageName} request rejected.", ToastTone.INFO) }
+                                                    .onFailure { vm.pushToast(it.message ?: "Could not reject artist request.", ToastTone.ERROR) }
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(50),
+                                        contentPadding = PaddingValues(horizontal = 12.dp),
+                                        modifier = Modifier.height(34.dp)
+                                    ) {
+                                        Icon(Icons.Default.Block, null, tint = palette.danger, modifier = Modifier.size(14.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Reject", color = palette.danger, fontSize = 11.sp)
+                                    }
+                                }
                             }
                         }
                     }
