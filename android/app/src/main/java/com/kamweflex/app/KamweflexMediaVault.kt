@@ -142,7 +142,7 @@ object KamweflexMediaVault {
             }
         }
         throw IllegalStateException(
-            "Upload finished, but Firebase Storage could not verify the object at bucket ${ref.bucket}, path ${ref.path}. Check the configured Storage bucket and Storage read rules, then retry.",
+            "Upload finished, but Kamweflex Cloud could not verify the object at bucket ${ref.bucket}, path ${ref.path}. Check the app's configured cloud bucket and read rules, then retry.",
             lastError
         )
     }
@@ -189,7 +189,7 @@ object KamweflexMediaVault {
             }
         }
         throw IllegalStateException(
-            "Kamweflex could not finish and verify the upload in bucket ${ref.bucket}, path ${ref.path}. Check the native app's Firebase Storage configuration and access rules.",
+            "Kamweflex could not finish and verify the upload in bucket ${ref.bucket}, path ${ref.path}. Check the native app's configured cloud bucket and access rules.",
             lastError
         )
     }
