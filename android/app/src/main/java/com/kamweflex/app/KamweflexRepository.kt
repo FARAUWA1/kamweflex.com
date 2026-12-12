@@ -2136,7 +2136,7 @@ class KamweflexRepository(
         challengeId: String,
         contestantUid: String
     ): Result<Unit> {
-        auth.currentUser ?: return Result.failure(IllegalStateException("Sign in to vote."))
+        val voter = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in to raise your hand."))
         return try {
             val chalRef = db.collection("liveBroadcasts").document(broadcastId)
                 .collection("challenges").document(challengeId)
@@ -2150,11 +2150,26 @@ class KamweflexRepository(
                         val ks = k?.toString() ?: return@mapNotNull null
                         ks to ((v as? Number)?.toInt() ?: 0)
                     }?.toMap() ?: emptyMap()).toMutableMap()
+                @Suppress("UNCHECKED_CAST")
+                val voterSelections = ((snap.get("voterSelections") as? Map<*, *>)
+                    ?.mapNotNull { (k, v) ->
+                        val uid = k?.toString() ?: return@mapNotNull null
+                        val selectedUid = v?.toString() ?: return@mapNotNull null
+                        uid to selectedUid
+                    }?.toMap() ?: emptyMap()).toMutableMap()
+                if (voterSelections.containsKey(voter.uid)) {
+                    throw IllegalStateException("You have already raised your hand for this challenge.")
+                }
+                if (!currentVotes.containsKey(contestantUid)) {
+                    throw IllegalArgumentException("This person is not a contestant in this challenge.")
+                }
+                voterSelections[voter.uid] = contestantUid
                 currentVotes[contestantUid] = (currentVotes[contestantUid] ?: 0) + 1
                 tx.update(
                     chalRef,
                     mapOf(
                         "contestantVotes" to currentVotes,
+                        "voterSelections" to voterSelections,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
