@@ -1716,14 +1716,14 @@ fun LiveTvScreen(
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(cName, color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                            Text("$votes audience votes", color = palette.primaryAccent, fontSize = 11.sp)
+                                            Text("$votes hands raised", color = palette.primaryAccent, fontSize = 11.sp)
                                         }
                                         OutlinedButton(
                                             onClick = { vm.voteInLiveChallenge(activeRoom.id, currentChallenge.id, cUid) },
                                             contentPadding = PaddingValues(horizontal = 8.dp),
                                             modifier = Modifier.height(30.dp)
                                         ) {
-                                            Text("Vote", color = palette.primaryAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                            Text("Raise Hand", color = palette.primaryAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                         }
                                         if (isHostOrAdmin) {
                                             Spacer(Modifier.width(4.dp))
@@ -1860,7 +1860,7 @@ fun LiveTvScreen(
                             }
                         } else {
                             Text(
-                                text = "When the artist launches a music battle between stage guests, you can vote here and watch the winner claim the gift prize!",
+                                text = "When the artist launches a music battle between stage guests, you can raise your hand for your favourite contestant and watch the audience vote count live!",
                                 color = palette.textMuted,
                                 fontSize = 12.sp
                             )
