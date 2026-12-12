@@ -754,6 +754,15 @@ fun ArtistStudioScreen(
                             )
                         }
                         Spacer(Modifier.height(8.dp))
+                        pickedMediaUri?.let { uri ->
+                            val name = remember(uri) { uploadUriDisplayName(uploadContext, uri) ?: "Selected media file" }
+                            Text("Media: $name", color = palette.primaryAccent, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        pickedCoverUri?.let { uri ->
+                            val name = remember(uri) { uploadUriDisplayName(uploadContext, uri) ?: "Selected cover artwork" }
+                            Text("Cover artwork: $name", color = palette.secondaryAccent, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        Spacer(Modifier.height(8.dp))
                         OutlinedTextField(
                             value = lyricsInput,
                             onValueChange = { lyricsInput = it },
