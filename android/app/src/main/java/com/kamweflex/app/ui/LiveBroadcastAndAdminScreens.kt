@@ -2985,6 +2985,23 @@ fun AdminCenterScreen(
                                 Button(
                                     onClick = {
                                         scope.launch {
+                                            val result = vm.repository.approveMediaRepairRequestFree(request.id)
+                                            result.onSuccess {
+                                                vm.pushToast("Repair approved and the release was updated. No coins charged.", ToastTone.SUCCESS)
+                                            }.onFailure {
+                                                vm.pushToast(it.message ?: "Could not approve repair request.", ToastTone.ERROR)
+                                            }
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
+                                    contentPadding = PaddingValues(horizontal = 12.dp),
+                                    modifier = Modifier.height(34.dp)
+                                ) {
+                                    Text("Approve Free & Apply", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Button(
+                                    onClick = {
+                                        scope.launch {
                                             val result = vm.repository.rejectMediaRepairRequest(
                                                 request.id,
                                                 "Replacement media did not pass Admin quality review."
