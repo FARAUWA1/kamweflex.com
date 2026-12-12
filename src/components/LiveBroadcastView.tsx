@@ -1,5 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  collection, doc, limit, onSnapshot, orderBy, query, runTransaction, serverTimestamp,
+} from 'firebase/firestore';
+import { db } from '../firebase';
+import {
   ArrowLeft,
   Ban,
   Camera,
@@ -82,6 +86,21 @@ const REPORT_REASONS = [
   'Copyright / Unauthorized Audio',
   'Other Safety Concern',
 ];
+
+interface LiveMusicChallengeRecord {
+  id: string;
+  broadcastId: string;
+  title: string;
+  category: string;
+  status: string;
+  giftName: string;
+  giftEmoji: string;
+  prizeCoins: number;
+  contestantUids: string[];
+  contestantNames: string[];
+  contestantVotes: Record<string, number>;
+  voterSelections: Record<string, string>;
+}
 
 type LiveFeedTab = 'for_you' | 'following' | 'popular';
 
@@ -221,6 +240,8 @@ export const LiveBroadcastView: React.FC = () => {
     []
   );
   const lastStageTapRef = useRef<number>(0);
+  const [activeChallenges, setActiveChallenges] = useState<LiveMusicChallengeRecord[]>([]);
+  const [votingChallengeId, setVotingChallengeId] = useState<string | null>(null);
 
   const handleStageTap = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
@@ -300,6 +321,71 @@ export const LiveBroadcastView: React.FC = () => {
 
   const currentFeedStream = feedStreams[activeFeedIndex] || null;
   const stageStream = isBroadcastingLive ? activeLiveBroadcast : activeLiveBroadcast || currentFeedStream;
+
+  useEffect(() => {
+    const broadcastId = stageStream?.id;
+    if (!broadcastId) {
+      setActiveChallenges([]);
+      return;
+    }
+    const challengesQuery = query(
+      collection(db, 'liveBroadcasts', broadcastId, 'challenges'),
+      orderBy('createdAtMs', 'desc'),
+      limit(8)
+    );
+    return onSnapshot(challengesQuery, (snapshot) => {
+      const records = snapshot.docs.map((challengeDoc) => {
+        const data = challengeDoc.data();
+        const votesRaw = data.contestantVotes && typeof data.contestantVotes === 'object' ? data.contestantVotes as Record<string, unknown> : {};
+        const selectionsRaw = data.voterSelections && typeof data.voterSelections === 'object' ? data.voterSelections as Record<string, unknown> : {};
+        return {
+          id: challengeDoc.id,
+          broadcastId,
+          title: String(data.title || 'Live Music Challenge'),
+          category: String(data.category || 'Freestyle'),
+          status: String(data.status || 'active'),
+          giftName: String(data.giftName || 'Live Gift'),
+          giftEmoji: String(data.giftEmoji || '🎁'),
+          prizeCoins: Math.max(0, Number(data.prizeCoins || 0)),
+          contestantUids: Array.isArray(data.contestantUids) ? data.contestantUids.map(String) : [],
+          contestantNames: Array.isArray(data.contestantNames) ? data.contestantNames.map(String) : [],
+          contestantVotes: Object.fromEntries(Object.entries(votesRaw).map(([uid, votes]) => [uid, Math.max(0, Number(votes) || 0)])),
+          voterSelections: Object.fromEntries(Object.entries(selectionsRaw).map(([uid, contestantUid]) => [uid, String(contestantUid)])),
+        } satisfies LiveMusicChallengeRecord;
+      });
+      setActiveChallenges(records.filter((challenge) => challenge.status === 'active'));
+    }, () => setActiveChallenges([]));
+  }, [stageStream?.id]);
+
+  const handleVoteInLiveChallenge = useCallback(async (challenge: LiveMusicChallengeRecord, contestantUid: string) => {
+    if (!firebaseUser) {
+      setShowAuthModal(true);
+      return;
+    }
+    if (challenge.status !== 'active' || challenge.voterSelections[firebaseUser.uid]) return;
+    setVotingChallengeId(challenge.id);
+    try {
+      const challengeRef = doc(db, 'liveBroadcasts', challenge.broadcastId, 'challenges', challenge.id);
+      await runTransaction(db, async (transaction) => {
+        const snapshot = await transaction.get(challengeRef);
+        if (!snapshot.exists() || snapshot.get('status') !== 'active') throw new Error('This challenge is no longer active.');
+        const data = snapshot.data();
+        const selections = { ...((data.voterSelections || {}) as Record<string, string>) };
+        if (selections[firebaseUser.uid]) throw new Error('You have already raised your hand for this challenge.');
+        const contestantUids = Array.isArray(data.contestantUids) ? data.contestantUids.map(String) : [];
+        if (!contestantUids.includes(contestantUid)) throw new Error('This person is not a contestant in this challenge.');
+        const votes = { ...((data.contestantVotes || {}) as Record<string, number>) };
+        votes[contestantUid] = Math.max(0, Number(votes[contestantUid] || 0)) + 1;
+        selections[firebaseUser.uid] = contestantUid;
+        transaction.update(challengeRef, { contestantVotes: votes, voterSelections: selections, updatedAt: serverTimestamp() });
+      });
+      pushToast('Your challenge vote has been counted.', 'success');
+    } catch (error) {
+      pushToast(error instanceof Error ? error.message : 'Could not submit your vote.', 'warning');
+    } finally {
+      setVotingChallengeId(null);
+    }
+  }, [firebaseUser, pushToast, setShowAuthModal]);
 
   const isHostOrAdminOnStage = Boolean(
     stageStream &&
@@ -2256,6 +2342,49 @@ export const LiveBroadcastView: React.FC = () => {
                     )}
                   </div>
                 </div>
+                {isActiveSlide && activeChallenges.length > 0 && (
+                  <div className="mt-3 rounded-2xl border border-[#FFD000]/35 bg-[#181818]/95 p-3 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <div className="text-[10px] font-black uppercase tracking-widest text-[#FFD000]">Live Challenge</div>
+                        <div className="text-xs text-zinc-400">Raise your hand once to support a contestant.</div>
+                      </div>
+                      <span className="text-[10px] font-bold text-emerald-400">{activeChallenges.length} active</span>
+                    </div>
+                    {activeChallenges.map((challenge) => {
+                      const mySelection = firebaseUser ? challenge.voterSelections[firebaseUser.uid] : '';
+                      return (
+                        <div key={challenge.id} className="rounded-xl bg-[#242424] border border-[#383838] p-3 space-y-2">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="text-sm font-extrabold text-white">{challenge.title}</div>
+                              <div className="text-[10px] text-zinc-400">{challenge.category} · Prize: {challenge.giftEmoji} {challenge.giftName} ({challenge.prizeCoins.toLocaleString()} KM Coins)</div>
+                            </div>
+                            <span className="text-[10px] font-black text-emerald-400 uppercase">Voting open</span>
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {challenge.contestantUids.map((uid, index) => {
+                              const name = challenge.contestantNames[index] || 'Contestant';
+                              const selected = mySelection === uid;
+                              const votes = challenge.contestantVotes[uid] || 0;
+                              return (
+                                <button key={uid} type="button" disabled={!firebaseUser || Boolean(mySelection) || votingChallengeId === challenge.id}
+                                  onClick={() => void handleVoteInLiveChallenge(challenge, uid)}
+                                  className={`min-h-[42px] rounded-xl border px-3 py-2 text-left flex items-center justify-between gap-2 transition ${selected ? 'border-[#1DB954] bg-[#1DB954]/15' : 'border-[#444] bg-[#202020] hover:border-[#FFD000]/70'} disabled:opacity-60`}>
+                                  <span className="min-w-0"><span className="block text-xs font-extrabold text-white truncate">{name}</span><span className="block text-[10px] text-zinc-400">{selected ? 'Your vote' : 'Raise hand'}</span></span>
+                                  <span className="text-xs font-mono-num font-black text-[#FFD000] shrink-0">{votes} votes</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <div className="text-[10px] text-zinc-500">
+                            {mySelection ? 'Your vote is recorded. You cannot vote again in this challenge.' : firebaseUser ? 'One vote per signed-in viewer.' : 'Sign in to vote in this challenge.'}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </section>
             );
           })}
