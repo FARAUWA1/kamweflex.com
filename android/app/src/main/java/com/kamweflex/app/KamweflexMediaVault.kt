@@ -132,7 +132,8 @@ object KamweflexMediaVault {
         folder: String,
         uploaderUid: String,
         preferredFileName: String? = null,
-        preferredMimeType: String? = null
+        preferredMimeType: String? = null,
+        onProgress: (Int) -> Unit = {}
     ): Result<VaultUploadResult> = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         KamweflexFirebase.ensureInitialized(appCtx)
@@ -205,7 +206,13 @@ object KamweflexMediaVault {
                 .setCustomMetadata("uploadId", mediaId)
                 .build()
             val storageRef = KamweflexFirebase.storage.reference.child(objectPath)
-            storageRef.putFile(uri, metadata).await()
+            val uploadTask = storageRef.putFile(uri, metadata)
+            uploadTask.addOnProgressListener { snapshot ->
+                val total = snapshot.totalByteCount
+                if (total > 0L) onProgress(((snapshot.bytesTransferred * 100L) / total).toInt().coerceIn(0, 100))
+            }
+            uploadTask.await()
+            onProgress(100)
             val downloadUrl = storageRef.downloadUrl.await().toString()
 
             Result.success(

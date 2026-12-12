@@ -1591,7 +1591,8 @@ class KamweflexRepository(
         mediaType: String,
         isPremium: Boolean,
         mediaUri: Uri,
-        coverUri: Uri?
+        coverUri: Uri?,
+        onProgress: (Int) -> Unit = {}
     ): Result<Track> = withContext(Dispatchers.IO) {
         val user = auth.currentUser ?: return@withContext Result.failure(IllegalStateException("Sign in required."))
         val prof = _currentProfile.value ?: return@withContext Result.failure(IllegalStateException("Profile loading."))
@@ -1649,7 +1650,8 @@ class KamweflexRepository(
                 vaultFolder = if (isVideo) "videos" else "tracks",
                 uploaderUid = user.uid,
                 fileNameHint = mediaInfo.first,
-                mimeTypeHint = mediaInfo.third
+                mimeTypeHint = mediaInfo.third,
+                onProgress = { progress -> onProgress((progress * if (coverUri != null) 85 else 95) / 100) }
             )
             val mediaDownloadUrl = uploadedMedia.url
             val resolvedStoragePath = uploadedMedia.storagePath
@@ -1672,7 +1674,8 @@ class KamweflexRepository(
                     vaultFolder = "covers",
                     uploaderUid = user.uid,
                     fileNameHint = coverInfo.first,
-                    mimeTypeHint = coverInfo.third
+                    mimeTypeHint = coverInfo.third,
+                    onProgress = { progress -> onProgress(85 + (progress * 14 / 100)) }
                 )
                 coverDownloadUrl = uploadedCover.url
                 coverStoragePath = uploadedCover.storagePath
@@ -2238,17 +2241,22 @@ class KamweflexRepository(
         vaultFolder: String,
         uploaderUid: String,
         fileNameHint: String,
-        mimeTypeHint: String
+        mimeTypeHint: String,
+        onProgress: (Int) -> Unit = {}
     ): VaultUploadResult {
         if (!storageBucketUnavailable && BuildConfig.FIREBASE_STORAGE_BUCKET.isNotBlank()) {
             val bucketResult = runCatching {
                 val ref = storage.reference.child(bucketPath)
-                context.contentResolver.openInputStream(uri)?.use { stream ->
-                    ref.putStream(
-                        stream,
-                        StorageMetadata.Builder().setContentType(mimeTypeHint).build()
-                    ).await()
-                } ?: throw IllegalStateException("Could not open selected media file.")
+                val uploadTask = ref.putFile(
+                    uri,
+                    StorageMetadata.Builder().setContentType(mimeTypeHint).build()
+                )
+                uploadTask.addOnProgressListener { snapshot ->
+                    val total = snapshot.totalByteCount
+                    if (total > 0L) onProgress(((snapshot.bytesTransferred * 100L) / total).toInt().coerceIn(0, 100))
+                }
+                uploadTask.await()
+                onProgress(100)
                 val downloadUrl = ref.downloadUrl.await().toString()
                 VaultUploadResult(
                     mediaId = bucketPath.substringAfterLast('/').substringBefore('.'),
@@ -2275,7 +2283,8 @@ class KamweflexRepository(
             folder = vaultFolder,
             uploaderUid = uploaderUid,
             preferredFileName = fileNameHint,
-            preferredMimeType = mimeTypeHint
+            preferredMimeType = mimeTypeHint,
+            onProgress = onProgress
         ).getOrThrow()
     }
 
