@@ -1,0 +1,53 @@
+name: Validate Kamweflex Live Room
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'src/components/LiveBroadcastView.tsx'
+      - 'src/components/LiveGiftVisuals.tsx'
+      - 'src/utils/liveBroadcastFilter.ts'
+      - 'src/utils/liveBroadcastFilter.test.ts'
+      - 'src/index.css'
+      - 'package.json'
+      - 'bun.lock'
+      - 'tsconfig.json'
+      - '.github/workflows/live-room-validation.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'src/components/LiveBroadcastView.tsx'
+      - 'src/components/LiveGiftVisuals.tsx'
+      - 'src/utils/liveBroadcastFilter.ts'
+      - 'src/utils/liveBroadcastFilter.test.ts'
+      - 'src/index.css'
+      - 'package.json'
+      - 'bun.lock'
+      - 'tsconfig.json'
+      - '.github/workflows/live-room-validation.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-live-room:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+      - name: Test live-session filtering and viewer deduplication
+        run: bun run test:live
+      - name: Type-check application
+        run: bun run lint
+      - name: Build production web app
+        run: bun run build
