@@ -1652,7 +1652,7 @@ class KamweflexRepository(
                 uploaderUid = user.uid,
                 fileNameHint = mediaInfo.first,
                 mimeTypeHint = mediaInfo.third,
-                onProgress = { progress -> onProgress((progress * (if (coverUri != null) 75 else if (canvasUri != null) 85 else 95)) / 100) }
+                onProgress = { progress -> onProgress((progress * (if (coverUri != null && canvasUri != null) 70 else if (coverUri != null) 85 else if (canvasUri != null) 80 else 95)) / 100) }
             )
             val mediaDownloadUrl = uploadedMedia.url
             val resolvedStoragePath = uploadedMedia.storagePath
@@ -1676,7 +1676,7 @@ class KamweflexRepository(
                     uploaderUid = user.uid,
                     fileNameHint = coverInfo.first,
                     mimeTypeHint = coverInfo.third,
-                    onProgress = { progress -> onProgress((if (canvasUri != null) 75 else 85) + (progress * (if (canvasUri != null) 10 else 14) / 100)) }
+                    onProgress = { progress -> onProgress((if (canvasUri != null) 70 else 85) + (progress * (if (canvasUri != null) 15 else 14) / 100)) }
                 )
                 coverDownloadUrl = uploadedCover.url
                 coverStoragePath = uploadedCover.storagePath
@@ -1701,7 +1701,7 @@ class KamweflexRepository(
                     uploaderUid = user.uid,
                     fileNameHint = canvasInfo.first,
                     mimeTypeHint = canvasInfo.third.ifBlank { "video/mp4" },
-                    onProgress = { progress -> onProgress((if (coverUri != null) 85 else 95) + (progress * 5 / 100)) }
+                    onProgress = { progress -> onProgress((if (coverUri != null) 85 else 80) + (progress * 14 / 100)) }
                 )
                 canvasDownloadUrl = uploadedCanvas.url
                 canvasStoragePath = uploadedCanvas.storagePath
@@ -1783,6 +1783,7 @@ class KamweflexRepository(
                 batch.set(trackRef, docData)
                 batch.update(userRef, userUpdates)
             }.await()
+            onProgress(100)
 
             realtimeSync.emitPlatformEvent("track_uploaded") {
                 put("trackId", trackId)
