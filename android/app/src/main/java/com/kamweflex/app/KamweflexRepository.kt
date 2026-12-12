@@ -660,11 +660,9 @@ class KamweflexRepository(
         } else {
             db.collection("tracks").whereArrayContains("adminAclUids", uid).limit(120)
         }
-        val lyricsQuery = if (isSuperAdmin) {
-            db.collection("songLyrics").whereEqualTo("status", "pending_review").limit(120)
-        } else {
-            db.collection("songLyrics").whereArrayContains("adminAclUids", uid).limit(120)
-        }
+        val lyricsQuery = db.collection("songLyrics")
+            .whereEqualTo("status", "pending_review")
+            .limit(120)
         adminRegistrations += lyricsQuery.addSnapshotListener { snap, _ ->
             if (snap == null) return@addSnapshotListener
             adminLyricsCache.clear()
