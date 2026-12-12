@@ -626,6 +626,14 @@ class KamweflexRepository(
                         proposedFeaturing = d.getString("proposedFeaturing") ?: "",
                         proposedProducer = d.getString("proposedProducer") ?: "",
                         proposedAlbum = d.getString("proposedAlbum") ?: "",
+
+                        proposedMediaUrl = d.getString("proposedMediaUrl") ?: "",
+
+                        proposedStoragePath = d.getString("proposedStoragePath") ?: "",
+
+                        proposedCoverUrl = d.getString("proposedCoverUrl") ?: "",
+
+                        proposedCoverStoragePath = d.getString("proposedCoverStoragePath") ?: "",
                         note = d.getString("note") ?: "",
                         chargedCoins = safeDouble(d, "chargedCoins", 0.0),
                         rejectionReason = d.getString("rejectionReason") ?: "",
@@ -692,6 +700,14 @@ class KamweflexRepository(
                     proposedFeaturing = d.getString("proposedFeaturing") ?: "",
                     proposedProducer = d.getString("proposedProducer") ?: "",
                     proposedAlbum = d.getString("proposedAlbum") ?: "",
+
+                    proposedMediaUrl = d.getString("proposedMediaUrl") ?: "",
+
+                    proposedStoragePath = d.getString("proposedStoragePath") ?: "",
+
+                    proposedCoverUrl = d.getString("proposedCoverUrl") ?: "",
+
+                    proposedCoverStoragePath = d.getString("proposedCoverStoragePath") ?: "",
                     note = d.getString("note") ?: "",
                     chargedCoins = safeDouble(d, "chargedCoins", 0.0),
                     rejectionReason = d.getString("rejectionReason") ?: "",
@@ -3158,6 +3174,65 @@ class KamweflexRepository(
                 put("trackId", snap.getString("trackId").orEmpty())
                 put("status", "rejected")
                 put("rejectionReason", cleanReason)
+            }
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun approveMediaRepairRequestFree(reqId: String): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
+        val profile = ensureAndGetProfile(user)
+            ?: return Result.failure(IllegalStateException("Admin profile is still loading."))
+        if (!profile.isPrivilegedAdmin) {
+            return Result.failure(IllegalStateException("Administrator access is required."))
+        }
+        return try {
+            val requestRef = db.collection("mediaRepairRequests").document(reqId)
+            var trackId = ""
+            db.runTransaction { transaction ->
+                val requestSnap = transaction.get(requestRef)
+                if (!requestSnap.exists() || requestSnap.getString("status") != "pending") {
+                    throw IllegalStateException("This repair request is no longer pending.")
+                }
+                trackId = requestSnap.getString("trackId").orEmpty()
+                if (trackId.isBlank()) throw IllegalStateException("The repair request has no valid release ID.")
+                val trackRef = db.collection("tracks").document(trackId)
+                val trackSnap = transaction.get(trackRef)
+                if (!trackSnap.exists()) throw IllegalStateException("The original release could not be found.")
+
+                val patch = mutableMapOf<String, Any>("updatedAt" to FieldValue.serverTimestamp())
+                requestSnap.getString("proposedMediaUrl")?.takeIf { it.isNotBlank() }?.let { mediaUrl ->
+                    patch["audioUrl"] = mediaUrl.take(1450)
+                    if (requestSnap.getString("mediaType") == "video") patch["videoUrl"] = mediaUrl.take(1450)
+                }
+                requestSnap.getString("proposedStoragePath")?.takeIf { it.isNotBlank() }?.let { patch["storagePath"] = it.take(1450) }
+                requestSnap.getString("proposedCoverUrl")?.takeIf { it.isNotBlank() }?.let { patch["coverUrl"] = it.take(4800) }
+                requestSnap.getString("proposedCoverStoragePath")?.takeIf { it.isNotBlank() }?.let { patch["coverStoragePath"] = it.take(1450) }
+                requestSnap.getString("proposedTitle")?.takeIf { it.isNotBlank() }?.let { patch["title"] = it.take(180) }
+                requestSnap.getString("proposedArtistName")?.takeIf { it.isNotBlank() }?.let { patch["artistName"] = it.take(140) }
+                if (requestSnap.contains("proposedFeaturing")) patch["featuring"] = requestSnap.getString("proposedFeaturing").orEmpty().take(140)
+                if (requestSnap.contains("proposedProducer")) patch["producer"] = requestSnap.getString("proposedProducer").orEmpty().take(140)
+                if (requestSnap.contains("proposedAlbum")) patch["album"] = requestSnap.getString("proposedAlbum").orEmpty().take(140)
+                if (patch.size == 1) throw IllegalStateException("This request contains no changes to apply.")
+
+                transaction.update(trackRef, patch)
+                transaction.update(
+                    requestRef,
+                    mapOf(
+                        "status" to "approved",
+                        "chargedCoins" to 0,
+                        "reviewedBy" to user.uid,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            realtimeSync.emitPlatformEvent("media_repair_reviewed") {
+                put("reqId", reqId)
+                put("trackId", trackId)
+                put("status", "approved")
+                put("chargedCoins", 0)
             }
             Result.success(Unit)
         } catch (t: Throwable) {
