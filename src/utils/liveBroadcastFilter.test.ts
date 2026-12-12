@@ -80,9 +80,15 @@ test('deduplicates viewers and excludes the host', () => {
   assert.equal(result.find((item) => item.uid === 'viewer-1')?.displayName, 'Viewer One (server)');
 });
 
-test('prunes stale Firestore viewers but keeps authoritative server viewers', () => {
+test('prunes stale or timestamp-less Firestore viewers but keeps authoritative server viewers', () => {
   const staleViewer = viewer({ uid: 'stale', lastSeenMs: NOW - 120_000, joinedAtMs: NOW - 130_000 });
+  const missingTimestampViewer = viewer({ uid: 'missing-time', lastSeenMs: 0, joinedAtMs: 0 });
   const freshServerViewer = viewer({ uid: 'server-fresh', lastSeenMs: NOW - 120_000, joinedAtMs: NOW - 130_000 });
-  const result = mergeDeduplicatedBroadcastViewers([staleViewer], [freshServerViewer], undefined, NOW);
+  const result = mergeDeduplicatedBroadcastViewers(
+    [staleViewer, missingTimestampViewer],
+    [freshServerViewer],
+    undefined,
+    NOW,
+  );
   assert.deepEqual(result.map((item) => item.uid), ['server-fresh']);
 });
