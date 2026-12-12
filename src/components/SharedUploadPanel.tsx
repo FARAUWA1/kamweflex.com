@@ -1135,6 +1135,8 @@ export const SharedUploadPanel: React.FC<SharedUploadPanelProps> = ({
             activeDetail={uploadDetail}
             primaryFile={upAudioFile}
             secondaryFile={upCoverFile}
+          tertiaryFile={upCanvasFile}
+          tertiaryLabel="Canvas video"
             secondaryLabel={upMediaType === 'video' ? 'Poster' : 'Cover'}
             isUploading={uploading}
             overallPercent={uploadProgress}

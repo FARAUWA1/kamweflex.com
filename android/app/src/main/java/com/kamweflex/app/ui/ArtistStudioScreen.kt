@@ -2,6 +2,7 @@ package com.kamweflex.app.ui
 
 import android.content.Intent
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -55,6 +56,7 @@ import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -127,6 +129,15 @@ private val GLOBAL_DSP_LIST = listOf(
     "netease" to "NetEase Cloud Music"
 )
 
+private fun uploadUriDisplayName(context: android.content.Context, uri: Uri?): String? {
+    if (uri == null) return null
+    return runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)) else null
+        }
+    }.getOrNull()?.takeIf { it.isNotBlank() } ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+}
+
 @Composable
 fun ArtistStudioScreen(
     vm: KamweflexViewModel,
@@ -140,6 +151,7 @@ fun ArtistStudioScreen(
     allowUploads: Boolean
 ) {
     val palette = LocalKamweflexColors.current
+    val uploadContext = LocalContext.current
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val playerSnapshot by vm.playerSnapshot.collectAsState()
@@ -742,6 +754,15 @@ fun ArtistStudioScreen(
                             )
                         }
                         Spacer(Modifier.height(8.dp))
+                        pickedMediaUri?.let { uri ->
+                            val name = remember(uri) { uploadUriDisplayName(uploadContext, uri) ?: "Selected media file" }
+                            Text("Media: $name", color = palette.primaryAccent, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        pickedCoverUri?.let { uri ->
+                            val name = remember(uri) { uploadUriDisplayName(uploadContext, uri) ?: "Selected cover artwork" }
+                            Text("Cover artwork: $name", color = palette.secondaryAccent, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        Spacer(Modifier.height(8.dp))
                         OutlinedTextField(
                             value = lyricsInput,
                             onValueChange = { lyricsInput = it },
@@ -751,6 +772,15 @@ fun ArtistStudioScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
                         Spacer(Modifier.height(12.dp))
+                        if (uploading) {
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth().height(4.dp),
+                                color = palette.primaryAccent,
+                                trackColor = palette.surfaceElevated
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text("Uploading media and registering release…", color = palette.primaryAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
                         Button(
                             enabled = allowUploads && !uploading && title.isNotBlank() && pickedMediaUri != null,
                             shape = RoundedCornerShape(50),
