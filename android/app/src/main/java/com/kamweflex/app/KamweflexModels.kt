@@ -249,6 +249,20 @@ data class TransactionRecord(
     val createdAtMs: Long = 0L
 )
 
+data class ArtistVerificationRequestItem(
+    val id: String = "",
+    val userId: String = "",
+    val stageName: String = "",
+    val legalName: String = "",
+    val email: String = "",
+    val phone: String = "",
+    val country: String = "",
+    val genre: String = "",
+    val note: String = "",
+    val status: String = "pending",
+    val createdAtMs: Long = 0L
+)
+
 data class StreamChargeState(
     val trackId: String = "",
     val highestMilestonePaid: Int = 0,
