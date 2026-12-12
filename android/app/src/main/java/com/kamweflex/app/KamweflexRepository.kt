@@ -866,7 +866,7 @@ class KamweflexRepository(
                 "id" to postRef.id,
                 "authorId" to user.uid,
                 "authorName" to profile.effectiveName.take(120),
-                "authorRole" to profile.role.takeIf { it in listOf("listener", "artist", "admin") } ?: "listener",
+                "authorRole" to (profile.role.takeIf { it in listOf("listener", "artist", "admin") } ?: "listener"),
                 "authorVerified" to profile.artistVerified,
                 "postType" to "listening_activity",
                 "caption" to cleanCaption,
