@@ -209,6 +209,7 @@ fun ArtistStudioScreen(
     var pickedMediaUri by remember { mutableStateOf<Uri?>(null) }
     var pickedCoverUri by remember { mutableStateOf<Uri?>(null) }
     var uploading by remember { mutableStateOf(false) }
+    var uploadProgress by remember { mutableIntStateOf(0) }
 
     // Karaoke Studio State
     var selectedKaraokeTrackId by remember(myAudioReleases) {
@@ -774,12 +775,18 @@ fun ArtistStudioScreen(
                         Spacer(Modifier.height(12.dp))
                         if (uploading) {
                             LinearProgressIndicator(
+                                progress = { uploadProgress / 100f },
                                 modifier = Modifier.fillMaxWidth().height(4.dp),
                                 color = palette.primaryAccent,
                                 trackColor = palette.surfaceElevated
                             )
                             Spacer(Modifier.height(6.dp))
-                            Text("Uploading media and registering release…", color = palette.primaryAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                if (uploadProgress >= 100) "Finalizing release…" else "Uploading media and cover artwork… $uploadProgress%",
+                                color = palette.primaryAccent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                         Button(
                             enabled = allowUploads && !uploading && title.isNotBlank() && pickedMediaUri != null,
@@ -787,6 +794,7 @@ fun ArtistStudioScreen(
                             onClick = {
                                 val uri = pickedMediaUri ?: return@Button
                                 uploading = true
+                                uploadProgress = 0
                                 vm.submitArtistUpload(
                                     title = title,
                                     artistName = artistName,
@@ -798,9 +806,11 @@ fun ArtistStudioScreen(
                                     isPremium = isPremium,
                                     mediaUri = uri,
                                     coverUri = pickedCoverUri,
-                                    autoDistribute = autoDistribute
+                                    autoDistribute = autoDistribute,
+                                    onProgress = { progress -> uploadProgress = progress.coerceIn(0, 100) }
                                 ) { ok, _ ->
                                     uploading = false
+                                    if (ok) uploadProgress = 100
                                     if (ok) {
                                         title = ""
                                         featuring = ""
@@ -808,6 +818,7 @@ fun ArtistStudioScreen(
                                         lyricsInput = ""
                                         pickedMediaUri = null
                                         pickedCoverUri = null
+                                        uploadProgress = 0
                                         activeTab = "releases"
                                     }
                                 }
