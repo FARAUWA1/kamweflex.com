@@ -3541,7 +3541,7 @@ class KamweflexRepository(
             val lyricsRef = db.collection("songLyrics").document(track.id)
             val existingSnap = runCatching { lyricsRef.get().await() }.getOrNull()
             val batch = db.batch()
-            if (clean.isNotBlank() && (targetStatus == "published" || isAdmin || track.uploaderId == user.uid)) {
+            if (clean.isNotBlank() && (targetStatus == "published" || isAdmin)) {
                 batch.update(
                     db.collection("tracks").document(track.id),
                     mapOf(
