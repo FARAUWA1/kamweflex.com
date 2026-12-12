@@ -2282,17 +2282,17 @@ class KamweflexRepository(
         if (!storageBucketUnavailable && BuildConfig.FIREBASE_STORAGE_BUCKET.isNotBlank()) {
             val bucketResult = runCatching {
                 val ref = storage.reference.child(bucketPath)
-                val uploadTask = ref.putFile(
-                    uri,
-                    StorageMetadata.Builder().setContentType(mimeTypeHint).build()
+                val metadata = StorageMetadata.Builder()
+                    .setContentType(mimeTypeHint)
+                    .setCustomMetadata("uploadedBy", uploaderUid)
+                    .setCustomMetadata("originalFileName", fileNameHint.take(180))
+                    .build()
+                val downloadUrl = KamweflexMediaVault.uploadAndResolveDownloadUrl(
+                    ref = ref,
+                    uri = uri,
+                    metadata = metadata,
+                    onProgress = onProgress
                 )
-                uploadTask.addOnProgressListener { snapshot ->
-                    val total = snapshot.totalByteCount
-                    if (total > 0L) onProgress(((snapshot.bytesTransferred * 100L) / total).toInt().coerceIn(0, 100))
-                }
-                uploadTask.await()
-                onProgress(100)
-                val downloadUrl = KamweflexMediaVault.resolveUploadedDownloadUrl(ref)
                 VaultUploadResult(
                     mediaId = bucketPath.substringAfterLast('/').substringBefore('.'),
                     url = downloadUrl,
