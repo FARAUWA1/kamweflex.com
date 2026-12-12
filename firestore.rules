@@ -336,7 +336,7 @@ service cloud.firestore {
           'status', 'reference', 'recipientId', 'trackId', 'relatedSyncTxId', 'payoutDestination',
           'bankName', 'bankCode', 'accountNumber', 'accountName', 'verifiedAccountName',
           'rejectionReason', 'giftId', 'giftName', 'broadcastId',
-          'commissionCoins', 'netRecipientCoins', 'idempotencyKey', 'adminAclUids', 'createdAt', 'updatedAt'
+          'commissionCoins', 'netRecipientCoins', 'idempotencyKey', 'payoutTransferStatus', 'payoutTransferReference', 'payoutTransferMessage', 'adminAclUids', 'createdAt', 'updatedAt'
         ]) &&
         isNonEmptyId(data.id) &&
         isNonEmptyId(data.userId) &&
@@ -368,6 +368,9 @@ service cloud.firestore {
         (!('commissionCoins' in data) || (data.commissionCoins is number && data.commissionCoins >= 0 && data.commissionCoins <= 100000000)) &&
         (!('netRecipientCoins' in data) || (data.netRecipientCoins is number && data.netRecipientCoins >= 0 && data.netRecipientCoins <= 100000000)) &&
         (!('idempotencyKey' in data) || (data.idempotencyKey is string && data.idempotencyKey.size() <= 128)) &&
+        (!('payoutTransferStatus' in data) || (data.payoutTransferStatus is string && data.payoutTransferStatus.size() <= 60)) &&
+        (!('payoutTransferReference' in data) || (data.payoutTransferReference is string && data.payoutTransferReference.size() <= 150)) &&
+        (!('payoutTransferMessage' in data) || (data.payoutTransferMessage is string && data.payoutTransferMessage.size() <= 500)) &&
         hasValidAdminAcl(data) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -1912,7 +1915,7 @@ service cloud.firestore {
             isAdmin() &&
             incoming().updatedAt == request.time &&
             (existing().status == 'pending' || isSuperAdminEmail()) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'verifiedAccountName', 'rejectionReason', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'verifiedAccountName', 'rejectionReason', 'payoutTransferStatus', 'payoutTransferReference', 'payoutTransferMessage', 'updatedAt'])
           )
         );
 
