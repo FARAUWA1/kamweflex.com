@@ -126,4 +126,17 @@ export const DIRTY_DOZEN_TESTS: DirtyPayloadTestCase[] = [
     auth: { uid: 'admin_1', email: 'davidfarauwa1@gmail.com', email_verified: true },
     expectedResult: 'PERMISSION_DENIED',
   },
+  {
+    id: 13,
+    name: 'Artist Cannot Forge Paystack Transfer Confirmation',
+    operation: 'update',
+    path: '/transactions/tx_withdrawal_pending_1',
+    auth: { uid: 'artist_1', email: 'artist1@example.com', email_verified: true },
+    payload: {
+      payoutTransferStatus: 'success',
+      payoutTransferReference: 'TRF_FORGED_123',
+      payoutTransferMessage: 'Forged transfer confirmation',
+    },
+    expectedResult: 'PERMISSION_DENIED',
+  },
 ];
