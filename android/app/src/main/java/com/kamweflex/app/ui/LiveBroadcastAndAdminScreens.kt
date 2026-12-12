@@ -127,6 +127,7 @@ import com.kamweflex.app.LiveStageGuest
 import com.kamweflex.app.OnlinePresenceUser
 import com.kamweflex.app.PlayerSnapshot
 import com.kamweflex.app.R
+import com.kamweflex.app.SongLyricsRecord
 import com.kamweflex.app.ThemeSettings
 import com.kamweflex.app.ToastTone
 import com.kamweflex.app.Track
@@ -2681,6 +2682,7 @@ fun AdminCenterScreen(
     allUsers: List<UserPublicProfile>,
     transactions: List<TransactionRecord>,
     repairRequests: List<MediaRepairRequestItem>,
+    songLyricsMap: Map<String, SongLyricsRecord> = emptyMap(),
     onlineUsers: List<OnlinePresenceUser>,
     themeSettings: ThemeSettings = ThemeSettings()
 ) {
@@ -2692,6 +2694,8 @@ fun AdminCenterScreen(
     var annSpeed by remember(themeSettings.announcementSpeed) { mutableStateOf(themeSettings.announcementSpeed) }
     var annTheme by remember(themeSettings.announcementTheme) { mutableStateOf(themeSettings.announcementTheme) }
     var annSaving by remember { mutableStateOf(false) }
+    var lyricsReviewReason by remember { mutableStateOf("Please correct the lyrics timing and resubmit.") }
+    var reviewingLyricsId by remember { mutableStateOf("") }
 
     if (profile?.isPrivilegedAdmin != true) {
         Column(
@@ -2736,6 +2740,7 @@ fun AdminCenterScreen(
                 "artists" to "Artists (${allUsers.size})",
                 "payouts" to "Transactions (${transactions.size})",
                 "repairs" to "Media Repairs (${repairRequests.count { it.status == "pending" }})",
+                "lyrics" to "Lyrics (${songLyricsMap.values.count { it.status == "pending_review" }} pending)",
                 "live" to "Online (${onlineUsers.size})"
             ).forEach { (id, label) ->
                 val active = tab == id
@@ -3027,6 +3032,61 @@ fun AdminCenterScreen(
                     }
                 }
 
+                "lyrics" -> {
+                    val pendingLyrics = songLyricsMap.values.filter { it.status == "pending_review" }.sortedByDescending { it.updatedAtMs }
+                    if (pendingLyrics.isEmpty()) {
+                        item { Text("No karaoke lyrics are waiting for review.", color = palette.textMuted, modifier = Modifier.padding(16.dp)) }
+                    } else {
+                        items(pendingLyrics, key = { it.songId }) { lyrics ->
+                            Column(
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(palette.surface).padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(lyrics.songTitle.ifBlank { "Untitled release" }, color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Text("${lyrics.artistName} · PENDING REVIEW · ${lyrics.syncedLyrics.size} synced lines", color = palette.textMuted, fontSize = 11.sp)
+                                if (lyrics.lyricsText.isNotBlank()) {
+                                    Text(lyrics.lyricsText.take(360), color = palette.textPrimary, fontSize = 12.sp, maxLines = 5, overflow = TextOverflow.Ellipsis)
+                                }
+                                OutlinedTextField(
+                                    value = lyricsReviewReason,
+                                    onValueChange = { lyricsReviewReason = it.take(600) },
+                                    label = { Text("Correction reason (for rejection)") },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    minLines = 2
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Button(
+                                        enabled = reviewingLyricsId.isBlank(),
+                                        onClick = {
+                                            reviewingLyricsId = lyrics.songId
+                                            scope.launch {
+                                                vm.repository.reviewSongLyrics(lyrics.songId, "published")
+                                                    .onSuccess { vm.pushToast("Karaoke lyrics approved and published.", ToastTone.SUCCESS) }
+                                                    .onFailure { vm.pushToast(it.message ?: "Could not approve lyrics.", ToastTone.ERROR) }
+                                                reviewingLyricsId = ""
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text(if (reviewingLyricsId == lyrics.songId) "Reviewing…" else "Approve & Publish", fontWeight = FontWeight.Bold, fontSize = 11.sp) }
+                                    OutlinedButton(
+                                        enabled = reviewingLyricsId.isBlank() && lyricsReviewReason.trim().length >= 3,
+                                        onClick = {
+                                            reviewingLyricsId = lyrics.songId
+                                            scope.launch {
+                                                vm.repository.reviewSongLyrics(lyrics.songId, "rejected", lyricsReviewReason)
+                                                    .onSuccess { vm.pushToast("Lyrics returned to the artist with your correction note.", ToastTone.SUCCESS) }
+                                                    .onFailure { vm.pushToast(it.message ?: "Could not reject lyrics.", ToastTone.ERROR) }
+                                                reviewingLyricsId = ""
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("Request Correction", color = palette.danger, fontWeight = FontWeight.Bold, fontSize = 11.sp) }
+                                }
+                            }
+                        }
+                    }
+                }
                 "payouts" -> {
                     val visibleTransactions = transactions.sortedByDescending { it.createdAtMs }.take(60)
                     if (visibleTransactions.isEmpty()) {
