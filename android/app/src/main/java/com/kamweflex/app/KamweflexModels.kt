@@ -241,6 +241,9 @@ data class TransactionRecord(
     val accountName: String = "",
     val verifiedAccountName: String = "",
     val rejectionReason: String = "",
+    val payoutTransferStatus: String = "",
+    val payoutTransferReference: String = "",
+    val payoutTransferMessage: String = "",
     val createdAtMs: Long = 0L
 )
 
