@@ -2945,6 +2945,7 @@ class KamweflexRepository(
         note: String,
         mediaUri: Uri?,
         coverUri: Uri?,
+        canvasUri: Uri? = null,
         onProgress: (Int) -> Unit = {}
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val user = auth.currentUser ?: return@withContext Result.failure(IllegalStateException("Sign in required."))
@@ -2966,11 +2967,29 @@ class KamweflexRepository(
         val prodChanged = cleanProd != track.producer
         val albumChanged = cleanAlbum != track.album
 
-        if (mediaUri == null && coverUri == null && !titleChanged && !artistChanged && !featChanged && !prodChanged && !albumChanged) {
-            return@withContext Result.failure(IllegalArgumentException("Edit at least one field or pick replacement audio/video or cover artwork."))
+        if (mediaUri == null && coverUri == null && canvasUri == null && !titleChanged && !artistChanged && !featChanged && !prodChanged && !albumChanged) {
+            return@withContext Result.failure(IllegalArgumentException("Edit a detail or select replacement media, cover artwork, or Canvas video."))
         }
 
         val isVideo = track.isVideo
+        if (canvasUri != null) {
+            if (isVideo) return@withContext Result.failure(IllegalArgumentException("Canvas videos can only be added to audio releases."))
+            val durationMs = runCatching {
+                val retriever = android.media.MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(context, canvasUri)
+                    retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+                } finally {
+                    retriever.release()
+                }
+            }.getOrNull()
+            if (durationMs == null || durationMs <= 0L) {
+                return@withContext Result.failure(IllegalArgumentException("We could not read this Canvas video. Choose a valid video file."))
+            }
+            if (durationMs > 10_150L) {
+                return@withContext Result.failure(IllegalArgumentException("Canvas videos must be 10 seconds or shorter."))
+            }
+        }
         val safeTrackPrefix = track.id.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(20).ifBlank { "track" }
         val reqId = "mrep_${safeTrackPrefix}_${System.currentTimeMillis()}"
 
@@ -3045,6 +3064,25 @@ class KamweflexRepository(
                 proposedCoverContentType = uploadedCover.mimeType.take(115)
                 proposedCoverSizeBytes = uploadedCover.sizeBytes
             }
+            
+            var proposedCanvasUrl = ""
+            if (canvasUri != null) {
+                val ext = fileExt(canvasUri, "mp4")
+                val mime = context.contentResolver.getType(canvasUri).orEmpty().ifBlank { "video/mp4" }
+                val uploadedCanvas = uploadUriWithVaultFallback(
+                    uri = canvasUri,
+                    bucketPath = "media/video/${user.uid}/repair_${reqId}_canvas.$ext",
+                    vaultFolder = "videos",
+                    uploaderUid = user.uid,
+                    fileNameHint = "repair_${reqId}_canvas.$ext",
+                    mimeTypeHint = mime,
+                    onProgress = { progress ->
+                        val base = if (mediaUri != null || coverUri != null) 85 else 0
+                        onProgress(base + progress * (if (base > 0) 13 else 95) / 100)
+                    }
+                )
+                proposedCanvasUrl = uploadedCanvas.url.take(4800)
+            }
             onProgress(98)
 
             if (prof.isPrivilegedAdmin && track.uploaderId != user.uid) {
@@ -3076,6 +3114,7 @@ class KamweflexRepository(
                     if (proposedCoverContentType.isNotBlank()) directUpdates["coverContentType"] = proposedCoverContentType
                     if (proposedCoverSizeBytes > 0L) directUpdates["coverSizeBytes"] = proposedCoverSizeBytes
                 }
+                if (proposedCanvasUrl.isNotBlank()) directUpdates["canvasVideoUrl"] = proposedCanvasUrl
                 db.collection("tracks").document(track.id).update(directUpdates).await()
                 realtimeSync.emitPlatformEvent("track_moderated") {
                     put("trackId", track.id)
@@ -3126,6 +3165,7 @@ class KamweflexRepository(
             if (proposedStoragePath.isNotBlank()) payload["proposedStoragePath"] = proposedStoragePath.take(490)
             if (proposedCoverUrl.isNotBlank()) payload["proposedCoverUrl"] = proposedCoverUrl
             if (proposedCoverStoragePath.isNotBlank()) payload["proposedCoverStoragePath"] = proposedCoverStoragePath.take(490)
+            if (proposedCanvasUrl.isNotBlank()) payload["proposedCanvasUrl"] = proposedCanvasUrl
             if (titleChanged) payload["proposedTitle"] = cleanTitle.take(180)
             if (artistChanged) payload["proposedArtistName"] = cleanArtist.take(140)
             if (featChanged) payload["proposedFeaturing"] = cleanFeat.take(140)
@@ -3214,6 +3254,7 @@ class KamweflexRepository(
                 requestSnap.getString("proposedStoragePath")?.takeIf { it.isNotBlank() }?.let { patch["storagePath"] = it.take(1450) }
                 requestSnap.getString("proposedCoverUrl")?.takeIf { it.isNotBlank() }?.let { patch["coverUrl"] = it.take(4800) }
                 requestSnap.getString("proposedCoverStoragePath")?.takeIf { it.isNotBlank() }?.let { patch["coverStoragePath"] = it.take(1450) }
+                requestSnap.getString("proposedCanvasUrl")?.takeIf { it.isNotBlank() }?.let { patch["canvasVideoUrl"] = it.take(4800) }
                 requestSnap.getString("proposedTitle")?.takeIf { it.isNotBlank() }?.let { patch["title"] = it.take(180) }
                 requestSnap.getString("proposedArtistName")?.takeIf { it.isNotBlank() }?.let { patch["artistName"] = it.take(140) }
                 if (requestSnap.contains("proposedFeaturing")) patch["featuring"] = requestSnap.getString("proposedFeaturing").orEmpty().take(140)
