@@ -813,6 +813,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         note: String,
         mediaUri: Uri?,
         coverUri: Uri?,
+        canvasUri: Uri? = null,
         onProgress: (Int) -> Unit = {},
         onDone: (Boolean) -> Unit
     ) {
@@ -827,6 +828,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
                 note = note,
                 mediaUri = mediaUri,
                 coverUri = coverUri,
+                canvasUri = canvasUri,
                 onProgress = onProgress
             )
             if (res.isSuccess) {
