@@ -1693,7 +1693,7 @@ class KamweflexRepository(
             if (canvasUri != null) {
                 val canvasInfo = fileInfo(canvasUri)
                 val canvasExtension = safeExtension(canvasInfo.first, "mp4")
-                val canvasStoragePathHint = "media/canvas/\${user.uid}/\${trackId}_canvas.$canvasExtension"
+                val canvasStoragePathHint = "media/canvas/${user.uid}/${trackId}_canvas.$canvasExtension"
                 val uploadedCanvas = uploadUriWithVaultFallback(
                     uri = canvasUri,
                     bucketPath = canvasStoragePathHint,
