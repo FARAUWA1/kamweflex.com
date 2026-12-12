@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
@@ -76,6 +77,7 @@ import com.kamweflex.app.KamweflexFirebase
 import com.kamweflex.app.KamweflexPage
 import com.kamweflex.app.KamweflexViewModel
 import com.kamweflex.app.PaystackBankItem
+import com.kamweflex.app.StudioJumpTarget
 import com.kamweflex.app.ToastTone
 import com.kamweflex.app.Track
 import com.kamweflex.app.TransactionRecord
@@ -442,13 +444,15 @@ fun WalletModal(
     transactions: List<TransactionRecord>,
     pendingRef: String?,
     initialTab: String = "deposit",
+    jumpNonce: Long = 0L,
     onDismiss: () -> Unit
 ) {
     val palette = LocalKamweflexColors.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val walletListState = rememberLazyListState()
 
-    var tab by remember(initialTab) { mutableStateOf(initialTab) }
+    var tab by remember(initialTab, jumpNonce) { mutableStateOf(initialTab) }
 
     // 2-step Deposit state (Amount -> Method -> Checkout) matching Web Paystack UX
     val minDepositNaira = remember(economy.minDepositCoins, economy.nairaPerCoin) {
@@ -461,6 +465,14 @@ fun WalletModal(
     var activeCheckoutUrl by remember { mutableStateOf("") }
     var activeFallbackNotice by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+
+    LaunchedEffect(initialTab, jumpNonce) {
+        tab = initialTab
+        if (initialTab == "deposit" && activeCheckoutUrl.isBlank()) {
+            depositStep = "amount"
+        }
+        walletListState.animateScrollToItem(0)
+    }
 
     fun openExternalCheckoutUrl(url: String) {
         val parsed = Uri.parse(url)
@@ -631,7 +643,10 @@ fun WalletModal(
                                 .weight(1f)
                                 .clip(RoundedCornerShape(50))
                                 .background(if (active) palette.primaryAccent else palette.surfaceElevated)
-                                .clickable { tab = id }
+                                .clickable {
+                                    tab = id
+                                    scope.launch { walletListState.animateScrollToItem(0) }
+                                }
                                 .padding(vertical = 9.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -641,6 +656,7 @@ fun WalletModal(
                 }
 
                 LazyColumn(
+                    state = walletListState,
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
@@ -716,7 +732,10 @@ fun WalletModal(
                                         Button(
                                             enabled = cleanNaira >= minDepositNaira,
                                             shape = RoundedCornerShape(50),
-                                            onClick = { depositStep = "method" },
+                                            onClick = {
+                                                depositStep = "method"
+                                                scope.launch { walletListState.animateScrollToItem(0) }
+                                            },
                                             colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
@@ -1218,22 +1237,42 @@ fun ProfileScreen(
         }
 
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                Button(
-                    onClick = { vm.openWalletModal(true, "deposit") },
-                    shape = RoundedCornerShape(50),
-                    colors = ButtonDefaults.buttonColors(containerColor = palette.surfaceElevated, contentColor = palette.textPrimary),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("Wallet & Deposit", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = { vm.jumpToWallet("deposit") },
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.surfaceElevated, contentColor = palette.textPrimary),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Wallet & Deposit", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                    Button(
+                        onClick = { vm.jumpToWallet("withdraw") },
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0EA5E9), contentColor = Color.White),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Withdraw Funds", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
                 }
-                Button(
-                    onClick = { vm.navigateTo(KamweflexPage.ARTIST_STUDIO) },
-                    shape = RoundedCornerShape(50),
-                    colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("Artist Studio", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = { vm.jumpToStudio(StudioJumpTarget.RELEASES) },
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Artist Studio", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                    Button(
+                        onClick = { vm.jumpToStudio(StudioJumpTarget.UPLOAD) },
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.secondaryAccent, contentColor = Color.Black),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Upload Track", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                    }
                 }
             }
         }

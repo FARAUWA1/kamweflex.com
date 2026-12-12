@@ -308,5 +308,17 @@ class KamweflexCoreUnitTest {
         )
         assertFalse(cleaned.contains("firebasestorage.app"))
         assertFalse(cleaned.contains("Firebase Storage"))
+        val objNotFound = KamweflexFirebase.sanitizeErrorMessage("Object does not exist at location.")
+        assertFalse(objNotFound.contains("Object does not exist"))
+    }
+
+    @Test
+    fun studioJumpTarget_mapsTabIdsAndFallbackCleanly() {
+        assertEquals(StudioJumpTarget.RELEASES, StudioJumpTarget.fromTabId("releases"))
+        assertEquals(StudioJumpTarget.UPLOAD, StudioJumpTarget.fromTabId("UPLOAD"))
+        assertEquals(StudioJumpTarget.KARAOKE, StudioJumpTarget.fromTabId("karaoke"))
+        assertEquals(StudioJumpTarget.REPAIR, StudioJumpTarget.fromTabId("repair"))
+        assertEquals(StudioJumpTarget.DISTRIBUTION, StudioJumpTarget.fromTabId("distribution"))
+        assertEquals(StudioJumpTarget.RELEASES, StudioJumpTarget.fromTabId("unknown"))
     }
 }

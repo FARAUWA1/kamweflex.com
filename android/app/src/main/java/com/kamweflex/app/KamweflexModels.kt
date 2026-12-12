@@ -26,6 +26,19 @@ enum class RepeatMode {
     ONE
 }
 
+enum class StudioJumpTarget(val tabId: String, val label: String) {
+    RELEASES("releases", "My Releases"),
+    UPLOAD("upload", "Upload Release"),
+    KARAOKE("karaoke", "Karaoke Studio"),
+    REPAIR("repair", "Repair Media"),
+    DISTRIBUTION("distribution", "Global Distribution");
+
+    companion object {
+        fun fromTabId(tabId: String): StudioJumpTarget =
+            entries.firstOrNull { it.tabId.equals(tabId, ignoreCase = true) } ?: RELEASES
+    }
+}
+
 val KAMWEFLEX_GENRES: List<String> = listOf(
     "Afrobeats",
     "Afro-Pop",

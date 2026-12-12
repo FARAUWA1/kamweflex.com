@@ -118,8 +118,24 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     private val _walletInitialTab = MutableStateFlow("deposit")
     val walletInitialTab: StateFlow<String> = _walletInitialTab.asStateFlow()
 
+    private val _walletJumpNonce = MutableStateFlow(0L)
+    val walletJumpNonce: StateFlow<Long> = _walletJumpNonce.asStateFlow()
+
+    private val _studioJumpTarget = MutableStateFlow(StudioJumpTarget.RELEASES)
+    val studioJumpTarget: StateFlow<StudioJumpTarget> = _studioJumpTarget.asStateFlow()
+
+    private val _studioJumpNonce = MutableStateFlow(0L)
+    val studioJumpNonce: StateFlow<Long> = _studioJumpNonce.asStateFlow()
+
     private val _playlistPickerTrack = MutableStateFlow<Track?>(null)
     val playlistPickerTrack: StateFlow<Track?> = _playlistPickerTrack.asStateFlow()
+
+    private sealed interface PendingPostLoginJump {
+        data class Wallet(val tab: String) : PendingPostLoginJump
+        data class Studio(val target: StudioJumpTarget) : PendingPostLoginJump
+    }
+
+    private var pendingPostLoginJump: PendingPostLoginJump? = null
 
     private val _toastMessage = MutableStateFlow<AppToastMessage?>(null)
     val toastMessage: StateFlow<AppToastMessage?> = _toastMessage.asStateFlow()
@@ -797,6 +813,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         note: String,
         mediaUri: Uri?,
         coverUri: Uri?,
+        onProgress: (Int) -> Unit = {},
         onDone: (Boolean) -> Unit
     ) {
         viewModelScope.launch {
@@ -809,7 +826,8 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
                 proposedAlbum = proposedAlbum,
                 note = note,
                 mediaUri = mediaUri,
-                coverUri = coverUri
+                coverUri = coverUri,
+                onProgress = onProgress
             )
             if (res.isSuccess) {
                 pushToast("Media repair request sent for Admin review!", ToastTone.SUCCESS)
@@ -864,20 +882,63 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun openAuthModal(show: Boolean) {
+        if (!show) pendingPostLoginJump = null
         _showAuthModal.value = show
     }
 
-    fun openWalletModal(show: Boolean, initialTab: String? = null) {
-        if (show && currentUser.value == null) {
+    fun jumpToStudio(target: StudioJumpTarget) {
+        _studioJumpTarget.value = target
+        _studioJumpNonce.value += 1L
+        if (currentUser.value == null) {
+            pendingPostLoginJump = PendingPostLoginJump.Studio(target)
             _showAuthModal.value = true
+            pushToast("Sign in to jump straight to ${target.label}.", ToastTone.INFO)
             return
         }
-        if (!initialTab.isNullOrBlank()) {
-            _walletInitialTab.value = initialTab
+        navigateTo(KamweflexPage.ARTIST_STUDIO)
+    }
+
+    fun jumpToWallet(targetTab: String = "deposit") {
+        val cleanTab = when (targetTab.trim().lowercase()) {
+            "withdraw" -> "withdraw"
+            "history" -> "history"
+            else -> "deposit"
         }
-        _showWalletModal.value = show
-        if (show && _banksList.value.size < 30) {
+        if (currentUser.value == null) {
+            pendingPostLoginJump = PendingPostLoginJump.Wallet(cleanTab)
+            _showAuthModal.value = true
+            pushToast(
+                when (cleanTab) {
+                    "withdraw" -> "Sign in to jump to Withdraw Funds."
+                    "history" -> "Sign in to view Wallet History."
+                    else -> "Sign in to jump to Deposit."
+                },
+                ToastTone.INFO
+            )
+            return
+        }
+        _walletInitialTab.value = cleanTab
+        _walletJumpNonce.value += 1L
+        _showWalletModal.value = true
+        if (_banksList.value.size < 30) {
             refreshBanksList()
+        }
+    }
+
+    fun openWalletModal(show: Boolean, initialTab: String? = null) {
+        if (show) {
+            jumpToWallet(initialTab ?: _walletInitialTab.value)
+        } else {
+            _showWalletModal.value = false
+        }
+    }
+
+    private fun executePendingPostLoginJump() {
+        val pending = pendingPostLoginJump ?: return
+        pendingPostLoginJump = null
+        when (pending) {
+            is PendingPostLoginJump.Wallet -> jumpToWallet(pending.tab)
+            is PendingPostLoginJump.Studio -> jumpToStudio(pending.target)
         }
     }
 
@@ -1084,6 +1145,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
                 KamweflexFirebase.auth.signInWithCredential(credential).await()
                 _showAuthModal.value = false
                 pushToast("Welcome back to Kamweflex!", ToastTone.SUCCESS)
+                executePendingPostLoginJump()
                 onDone(true, null)
             } catch (t: Throwable) {
                 onDone(false, KamweflexFirebase.sanitizeErrorMessage(t.message, "Google sign-in failed."))
@@ -1097,6 +1159,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
                 KamweflexFirebase.auth.signInWithEmailAndPassword(email.trim(), password).await()
                 _showAuthModal.value = false
                 pushToast("Welcome back to Kamweflex!", ToastTone.SUCCESS)
+                executePendingPostLoginJump()
                 onDone(true, null)
             } catch (t: Throwable) {
                 onDone(false, KamweflexFirebase.sanitizeErrorMessage(t.message, "Invalid email or password."))
@@ -1129,6 +1192,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 _showAuthModal.value = false
                 pushToast("Account created & synced to Kamweflex Cloud!", ToastTone.SUCCESS)
+                executePendingPostLoginJump()
                 onDone(true, null)
             } catch (t: Throwable) {
                 onDone(false, KamweflexFirebase.sanitizeErrorMessage(t.message, "Could not create account."))

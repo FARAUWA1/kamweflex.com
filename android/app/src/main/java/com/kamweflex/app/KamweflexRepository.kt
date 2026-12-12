@@ -2456,8 +2456,8 @@ class KamweflexRepository(
 
             val requireApproval = _masterControls.value.requireTrackApproval && !prof.isPrivilegedAdmin
             val initialStatus = if (requireApproval) "pending" else "approved"
-            val resolvedArtistName = artistName.trim().ifBlank { prof.effectiveName }.take(140)
-            val resolvedUploaderName = prof.effectiveName.take(140)
+            val resolvedArtistName = artistName.trim().ifBlank { prof.effectiveName }.ifBlank { "Kamweflex Artist" }.take(140)
+            val resolvedUploaderName = prof.effectiveName.ifBlank { "Kamweflex Artist" }.take(140)
             val docData = mutableMapOf<String, Any>(
                 "id" to trackId,
                 "title" to title.trim().take(180),
@@ -2746,7 +2746,8 @@ class KamweflexRepository(
         proposedAlbum: String,
         note: String,
         mediaUri: Uri?,
-        coverUri: Uri?
+        coverUri: Uri?,
+        onProgress: (Int) -> Unit = {}
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val user = auth.currentUser ?: return@withContext Result.failure(IllegalStateException("Sign in required."))
         val prof = ensureAndGetProfile(user) ?: return@withContext Result.failure(IllegalStateException("Profile loading. Please try again."))
@@ -2807,7 +2808,10 @@ class KamweflexRepository(
                     vaultFolder = if (isVideo) "videos" else "tracks",
                     uploaderUid = user.uid,
                     fileNameHint = "repair_${reqId}.$ext",
-                    mimeTypeHint = mime
+                    mimeTypeHint = mime,
+                    onProgress = { progress ->
+                        onProgress((progress * if (coverUri != null) 70 else 95) / 100)
+                    }
                 )
                 proposedMediaUrl = uploaded.url.take(4800)
                 proposedStoragePath = uploaded.storagePath
@@ -2824,13 +2828,18 @@ class KamweflexRepository(
             if (coverUri != null) {
                 val ext = fileExt(coverUri, "jpg")
                 val mime = context.contentResolver.getType(coverUri).orEmpty().ifBlank { "image/jpeg" }
+                val coverBase = if (mediaUri != null) 70 else 0
+                val coverSpan = if (mediaUri != null) 26 else 95
                 val uploadedCover = uploadUriWithVaultFallback(
                     uri = coverUri,
                     bucketPath = "media/images/${user.uid}/repair_${reqId}_cover.$ext",
                     vaultFolder = "covers",
                     uploaderUid = user.uid,
                     fileNameHint = "repair_${reqId}_cover.$ext",
-                    mimeTypeHint = mime
+                    mimeTypeHint = mime,
+                    onProgress = { progress ->
+                        onProgress(coverBase + (progress * coverSpan / 100))
+                    }
                 )
                 proposedCoverUrl = uploadedCover.url.take(4800)
                 proposedCoverStoragePath = uploadedCover.storagePath
@@ -2838,6 +2847,7 @@ class KamweflexRepository(
                 proposedCoverContentType = uploadedCover.mimeType.take(115)
                 proposedCoverSizeBytes = uploadedCover.sizeBytes
             }
+            onProgress(98)
 
             if (prof.isPrivilegedAdmin && track.uploaderId != user.uid) {
                 val directUpdates = mutableMapOf<String, Any>(
@@ -2908,6 +2918,7 @@ class KamweflexRepository(
                 put("trackId", track.id)
                 put("reqId", reqId)
             }
+            onProgress(100)
             Result.success(Unit)
         } catch (t: Throwable) {
             Result.failure(t)
@@ -3064,56 +3075,70 @@ class KamweflexRepository(
         mimeTypeHint: String,
         onProgress: (Int) -> Unit = {}
     ): VaultUploadResult {
-        if (!storageBucketUnavailable && BuildConfig.FIREBASE_STORAGE_BUCKET.isNotBlank()) {
-            var activeUploadTask: com.google.firebase.storage.UploadTask? = null
-            val bucketResult = runCatching {
-                val ref = storage.reference.child(bucketPath)
-                val safeMime = KamweflexMediaVault.inferPlayableMimeType(mimeTypeHint, fileNameHint)
-                val uploadTask = ref.putFile(
-                    uri,
-                    StorageMetadata.Builder().setContentType(safeMime).build()
-                )
-                activeUploadTask = uploadTask
-                uploadTask.addOnProgressListener { snapshot ->
-                    val total = snapshot.totalByteCount
-                    if (total > 0L) onProgress(((snapshot.bytesTransferred * 100L) / total).toInt().coerceIn(0, 95))
-                }
-                val downloadUrl = kotlinx.coroutines.withTimeout(14_000L) {
-                    val snap = uploadTask.await()
-                    val url = ref.downloadUrl.await().toString()
-                    url to snap.totalByteCount
-                }
-                onProgress(100)
-                VaultUploadResult(
-                    mediaId = bucketPath.substringAfterLast('/').substringBefore('.'),
-                    url = downloadUrl.first,
-                    storagePath = bucketPath,
-                    fileName = fileNameHint,
-                    mimeType = safeMime,
-                    sizeBytes = downloadUrl.second.coerceAtLeast(0L)
-                )
-            }.onFailure {
-                runCatching { activeUploadTask?.cancel() }
-            }
-            if (bucketResult.isSuccess) {
-                return bucketResult.getOrThrow()
-            }
-            storageBucketUnavailable = true
-            onProgress(0)
-            android.util.Log.w(
-                "KamweflexUpload",
-                "Storage bucket unavailable; transferring via shared Firestore Media Vault ($vaultFolder)"
-            )
-        }
-        return KamweflexMediaVault.uploadUriToMediaVault(
+        val staged = KamweflexMediaVault.stageUriToTempFile(
             context = context,
             uri = uri,
             folder = vaultFolder,
-            uploaderUid = uploaderUid,
             preferredFileName = fileNameHint,
-            preferredMimeType = mimeTypeHint,
-            onProgress = onProgress
+            preferredMimeType = mimeTypeHint
         ).getOrThrow()
+
+        var vaultHandedOff = false
+        return try {
+            if (!storageBucketUnavailable && BuildConfig.FIREBASE_STORAGE_BUCKET.isNotBlank()) {
+                var activeUploadTask: com.google.firebase.storage.UploadTask? = null
+                val stagedFileUri = Uri.fromFile(staged.file)
+                val bucketResult = runCatching {
+                    val ref = storage.reference.child(bucketPath)
+                    val uploadTask = ref.putFile(
+                        stagedFileUri,
+                        StorageMetadata.Builder().setContentType(staged.mimeType).build()
+                    )
+                    activeUploadTask = uploadTask
+                    uploadTask.addOnProgressListener { snapshot ->
+                        val total = snapshot.totalByteCount
+                        if (total > 0L) onProgress(((snapshot.bytesTransferred * 100L) / total).toInt().coerceIn(0, 95))
+                    }
+                    val downloadUrl = kotlinx.coroutines.withTimeout(10_000L) {
+                        val snap = uploadTask.await()
+                        val url = ref.downloadUrl.await().toString()
+                        url to snap.totalByteCount
+                    }
+                    onProgress(100)
+                    VaultUploadResult(
+                        mediaId = bucketPath.substringAfterLast('/').substringBefore('.'),
+                        url = downloadUrl.first,
+                        storagePath = bucketPath,
+                        fileName = staged.fileName,
+                        mimeType = staged.mimeType,
+                        sizeBytes = maxOf(staged.sizeBytes, downloadUrl.second.coerceAtLeast(0L))
+                    )
+                }.onFailure {
+                    runCatching { activeUploadTask?.cancel() }
+                }
+                if (bucketResult.isSuccess) {
+                    return bucketResult.getOrThrow()
+                }
+                storageBucketUnavailable = true
+                onProgress(0)
+                android.util.Log.w(
+                    "KamweflexUpload",
+                    "Storage bucket unavailable; transferring via shared Firestore Media Vault ($vaultFolder)"
+                )
+            }
+            vaultHandedOff = true
+            KamweflexMediaVault.uploadStagedFileToMediaVault(
+                context = context,
+                staged = staged,
+                folder = vaultFolder,
+                uploaderUid = uploaderUid,
+                onProgress = onProgress
+            ).getOrThrow()
+        } finally {
+            if (!vaultHandedOff) {
+                runCatching { if (staged.file.exists()) staged.file.delete() }
+            }
+        }
     }
 
     suspend fun markNotificationRead(notifId: String) {

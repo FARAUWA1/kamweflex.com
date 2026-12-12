@@ -65,6 +65,14 @@ data class VaultUploadResult(
     val sizeBytes: Long
 )
 
+data class StagedUploadFile(
+    val mediaId: String,
+    val file: File,
+    val fileName: String,
+    val mimeType: String,
+    val sizeBytes: Long
+)
+
 /**
  * Resolves and uploads Kamweflex Media Vault records (`firestore://mediaFiles/<id>` and `/api/media/<id>`)
  * directly from/to the shared Firebase Firestore database & Storage bucket without any WebView.
@@ -123,22 +131,17 @@ object KamweflexMediaVault {
     }
 
     /**
-     * Uploads a selected Android file directly to the shared Kamweflex Firestore Media Vault
-     * (`mediaFiles/{mediaId}` manifest + `chunks/chunk_{index}` blobs) so tracks, videos, covers,
-     * and repair submissions synchronize seamlessly across Android and Web without failing on an
-     * unavailable Cloud Storage bucket.
+     * Stages a user-selected Android Uri once into an internal temp file so Storage upload attempts
+     * and Firestore Media Vault fallback both read cleanly without re-opening picker streams.
      */
-    suspend fun uploadUriToMediaVault(
+    suspend fun stageUriToTempFile(
         context: Context,
         uri: Uri,
         folder: String,
-        uploaderUid: String,
         preferredFileName: String? = null,
-        preferredMimeType: String? = null,
-        onProgress: (Int) -> Unit = {}
-    ): Result<VaultUploadResult> = withContext(Dispatchers.IO) {
+        preferredMimeType: String? = null
+    ): Result<StagedUploadFile> = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
-        KamweflexFirebase.ensureInitialized(appCtx)
         val safeFolder = folder.takeIf { it in listOf("tracks", "videos", "covers", "avatars", "documents") }
             ?: "tracks"
 
@@ -169,16 +172,21 @@ object KamweflexMediaVault {
         }.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(140).ifBlank { "media_file" }
 
         val rawMime = preferredMimeType?.trim().orEmpty().ifBlank { appCtx.contentResolver.getType(uri).orEmpty() }
-        val safeMime = inferPlayableMimeType(rawMime, cleanFileName).take(115)
+        val inferred = inferPlayableMimeType(rawMime, cleanFileName)
+        val safeMime = (if (inferred == "application/octet-stream") {
+            when (safeFolder) {
+                "videos" -> "video/mp4"
+                "covers", "avatars" -> "image/jpeg"
+                else -> "audio/mpeg"
+            }
+        } else {
+            inferred
+        }).take(115)
+
         val mediaId = "med_${safeFolder.take(3).lowercase(Locale.US)}_${System.currentTimeMillis()}_${(System.nanoTime() and 0xFFFFFFL).toString(36)}"
             .take(96)
-        val storagePath = "firestore://mediaFiles/$mediaId"
-        val db = KamweflexFirebase.db
-        val manifestRef = db.collection("mediaFiles").document(mediaId)
-
         val tempDir = File(appCtx.cacheDir, "kamweflex_upload_tmp").apply { mkdirs() }
         val stagedFile = File(tempDir, "${mediaId}.upload")
-        var manifestCreated = false
 
         try {
             val stream = appCtx.contentResolver.openInputStream(uri)
@@ -193,6 +201,7 @@ object KamweflexMediaVault {
                         if (read <= 0) break
                         totalBytes += read.toLong()
                         if (totalBytes > MAX_VAULT_FILE_BYTES) {
+                            runCatching { if (stagedFile.exists()) stagedFile.delete() }
                             return@withContext Result.failure(
                                 IllegalArgumentException("Selected file exceeds the 130 MB upload limit.")
                             )
@@ -204,7 +213,56 @@ object KamweflexMediaVault {
             }
 
             if (totalBytes <= 0L) {
+                runCatching { if (stagedFile.exists()) stagedFile.delete() }
                 return@withContext Result.failure(IllegalArgumentException("Selected file is empty (0 bytes)."))
+            }
+
+            Result.success(
+                StagedUploadFile(
+                    mediaId = mediaId,
+                    file = stagedFile,
+                    fileName = cleanFileName,
+                    mimeType = safeMime,
+                    sizeBytes = totalBytes
+                )
+            )
+        } catch (t: Throwable) {
+            runCatching { if (stagedFile.exists()) stagedFile.delete() }
+            Result.failure(t)
+        }
+    }
+
+    /**
+     * Uploads a pre-staged Android file directly to the shared Kamweflex Firestore Media Vault
+     * (`mediaFiles/{mediaId}` manifest + `chunks/chunk_{index}` blobs) so tracks, videos, covers,
+     * and repair submissions synchronize seamlessly across Android and Web without failing on an
+     * unavailable Cloud Storage bucket.
+     */
+    suspend fun uploadStagedFileToMediaVault(
+        context: Context,
+        staged: StagedUploadFile,
+        folder: String,
+        uploaderUid: String,
+        onProgress: (Int) -> Unit = {}
+    ): Result<VaultUploadResult> = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        KamweflexFirebase.ensureInitialized(appCtx)
+        val safeFolder = folder.takeIf { it in listOf("tracks", "videos", "covers", "avatars", "documents") }
+            ?: "tracks"
+
+        val mediaId = staged.mediaId
+        val stagedFile = staged.file
+        val totalBytes = staged.sizeBytes
+        val cleanFileName = staged.fileName
+        val safeMime = staged.mimeType
+        val storagePath = "firestore://mediaFiles/$mediaId"
+        val db = KamweflexFirebase.db
+        val manifestRef = db.collection("mediaFiles").document(mediaId)
+        var manifestCreated = false
+
+        try {
+            if (!stagedFile.exists() || totalBytes <= 0L) {
+                return@withContext Result.failure(IllegalStateException("Selected upload file is no longer available."))
             }
 
             val (chunkSize, chunkCount) = computeChunkGeometry(totalBytes)
@@ -322,6 +380,33 @@ object KamweflexMediaVault {
         } finally {
             runCatching { if (stagedFile.exists()) stagedFile.delete() }
         }
+    }
+
+    suspend fun uploadUriToMediaVault(
+        context: Context,
+        uri: Uri,
+        folder: String,
+        uploaderUid: String,
+        preferredFileName: String? = null,
+        preferredMimeType: String? = null,
+        onProgress: (Int) -> Unit = {}
+    ): Result<VaultUploadResult> = withContext(Dispatchers.IO) {
+        val staged = stageUriToTempFile(
+            context = context,
+            uri = uri,
+            folder = folder,
+            preferredFileName = preferredFileName,
+            preferredMimeType = preferredMimeType
+        ).getOrElse { err ->
+            return@withContext Result.failure(err)
+        }
+        uploadStagedFileToMediaVault(
+            context = context,
+            staged = staged,
+            folder = folder,
+            uploaderUid = uploaderUid,
+            onProgress = onProgress
+        )
     }
 
     fun getCachedFileForUrl(

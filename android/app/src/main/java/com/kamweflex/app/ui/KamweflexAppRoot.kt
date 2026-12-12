@@ -121,6 +121,7 @@ fun KamweflexAppRoot(
     val showAuthModal by vm.showAuthModal.collectAsState()
     val showWalletModal by vm.showWalletModal.collectAsState()
     val walletInitialTab by vm.walletInitialTab.collectAsState()
+    val walletJumpNonce by vm.walletJumpNonce.collectAsState()
     val playlistPickerTrack by vm.playlistPickerTrack.collectAsState()
     val toast by vm.toastMessage.collectAsState()
     val banks by vm.banksList.collectAsState()
@@ -221,7 +222,7 @@ fun KamweflexAppRoot(
                             .background(palette.surfaceElevated)
                             .clickable {
                                 scope.launch { drawerState.close() }
-                                vm.openWalletModal(true, "deposit")
+                                vm.jumpToWallet("deposit")
                             }
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -514,6 +515,7 @@ fun KamweflexAppRoot(
                         transactions = transactions,
                         pendingRef = pendingPaystackRef,
                         initialTab = walletInitialTab,
+                        jumpNonce = walletJumpNonce,
                         onDismiss = { vm.openWalletModal(false) }
                     )
                 }

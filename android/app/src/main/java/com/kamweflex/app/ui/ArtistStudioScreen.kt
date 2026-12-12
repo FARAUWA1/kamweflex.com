@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -68,6 +69,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -100,6 +102,7 @@ import com.kamweflex.app.KaraokeLyricLine
 import com.kamweflex.app.MediaRepairRequestItem
 import com.kamweflex.app.R
 import com.kamweflex.app.SongLyricsRecord
+import com.kamweflex.app.StudioJumpTarget
 import com.kamweflex.app.ToastTone
 import com.kamweflex.app.Track
 import com.kamweflex.app.TrackDistributionRecord
@@ -107,6 +110,7 @@ import com.kamweflex.app.UserPublicProfile
 import com.kamweflex.app.formatCompactCount
 import com.kamweflex.app.formatDurationMs
 import com.kamweflex.app.formatNairaFromCoins
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -191,9 +195,43 @@ fun ArtistStudioScreen(
     }
     val totalStreams = remember(myReleases) { myReleases.sumOf { it.streams } }
     val totalCoinsEarned = remember(myReleases) { myReleases.sumOf { it.kmCoinsEarned } }
+    val canSubmitUpload = allowUploads || profile.isPrivilegedAdmin ||
+        profile.freeUploadAllowed || profile.freePremiumUpload || profile.freePremiumUploadSlots > 0
+
+    val studioJumpTarget by vm.studioJumpTarget.collectAsState()
+    val studioJumpNonce by vm.studioJumpNonce.collectAsState()
+    val listState = rememberLazyListState()
+    val tabRowScrollState = rememberScrollState()
 
     var activeTab by remember { mutableStateOf("releases") } // releases | upload | karaoke | repair | distribution
     var editingLyricsTrack by remember { mutableStateOf<Track?>(null) }
+
+    suspend fun performStudioJump(target: StudioJumpTarget) {
+        activeTab = target.tabId
+        val desiredX = when (target) {
+            StudioJumpTarget.RELEASES -> 0
+            StudioJumpTarget.UPLOAD -> 180
+            StudioJumpTarget.KARAOKE -> 430
+            StudioJumpTarget.REPAIR -> 720
+            StudioJumpTarget.DISTRIBUTION -> 1080
+        }
+        val maxScroll = tabRowScrollState.maxValue
+        if (maxScroll in 1 until Int.MAX_VALUE) {
+            tabRowScrollState.animateScrollTo(desiredX.coerceIn(0, maxScroll))
+        }
+        delay(35L)
+        listState.animateScrollToItem(index = 2)
+    }
+
+    fun jumpToSection(target: StudioJumpTarget) {
+        scope.launch { performStudioJump(target) }
+    }
+
+    LaunchedEffect(studioJumpNonce) {
+        if (studioJumpNonce > 0L) {
+            performStudioJump(studioJumpTarget)
+        }
+    }
 
     // Upload Form State
     var title by remember { mutableStateOf("") }
@@ -252,6 +290,7 @@ fun ArtistStudioScreen(
     var repairMediaUri by remember(selectedRepairTrack?.id) { mutableStateOf<Uri?>(null) }
     var repairCoverUri by remember(selectedRepairTrack?.id) { mutableStateOf<Uri?>(null) }
     var repairSubmitting by remember { mutableStateOf(false) }
+    var repairProgress by remember { mutableIntStateOf(0) }
 
     // Global Distribution State
     var selectedDistTrackId by remember(myReleases) { mutableStateOf(myReleases.firstOrNull()?.id.orEmpty()) }
@@ -314,6 +353,7 @@ fun ArtistStudioScreen(
             .padding(horizontal = 14.dp)
     ) {
         LazyColumn(
+            state = listState,
             verticalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(top = 10.dp, bottom = 110.dp),
             modifier = Modifier.fillMaxSize()
@@ -402,7 +442,7 @@ fun ArtistStudioScreen(
                             Text("My Profile", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
                         }
                         Button(
-                            onClick = { vm.openWalletModal(true, "deposit") },
+                            onClick = { vm.jumpToWallet("deposit") },
                             shape = RoundedCornerShape(50),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = palette.primaryAccent,
@@ -424,7 +464,7 @@ fun ArtistStudioScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Button(
-                            onClick = { vm.openWalletModal(true, "withdraw") },
+                            onClick = { vm.jumpToWallet("withdraw") },
                             shape = RoundedCornerShape(50),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = Color(0xFF0EA5E9),
@@ -438,7 +478,7 @@ fun ArtistStudioScreen(
                             Text("Withdraw Funds", fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
                         }
                         Button(
-                            onClick = { activeTab = "upload" },
+                            onClick = { jumpToSection(StudioJumpTarget.UPLOAD) },
                             shape = RoundedCornerShape(50),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = palette.secondaryAccent,
@@ -530,7 +570,7 @@ fun ArtistStudioScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                        .horizontalScroll(tabRowScrollState),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     listOf(
@@ -545,7 +585,7 @@ fun ArtistStudioScreen(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
                                 .background(if (active) palette.primaryAccent else palette.surfaceElevated)
-                                .clickable { activeTab = id }
+                                .clickable { jumpToSection(StudioJumpTarget.fromTabId(id)) }
                                 .padding(horizontal = 16.dp, vertical = 9.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -578,7 +618,7 @@ fun ArtistStudioScreen(
                                 Text("Publish your first 320kbps MP3 or HD Video right from Android.", color = palette.textMuted, fontSize = 12.sp)
                                 Spacer(Modifier.height(10.dp))
                                 Button(
-                                    onClick = { activeTab = "upload" },
+                                    onClick = { jumpToSection(StudioJumpTarget.UPLOAD) },
                                     shape = RoundedCornerShape(50),
                                     colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black)
                                 ) {
@@ -630,7 +670,7 @@ fun ArtistStudioScreen(
                                 }
                                 IconButton(onClick = {
                                     selectedDistTrackId = track.id
-                                    activeTab = "distribution"
+                                    jumpToSection(StudioJumpTarget.DISTRIBUTION)
                                 }) {
                                     Icon(Icons.Default.Public, contentDescription = "Distribution", tint = palette.primaryAccent)
                                 }
@@ -646,7 +686,7 @@ fun ArtistStudioScreen(
                 }
 
                 "upload" -> {
-                    if (!allowUploads) {
+                    if (!canSubmitUpload) {
                         item {
                             Text(
                                 text = "Artist uploads are temporarily paused by platform controls.",
@@ -812,7 +852,7 @@ fun ArtistStudioScreen(
                             )
                         }
                         Button(
-                            enabled = allowUploads && !uploading && title.isNotBlank() && pickedMediaUri != null,
+                            enabled = canSubmitUpload && !uploading && title.isNotBlank() && pickedMediaUri != null,
                             shape = RoundedCornerShape(50),
                             onClick = {
                                 val uri = pickedMediaUri ?: return@Button
@@ -842,7 +882,7 @@ fun ArtistStudioScreen(
                                         pickedMediaUri = null
                                         pickedCoverUri = null
                                         uploadProgress = 0
-                                        activeTab = "releases"
+                                        jumpToSection(StudioJumpTarget.RELEASES)
                                     }
                                 }
                             },
@@ -1340,6 +1380,20 @@ fun ArtistStudioScreen(
                                     maxLines = 4,
                                     modifier = Modifier.fillMaxWidth()
                                 )
+                                if (repairSubmitting && (repairMediaUri != null || repairCoverUri != null || repairProgress > 0)) {
+                                    LinearProgressIndicator(
+                                        progress = { repairProgress / 100f },
+                                        modifier = Modifier.fillMaxWidth().height(4.dp),
+                                        color = palette.secondaryAccent,
+                                        trackColor = palette.surfaceElevated
+                                    )
+                                    Text(
+                                        text = if (repairProgress >= 98) "Finalizing repair submission…" else "Uploading replacement media… $repairProgress%",
+                                        color = palette.secondaryAccent,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
                                 Button(
                                     enabled = !repairSubmitting &&
                                         (repairMediaUri != null || repairCoverUri != null ||
@@ -1353,6 +1407,7 @@ fun ArtistStudioScreen(
                                     colors = ButtonDefaults.buttonColors(containerColor = palette.secondaryAccent, contentColor = Color.Black),
                                     onClick = {
                                         repairSubmitting = true
+                                        repairProgress = 0
                                         vm.submitMediaRepairRequest(
                                             track = track,
                                             proposedTitle = repairTitle,
@@ -1362,7 +1417,8 @@ fun ArtistStudioScreen(
                                             proposedAlbum = repairAlbum,
                                             note = repairNote,
                                             mediaUri = repairMediaUri,
-                                            coverUri = repairCoverUri
+                                            coverUri = repairCoverUri,
+                                            onProgress = { pct -> repairProgress = pct.coerceIn(0, 100) }
                                         ) { ok ->
                                             repairSubmitting = false
                                             if (ok) {
@@ -1370,6 +1426,7 @@ fun ArtistStudioScreen(
                                                 repairMediaUri = null
                                                 repairCoverUri = null
                                             }
+                                            repairProgress = 0
                                         }
                                     },
                                     modifier = Modifier.fillMaxWidth()
@@ -1642,7 +1699,7 @@ fun ArtistStudioScreen(
                         TextButton(onClick = {
                             selectedKaraokeTrackId = target.id
                             editingLyricsTrack = null
-                            activeTab = "karaoke"
+                            jumpToSection(StudioJumpTarget.KARAOKE)
                         }) {
                             Text("Sync in Studio", color = palette.secondaryAccent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                         }
