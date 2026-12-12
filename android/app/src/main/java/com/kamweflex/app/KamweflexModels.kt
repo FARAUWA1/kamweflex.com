@@ -367,6 +367,7 @@ data class MediaRepairRequestItem(
     val proposedStoragePath: String = "",
     val proposedCoverUrl: String = "",
     val proposedCoverStoragePath: String = "",
+    val proposedCanvasUrl: String = "",
     val note: String = "",
     val chargedCoins: Double = 0.0,
     val rejectionReason: String = "",
