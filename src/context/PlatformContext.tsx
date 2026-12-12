@@ -14795,15 +14795,6 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           updates.canvasVideoUrl = uploadedCanvas.url.slice(0, 4800);
         }
 
-        if (files.canvasFile) {
-          const uploadedCanvas = await uploadFileToStorageBucket(files.canvasFile, 'videos', {
-            signal: uploadOptions?.signal,
-            uploadId: uploadOptions?.canvasUploadId,
-            onProgress: (pct) => onProgress?.(Math.round(96 + pct * 0.03)),
-            onDetailedProgress: uploadOptions?.onDetailedProgress,
-          });
-          proposedCanvasUrl = uploadedCanvas.url.slice(0, 4800);
-        }
 
         if (files.coverFile) {
           const uploadedCover = await uploadFileToStorageBucket(
@@ -15125,6 +15116,17 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           );
           proposedMediaUrl = uploadedMedia.url.slice(0, 4800);
           proposedStoragePath = uploadedMedia.storagePath.slice(0, 490);
+        }
+
+
+        if (files.canvasFile) {
+          const uploadedCanvas = await uploadFileToStorageBucket(files.canvasFile, 'videos', {
+            signal: uploadOptions?.signal,
+            uploadId: uploadOptions?.canvasUploadId,
+            onProgress: (pct) => onProgress?.(Math.round(96 + pct * 0.03)),
+            onDetailedProgress: uploadOptions?.onDetailedProgress,
+          });
+          proposedCanvasUrl = uploadedCanvas.url.slice(0, 4800);
         }
 
         if (files.coverFile) {
