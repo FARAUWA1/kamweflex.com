@@ -1250,7 +1250,7 @@ class KamweflexRepository(
                     "accountNumber" to accountNumber.take(20),
                     "accountName" to accountName.take(140),
                     "payoutDestination" to "$bankName • $accountNumber • $accountName".take(230),
-                    "adminAclUids" to emptyList<String>(),
+                    "adminAclUids" to activeAdminAclUids,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -3025,7 +3025,22 @@ class KamweflexRepository(
             }
 
             val curMedia = (if (isVideo) track.videoUrl.ifBlank { track.audioUrl } else track.audioUrl).take(4800)
-            val payload = mutableMapOf<String, Any>(
+            val activeAdminAclUids = runCatching {
+            db.collection("users")
+                .whereEqualTo("status", "active")
+                .limit(500)
+                .get()
+                .await()
+                .documents
+                .mapNotNull { adminDoc ->
+                    val role = adminDoc.getString("role").orEmpty()
+                    val adminUid = adminDoc.getString("uid") ?: adminDoc.id
+                    if (role in listOf("admin", "auditor") && adminUid.matches(Regex("^[A-Za-z0-9_-]{1,128}$"))) adminUid else null
+                }
+        }.getOrDefault(emptyList())
+            .let { found -> (found + if (prof.isPrivilegedAdmin) listOf(user.uid) else emptyList()).distinct().take(20) }
+
+        val payload = mutableMapOf<String, Any>(
                 "id" to reqId,
                 "trackId" to track.id,
                 "trackTitle" to track.title.ifBlank { "Untitled Track" }.take(175),
