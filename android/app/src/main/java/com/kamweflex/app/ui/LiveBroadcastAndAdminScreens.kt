@@ -38,6 +38,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -572,7 +573,7 @@ fun LiveTvScreen(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 90.dp, max = 215.dp)
+                                .heightIn(min = 70.dp, max = 150.dp)
                         ) {
                             if (comments.isEmpty()) {
                                 item {
@@ -624,13 +625,13 @@ fun LiveTvScreen(
                         // Right TikTok Vertical Action Rail (Heart, Gift, Comments, Viewers, Share, Report)
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.padding(bottom = 6.dp)
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(bottom = 4.dp)
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Box(
                                     modifier = Modifier
-                                        .size(46.dp)
+                                        .size(36.dp)
                                         .clip(CircleShape)
                                         .background(Color(0x99000000))
                                         .clickable { triggerHeartBurst(room) },
@@ -708,7 +709,7 @@ fun LiveTvScreen(
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Box(
                                     modifier = Modifier
-                                        .size(38.dp)
+                                        .size(34.dp)
                                         .clip(CircleShape)
                                         .background(Color(0x99000000))
                                         .clickable {
@@ -1210,7 +1211,11 @@ fun LiveTvScreen(
                     .fillMaxWidth()
                     .border(1.dp, palette.border, RoundedCornerShape(16.dp))
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
+                Column(
+                    modifier = Modifier
+                        .padding(16.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
                     Text("Start Live Broadcast", color = palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
