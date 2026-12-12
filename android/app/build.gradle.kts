@@ -19,7 +19,15 @@ fun cfgStr(key: String, fallback: String = ""): String {
     return (if (value.isNotEmpty()) value else fallback).replace("\"", "\\\"")
 }
 
-val kamweflexApiUrl = (project.findProperty("KAMWEFLEX_WEB_URL") as? String)
+// Native API calls must go to the existing Cloudflare Worker, not Firebase Hosting's SPA.
+val kamweflexApiUrl = (project.findProperty("KAMWEFLEX_API_BASE_URL") as? String)
+    ?.trim()
+    ?.trimEnd('/')
+    ?.takeIf { it.isNotEmpty() }
+    ?: "https://kamweflex-backend.kamweflex.workers.dev"
+
+// Keep relative media URLs on the existing Firebase Hosting origin unless explicitly configured otherwise.
+val kamweflexMediaBaseUrl = (project.findProperty("KAMWEFLEX_MEDIA_BASE_URL") as? String)
     ?.trim()
     ?.trimEnd('/')
     ?.takeIf { it.isNotEmpty() }
@@ -39,6 +47,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
         buildConfigField("String", "KAMWEFLEX_API_URL", "\"$kamweflexApiUrl\"")
+        buildConfigField("String", "KAMWEFLEX_MEDIA_BASE_URL", "\"$kamweflexMediaBaseUrl\"")
         buildConfigField("String", "FIREBASE_PROJECT_ID", "\"${cfgStr("projectId", "kamweflex-bf4ae")}\"")
         buildConfigField("String", "FIREBASE_APP_ID", "\"${cfgStr("appId")}\"")
         buildConfigField("String", "FIREBASE_API_KEY", "\"${cfgStr("apiKey")}\"")

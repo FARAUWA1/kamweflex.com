@@ -50,7 +50,7 @@ class KamweflexApiClient(
         .build()
 ) {
     private val baseUrl: String
-        get() = KamweflexRuntimeConfig.apiBaseUrl.trimEnd('/')
+        get() = BuildConfig.KAMWEFLEX_API_URL.trimEnd('/')
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
 
     private suspend fun getFirebaseIdToken(): String? {
