@@ -533,8 +533,9 @@ fun SocialFeedScreen(
                 Button(
                     onClick = {
                         selectedTrack?.let {
-                            vm.createCommunityPost(postCaption, it)
-                            postCaption = ""
+                            vm.createCommunityPost(postCaption, it) {
+                                postCaption = ""
+                            }
                         }
                     },
                     enabled = postCaption.isNotBlank() && selectedTrack != null,
