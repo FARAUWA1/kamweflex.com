@@ -292,6 +292,7 @@ fun ArtistStudioScreen(
     var repairNote by remember(selectedRepairTrack?.id) { mutableStateOf("") }
     var repairMediaUri by remember(selectedRepairTrack?.id) { mutableStateOf<Uri?>(null) }
     var repairCoverUri by remember(selectedRepairTrack?.id) { mutableStateOf<Uri?>(null) }
+    var repairCanvasUri by remember(selectedRepairTrack?.id) { mutableStateOf<Uri?>(null) }
     var repairSubmitting by remember { mutableStateOf(false) }
     var repairProgress by remember { mutableIntStateOf(0) }
 
@@ -355,6 +356,15 @@ fun ArtistStudioScreen(
         if (uri != null) {
             retainReadableUri(uri)
             repairCoverUri = uri
+        }
+    }
+
+    val repairCanvasPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            retainReadableUri(uri)
+            repairCanvasUri = uri
         }
     }
 
@@ -1478,6 +1488,23 @@ fun ArtistStudioScreen(
                                         color = if (repairCoverUri != null) palette.secondaryAccent else palette.textPrimary
                                     )
                                 }
+
+                                if (!track.isVideo) {
+                                    OutlinedButton(
+                                        onClick = { repairCanvasPickerLauncher.launch(arrayOf("video/mp4", "video/webm", "video/quicktime")) },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Icon(Icons.Default.VideoLibrary, null, tint = palette.primaryAccent, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = if (repairCanvasUri != null) "Replacement Canvas Selected ✓" else "Add / Replace 10-Second Canvas (optional)",
+                                            color = if (repairCanvasUri != null) palette.primaryAccent else palette.textPrimary
+                                        )
+                                    }
+                                    if (repairCanvasUri != null) {
+                                        Text("Canvas selected · muted looping background · maximum 10 seconds", color = palette.primaryAccent, fontSize = 11.sp)
+                                    }
+                                }
                                 OutlinedTextField(
                                     value = repairNote,
                                     onValueChange = { repairNote = it },
@@ -1502,7 +1529,7 @@ fun ArtistStudioScreen(
                                 }
                                 Button(
                                     enabled = !repairSubmitting &&
-                                        (repairMediaUri != null || repairCoverUri != null ||
+                                        (repairMediaUri != null || repairCoverUri != null || repairCanvasUri != null ||
                                             repairTitle.trim() != track.title ||
                                             repairArtist.trim() != track.artistName ||
                                             repairFeaturing.trim() != track.featuring ||
@@ -1524,6 +1551,7 @@ fun ArtistStudioScreen(
                                             note = repairNote,
                                             mediaUri = repairMediaUri,
                                             coverUri = repairCoverUri,
+                                            canvasUri = repairCanvasUri,
                                             onProgress = { pct -> repairProgress = pct.coerceIn(0, 100) }
                                         ) { ok ->
                                             repairSubmitting = false
@@ -1531,6 +1559,7 @@ fun ArtistStudioScreen(
                                                 repairNote = ""
                                                 repairMediaUri = null
                                                 repairCoverUri = null
+                                                repairCanvasUri = null
                                             }
                                             repairProgress = 0
                                         }
