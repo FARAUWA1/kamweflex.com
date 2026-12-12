@@ -575,6 +575,7 @@ service cloud.firestore {
         d.contestantUids is list && d.contestantUids.size() >= 2 && d.contestantUids.size() <= 3 &&
         d.contestantNames is list && d.contestantNames.size() >= 2 && d.contestantNames.size() <= 3 &&
         (!('contestantVotes' in d) || (d.contestantVotes is map && d.contestantVotes.keys().size() <= 3)) &&
+        (!('voterSelections' in d) || (d.voterSelections is map && d.voterSelections.keys().size() <= 10000)) &&
         d.createdAtMs is number && d.createdAtMs > 0 && d.createdAt is timestamp && d.updatedAt is timestamp;
     }
 
@@ -3026,7 +3027,19 @@ service cloud.firestore {
           incoming().updatedAt == request.time && (
             isBroadcastArtist(broadcastId) ||
             isSuperAdminEmail() ||
-            (existing().status == 'active' && incoming().diff(existing()).affectedKeys().hasOnly(['contestantVotes', 'updatedAt']))
+            (
+              existing().status == 'active' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['contestantVotes', 'voterSelections', 'updatedAt']) &&
+              incoming().voterSelections is map &&
+              incoming().voterSelections.diff(('voterSelections' in existing()) ? existing().voterSelections : {}).addedKeys().hasOnly([request.auth.uid]) &&
+              incoming().voterSelections.diff(('voterSelections' in existing()) ? existing().voterSelections : {}).removedKeys().size() == 0 &&
+              request.auth.uid in incoming().voterSelections &&
+              incoming().voterSelections[request.auth.uid] in existing().contestantUids &&
+              incoming().contestantVotes is map &&
+              incoming().contestantVotes.diff(existing().contestantVotes).affectedKeys().hasOnly([incoming().voterSelections[request.auth.uid]]) &&
+              incoming().contestantVotes[incoming().voterSelections[request.auth.uid]] ==
+                existing().contestantVotes[incoming().voterSelections[request.auth.uid]] + 1
+            )
           );
 
         allow delete: if isAuthenticatedAccount() && (
