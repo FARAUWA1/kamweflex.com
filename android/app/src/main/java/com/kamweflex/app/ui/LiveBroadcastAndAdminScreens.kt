@@ -1106,9 +1106,13 @@ fun LiveTvScreen(
                                         active = micOn,
                                         activeColor = palette.primaryAccent
                                     ) {
-                                        if (!mediaPermissions.hasAudio) mediaPermissions.requestPermissions()
-                                        if (isHost) vm.toggleHostMicMute(room)
-                                        else vm.toggleGuestCamOrMic(room.id, currentUid, micMuted = micOn)
+                                        if (!mediaPermissions.hasAudio) {
+                                            mediaPermissions.requestPermissions()
+                                        } else if (isHost) {
+                                            vm.toggleHostMicMute(room)
+                                        } else {
+                                            vm.toggleGuestCamOrMic(room.id, currentUid, micMuted = micOn)
+                                        }
                                     }
                                     StageQuickControlIconButton(
                                         icon = if (camOn) Icons.Default.Videocam else Icons.Default.VideocamOff,
@@ -1116,9 +1120,13 @@ fun LiveTvScreen(
                                         active = camOn,
                                         activeColor = palette.primaryAccent
                                     ) {
-                                        if (!mediaPermissions.hasCamera) mediaPermissions.requestPermissions()
-                                        if (isHost) vm.toggleHostVideoCamera(room)
-                                        else vm.toggleGuestCamOrMic(room.id, currentUid, cameraEnabled = !camOn)
+                                        if (!mediaPermissions.hasCamera) {
+                                            mediaPermissions.requestPermissions()
+                                        } else if (isHost) {
+                                            vm.toggleHostVideoCamera(room)
+                                        } else {
+                                            vm.toggleGuestCamOrMic(room.id, currentUid, cameraEnabled = !camOn)
+                                        }
                                     }
                                     if (isHost && camOn) {
                                         StageQuickControlIconButton(
