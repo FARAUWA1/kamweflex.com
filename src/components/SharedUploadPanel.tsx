@@ -25,6 +25,28 @@ import {
 } from '../types';
 import { UploadProgressPanel } from './UploadProgressPanel';
 
+function detectVideoDurationSeconds(file: File): Promise<number | null> {
+  return new Promise((resolve) => {
+    let url = '';
+    try {
+      url = URL.createObjectURL(file);
+      const video = document.createElement('video');
+      video.preload = 'metadata';
+      const cleanup = () => { if (url) URL.revokeObjectURL(url); };
+      video.onloadedmetadata = () => {
+        const duration = video.duration;
+        cleanup();
+        resolve(Number.isFinite(duration) && duration > 0 ? duration : null);
+      };
+      video.onerror = () => { cleanup(); resolve(null); };
+      video.src = url;
+    } catch {
+      if (url) URL.revokeObjectURL(url);
+      resolve(null);
+    }
+  });
+}
+
 function detectMediaDuration(file: File, kind: TrackMediaType): Promise<string | null> {
   return new Promise((resolve) => {
     try {
@@ -116,6 +138,7 @@ export const SharedUploadPanel: React.FC<SharedUploadPanelProps> = ({
   const [upAudioFile, setUpAudioFile] = useState<File | null>(null);
   const [upCoverFile, setUpCoverFile] = useState<File | null>(null);
   const [upCanvasFile, setUpCanvasFile] = useState<File | null>(null);
+  const [upCanvasDurationSeconds, setUpCanvasDurationSeconds] = useState<number | null>(null);
   const [previewUrls, setPreviewUrls] = useState<{ media: string; cover: string; canvas: string }>({
     media: '',
     cover: '',
@@ -278,6 +301,20 @@ export const SharedUploadPanel: React.FC<SharedUploadPanelProps> = ({
 
     const folder = upMediaType === 'video' ? 'videos' : 'tracks';
     const activeCanvasFile = upMediaType === 'audio' ? upCanvasFile : null;
+    if (activeCanvasFile) {
+      const canvasDuration = await detectVideoDurationSeconds(activeCanvasFile);
+      if (canvasDuration === null) {
+        setUploadErrorMsg('Kamweflex could not verify the Canvas video duration. Select a valid video file before uploading.');
+        return;
+      }
+      if (canvasDuration > 10) {
+        setUpCanvasFile(null);
+        setUpCanvasDurationSeconds(null);
+        setUploadErrorMsg('Canvas videos must be 10 seconds or shorter. This clip is ' + canvasDuration.toFixed(1) + ' seconds, so it will not be uploaded.');
+        return;
+      }
+      setUpCanvasDurationSeconds(canvasDuration);
+    }
     const mediaSig = getFileSignature(upAudioFile);
     const coverSig = upCoverFile ? getFileSignature(upCoverFile) : '';
     const canvasSig = activeCanvasFile ? getFileSignature(activeCanvasFile) : '';
@@ -486,6 +523,7 @@ export const SharedUploadPanel: React.FC<SharedUploadPanelProps> = ({
         setUpAudioFile(null);
         setUpCoverFile(null);
         setUpCanvasFile(null);
+        setUpCanvasDurationSeconds(null);
         onSuccess?.(publishedTitle);
       } else {
         setUploadErrorMsg(
@@ -949,18 +987,36 @@ export const SharedUploadPanel: React.FC<SharedUploadPanelProps> = ({
               <input
                 type="file"
                 accept="video/mp4,video/webm,video/quicktime,video/*,.mp4,.webm,.mov,.m4v,.mkv"
-                onChange={(e) => {
-                  setUpCanvasFile(e.target.files?.[0] || null);
+                onChange={async (e) => {
+                  const picked = e.target.files?.[0] || null;
                   e.target.value = '';
                   setUploadErrorMsg(null);
                   setUploadSuccessMsg(null);
+                  setUpCanvasDurationSeconds(null);
+                  if (!picked) {
+                    setUpCanvasFile(null);
+                    return;
+                  }
+                  const duration = await detectVideoDurationSeconds(picked);
+                  if (duration === null) {
+                    setUpCanvasFile(null);
+                    setUploadErrorMsg('Kamweflex could not read this Canvas video duration. Choose a valid MP4, WebM, or MOV video.');
+                    return;
+                  }
+                  if (duration > 10) {
+                    setUpCanvasFile(null);
+                    setUploadErrorMsg('Canvas videos must be 10 seconds or shorter. This clip is ' + duration.toFixed(1) + ' seconds, so it will not be uploaded.');
+                    return;
+                  }
+                  setUpCanvasFile(picked);
+                  setUpCanvasDurationSeconds(duration);
                 }}
                 className="w-full text-xs file:mr-2 file:py-2 file:px-3 file:rounded-full file:border-0 file:bg-[#1DB954] file:text-[#050505] file:font-extrabold"
               />
               <p className="text-[10px] text-zinc-500 dark:text-[#B3B3B3] mt-1">
                 {upCanvasFile
-                  ? `Selected Canvas video: ${upCanvasFile.name}`
-                  : 'Optional short looping MP4 / WebM video displayed muted behind the expanded music player.'}
+                  ? 'Selected Canvas video: ' + upCanvasFile.name + ' · ' + (upCanvasDurationSeconds === null ? 'duration verified' : upCanvasDurationSeconds.toFixed(1) + 's')
+                  : 'Optional MP4 / WebM / MOV looping Canvas, muted during playback. Recommended 3–8 seconds; maximum 10 seconds. Longer clips are blocked before upload.'}
               </p>
             </div>
           )}
