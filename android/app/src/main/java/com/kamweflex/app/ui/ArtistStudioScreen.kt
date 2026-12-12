@@ -1283,7 +1283,39 @@ fun ArtistStudioScreen(
                                                     fontWeight = FontWeight.Bold,
                                                     fontSize = 11.sp
                                                 )
-                                                Spacer(Modifier.width(8.dp))
+                                                TextButton(
+                                                    onClick = {
+                                                        val shiftedStart = (line.startMs - 100L).coerceAtLeast(0L)
+                                                        val delta = shiftedStart - line.startMs
+                                                        syncedLinesDraft = syncedLinesDraft.mapIndexed { lineIndex, item ->
+                                                            if (lineIndex == idx) item.copy(
+                                                                startMs = shiftedStart,
+                                                                endMs = maxOf(shiftedStart + 400L, item.endMs + delta)
+                                                            ) else item
+                                                        }
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 3.dp, vertical = 0.dp),
+                                                    modifier = Modifier.height(28.dp)
+                                                ) {
+                                                    Text("-0.1", color = palette.textMuted, fontSize = 9.sp)
+                                                }
+                                                TextButton(
+                                                    onClick = {
+                                                        val shiftedStart = line.startMs + 100L
+                                                        val delta = shiftedStart - line.startMs
+                                                        syncedLinesDraft = syncedLinesDraft.mapIndexed { lineIndex, item ->
+                                                            if (lineIndex == idx) item.copy(
+                                                                startMs = shiftedStart,
+                                                                endMs = maxOf(shiftedStart + 400L, item.endMs + delta)
+                                                            ) else item
+                                                        }
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 3.dp, vertical = 0.dp),
+                                                    modifier = Modifier.height(28.dp)
+                                                ) {
+                                                    Text("+0.1", color = palette.textMuted, fontSize = 9.sp)
+                                                }
+                                                Spacer(Modifier.width(4.dp))
                                                 Text(
                                                     text = line.text,
                                                     color = palette.textPrimary,
