@@ -994,6 +994,7 @@ class KamweflexRepository(
         return try {
             val snapshot = db.collection("socialPosts").document(postId)
                 .collection("comments")
+                .whereEqualTo("status", "active")
                 .orderBy("createdAt", Query.Direction.DESCENDING)
                 .limit(30)
                 .get().await()
