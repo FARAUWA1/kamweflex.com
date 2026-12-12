@@ -95,6 +95,7 @@ fun KamweflexAppRoot(
     val offlineTracks by vm.offlineTracks.collectAsState()
     val streamCharges by vm.streamCharges.collectAsState()
     val transactions by vm.transactions.collectAsState()
+    val repairRequests by vm.repairRequests.collectAsState()
     val liveBroadcasts by vm.liveBroadcasts.collectAsState()
     val activeComments by vm.activeBroadcastComments.collectAsState()
     val activeBroadcastViewers by vm.activeBroadcastViewers.collectAsState()
@@ -446,6 +447,7 @@ fun KamweflexAppRoot(
                                 allTracks = allTracks,
                                 allUsers = allUsers,
                                 transactions = transactions,
+                                repairRequests = repairRequests,
                                 onlineUsers = onlineUsers,
                                 themeSettings = themeSettings
                             )
