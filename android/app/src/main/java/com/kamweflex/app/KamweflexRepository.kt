@@ -2077,6 +2077,7 @@ class KamweflexRepository(
                     "contestantUids" to uids,
                     "contestantNames" to names,
                     "contestantVotes" to initialVotes,
+                    "voterSelections" to emptyMap<String, String>(),
                     "createdAtMs" to nowMs,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
