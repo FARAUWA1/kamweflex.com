@@ -1,5 +1,7 @@
 package com.kamweflex.app.ui
 
+import android.content.Intent
+
 import androidx.annotation.OptIn
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -466,6 +468,7 @@ fun SocialFeedScreen(
     allTracks: List<Track>
 ) {
     val palette = LocalKamweflexColors.current
+    val context = LocalContext.current
     var postCaption by remember { mutableStateOf("") }
     var postKind by remember { mutableStateOf("artist_update") }
     var selectedTrackId by remember(allTracks) { mutableStateOf(allTracks.firstOrNull { it.status == "approved" }?.id.orEmpty()) }
@@ -665,6 +668,23 @@ fun SocialFeedScreen(
                                 }
                             }
                         )
+                        Row(
+                            modifier = Modifier.clickable {
+                                val shareUrl = "${KamweflexRuntimeConfig.apiBaseUrl.trimEnd('/')}/?post=${post.id}"
+                                val shareText = "${post.title.ifBlank { post.authorName + " on Kamweflex" }}\n${post.body}\n$shareUrl"
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, "Kamweflex community post")
+                                    putExtra(Intent.EXTRA_TEXT, shareText)
+                                }
+                                context.startActivity(Intent.createChooser(sendIntent, "Share community post"))
+                            },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = "Share post", tint = palette.textMuted, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Share", color = palette.textMuted, fontSize = 12.sp)
+                        }
                     }
                     if (commentsExpanded) {
                         Column(
