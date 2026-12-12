@@ -14712,7 +14712,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const hasCover = !!files.coverFile;
       const hasCanvas = !!files.canvasFile;
 
-      if (hasCanvas && existing.mediaType !== 'audio') {
+      if (hasCanvas && existing.mediaType === 'video') {
         pushToast('Canvas background video can only be attached to audio releases.', 'warning');
         return false;
       }
@@ -15062,7 +15062,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const hasCover = !!files.coverFile;
       const hasCanvas = !!files.canvasFile;
 
-      if (hasCanvas && existing.mediaType !== 'audio') {
+      if (hasCanvas && existing.mediaType === 'video') {
         pushToast('Canvas background video can only be attached to audio releases.', 'warning');
         return false;
       }
