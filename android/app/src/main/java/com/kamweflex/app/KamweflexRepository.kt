@@ -908,6 +908,101 @@ class KamweflexRepository(
         }
     }
 
+    suspend fun toggleCommunityPostLike(postId: String): Result<Boolean> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in to react to community posts."))
+        return try {
+            val profile = ensureAndGetProfile(user)
+                ?: return Result.failure(IllegalStateException("Your profile is still loading."))
+            if (profile.status != "active") {
+                return Result.failure(IllegalStateException("Your account cannot react to community posts."))
+            }
+            val postRef = db.collection("socialPosts").document(postId)
+            val likeRef = postRef.collection("likes").document(user.uid)
+            val liked = db.runTransaction { transaction ->
+                val postSnap = transaction.get(postRef)
+                val likeSnap = transaction.get(likeRef)
+                if (!postSnap.exists() || postSnap.getString("status") != "active") {
+                    throw IllegalStateException("This community post is no longer available.")
+                }
+                val currentCount = (postSnap.getLong("likesCount") ?: 0L).coerceAtLeast(0L)
+                if (likeSnap.exists()) {
+                    transaction.delete(likeRef)
+                    transaction.update(
+                        postRef,
+                        mapOf(
+                            "likesCount" to (currentCount - 1L).coerceAtLeast(0L),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    false
+                } else {
+                    transaction.set(
+                        likeRef,
+                        mapOf(
+                            "postId" to postId,
+                            "userId" to user.uid,
+                            "userName" to profile.effectiveName.take(120).ifBlank { "Kamweflex Listener" },
+                            "reaction" to "heart",
+                            "status" to "active",
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    transaction.update(
+                        postRef,
+                        mapOf(
+                            "likesCount" to (currentCount + 1L),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    true
+                }
+            }.await()
+            Result.success(liked)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun addCommunityPostComment(postId: String, body: String): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in to comment."))
+        val cleanBody = body.trim().take(500)
+        if (cleanBody.isBlank()) return Result.failure(IllegalArgumentException("Write a comment first."))
+        return try {
+            val profile = ensureAndGetProfile(user)
+                ?: return Result.failure(IllegalStateException("Your profile is still loading."))
+            if (profile.status != "active") {
+                return Result.failure(IllegalStateException("Your account cannot comment on community posts."))
+            }
+            val postRef = db.collection("socialPosts").document(postId)
+            val commentRef = postRef.collection("comments").document()
+            val comment = mutableMapOf<String, Any>(
+                "id" to commentRef.id,
+                "postId" to postId,
+                "authorId" to user.uid,
+                "authorName" to profile.effectiveName.take(120).ifBlank { "Kamweflex Listener" },
+                "authorRole" to (profile.role.takeIf { it in listOf("listener", "artist", "admin") } ?: "listener"),
+                "body" to cleanBody,
+                "status" to "active",
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            profile.resolvedAvatarUrl.takeIf { it.isNotBlank() }?.let { comment["authorAvatarUrl"] = it.take(5000) }
+            db.runBatch { batch ->
+                batch.set(commentRef, comment)
+                batch.update(
+                    postRef,
+                    mapOf(
+                        "commentsCount" to FieldValue.increment(1L),
+                        "lastCommentId" to commentRef.id,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
     suspend fun toggleFavorite(trackId: String): Boolean {
         val uid = auth.currentUser?.uid ?: return false
         val ref = db.collection("users").document(uid).collection("favorites").document(trackId)
