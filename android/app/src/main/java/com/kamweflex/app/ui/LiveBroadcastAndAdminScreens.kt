@@ -1236,7 +1236,7 @@ fun LiveTvScreen(
                                 focusedBorderColor = Color.Transparent,
                                 unfocusedBorderColor = Color.Transparent
                             ),
-                            modifier = Modifier.weight(1f).widthIn(min = 112.dp).height(48.dp)
+                            modifier = Modifier.weight(1f).widthIn(min = 112.dp).heightIn(min = 56.dp)
                         )
                         if (!isHost && myGuest == null) {
                             IconButton(
