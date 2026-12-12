@@ -2772,7 +2772,8 @@ class KamweflexRepository(
         }
 
         val isVideo = track.isVideo
-        val reqId = "mrep_${track.id.take(20)}_${System.currentTimeMillis()}"
+        val safeTrackPrefix = track.id.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(20).ifBlank { "track" }
+        val reqId = "mrep_${safeTrackPrefix}_${System.currentTimeMillis()}"
 
         fun fileExt(uri: Uri, fallback: String): String {
             var name = uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { null } ?: "file"
@@ -2881,7 +2882,7 @@ class KamweflexRepository(
                 "trackId" to track.id,
                 "trackTitle" to track.title.ifBlank { "Untitled Track" }.take(175),
                 "artistId" to user.uid,
-                "artistName" to prof.effectiveName.ifBlank { track.artistName }.take(115),
+                "artistName" to prof.effectiveName.ifBlank { track.artistName }.ifBlank { "Kamweflex Artist" }.take(115),
                 "mediaType" to if (isVideo) "video" else "audio",
                 "currentMediaUrl" to curMedia,
                 "status" to "pending",
@@ -3098,6 +3099,7 @@ class KamweflexRepository(
                 return bucketResult.getOrThrow()
             }
             storageBucketUnavailable = true
+            onProgress(0)
             android.util.Log.w(
                 "KamweflexUpload",
                 "Storage bucket unavailable; transferring via shared Firestore Media Vault ($vaultFolder)"

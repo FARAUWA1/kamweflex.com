@@ -11,12 +11,16 @@ on:
       - "firebase-applet-config.json"
       - "src/context/PlatformContext.tsx"
       - "src/firebase.ts"
+      - "src/server/createApp.ts"
+      - "src/utils/apkDownload.ts"
       - ".github/workflows/build-android-apk.yml"
   pull_request:
     paths:
       - "android/**"
       - "src/context/PlatformContext.tsx"
       - "src/firebase.ts"
+      - "src/server/createApp.ts"
+      - "src/utils/apkDownload.ts"
       - "firebase-applet-config.json"
   workflow_dispatch:
 

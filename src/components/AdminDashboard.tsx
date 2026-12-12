@@ -419,14 +419,14 @@ export const AdminDashboard: React.FC = () => {
   const [pushTrackId, setPushTrackId] = useState('');
   const [sendingPushBroadcast, setSendingPushBroadcast] = useState(false);
   const [apkUrlInput, setApkUrlInput] = useState('/kamweflex.apk');
-  const [apkVersionInput, setApkVersionInput] = useState('2.5.2');
+  const [apkVersionInput, setApkVersionInput] = useState('2.5.3');
   const [savingApkSettings, setSavingApkSettings] = useState(false);
   const [uploadingApkBinary, setUploadingApkBinary] = useState(false);
   const [liveApkInfo, setLiveApkInfo] = useState<AndroidApkServerInfo | null>(null);
 
   useEffect(() => {
     setApkUrlInput(masterControls.androidApkUrl || '/kamweflex.apk');
-    setApkVersionInput(masterControls.androidApkVersion || '2.5.2');
+    setApkVersionInput(masterControls.androidApkVersion || '2.5.3');
   }, [masterControls.androidApkUrl, masterControls.androidApkVersion]);
 
   useEffect(() => {
@@ -4620,12 +4620,12 @@ export const AdminDashboard: React.FC = () => {
                   Configure the download URL shown inside every Artist Dashboard, or download/upload the compiled <code>.apk</code> at <code>/kamweflex.apk</code>
                   {liveApkInfo?.available
                     ? liveApkInfo.binaryBuildPending
-                      ? ` (Target: v${liveApkInfo.versionName || '2.5.2'} — currently serving v${liveApkInfo.compiledVersionName || '2.5.1'} until GitHub Actions or Admin Upload updates the compiled .apk${
+                      ? ` (Target: v${liveApkInfo.versionName || '2.5.3'} — currently serving v${liveApkInfo.compiledVersionName || '2.5.0'} until GitHub Actions or Admin Upload updates the compiled .apk${
                           formatApkSizeMb(liveApkInfo.sizeBytes)
                             ? ` • ${formatApkSizeMb(liveApkInfo.sizeBytes)}`
                             : ''
                         }).`
-                      : ` (Connected: v${liveApkInfo.versionName || '2.5.2'}${
+                      : ` (Connected: v${liveApkInfo.versionName || '2.5.3'}${
                           formatApkSizeMb(liveApkInfo.sizeBytes)
                             ? ` • ${formatApkSizeMb(liveApkInfo.sizeBytes)}`
                             : ''
@@ -4694,7 +4694,7 @@ export const AdminDashboard: React.FC = () => {
                   type="text"
                   value={apkVersionInput}
                   onChange={(e) => setApkVersionInput(e.target.value)}
-                  placeholder="2.5.2"
+                  placeholder="2.5.3"
                   className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs font-mono-num"
                 />
               </div>

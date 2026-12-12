@@ -260,28 +260,51 @@ fun ArtistStudioScreen(
     var editingLinkPlatform by remember { mutableStateOf<Pair<String, String>?>(null) } // platformId to platformName
     var manualUrlDraft by remember { mutableStateOf("") }
 
+    fun retainReadableUri(uri: Uri?) {
+        if (uri != null) {
+            runCatching {
+                uploadContext.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+        }
+    }
+
     val mediaPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) pickedMediaUri = uri
+        if (uri != null) {
+            retainReadableUri(uri)
+            pickedMediaUri = uri
+        }
     }
 
     val coverPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) pickedCoverUri = uri
+        if (uri != null) {
+            retainReadableUri(uri)
+            pickedCoverUri = uri
+        }
     }
 
     val repairMediaPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) repairMediaUri = uri
+        if (uri != null) {
+            retainReadableUri(uri)
+            repairMediaUri = uri
+        }
     }
 
     val repairCoverPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) repairCoverUri = uri
+        if (uri != null) {
+            retainReadableUri(uri)
+            repairCoverUri = uri
+        }
     }
 
     Column(

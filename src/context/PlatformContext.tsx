@@ -16535,7 +16535,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   // Admin: Save Native Android APK Download Link & Version to Master Controls
   const saveAndroidApkSettings = useCallback(
-    async (apkUrl: string, apkVersion = '2.5.2'): Promise<boolean> => {
+    async (apkUrl: string, apkVersion = '2.5.3'): Promise<boolean> => {
       if (!isAdmin) return false;
       const trimmedUrl = apkUrl.trim();
       if (
@@ -16548,7 +16548,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const next: MasterControls = {
         ...masterControls,
         androidApkUrl: trimmedUrl || '/kamweflex.apk',
-        androidApkVersion: apkVersion.trim() || '2.5.2',
+        androidApkVersion: apkVersion.trim() || '2.5.3',
       };
       setMasterControls(next);
       emitWs('platform:event', { kind: 'master_controls_synced', controls: next });

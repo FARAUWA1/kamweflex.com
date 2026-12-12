@@ -13509,20 +13509,25 @@ Live Public State: ${JSON.stringify({
     compiledVersionName: string;
     compiledVersionCode: number;
     binaryBuildPending: boolean;
+    aiLocatorReleasePath: string | null;
     sha256: string | null;
   } => {
     try {
       const manifestPath = path.join(process.cwd(), 'android', 'release', 'apk-manifest.json');
       if (fs.existsSync(manifestPath)) {
         const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-        const versionName = String(parsed?.versionName || '2.5.2');
-        const versionCode = Number(parsed?.versionCode || 252);
+        const versionName = String(parsed?.versionName || '2.5.3');
+        const versionCode = Number(parsed?.versionCode || 253);
+        const aiLocatorRel = typeof parsed?.apkLocations?.aiLocatorRelease === 'string'
+          ? parsed.apkLocations.aiLocatorRelease.trim()
+          : '';
         return {
           versionName,
           versionCode,
           compiledVersionName: String(parsed?.binaryIntegrity?.compiledVersionName || versionName),
           compiledVersionCode: Number(parsed?.binaryIntegrity?.compiledVersionCode || versionCode),
           binaryBuildPending: Boolean(parsed?.binaryBuildPending),
+          aiLocatorReleasePath: aiLocatorRel ? path.join(process.cwd(), aiLocatorRel) : null,
           sha256: parsed?.binaryIntegrity?.sha256 ? String(parsed.binaryIntegrity.sha256) : null,
         };
       }
@@ -13530,11 +13535,12 @@ Live Public State: ${JSON.stringify({
       // Fallback safely to compiled release metadata
     }
     return {
-      versionName: '2.5.2',
-      versionCode: 252,
-      compiledVersionName: '2.5.2',
-      compiledVersionCode: 252,
+      versionName: '2.5.3',
+      versionCode: 253,
+      compiledVersionName: '2.5.3',
+      compiledVersionCode: 253,
       binaryBuildPending: false,
+      aiLocatorReleasePath: null,
       sha256: null,
     };
   };
@@ -13543,12 +13549,22 @@ Live Public State: ${JSON.stringify({
     'https://github.com/FARAUWA1/kamweflex.com/releases/latest/download/Kamweflex-Android.apk';
 
   const resolveLocalApkBinary = (): { filePath: string; sizeBytes: number; updatedAt: string } | null => {
+    const manifest = readApkReleaseManifest();
+    const versionSignedApk = path.join(
+      process.cwd(),
+      'android',
+      'release',
+      `Kamweflex-v${manifest.versionName}-signed.apk`
+    );
     const candidates = [
       path.join(uploadsDir, 'kamweflex.apk'),
-      path.join(process.cwd(), 'android', 'release', 'Kamweflex-v2.5.2-signed.apk'),
-      path.join(process.cwd(), 'public', 'kamweflex.apk'),
+      ...(manifest.aiLocatorReleasePath ? [manifest.aiLocatorReleasePath] : []),
+      versionSignedApk,
       path.join(process.cwd(), 'android', 'app', 'build', 'outputs', 'apk', 'release', 'app-release.apk'),
       path.join(process.cwd(), 'android', 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk'),
+      path.join(process.cwd(), 'public', 'kamweflex.apk'),
+      path.join(process.cwd(), 'android', 'release', 'Kamweflex-v2.5.3-signed.apk'),
+      path.join(process.cwd(), 'android', 'release', 'Kamweflex-v2.5.2-signed.apk'),
       path.join(process.cwd(), 'android', 'release', 'Kamweflex-v2.5.1-signed.apk'),
       path.join(process.cwd(), 'android', 'release', 'Kamweflex-v2.5.0-signed.apk'),
       path.join(process.cwd(), 'android', 'release', 'Kamweflex-v2.4.0-signed.apk'),
@@ -13581,10 +13597,13 @@ Live Public State: ${JSON.stringify({
       ? rawExternal
       : OFFICIAL_GITHUB_RELEASE_APK_URL;
     const available = Boolean(localApk || externalUrl || serverless);
+    const versionSignedName = `Kamweflex-v${manifest.versionName}-signed.apk`;
     const usesUploadedOverride = Boolean(
       localApk &&
         (localApk.filePath === path.join(uploadsDir, 'kamweflex.apk') ||
-          localApk.filePath.includes('Kamweflex-v2.5.2-signed.apk'))
+          localApk.filePath.includes(versionSignedName) ||
+          localApk.filePath.includes('app-release.apk') ||
+          localApk.filePath.includes('app-debug.apk'))
     );
     res.json({
       ok: true,

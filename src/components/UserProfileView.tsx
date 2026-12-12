@@ -343,10 +343,10 @@ export const UserProfileView: React.FC = () => {
           const hasExplicitExternal = isExplicitExternalApkUrl(masterControls.androidApkUrl);
           const usesLocalApk = isLocalApkPath(apkHref);
           const apkVersion = String(
-            (usesLocalApk ? profileApkInfo?.versionName : masterControls.androidApkVersion) ||
+            (hasExplicitExternal ? masterControls.androidApkVersion : profileApkInfo?.versionName) ||
               profileApkInfo?.versionName ||
               masterControls.androidApkVersion ||
-              '2.5.2'
+              '2.5.3'
           ).trim();
           const apkReady = Boolean(apkHref) && (hasExplicitExternal || profileApkInfo?.available !== false);
           const sizeMb = formatApkSizeMb(profileApkInfo?.sizeBytes);
