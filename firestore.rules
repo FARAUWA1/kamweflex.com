@@ -2454,7 +2454,8 @@ service cloud.firestore {
       allow list: if existing().status == 'published' ||
         (isSignedIn() && existing().artistId == request.auth.uid) ||
         isSuperAdminEmail() ||
-        isInAdminAcl(existing());
+        isInAdminAcl(existing()) ||
+        (isAdmin() && existing().status == 'pending_review');
 
       allow create: if isAuthenticatedAccount() && isValidId(songId) && isValidSongLyrics(incoming()) &&
         incoming().songId == songId &&
