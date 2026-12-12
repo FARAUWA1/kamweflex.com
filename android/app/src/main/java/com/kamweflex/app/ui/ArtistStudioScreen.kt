@@ -1,6 +1,7 @@
 package com.kamweflex.app.ui
 
 import android.content.Intent
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -209,6 +210,7 @@ fun ArtistStudioScreen(
     var pickedMediaUri by remember { mutableStateOf<Uri?>(null) }
     var pickedCoverUri by remember { mutableStateOf<Uri?>(null) }
     var pickedCanvasUri by remember { mutableStateOf<Uri?>(null) }
+    var canvasValidationError by remember { mutableStateOf<String?>(null) }
     var uploading by remember { mutableStateOf(false) }
     var uploadProgress by remember { mutableIntStateOf(0) }
 
@@ -276,7 +278,24 @@ fun ArtistStudioScreen(
     val canvasPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) pickedCanvasUri = uri
+        if (uri == null) return@rememberLauncherForActivityResult
+        val durationMs = runCatching {
+            MediaMetadataRetriever().use { retriever ->
+                retriever.setDataSource(uploadContext, uri)
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+            }
+        }.getOrNull()
+        if (durationMs == null || durationMs <= 0L) {
+            pickedCanvasUri = null
+            canvasValidationError = "Kamweflex could not read this Canvas video's duration. Choose a valid video file."
+        } else if (durationMs > 10_000L) {
+            pickedCanvasUri = null
+            val seconds = String.format(java.util.Locale.US, "%.1f", durationMs / 1000.0)
+            canvasValidationError = "Canvas videos must be 10 seconds or shorter. Choose a shorter clip; this video is $seconds seconds."
+        } else {
+            pickedCanvasUri = uri
+            canvasValidationError = null
+        }
     }
 
     val repairMediaPickerLauncher = rememberLauncherForActivityResult(
@@ -762,6 +781,10 @@ fun ArtistStudioScreen(
                         pickedCanvasUri?.let { uri ->
                             val name = remember(uri) { uploadUriDisplayName(uploadContext, uri) ?: "Selected Canvas video" }
                             Text("Canvas video: $name", color = palette.secondaryAccent, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text("Duration limit: 10 seconds · muted looping playback", color = palette.textMuted, fontSize = 11.sp)
+                        }
+                        canvasValidationError?.let { message ->
+                            Text(message, color = Color(0xFFFF5252), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
                         Spacer(Modifier.height(8.dp))
                         OutlinedButton(
