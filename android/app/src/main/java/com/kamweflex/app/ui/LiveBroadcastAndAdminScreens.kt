@@ -1779,7 +1779,7 @@ fun LiveTvScreen(
                             if (candidatePeople.size < 2) {
                                 Text(
                                     text = "Bring 2 or 3 co-hosts/fans on board or wait for viewers to join so you can pair them in a battle!",
-                                    color = palette.warning,
+                                    color = Color(0xFFFFB020),
                                     fontSize = 11.sp
                                 )
                             } else {
