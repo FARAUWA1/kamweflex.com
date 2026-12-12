@@ -413,6 +413,7 @@ export interface MediaRepairRequest {
   proposedStoragePath?: string;
   proposedCoverUrl?: string;
   proposedCoverStoragePath?: string;
+  proposedCanvasUrl?: string;
   proposedTitle?: string;
   proposedArtistName?: string;
   proposedFeaturing?: string;
