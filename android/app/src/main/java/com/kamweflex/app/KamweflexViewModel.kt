@@ -1145,6 +1145,42 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun toggleCommunityPostLike(postId: String, onResult: (Boolean) -> Unit = {}) {
+        if (currentUser.value == null) {
+            _showAuthModal.value = true
+            pushToast("Sign in to react to community posts.", ToastTone.WARNING)
+            return
+        }
+        viewModelScope.launch {
+            repository.toggleCommunityPostLike(postId)
+                .onSuccess { liked ->
+                    onResult(liked)
+                    pushToast(if (liked) "You liked this update." else "Like removed.", ToastTone.SUCCESS)
+                }
+                .onFailure { error ->
+                    pushToast(KamweflexFirebase.sanitizeErrorMessage(error.message, "Could not update your reaction."), ToastTone.ERROR)
+                }
+        }
+    }
+
+    fun addCommunityPostComment(postId: String, body: String, onPublished: () -> Unit = {}) {
+        if (currentUser.value == null) {
+            _showAuthModal.value = true
+            pushToast("Sign in to comment on community posts.", ToastTone.WARNING)
+            return
+        }
+        viewModelScope.launch {
+            repository.addCommunityPostComment(postId, body)
+                .onSuccess {
+                    pushToast("Comment posted.", ToastTone.SUCCESS)
+                    onPublished()
+                }
+                .onFailure { error ->
+                    pushToast(KamweflexFirebase.sanitizeErrorMessage(error.message, "Could not post your comment."), ToastTone.ERROR)
+                }
+        }
+    }
+
     fun shareTrack(track: Track) {
         val url = "${KamweflexRuntimeConfig.apiBaseUrl.trimEnd('/')}/?${if (track.isVideo) "video" else "track"}=${track.id}"
         val text = "Stream \"${track.title}\" by ${track.artistDisplay} on Kamweflex!\n$url"
