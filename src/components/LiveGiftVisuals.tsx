@@ -2,7 +2,7 @@ import React from 'react';
 import { GiftAnimationStyle, GiftCatalogItem } from '../types';
 
 /**
- * 12 Original Kamweflex Virtual Gifts
+ * 50 Original Kamweflex Virtual Gifts
  * 100% custom SVG artwork + CSS animations — zero third-party branding or trademarks.
  */
 export const KAMWEFLEX_DEFAULT_GIFTS: GiftCatalogItem[] = [
