@@ -497,8 +497,7 @@ export const LiveBroadcastView: React.FC = () => {
         setPreviewStream(stream);
 
         const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
-        const cams = devices.filter((d) => d.kind === 'videoinput');
-        const mics = devices.filter((d) => d.kind === 'audioinput');
+        const cams = devices.filter((d) => d.kind === 'videoinput');        const mics = devices.filter((d) => d.kind === 'audioinput');
         setVideoDevices(cams);
         setAudioDevices(mics);
         if (!vidId && cams[0]?.deviceId) setSelectedVideoDeviceId(cams[0].deviceId);
@@ -997,7 +996,6 @@ export const LiveBroadcastView: React.FC = () => {
                   </button>
                 </div>
               </div>
-
               <div>
                 <label className="block text-xs font-extrabold text-zinc-700 dark:text-zinc-200 mb-1.5">
                   Description (optional)
@@ -1497,8 +1495,7 @@ export const LiveBroadcastView: React.FC = () => {
                 <p className="text-xs text-zinc-200 bg-zinc-900 p-3 rounded-xl border border-zinc-800">
                   {selectedComment.body}
                 </p>
-                <button
-                  type="button"
+                <button                  type="button"
                   onClick={() => {
                     const isAlreadyPinned = activeLiveBroadcast.pinnedCommentId === selectedComment.id;
                     void pinBroadcastComment(isAlreadyPinned ? null : selectedComment);
@@ -1658,14 +1655,10 @@ export const LiveBroadcastView: React.FC = () => {
           </span>
           <button
             type="button"
-            onClick={() => scrollToFeedIndex(activeFeedIndex - 1)}
-            disabled={activeFeedIndex <= 0}
-            aria-label="Previous live broadcast"
-            className="kfx-live-control w-11 h-11 rounded-full bg-black/60 hover:bg-black/85 disabled:opacity-30 backdrop-blur-md border border-white/15 text-white flex items-center justify-center cursor-pointer"
-          >= feedStreams.length - 1}
             onClick={() => scrollToFeedIndex(activeFeedIndex + 1)}
+            disabled={activeFeedIndex >= feedStreams.length - 1}
             aria-label="Next live broadcast"
-            className="w-11 h-11 rounded-full bg-black/60 hover:bg-black/85 disabled:opacity-30 backdrop-blur-md border border-white/15 text-white flex items-center justify-center cursor-pointer"
+            className="kfx-live-control w-11 h-11 rounded-full bg-black/60 hover:bg-black/85 disabled:opacity-30 backdrop-blur-md border border-white/15 text-white flex items-center justify-center cursor-pointer"
           >
             <ChevronDown className="w-5 h-5" />
           </button>
@@ -1997,8 +1990,7 @@ export const LiveBroadcastView: React.FC = () => {
                         }
                         title={
                           wideFramingMode === 'wide'
-                            ? 'Wide Portrait (Full Head & Shoulders)'
-                            : 'Zoom Fill'
+                            ? 'Wide Portrait (Full Head & Shoulders)'                            : 'Zoom Fill'
                         }
                         className={`w-11 h-11 rounded-full border flex items-center justify-center cursor-pointer ${
                           wideFramingMode === 'wide'
@@ -2497,8 +2489,7 @@ export const LiveBroadcastView: React.FC = () => {
               )}
 
               {currentProfile?.uid !== profileSheetBroadcast.artistId && (
-                <button
-                  type="button"
+                <button                  type="button"
                   onClick={() => {
                     const b = profileSheetBroadcast;
                     setProfileSheetBroadcast(null);
