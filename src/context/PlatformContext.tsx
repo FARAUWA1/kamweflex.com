@@ -12512,17 +12512,27 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           : curBlocked;
 
       const patch = { mutedUserIds: nextMuted, blockedUserIds: nextBlocked };
-      activeLiveBroadcastRef.current = { ...bcast, ...patch };
-      setActiveLiveBroadcast((prev) => (prev ? { ...prev, ...patch } : prev));
-      emitWs('live:broadcast-moderation', { broadcastId: bcast.id, ...patch });
 
       try {
         const headers = await getFirebaseAuthHeaders();
-        await fetch(resolveApiUrl(`/api/live-rooms/broadcasts/${encodeURIComponent(bcast.id)}/moderate`), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...headers },
-          body: JSON.stringify({ action, targetUid }),
-        });
+        const response = await fetch(
+          resolveApiUrl(`/api/live-rooms/broadcasts/${encodeURIComponent(bcast.id)}/moderate`),
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...headers },
+            body: JSON.stringify({ action, targetUid }),
+          }
+        );
+        if (!response.ok) {
+          const detail = await response.text().catch(() => '');
+          throw new Error(`Moderation request failed (${response.status})${detail ? `: ${detail.slice(0, 160)}` : ''}`);
+        }
+
+        // Only reflect moderation locally after the server confirms it succeeded.
+        activeLiveBroadcastRef.current = { ...bcast, ...patch };
+        setActiveLiveBroadcast((prev) => (prev && prev.id === bcast.id ? { ...prev, ...patch } : prev));
+        emitWs('live:broadcast-moderation', { broadcastId: bcast.id, ...patch });
+
         if (canWriteUserCloudData(firebaseUser)) {
           await updateDoc(doc(db, 'liveBroadcasts', bcast.id), {
             ...patch,
@@ -12544,8 +12554,13 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           'info'
         );
         return true;
-      } catch {
-        pushToast('Unable to apply moderation right now.', 'error');
+      } catch (error) {
+        pushToast(
+          error instanceof Error && error.message.includes('Moderation request failed')
+            ? 'The server rejected this moderation action. No local moderation change was applied.'
+            : 'Unable to apply moderation right now.',
+          'error'
+        );
         return false;
       }
     },
