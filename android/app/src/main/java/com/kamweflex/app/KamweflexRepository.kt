@@ -3694,6 +3694,27 @@ class KamweflexRepository(
                 }
                 transaction.update(userRef, userUpdates)
             }.await()
+            val noticeId = "msg_ver_${System.currentTimeMillis()}_${request.userId.takeLast(6)}"
+            val noticeBody = if (decision == "approved") {
+                "Congratulations \"${request.stageName}\"! Your KamweFlex account has been approved as an Artist / Creator. You can now access artist features."
+            } else {
+                "Your Artist / Creator request for \"${request.stageName}\" was not approved yet. Please review your details and submit a new request when ready."
+            }
+            runCatching {
+                db.collection("messages").document(noticeId).set(
+                    mapOf(
+                        "id" to noticeId,
+                        "artistId" to request.userId,
+                        "artistName" to request.stageName.take(115),
+                        "senderId" to user.uid,
+                        "senderName" to profile.effectiveName.take(115),
+                        "senderRole" to "admin",
+                        "body" to noticeBody.take(1450),
+                        "read" to false,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
             realtimeSync.emitPlatformEvent("user_role_updated") {
                 put("userId", request.userId)
                 put("role", if (decision == "approved") "artist" else "unchanged")
