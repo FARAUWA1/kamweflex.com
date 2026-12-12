@@ -3849,6 +3849,9 @@ class KamweflexRepository(
             accountName = doc.getString("accountName") ?: "",
             verifiedAccountName = doc.getString("verifiedAccountName") ?: "",
             rejectionReason = doc.getString("rejectionReason") ?: "",
+            payoutTransferStatus = doc.getString("payoutTransferStatus") ?: "",
+            payoutTransferReference = doc.getString("payoutTransferReference") ?: "",
+            payoutTransferMessage = doc.getString("payoutTransferMessage") ?: "",
             createdAtMs = safeTimestampMs(doc, "createdAt", System.currentTimeMillis())
         )
     }
