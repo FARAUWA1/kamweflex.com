@@ -556,6 +556,9 @@ fun SocialFeedScreen(
             }
         } else {
             items(posts, key = { it.id }) { post ->
+                var liked by remember(post.id) { mutableStateOf(false) }
+                var commentDraft by remember(post.id) { mutableStateOf("") }
+                var commentSending by remember(post.id) { mutableStateOf(false) }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -600,6 +603,55 @@ fun SocialFeedScreen(
                                 Spacer(Modifier.width(8.dp))
                                 Text(linked.title, color = palette.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                             }
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier.clickable { vm.toggleCommunityPostLike(post.id) { liked = it } },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                if (liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                contentDescription = "Like post",
+                                tint = if (liked) palette.danger else palette.textMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(formatCompactCount(post.likesCount + if (liked) 1L else 0L), color = palette.textMuted, fontSize = 12.sp)
+                        }
+                        Text("💬 " + formatCompactCount(post.commentsCount) + " comments", color = palette.textMuted, fontSize = 12.sp)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = commentDraft,
+                            onValueChange = { commentDraft = it.take(500) },
+                            modifier = Modifier.weight(1f),
+                            placeholder = { Text("Write a comment…") },
+                            singleLine = true
+                        )
+                        Button(
+                            enabled = commentDraft.isNotBlank() && !commentSending,
+                            onClick = {
+                                commentSending = true
+                                vm.addCommunityPostComment(post.id, commentDraft) {
+                                    commentDraft = ""
+                                    commentSending = false
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Text(if (commentSending) "Sending…" else "Send", fontWeight = FontWeight.Bold, fontSize = 11.sp)
                         }
                     }
                 }
