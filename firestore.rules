@@ -566,7 +566,7 @@ service cloud.firestore {
 
     function isValidLiveMusicChallenge(d) {
       return d.keys().hasAll(['id', 'broadcastId', 'creatorId', 'creatorName', 'title', 'category', 'status', 'giftId', 'giftName', 'giftEmoji', 'prizeCoins', 'contestantUids', 'contestantNames', 'createdAtMs', 'createdAt', 'updatedAt']) &&
-        d.keys().hasOnly(['id', 'broadcastId', 'creatorId', 'creatorName', 'title', 'category', 'status', 'giftId', 'giftName', 'giftEmoji', 'prizeCoins', 'contestantUids', 'contestantNames', 'contestantVotes', 'winnerUid', 'winnerName', 'createdAtMs', 'completedAtMs', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['id', 'broadcastId', 'creatorId', 'creatorName', 'title', 'category', 'status', 'giftId', 'giftName', 'giftEmoji', 'prizeCoins', 'contestantUids', 'contestantNames', 'contestantVotes', 'voterSelections', 'winnerUid', 'winnerName', 'createdAtMs', 'completedAtMs', 'createdAt', 'updatedAt']) &&
         isNonEmptyId(d.id) && isNonEmptyId(d.broadcastId) && isNonEmptyId(d.creatorId) &&
         d.creatorName is string && d.creatorName.size() <= 120 &&
         d.title is string && d.title.size() >= 1 && d.title.size() <= 120 &&
