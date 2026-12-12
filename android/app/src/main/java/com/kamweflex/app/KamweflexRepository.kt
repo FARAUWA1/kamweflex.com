@@ -194,8 +194,8 @@ class KamweflexRepository(
         publicRegistrations += db.collection("tracks")
             .whereEqualTo("status", "approved")
             .addSnapshotListener { snap, error ->
-                _loadingCatalog.value = false
                 if (error != null) {
+                    _loadingCatalog.value = false
                     android.util.Log.e(
                         "KamweflexCatalog",
                         "Could not read approved tracks from Firestore database ${BuildConfig.FIREBASE_DB_ID}",
@@ -204,9 +204,14 @@ class KamweflexRepository(
                     return@addSnapshotListener
                 }
                 if (snap == null) {
+                    _loadingCatalog.value = false
                     android.util.Log.w("KamweflexCatalog", "Approved tracks listener returned an empty snapshot handle.")
                     return@addSnapshotListener
                 }
+                if (snap.isEmpty && snap.metadata.isFromCache && approvedTracksCache.isEmpty()) {
+                    return@addSnapshotListener
+                }
+                _loadingCatalog.value = false
                 approvedTracksCache.clear()
                 val gen = ++approvedTracksGeneration
                 snap.documents.forEach { d ->
@@ -274,11 +279,12 @@ class KamweflexRepository(
             .addSnapshotListener { doc, _ ->
                 if (doc == null || !doc.exists()) return@addSnapshotListener
                 val map = unwrapSettingsMap(doc) ?: return@addSnapshotListener
-                val customBase = (map["firebaseHostingUrl"] as? String)
-                    ?: (map["webAppUrl"] as? String)
-                    ?: (map["apiBaseUrl"] as? String)
+                val customApiBase = (map["apiBaseUrl"] as? String)
                     ?: (map["backendUrl"] as? String)
-                KamweflexRuntimeConfig.updateApiBaseUrl(customBase)
+                val customMediaBase = (map["firebaseHostingUrl"] as? String)
+                    ?: (map["webAppUrl"] as? String)
+                KamweflexRuntimeConfig.updateApiBaseUrl(customApiBase)
+                KamweflexRuntimeConfig.updateMediaBaseUrl(customMediaBase)
                 _masterControls.value = MasterControls(
                     maintenanceMode = (map["maintenanceMode"] as? Boolean) ?: false,
                     allowUploads = (map["allowUploads"] as? Boolean)
@@ -1023,10 +1029,12 @@ class KamweflexRepository(
                 cachedThemePayload[k] = v
             }
         }
-        val customBase = (map["firebaseHostingUrl"] as? String)
+        val customApiBase = (map["apiBaseUrl"] as? String)
+            ?: (map["backendUrl"] as? String)
+        val customMediaBase = (map["firebaseHostingUrl"] as? String)
             ?: (map["webAppUrl"] as? String)
-            ?: (map["apiBaseUrl"] as? String)
-        KamweflexRuntimeConfig.updateApiBaseUrl(customBase)
+        KamweflexRuntimeConfig.updateApiBaseUrl(customApiBase)
+        KamweflexRuntimeConfig.updateMediaBaseUrl(customMediaBase)
         val rawPrimary = (map["primaryAccent"] as? String)?.trim().orEmpty()
         val rawDarkBg = (map["darkBgColor"] as? String)?.trim().orEmpty()
         val rawDarkCard = ((map["darkCardColor"] ?: map["darkCardSurface"]) as? String)?.trim().orEmpty()
@@ -2784,6 +2792,9 @@ class KamweflexRepository(
         return@withContext try {
             var proposedMediaUrl = ""
             var proposedStoragePath = ""
+            var proposedFileName = ""
+            var proposedContentType = ""
+            var proposedSizeBytes = 0L
             if (mediaUri != null) {
                 val ext = fileExt(mediaUri, if (isVideo) "mp4" else "mp3")
                 val mime = context.contentResolver.getType(mediaUri).orEmpty().ifBlank {
@@ -2799,10 +2810,16 @@ class KamweflexRepository(
                 )
                 proposedMediaUrl = uploaded.url.take(4800)
                 proposedStoragePath = uploaded.storagePath
+                proposedFileName = uploaded.fileName.take(250)
+                proposedContentType = uploaded.mimeType.take(115)
+                proposedSizeBytes = uploaded.sizeBytes
             }
 
             var proposedCoverUrl = ""
             var proposedCoverStoragePath = ""
+            var proposedCoverFileName = ""
+            var proposedCoverContentType = ""
+            var proposedCoverSizeBytes = 0L
             if (coverUri != null) {
                 val ext = fileExt(coverUri, "jpg")
                 val mime = context.contentResolver.getType(coverUri).orEmpty().ifBlank { "image/jpeg" }
@@ -2816,6 +2833,46 @@ class KamweflexRepository(
                 )
                 proposedCoverUrl = uploadedCover.url.take(4800)
                 proposedCoverStoragePath = uploadedCover.storagePath
+                proposedCoverFileName = uploadedCover.fileName.take(250)
+                proposedCoverContentType = uploadedCover.mimeType.take(115)
+                proposedCoverSizeBytes = uploadedCover.sizeBytes
+            }
+
+            if (prof.isPrivilegedAdmin && track.uploaderId != user.uid) {
+                val directUpdates = mutableMapOf<String, Any>(
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (titleChanged) directUpdates["title"] = cleanTitle.take(180)
+                if (artistChanged) directUpdates["artistName"] = cleanArtist.take(140)
+                if (featChanged) directUpdates["featuring"] = cleanFeat.take(140)
+                if (prodChanged) directUpdates["producer"] = cleanProd.take(140)
+                if (albumChanged) directUpdates["album"] = cleanAlbum.take(140)
+                if (proposedMediaUrl.isNotBlank()) {
+                    val shortUrl = proposedMediaUrl.take(1500)
+                    directUpdates["audioUrl"] = shortUrl
+                    directUpdates["originalAudioUrl"] = shortUrl
+                    directUpdates["processedAudioUrl"] = shortUrl
+                    if (isVideo) directUpdates["videoUrl"] = shortUrl
+                    if (proposedStoragePath.isNotBlank()) directUpdates["storagePath"] = proposedStoragePath.take(490)
+                    if (proposedFileName.isNotBlank()) directUpdates["fileName"] = proposedFileName
+                    if (proposedContentType.isNotBlank()) directUpdates["contentType"] = proposedContentType
+                    if (proposedSizeBytes > 0L) directUpdates["sizeBytes"] = proposedSizeBytes
+                }
+                if (proposedCoverUrl.isNotBlank()) {
+                    directUpdates["coverUrl"] = proposedCoverUrl
+                    directUpdates["originalCoverUrl"] = proposedCoverUrl
+                    directUpdates["processedCoverUrl"] = proposedCoverUrl
+                    if (proposedCoverStoragePath.isNotBlank()) directUpdates["coverStoragePath"] = proposedCoverStoragePath.take(490)
+                    if (proposedCoverFileName.isNotBlank()) directUpdates["coverFileName"] = proposedCoverFileName
+                    if (proposedCoverContentType.isNotBlank()) directUpdates["coverContentType"] = proposedCoverContentType
+                    if (proposedCoverSizeBytes > 0L) directUpdates["coverSizeBytes"] = proposedCoverSizeBytes
+                }
+                db.collection("tracks").document(track.id).update(directUpdates).await()
+                realtimeSync.emitPlatformEvent("track_moderated") {
+                    put("trackId", track.id)
+                    put("repairedByAdmin", true)
+                }
+                return@withContext Result.success(Unit)
             }
 
             val curMedia = (if (isVideo) track.videoUrl.ifBlank { track.audioUrl } else track.audioUrl).take(4800)
@@ -3007,31 +3064,35 @@ class KamweflexRepository(
         onProgress: (Int) -> Unit = {}
     ): VaultUploadResult {
         if (!storageBucketUnavailable && BuildConfig.FIREBASE_STORAGE_BUCKET.isNotBlank()) {
+            var activeUploadTask: com.google.firebase.storage.UploadTask? = null
             val bucketResult = runCatching {
                 val ref = storage.reference.child(bucketPath)
+                val safeMime = KamweflexMediaVault.inferPlayableMimeType(mimeTypeHint, fileNameHint)
                 val uploadTask = ref.putFile(
                     uri,
-                    StorageMetadata.Builder().setContentType(mimeTypeHint).build()
+                    StorageMetadata.Builder().setContentType(safeMime).build()
                 )
+                activeUploadTask = uploadTask
                 uploadTask.addOnProgressListener { snapshot ->
                     val total = snapshot.totalByteCount
                     if (total > 0L) onProgress(((snapshot.bytesTransferred * 100L) / total).toInt().coerceIn(0, 95))
                 }
                 val downloadUrl = kotlinx.coroutines.withTimeout(14_000L) {
-                    uploadTask.await()
-                    ref.downloadUrl.await().toString()
+                    val snap = uploadTask.await()
+                    val url = ref.downloadUrl.await().toString()
+                    url to snap.totalByteCount
                 }
                 onProgress(100)
                 VaultUploadResult(
                     mediaId = bucketPath.substringAfterLast('/').substringBefore('.'),
-                    url = downloadUrl,
+                    url = downloadUrl.first,
                     storagePath = bucketPath,
                     fileName = fileNameHint,
-                    mimeType = mimeTypeHint,
-                    sizeBytes = 0L
+                    mimeType = safeMime,
+                    sizeBytes = downloadUrl.second.coerceAtLeast(0L)
                 )
             }.onFailure {
-                // Ensure stalled GCS task stops cleanly before Media Vault upload runs
+                runCatching { activeUploadTask?.cancel() }
             }
             if (bucketResult.isSuccess) {
                 return bucketResult.getOrThrow()
@@ -3195,8 +3256,17 @@ class KamweflexRepository(
     }
 
     private fun parseTrack(doc: DocumentSnapshot): Track? {
-        val title = doc.getString("title") ?: return null
-        val audio = doc.getString("audioUrl") ?: ""
+        val title = doc.get("title")?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val origAudio = doc.getString("originalAudioUrl") ?: ""
+        val procAudio = doc.getString("processedAudioUrl") ?: ""
+        val audio = (doc.getString("audioUrl") ?: "").ifBlank { procAudio.ifBlank { origAudio } }
+        val video = doc.getString("videoUrl") ?: ""
+        val rawMediaType = (doc.getString("mediaType") ?: "").trim().lowercase()
+        val resolvedMediaType = when {
+            rawMediaType == "video" || rawMediaType == "audio" -> rawMediaType
+            video.isNotBlank() -> "video"
+            else -> "audio"
+        }
         return Track(
             id = doc.id,
             title = title,
@@ -3210,13 +3280,13 @@ class KamweflexRepository(
             originalCoverUrl = doc.getString("originalCoverUrl") ?: "",
             processedCoverUrl = doc.getString("processedCoverUrl") ?: "",
             audioUrl = audio,
-            originalAudioUrl = doc.getString("originalAudioUrl") ?: "",
-            processedAudioUrl = doc.getString("processedAudioUrl") ?: "",
-            videoUrl = doc.getString("videoUrl") ?: "",
+            originalAudioUrl = origAudio,
+            processedAudioUrl = procAudio,
+            videoUrl = video,
             canvasVideoUrl = doc.getString("canvasVideoUrl") ?: "",
             storagePath = doc.getString("storagePath") ?: "",
             coverStoragePath = doc.getString("coverStoragePath") ?: "",
-            mediaType = doc.getString("mediaType") ?: "audio",
+            mediaType = resolvedMediaType,
             duration = doc.get("duration")?.toString() ?: "3:00",
             bitrate = "320kbps",
             streams = safeLong(doc, "streams", 0L),

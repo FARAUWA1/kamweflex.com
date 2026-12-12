@@ -240,14 +240,14 @@ export function sanitizeKamweflexText(raw: string): string {
 
   text = text
     .replace(/Firebase:\s*Error\s*\(([^)]+)\)\.?/gi, 'Kamweflex Notice ($1).')
-    .replace(/Cloud\s+Firestore/gi, 'Kamweflex')
-    .replace(/Firestore/gi, 'Kamweflex')
     .replace(/Firebase\s+Cloud\s+Storage/gi, 'Kamweflex Media Server')
     .replace(/Firebase\s+Storage/gi, 'Kamweflex Media Server')
-    .replace(/Firebase/gi, 'Kamweflex')
+    .replace(/Cloud\s+Firestore/gi, 'Kamweflex')
+    .replace(/\bFirestore\b/gi, 'Kamweflex')
+    .replace(/\bFirebase\b/gi, 'Kamweflex')
     .replace(/Google\s+Sign-In/gi, 'Kamweflex Fast Sign-In')
-    .replace(/Google/gi, 'Kamweflex')
-    .replace(/WebSocket/gi, 'Kamweflex Live');
+    .replace(/\bGoogle\b/gi, 'Kamweflex')
+    .replace(/\bWebSocket\b/gi, 'Kamweflex Live');
 
   return text;
 }
@@ -1553,6 +1553,19 @@ function classifyStorageSdkError(err: unknown): UploadError {
       'AUTH_EXPIRED',
       'Your Kamweflex session expired during upload. Please sign in again and retry.',
       'error',
+      true
+    );
+  }
+  if (
+    code === 'storage/object-not-found' ||
+    code === 'storage/bucket-not-found' ||
+    code === 'storage/project-not-found' ||
+    /object does not exist|could not find the uploaded object/i.test(msg)
+  ) {
+    return new UploadError(
+      'STORAGE_BUCKET_UNAVAILABLE',
+      'Direct cloud bucket verification is unavailable; routing transfer via Kamweflex Media Vault.',
+      'uploading',
       true
     );
   }

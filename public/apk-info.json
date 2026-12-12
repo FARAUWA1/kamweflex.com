@@ -6,13 +6,13 @@
   "apiDownloadPath": "/api/android-apk/download",
   "externalUrl": "https://github.com/FARAUWA1/kamweflex.com/releases/latest/download/Kamweflex-Android.apk",
   "fileName": "Kamweflex-Android.apk",
-  "versionName": "2.5.2",
-  "versionCode": 252,
-  "compiledVersionName": "2.5.1",
-  "compiledVersionCode": 251,
+  "versionName": "2.5.3",
+  "versionCode": 253,
+  "compiledVersionName": "2.5.0",
+  "compiledVersionCode": 250,
   "binaryBuildPending": true,
   "sizeBytes": 27132545,
   "sha256": "4e6e7babe141b2a2f177c649c02092f4d3aca70227ed6b1e2d8e73c91898e2d7",
   "packageName": "com.kamweflex.app",
-  "updatedAt": "2026-12-12T08:00:00.000Z"
+  "updatedAt": "2026-12-12T08:55:00.000Z"
 }

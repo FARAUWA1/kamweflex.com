@@ -549,14 +549,26 @@ fun extractVaultMediaId(rawUrl: String?, storagePath: String?): String? {
     val cleanUrl = rawUrl?.trim().orEmpty()
     val cleanPath = storagePath?.trim().orEmpty()
     if (cleanPath.startsWith("firestore://mediaFiles/")) {
-        return cleanPath.removePrefix("firestore://mediaFiles/").substringBefore("?").trim().ifEmpty { null }
+        return cleanPath.removePrefix("firestore://mediaFiles/")
+            .substringBefore("?")
+            .substringBefore("/")
+            .trim()
+            .ifEmpty { null }
     }
     if (cleanUrl.startsWith("firestore://mediaFiles/")) {
-        return cleanUrl.removePrefix("firestore://mediaFiles/").substringBefore("?").trim().ifEmpty { null }
+        return cleanUrl.removePrefix("firestore://mediaFiles/")
+            .substringBefore("?")
+            .substringBefore("/")
+            .trim()
+            .ifEmpty { null }
     }
     val idx = cleanUrl.indexOf("/api/media/")
     if (idx >= 0) {
-        return cleanUrl.substring(idx + "/api/media/".length).substringBefore("?").substringBefore("/").trim().ifEmpty { null }
+        return cleanUrl.substring(idx + "/api/media/".length)
+            .substringBefore("?")
+            .substringBefore("/")
+            .trim()
+            .ifEmpty { null }
     }
     return null
 }
@@ -568,6 +580,10 @@ object KamweflexRuntimeConfig {
         ".pages.dev",
         ".vercel.app"
     )
+    private val STATIC_SPA_HOSTS = listOf(
+        ".web.app",
+        ".firebaseapp.com"
+    )
 
     @Volatile
     var apiBaseUrl: String = BuildConfig.KAMWEFLEX_API_URL.trimEnd('/')
@@ -575,22 +591,29 @@ object KamweflexRuntimeConfig {
     @Volatile
     var mediaBaseUrl: String = BuildConfig.KAMWEFLEX_MEDIA_BASE_URL.trimEnd('/')
 
-    private fun isValidHttpBaseUrl(clean: String): Boolean {
+    private fun extractHost(clean: String): String {
         if (!clean.startsWith("https://", ignoreCase = true) &&
             !clean.startsWith("http://", ignoreCase = true)
-        ) return false
-        val host = try {
+        ) return ""
+        return try {
             java.net.URI(clean).host?.lowercase().orEmpty()
         } catch (_: Throwable) {
             ""
         }
+    }
+
+    private fun isValidHttpBaseUrl(clean: String): Boolean {
+        val host = extractHost(clean)
         return host.isNotEmpty() &&
             DISCONNECTED_HOSTS.none { host == it.removePrefix(".") || host.endsWith(it) }
     }
 
     fun updateApiBaseUrl(rawUrl: String?) {
         val clean = rawUrl?.trim()?.trimEnd('/').orEmpty()
-        if (isValidHttpBaseUrl(clean)) apiBaseUrl = clean
+        if (!isValidHttpBaseUrl(clean)) return
+        val host = extractHost(clean)
+        if (STATIC_SPA_HOSTS.any { host == it.removePrefix(".") || host.endsWith(it) }) return
+        apiBaseUrl = clean
     }
 
     fun updateMediaBaseUrl(rawUrl: String?) {

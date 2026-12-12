@@ -1,13 +1,13 @@
 {
   "appName": "Kamweflex",
   "applicationId": "com.kamweflex.app",
-  "versionName": "2.5.2",
-  "versionCode": 252,
+  "versionName": "2.5.3",
+  "versionCode": 253,
   "minSdk": 24,
   "targetSdk": 35,
   "compileSdk": 35,
   "architecture": "pure-kotlin-jetpack-compose-media3-exoplayer-no-webview",
-  "apiBaseUrl": "https://kamweflex-bf4ae.web.app",
+  "apiBaseUrl": "https://kamweflex-backend.kamweflex.workers.dev",
   "firebase": {
     "configFile": "firebase-applet-config.json",
     "projectId": "kamweflex-bf4ae",
@@ -17,8 +17,8 @@
   "apkLocations": {
     "websitePublicDownload": "public/kamweflex.apk",
     "cloudflareApkInfo": "public/apk-info.json",
-    "aiLocatorRelease": "android/release/Kamweflex-v2.5.2-signed.apk",
-    "previousSignedRelease": "android/release/Kamweflex-v2.5.1-signed.apk",
+    "aiLocatorRelease": "android/release/Kamweflex-v2.5.3-signed.apk",
+    "previousSignedRelease": "android/release/Kamweflex-v2.5.0-signed.apk",
     "gradleReleaseOutput": "android/app/build/outputs/apk/release/app-release.apk",
     "webEndpoints": [
       "/kamweflex.apk",
@@ -86,5 +86,5 @@
       "android/app/src/test/java/com/kamweflex/app/KamweflexCoreUnitTest.kt"
     ]
   },
-  "builtAtUtc": "2026-12-12T04:58:44.990Z"
+  "builtAtUtc": "2026-12-12T08:55:00.000Z"
 }
