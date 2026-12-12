@@ -331,7 +331,15 @@ class KamweflexRepository(
                         sortOrder = safeLong(d, "sortOrder", 99L).toInt()
                     )
                 }.sortedWith(compareBy({ it.sortOrder }, { it.priceCoins }))
-                if (list.isNotEmpty()) _giftCatalog.value = list
+                if (list.isNotEmpty()) {
+                    // Keep the admin-managed catalog authoritative for matching IDs while
+                    // retaining the richer native fallback catalog when older server catalogs
+                    // contain only the original six gifts.
+                    val merged = (defaultGiftCatalog() + list).associateBy { it.id }.values
+                        .filter { it.enabled }
+                        .sortedWith(compareBy({ it.sortOrder }, { it.priceCoins }))
+                    _giftCatalog.value = merged
+                }
             }
 
         publicRegistrations += db.collection("socialPosts")
