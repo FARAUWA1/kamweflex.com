@@ -465,6 +465,7 @@ fun SocialFeedScreen(
 ) {
     val palette = LocalKamweflexColors.current
     var postCaption by remember { mutableStateOf("") }
+    var postKind by remember { mutableStateOf("artist_update") }
     var selectedTrackId by remember(allTracks) { mutableStateOf(allTracks.firstOrNull { it.status == "approved" }?.id.orEmpty()) }
     val shareableTracks = remember(allTracks) { allTracks.filter { it.status == "approved" }.take(12) }
     val selectedTrack = shareableTracks.firstOrNull { it.id == selectedTrackId }
@@ -492,39 +493,56 @@ fun SocialFeedScreen(
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Share an artist update", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text("Share with the community", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf("artist_update" to "Artist Update", "release_story" to "Release Story", "community_post" to "Community Post").forEach { (kind, label) ->
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (postKind == kind) palette.surfaceElevated else palette.background)
+                                .clickable { postKind = kind }
+                                .padding(horizontal = 5.dp, vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(label, color = if (postKind == kind) palette.primaryAccent else palette.textMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = postCaption,
                     onValueChange = { postCaption = it.take(600) },
                     modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("Tell the community what you’re listening to…") },
+                    placeholder = { Text(if (postKind == "release_story") "Tell everyone about this release…" else "Write an update for the community…") },
                     minLines = 2,
                     maxLines = 4
                 )
-                Text("Attach a release", color = palette.textMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                if (shareableTracks.isEmpty()) {
-                    Text("An approved release is needed to publish an update.", color = palette.textMuted, fontSize = 12.sp)
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        shareableTracks.take(6).forEach { track ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (selectedTrackId == track.id) palette.surfaceElevated else palette.background)
-                                    .clickable { selectedTrackId = track.id }
-                                    .padding(horizontal = 10.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = if (selectedTrackId == track.id) "✓" else "○",
-                                    color = palette.primaryAccent,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(track.title, color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(track.artistDisplay, color = palette.textMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (postKind == "release_story") {
+                    Text("Choose an approved release", color = palette.textMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    if (shareableTracks.isEmpty()) {
+                        Text("An approved release is needed for a release story.", color = palette.textMuted, fontSize = 12.sp)
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            shareableTracks.take(6).forEach { track ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (selectedTrackId == track.id) palette.surfaceElevated else palette.background)
+                                        .clickable { selectedTrackId = track.id }
+                                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (selectedTrackId == track.id) "✓" else "○",
+                                        color = palette.primaryAccent,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(track.title, color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(track.artistDisplay, color = palette.textMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
                                 }
                             }
                         }
@@ -532,13 +550,11 @@ fun SocialFeedScreen(
                 }
                 Button(
                     onClick = {
-                        selectedTrack?.let {
-                            vm.createCommunityPost(postCaption, it) {
-                                postCaption = ""
-                            }
+                        vm.createCommunityPost(postCaption, if (postKind == "release_story") selectedTrack else null, postKind) {
+                            postCaption = ""
                         }
                     },
-                    enabled = postCaption.isNotBlank() && selectedTrack != null,
+                    enabled = postCaption.isNotBlank() && (postKind != "release_story" || selectedTrack != null),
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black)
                 ) {
