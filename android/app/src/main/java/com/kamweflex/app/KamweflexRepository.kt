@@ -987,6 +987,18 @@ class KamweflexRepository(
         }
     }
 
+    suspend fun hasLikedCommunityPost(postId: String): Result<Boolean> {
+        val user = auth.currentUser ?: return Result.success(false)
+        if (postId.isBlank()) return Result.success(false)
+        return try {
+            val likeSnap = db.collection("socialPosts").document(postId)
+                .collection("likes").document(user.uid).get().await()
+            Result.success(likeSnap.exists() && likeSnap.getString("status") == "active")
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
     suspend fun fetchCommunityPostComments(postId: String): Result<List<SocialPostCommentItem>> {
         if (postId.isBlank()) return Result.failure(IllegalArgumentException("Community post is unavailable."))
         return try {
