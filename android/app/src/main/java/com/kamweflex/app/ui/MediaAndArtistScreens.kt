@@ -39,6 +39,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -463,6 +464,10 @@ fun SocialFeedScreen(
     allTracks: List<Track>
 ) {
     val palette = LocalKamweflexColors.current
+    var postCaption by remember { mutableStateOf("") }
+    var selectedTrackId by remember(allTracks) { mutableStateOf(allTracks.firstOrNull { it.status == "approved" }?.id.orEmpty()) }
+    val shareableTracks = remember(allTracks) { allTracks.filter { it.status == "approved" }.take(12) }
+    val selectedTrack = shareableTracks.firstOrNull { it.id == selectedTrackId }
     LazyColumn(
         contentPadding = PaddingValues(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -477,6 +482,68 @@ fun SocialFeedScreen(
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = 22.sp
             )
+        }
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(palette.surface)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Share an artist update", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                OutlinedTextField(
+                    value = postCaption,
+                    onValueChange = { postCaption = it.take(600) },
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text("Tell the community what you’re listening to…") },
+                    minLines = 2,
+                    maxLines = 4
+                )
+                Text("Attach a release", color = palette.textMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                if (shareableTracks.isEmpty()) {
+                    Text("An approved release is needed to publish an update.", color = palette.textMuted, fontSize = 12.sp)
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        shareableTracks.take(6).forEach { track ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (selectedTrackId == track.id) palette.surfaceElevated else palette.background)
+                                    .clickable { selectedTrackId = track.id }
+                                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (selectedTrackId == track.id) "✓" else "○",
+                                    color = palette.primaryAccent,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(track.title, color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(track.artistDisplay, color = palette.textMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
+                Button(
+                    onClick = {
+                        selectedTrack?.let {
+                            vm.createCommunityPost(postCaption, it)
+                            postCaption = ""
+                        }
+                    },
+                    enabled = postCaption.isNotBlank() && selectedTrack != null,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black)
+                ) {
+                    Text("Publish Update", fontWeight = FontWeight.Bold)
+                }
+            }
         }
         if (posts.isEmpty()) {
             item {
