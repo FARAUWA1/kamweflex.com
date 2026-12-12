@@ -77,6 +77,7 @@ import com.kamweflex.app.KamweflexPlaybackBus
 import com.kamweflex.app.KamweflexViewModel
 import com.kamweflex.app.PlayerSnapshot
 import com.kamweflex.app.R
+import com.kamweflex.app.SocialPostCommentItem
 import com.kamweflex.app.SocialPostItem
 import com.kamweflex.app.Track
 import com.kamweflex.app.UserPublicProfile
@@ -575,6 +576,9 @@ fun SocialFeedScreen(
                 var liked by remember(post.id) { mutableStateOf(false) }
                 var commentDraft by remember(post.id) { mutableStateOf("") }
                 var commentSending by remember(post.id) { mutableStateOf(false) }
+                var commentsExpanded by remember(post.id) { mutableStateOf(false) }
+                var commentsLoading by remember(post.id) { mutableStateOf(false) }
+                var postComments by remember(post.id) { mutableStateOf<List<SocialPostCommentItem>>(emptyList()) }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -641,7 +645,41 @@ fun SocialFeedScreen(
                             Spacer(Modifier.width(5.dp))
                             Text(formatCompactCount(post.likesCount), color = palette.textMuted, fontSize = 12.sp)
                         }
-                        Text("💬 " + formatCompactCount(post.commentsCount) + " comments", color = palette.textMuted, fontSize = 12.sp)
+                        Text(
+                            "💬 " + formatCompactCount(post.commentsCount) + " comments" + if (commentsExpanded) "  −" else "  +",
+                            color = palette.textMuted,
+                            fontSize = 12.sp,
+                            modifier = Modifier.clickable {
+                                commentsExpanded = !commentsExpanded
+                                if (commentsExpanded && postComments.isEmpty()) {
+                                    commentsLoading = true
+                                    vm.loadCommunityPostComments(post.id) { loaded ->
+                                        postComments = loaded
+                                        commentsLoading = false
+                                    }
+                                }
+                            }
+                        )
+                    }
+                    if (commentsExpanded) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            when {
+                                commentsLoading -> Text("Loading comments…", color = palette.textMuted, fontSize = 11.sp)
+                                postComments.isEmpty() -> Text("No comments yet. Be the first to comment.", color = palette.textMuted, fontSize = 11.sp)
+                                else -> postComments.forEach { comment ->
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(palette.surfaceElevated).padding(9.dp)
+                                    ) {
+                                        Text(comment.authorName, color = palette.primaryAccent, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                        Spacer(Modifier.height(3.dp))
+                                        Text(comment.body, color = palette.textPrimary, fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -660,7 +698,16 @@ fun SocialFeedScreen(
                             onClick = {
                                 commentSending = true
                                 vm.addCommunityPostComment(post.id, commentDraft) { success ->
-                                    if (success) commentDraft = ""
+                                    if (success) {
+                                        commentDraft = ""
+                                        if (commentsExpanded) {
+                                            commentsLoading = true
+                                            vm.loadCommunityPostComments(post.id) { loaded ->
+                                                postComments = loaded
+                                                commentsLoading = false
+                                            }
+                                        }
+                                    }
                                     commentSending = false
                                 }
                             },
