@@ -93,14 +93,12 @@ private fun HomeCatalogLoadingFlash(palette: KamweflexPalette) {
         animationSpec = infiniteRepeatable(animation = tween(950), repeatMode = RepeatMode.Reverse),
         label = "home-catalog-shimmer-phase"
     )
-    val flash = Brush.linearGradient(
+    val flash = Brush.horizontalGradient(
         colors = listOf(
             palette.surface,
             palette.surfaceElevated.copy(alpha = 0.55f + phase * 0.4f),
             palette.surface
-        ),
-        start = Offset(phase * 420f, 0f),
-        end = Offset(phase * 920f + 420f, 220f)
+        )
     )
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
         Text(
