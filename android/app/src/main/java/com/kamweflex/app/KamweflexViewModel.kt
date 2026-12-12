@@ -1163,6 +1163,18 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun loadCommunityPostComments(postId: String, onResult: (List<SocialPostCommentItem>) -> Unit) {
+        viewModelScope.launch {
+            repository.fetchCommunityPostComments(postId)
+                .onSuccess(onResult)
+                .onFailure { error ->
+                    KamweflexFirebase.sanitizeErrorMessage(error.message, "Could not load comments.").let {
+                        pushToast(it, ToastTone.ERROR)
+                    }
+                }
+        }
+    }
+
     fun addCommunityPostComment(postId: String, body: String, onComplete: (Boolean) -> Unit = {}) {
         if (currentUser.value == null) {
             _showAuthModal.value = true
