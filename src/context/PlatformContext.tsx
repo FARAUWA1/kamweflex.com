@@ -655,6 +655,7 @@ interface PlatformContextValue {
     files: {
       mediaFile?: File;
       coverFile?: File;
+      canvasFile?: File;
       title?: string;
       artistName?: string;
       featuring?: string;
@@ -666,6 +667,7 @@ interface PlatformContextValue {
       signal?: AbortSignal;
       mediaUploadId?: string;
       coverUploadId?: string;
+      canvasUploadId?: string;
       onDetailedProgress?: (detail: UploadProgressDetail) => void;
     }
   ) => Promise<boolean>;
@@ -675,6 +677,7 @@ interface PlatformContextValue {
     files: {
       mediaFile?: File;
       coverFile?: File;
+      canvasFile?: File;
       title?: string;
       artistName?: string;
       featuring?: string;
@@ -687,6 +690,7 @@ interface PlatformContextValue {
       signal?: AbortSignal;
       mediaUploadId?: string;
       coverUploadId?: string;
+      canvasUploadId?: string;
       reqId?: string;
       onDetailedProgress?: (detail: UploadProgressDetail) => void;
     }
@@ -14667,6 +14671,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       files: {
         mediaFile?: File;
         coverFile?: File;
+        canvasFile?: File;
         title?: string;
         artistName?: string;
         featuring?: string;
@@ -14678,6 +14683,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       signal?: AbortSignal;
       mediaUploadId?: string;
       coverUploadId?: string;
+      canvasUploadId?: string;
       onDetailedProgress?: (detail: UploadProgressDetail) => void;
     }
   ): Promise<boolean> => {
@@ -14704,13 +14710,32 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const albumChanged = files.album !== undefined && files.album.trim() !== (existing.album || '');
       const hasMedia = !!files.mediaFile;
       const hasCover = !!files.coverFile;
+      const hasCanvas = !!files.canvasFile;
 
-      if (!hasMedia && !hasCover && !titleChanged && !artistChanged && !featChanged && !prodChanged && !albumChanged) {
-        pushToast('No changes detected. Edit names, select a replacement cover photo, or choose an audio/video file.', 'info');
+      if (hasCanvas && existing.mediaType !== 'audio') {
+        pushToast('Canvas background video can only be attached to audio releases.', 'warning');
+        return false;
+      }
+      if (!hasMedia && !hasCover && !hasCanvas && !titleChanged && !artistChanged && !featChanged && !prodChanged && !albumChanged) {
+        pushToast('No changes detected. Edit names, select replacement cover/Canvas media, or choose an audio/video file.', 'info');
         return false;
       }
 
       const isVideo = existing.mediaType === 'video';
+      if (files.canvasFile) {
+        const duration = await new Promise<number | null>((resolve) => {
+          const url = URL.createObjectURL(files.canvasFile!);
+          const video = document.createElement('video');
+          video.preload = 'metadata';
+          video.onloadedmetadata = () => { const d = video.duration; URL.revokeObjectURL(url); resolve(Number.isFinite(d) ? d : null); };
+          video.onerror = () => { URL.revokeObjectURL(url); resolve(null); };
+          video.src = url;
+        });
+        if (duration === null || duration <= 0 || duration > 10.15) {
+          pushToast('Canvas video must be a readable MP4/WebM video no longer than 10 seconds.', 'warning');
+          return false;
+        }
+      }
 
       try {
         onProgress?.(0);
@@ -14758,6 +14783,26 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           updates.fileName = uploadedMedia.fileName.slice(0, 250);
           updates.contentType = uploadedMedia.contentType.slice(0, 115);
           updates.sizeBytes = uploadedMedia.sizeBytes;
+        }
+
+        if (files.canvasFile) {
+          const uploadedCanvas = await uploadFileToStorageBucket(files.canvasFile, 'videos', {
+            signal: uploadOptions?.signal,
+            uploadId: uploadOptions?.canvasUploadId,
+            onProgress: (pct) => onProgress?.(Math.round(96 + pct * 0.03)),
+            onDetailedProgress: uploadOptions?.onDetailedProgress,
+          });
+          updates.canvasVideoUrl = uploadedCanvas.url.slice(0, 4800);
+        }
+
+        if (files.canvasFile) {
+          const uploadedCanvas = await uploadFileToStorageBucket(files.canvasFile, 'videos', {
+            signal: uploadOptions?.signal,
+            uploadId: uploadOptions?.canvasUploadId,
+            onProgress: (pct) => onProgress?.(Math.round(96 + pct * 0.03)),
+            onDetailedProgress: uploadOptions?.onDetailedProgress,
+          });
+          proposedCanvasUrl = uploadedCanvas.url.slice(0, 4800);
         }
 
         if (files.coverFile) {
@@ -14809,6 +14854,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             verifiedTrack.audioUrl,
             verifiedTrack.videoUrl,
             verifiedTrack.coverUrl,
+            verifiedTrack.canvasVideoUrl,
             verifiedTrack.originalAudioUrl,
             verifiedTrack.originalCoverUrl,
             verifiedTrack.processedAudioUrl,
@@ -14824,6 +14870,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         if (files.coverFile) {
           candidateOldRefs.push(existing.coverStoragePath, existing.coverUrl, existing.originalCoverUrl, existing.processedCoverUrl);
         }
+        if (files.canvasFile) candidateOldRefs.push(existing.canvasVideoUrl);
         const oldStorageObjectsToRemove = Array.from(
           new Set(
             candidateOldRefs
@@ -14981,12 +15028,14 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         producer?: string;
         album?: string;
         note?: string;
+        canvasFile?: File;
       },
       onProgress?: (pct: number) => void,
       uploadOptions?: {
         signal?: AbortSignal;
         mediaUploadId?: string;
         coverUploadId?: string;
+        canvasUploadId?: string;
         reqId?: string;
         onDetailedProgress?: (detail: UploadProgressDetail) => void;
       }
@@ -15020,13 +15069,32 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const albumChanged = files.album !== undefined && files.album.trim() !== (existing.album || '');
       const hasMedia = !!files.mediaFile;
       const hasCover = !!files.coverFile;
+      const hasCanvas = !!files.canvasFile;
 
-      if (!hasMedia && !hasCover && !titleChanged && !artistChanged && !featChanged && !prodChanged && !albumChanged) {
-        pushToast('Please edit names, select a replacement cover photo, or upload replacement audio/video.', 'warning');
+      if (hasCanvas && existing.mediaType !== 'audio') {
+        pushToast('Canvas background video can only be attached to audio releases.', 'warning');
+        return false;
+      }
+      if (!hasMedia && !hasCover && !hasCanvas && !titleChanged && !artistChanged && !featChanged && !prodChanged && !albumChanged) {
+        pushToast('Please edit names, select a replacement cover/Canvas video, or upload replacement audio/video.', 'warning');
         return false;
       }
 
       const isVideo = existing.mediaType === 'video';
+      if (files.canvasFile) {
+        const duration = await new Promise<number | null>((resolve) => {
+          const url = URL.createObjectURL(files.canvasFile!);
+          const video = document.createElement('video');
+          video.preload = 'metadata';
+          video.onloadedmetadata = () => { const d = video.duration; URL.revokeObjectURL(url); resolve(Number.isFinite(d) ? d : null); };
+          video.onerror = () => { URL.revokeObjectURL(url); resolve(null); };
+          video.src = url;
+        });
+        if (duration === null || duration <= 0 || duration > 10.15) {
+          pushToast('Canvas video must be a readable MP4/WebM video no longer than 10 seconds.', 'warning');
+          return false;
+        }
+      }
       const reqId = uploadOptions?.reqId
         ? sanitizeId(uploadOptions.reqId)
         : sanitizeId(`mrep_${trackId.slice(0, 24)}_${Date.now()}`);
@@ -15037,6 +15105,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         let proposedStoragePath = '';
         let proposedCoverUrl = '';
         let proposedCoverStoragePath = '';
+        let proposedCanvasUrl = '';
 
         if (files.mediaFile) {
           const uploadedMedia = await uploadFileToStorageBucket(
@@ -15097,6 +15166,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           ...(proposedStoragePath ? { proposedStoragePath } : {}),
           ...(proposedCoverUrl ? { proposedCoverUrl } : {}),
           ...(proposedCoverStoragePath ? { proposedCoverStoragePath } : {}),
+          ...(proposedCanvasUrl ? { proposedCanvasUrl } : {}),
           ...(titleChanged ? { proposedTitle: files.title!.trim().slice(0, 180) } : {}),
           ...(artistChanged ? { proposedArtistName: files.artistName!.trim().slice(0, 140) } : {}),
           ...(featChanged ? { proposedFeaturing: files.featuring!.trim().slice(0, 140) } : {}),
@@ -15132,6 +15202,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         const repairSummaryParts: string[] = [];
         if (files.mediaFile) repairSummaryParts.push(isVideo ? 'video file' : 'audio file');
         if (files.coverFile) repairSummaryParts.push('cover art photo');
+        if (files.canvasFile) repairSummaryParts.push('Canvas background video');
         if (titleChanged || artistChanged || featChanged || prodChanged || albumChanged) {
           repairSummaryParts.push('track names/credits');
         }
@@ -15315,6 +15386,9 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
       if (reqItem.proposedCoverStoragePath) {
         trackPatch.coverStoragePath = reqItem.proposedCoverStoragePath.slice(0, 1450);
+      }
+      if (reqItem.proposedCanvasUrl) {
+        trackPatch.canvasVideoUrl = reqItem.proposedCanvasUrl.slice(0, 4800);
       }
       if (reqItem.proposedTitle) {
         trackPatch.title = reqItem.proposedTitle.slice(0, 180);
