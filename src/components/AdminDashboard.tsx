@@ -1609,14 +1609,14 @@ export const AdminDashboard: React.FC = () => {
                     for (const defGift of KAMWEFLEX_DEFAULT_GIFTS) {
                       await adminSaveGiftCatalogItem(defGift);
                     }
-                    pushToast('Restored all 12 Kamweflex default virtual gifts.', 'success');
+                    pushToast('Restored all 50 Kamweflex default virtual gifts.', 'success');
                   } finally {
                     setRestoringDefaultGifts(false);
                   }
                 }}
                 className="px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-600 dark:text-cyan-300 text-xs font-extrabold cursor-pointer disabled:opacity-50"
               >
-                {restoringDefaultGifts ? 'Restoring...' : 'Restore 12 Kamweflex Default Gifts'}
+                {restoringDefaultGifts ? 'Restoring...' : 'Restore 50 Kamweflex Default Gifts'}
               </button>
               {editingGiftId && (
                 <button
