@@ -1382,7 +1382,7 @@ export const LiveBroadcastView: React.FC = () => {
             >
               <div
                 onClick={(e) => e.stopPropagation()}
-                className="w-full max-h-[75%] rounded-t-3xl bg-zinc-950 border-t border-white/15 p-4 flex flex-col space-y-3"
+                className="kfx-live-panel-enter w-full max-h-[75%] rounded-t-3xl bg-zinc-950 border-t border-white/15 p-4 flex flex-col space-y-3"
               >
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
@@ -2386,7 +2386,7 @@ export const LiveBroadcastView: React.FC = () => {
                     onClick={() => void handleSendGiftWithConfirmation(gift)}
                     className={`kfx-live-control relative p-2.5 rounded-2xl bg-[#242424] hover:bg-[#282828] border flex flex-col items-center text-center gap-1.5 transition-all hover:-translate-y-0.5 active:scale-95 cursor-pointer disabled:opacity-50 ${
                       isMega
-                        ? 'border-[#FFD000]/45 hover:border-[#FFD000]'
+                        ? 'kfx-live-gift-highlight border-[#FFD000]/45 hover:border-[#FFD000]'
                         : 'border-[#282828] hover:border-[#1DB954]/60'
                     }`}
                   >
@@ -2425,7 +2425,7 @@ export const LiveBroadcastView: React.FC = () => {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-[#181818] border border-[#282828] p-5 space-y-4 shadow-2xl"
+            className="kfx-live-panel-enter w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-[#181818] border border-[#282828] p-5 space-y-4 shadow-2xl"
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
