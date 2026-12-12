@@ -12514,34 +12514,23 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const patch = { mutedUserIds: nextMuted, blockedUserIds: nextBlocked };
 
       try {
-        const headers = await getFirebaseAuthHeaders();
-        const response = await fetch(
-          resolveApiUrl(`/api/live-rooms/broadcasts/${encodeURIComponent(bcast.id)}/moderate`),
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', ...headers },
-            body: JSON.stringify({ action, targetUid }),
-          }
-        );
-        if (!response.ok) {
-          const detail = await response.text().catch(() => '');
-          throw new Error(`Moderation request failed (${response.status})${detail ? `: ${detail.slice(0, 160)}` : ''}`);
+        // Firestore is the configured persistence source for live broadcasts.
+        // Persist first so the UI never reports a moderation action that failed to save.
+        if (!canWriteUserCloudData(firebaseUser)) {
+          throw new Error('Live moderation is not permitted for this account.');
+        }
+        await updateDoc(doc(db, 'liveBroadcasts', bcast.id), {
+          ...patch,
+          updatedAt: serverTimestamp(),
+        });
+        if (action === 'block') {
+          await deleteDoc(doc(db, 'liveBroadcasts', bcast.id, 'viewers', targetUid));
         }
 
-        // Only reflect moderation locally after the server confirms it succeeded.
+        // Only reflect moderation locally after persistence succeeds.
         activeLiveBroadcastRef.current = { ...bcast, ...patch };
         setActiveLiveBroadcast((prev) => (prev && prev.id === bcast.id ? { ...prev, ...patch } : prev));
         emitWs('live:broadcast-moderation', { broadcastId: bcast.id, ...patch });
-
-        if (canWriteUserCloudData(firebaseUser)) {
-          await updateDoc(doc(db, 'liveBroadcasts', bcast.id), {
-            ...patch,
-            updatedAt: serverTimestamp(),
-          }).catch(() => {});
-          if (action === 'block') {
-            await deleteDoc(doc(db, 'liveBroadcasts', bcast.id, 'viewers', targetUid)).catch(() => {});
-          }
-        }
         const label = targetName || 'Viewer';
         pushToast(
           action === 'mute'
@@ -12554,13 +12543,8 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           'info'
         );
         return true;
-      } catch (error) {
-        pushToast(
-          error instanceof Error && error.message.includes('Moderation request failed')
-            ? 'The server rejected this moderation action. No local moderation change was applied.'
-            : 'Unable to apply moderation right now.',
-          'error'
-        );
+      } catch {
+        pushToast('Moderation could not be saved. No local moderation change was applied.', 'error');
         return false;
       }
     },
