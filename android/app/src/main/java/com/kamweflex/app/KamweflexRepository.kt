@@ -2313,11 +2313,20 @@ class KamweflexRepository(
             if (bucketResult.isSuccess) {
                 return bucketResult.getOrThrow()
             }
-            storageBucketUnavailable = true
-            android.util.Log.w(
+            val bucketFailure = bucketResult.exceptionOrNull()
+            // Do not permanently disable the real Storage bucket for this app session just because
+            // one upload was denied, interrupted, or used an unsupported MIME type. Only mark the
+            // bucket unavailable when Firebase explicitly reports that the bucket/project is absent.
+            val bucketIsMissing = generateSequence(bucketFailure) { it.cause }.any { cause ->
+                cause is com.google.firebase.storage.StorageException &&
+                    (cause.errorCode == com.google.firebase.storage.StorageException.ERROR_BUCKET_NOT_FOUND ||
+                        cause.errorCode == com.google.firebase.storage.StorageException.ERROR_PROJECT_NOT_FOUND)
+            }
+            if (bucketIsMissing) storageBucketUnavailable = true
+            android.util.Log.e(
                 "KamweflexUpload",
-                "Storage bucket upload failed; falling back to shared Firestore Media Vault ($vaultFolder)",
-                bucketResult.exceptionOrNull()
+                "Direct Storage upload failed (folder=${vaultFolder}, bucket=${storage.bucket}, objectPath=${bucketPath}, signedInUidMatches=${auth.currentUser?.uid == uploaderUid}, fallbackToSharedVault=true)",
+                bucketFailure
             )
         }
         return KamweflexMediaVault.uploadUriToMediaVault(
