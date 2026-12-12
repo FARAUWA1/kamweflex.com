@@ -1,6 +1,8 @@
 package com.kamweflex.app.ui
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -70,7 +72,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -89,6 +98,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -97,6 +107,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import com.kamweflex.app.GiftCatalogItem
 import com.kamweflex.app.KamweflexFirebase
@@ -158,6 +170,25 @@ fun LiveTvScreen(
     var goLiveDesc by remember { mutableStateOf("") }
     var goLiveMode by remember { mutableStateOf("video") }
     var goLiveSubmitting by remember { mutableStateOf(false) }
+    var cameraPermissionGranted by remember {
+        mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+    }
+    var microphonePermissionGranted by remember {
+        mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+    }
+    var showCameraPreview by remember { mutableStateOf(false) }
+    val cameraMicPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        cameraPermissionGranted = grants[Manifest.permission.CAMERA]
+            ?: (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+        microphonePermissionGranted = grants[Manifest.permission.RECORD_AUDIO]
+            ?: (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+        showCameraPreview = cameraPermissionGranted && microphonePermissionGranted && goLiveMode == "video"
+        if (!showCameraPreview) {
+            vm.pushToast("Allow camera and microphone access in Android Settings to use Live Video.", ToastTone.ERROR)
+        }
+    }
 
     val visibleBroadcasts = remember(broadcasts, currentUid) {
         broadcasts.filter { room ->
@@ -1213,11 +1244,57 @@ fun LiveTvScreen(
                                     .weight(1f)
                                     .clip(RoundedCornerShape(50))
                                     .background(if (active) palette.primaryAccent else palette.surfaceElevated)
-                                    .clickable { goLiveMode = m }
+                                    .clickable {
+                                        goLiveMode = m
+                                        if (m == "video") {
+                                            if (cameraPermissionGranted && microphonePermissionGranted) {
+                                                showCameraPreview = true
+                                            } else {
+                                                cameraMicPermissionLauncher.launch(
+                                                    arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+                                                )
+                                            }
+                                        } else {
+                                            showCameraPreview = false
+                                        }
+                                    }
                                     .padding(vertical = 8.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(lbl, color = if (active) Color.Black else palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                    if (goLiveMode == "video") {
+                        Spacer(Modifier.height(10.dp))
+                        if (showCameraPreview && cameraPermissionGranted && microphonePermissionGranted) {
+                            NativeLiveCameraPreview(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(190.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .border(1.dp, palette.primaryAccent.copy(alpha = 0.7f), RoundedCornerShape(12.dp)),
+                                useFrontCamera = true
+                            )
+                            Spacer(Modifier.height(5.dp))
+                            Text(
+                                "Camera preview is active · Microphone permission granted",
+                                color = palette.secondaryAccent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        } else {
+                            OutlinedButton(
+                                onClick = {
+                                    cameraMicPermissionLauncher.launch(
+                                        arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+                                    )
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.Videocam, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Enable Camera & Microphone")
                             }
                         }
                     }
@@ -1250,6 +1327,53 @@ fun LiveTvScreen(
             }
         }
     }
+}
+
+@Composable
+private fun NativeLiveCameraPreview(
+    modifier: Modifier = Modifier,
+    useFrontCamera: Boolean
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val cameraSelector = remember(useFrontCamera) {
+        if (useFrontCamera) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+    }
+    val previewView = remember {
+        PreviewView(context).apply {
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, cameraSelector, previewView) {
+        val providerFuture = ProcessCameraProvider.getInstance(context)
+        providerFuture.addListener(
+            {
+                runCatching {
+                    val provider = providerFuture.get()
+                    provider.unbindAll()
+                    val preview = Preview.Builder().build().also {
+                        it.setSurfaceProvider(previewView.surfaceProvider)
+                    }
+                    provider.bindToLifecycle(lifecycleOwner, cameraSelector, preview)
+                }.onFailure {
+                    android.util.Log.e("KamweflexLive", "Unable to start native camera preview", it)
+                }
+            },
+            ContextCompat.getMainExecutor(context)
+        )
+        onDispose {
+            runCatching {
+                if (providerFuture.isDone) providerFuture.get().unbindAll()
+            }
+        }
+    }
+
+    AndroidView(
+        factory = { previewView },
+        modifier = modifier
+    )
 }
 
 @Composable
