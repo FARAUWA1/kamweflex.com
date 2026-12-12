@@ -53,11 +53,21 @@ object KamweflexFirebase {
 
     val storage: FirebaseStorage by lazy {
         val bucket = BuildConfig.FIREBASE_STORAGE_BUCKET.trim()
-        if (bucket.isNotEmpty()) {
+        val instance = if (bucket.isNotEmpty()) {
             FirebaseStorage.getInstance(app, "gs://$bucket")
         } else {
             FirebaseStorage.getInstance(app)
         }
+        // Match the web uploader's retry window so mobile-network interruptions do not
+        // prematurely fail larger audio, cover, and video uploads.
+        instance.maxUploadRetryTimeMillis = 120_000L
+        instance.maxOperationRetryTimeMillis = 120_000L
+        instance.maxDownloadRetryTimeMillis = 120_000L
+        android.util.Log.i(
+            "KamweflexFirebase",
+            "Native Storage configured for project=${BuildConfig.FIREBASE_PROJECT_ID}, bucket=${instance.reference.bucket}"
+        )
+        instance
     }
 
     fun sanitizeErrorMessage(raw: String?, fallback: String = "Something went wrong. Please retry."): String {
