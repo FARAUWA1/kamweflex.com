@@ -1123,6 +1123,25 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun createCommunityPost(caption: String, track: Track) {
+        if (currentUser.value == null) {
+            _showAuthModal.value = true
+            pushToast("Sign in to publish a community update.", ToastTone.WARNING)
+            return
+        }
+        viewModelScope.launch {
+            val result = repository.createCommunityPost(caption, track)
+            result.onSuccess {
+                pushToast("Your update has been published to the Community Feed.", ToastTone.SUCCESS)
+            }.onFailure { error ->
+                pushToast(
+                    KamweflexFirebase.sanitizeErrorMessage(error.message, "Could not publish your update."),
+                    ToastTone.ERROR
+                )
+            }
+        }
+    }
+
     fun shareTrack(track: Track) {
         val url = "${KamweflexRuntimeConfig.apiBaseUrl.trimEnd('/')}/?${if (track.isVideo) "video" else "track"}=${track.id}"
         val text = "Stream \"${track.title}\" by ${track.artistDisplay} on Kamweflex!\n$url"
