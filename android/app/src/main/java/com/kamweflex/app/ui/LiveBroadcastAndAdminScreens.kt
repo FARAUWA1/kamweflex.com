@@ -3104,6 +3104,18 @@ fun AdminCenterScreen(
                                     }
                                     Text("${tx.amountCoins.toInt()} KM", color = palette.secondaryAccent, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
                                 }
+                                if (tx.type == "withdrawal") {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(palette.surfaceElevated).padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text("BANK PAYOUT DETAILS", color = palette.secondaryAccent, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                                        Text("Bank: ${tx.bankName.ifBlank { "Not supplied" }}", color = palette.textPrimary, fontSize = 11.sp)
+                                        Text("Account number: ${tx.accountNumber.ifBlank { "Not supplied" }}", color = palette.textPrimary, fontSize = 11.sp)
+                                        Text("Account name: ${tx.accountName.ifBlank { "Not supplied" }}", color = palette.textPrimary, fontSize = 11.sp)
+                                        Text("Payout amount: ₦${tx.amountNaira.toLong()}", color = palette.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
                                 if (tx.verifiedAccountName.isNotBlank()) {
                                     Text("Paystack account name verified: ${tx.verifiedAccountName}", color = palette.primaryAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                 }
