@@ -1592,6 +1592,7 @@ class KamweflexRepository(
         isPremium: Boolean,
         mediaUri: Uri,
         coverUri: Uri?,
+        canvasUri: Uri? = null,
         onProgress: (Int) -> Unit = {}
     ): Result<Track> = withContext(Dispatchers.IO) {
         val user = auth.currentUser ?: return@withContext Result.failure(IllegalStateException("Sign in required."))
@@ -1651,7 +1652,7 @@ class KamweflexRepository(
                 uploaderUid = user.uid,
                 fileNameHint = mediaInfo.first,
                 mimeTypeHint = mediaInfo.third,
-                onProgress = { progress -> onProgress((progress * if (coverUri != null) 85 else 95) / 100) }
+                onProgress = { progress -> onProgress((progress * (if (coverUri != null) 75 else if (canvasUri != null) 85 else 95)) / 100) }
             )
             val mediaDownloadUrl = uploadedMedia.url
             val resolvedStoragePath = uploadedMedia.storagePath
@@ -1675,13 +1676,38 @@ class KamweflexRepository(
                     uploaderUid = user.uid,
                     fileNameHint = coverInfo.first,
                     mimeTypeHint = coverInfo.third,
-                    onProgress = { progress -> onProgress(85 + (progress * 14 / 100)) }
+                    onProgress = { progress -> onProgress((if (canvasUri != null) 75 else 85) + (progress * (if (canvasUri != null) 10 else 14) / 100)) }
                 )
                 coverDownloadUrl = uploadedCover.url
                 coverStoragePath = uploadedCover.storagePath
                 coverFileName = uploadedCover.fileName
                 coverContentType = uploadedCover.mimeType
                 coverSizeBytes = maxOf(coverInfo.second, uploadedCover.sizeBytes)
+            }
+
+            var canvasDownloadUrl = ""
+            var canvasStoragePath = ""
+            var canvasFileName = ""
+            var canvasContentType = ""
+            var canvasSizeBytes = 0L
+            if (canvasUri != null) {
+                val canvasInfo = fileInfo(canvasUri)
+                val canvasExtension = safeExtension(canvasInfo.first, "mp4")
+                val canvasStoragePathHint = "media/canvas/\${user.uid}/\${trackId}_canvas.$canvasExtension"
+                val uploadedCanvas = uploadUriWithVaultFallback(
+                    uri = canvasUri,
+                    bucketPath = canvasStoragePathHint,
+                    vaultFolder = "canvas",
+                    uploaderUid = user.uid,
+                    fileNameHint = canvasInfo.first,
+                    mimeTypeHint = canvasInfo.third.ifBlank { "video/mp4" },
+                    onProgress = { progress -> onProgress((if (coverUri != null) 85 else 95) + (progress * 5 / 100)) }
+                )
+                canvasDownloadUrl = uploadedCanvas.url
+                canvasStoragePath = uploadedCanvas.storagePath
+                canvasFileName = uploadedCanvas.fileName
+                canvasContentType = uploadedCanvas.mimeType
+                canvasSizeBytes = maxOf(canvasInfo.second, uploadedCanvas.sizeBytes)
             }
 
             val requireApproval = _masterControls.value.requireTrackApproval && !prof.isPrivilegedAdmin
@@ -1718,6 +1744,13 @@ class KamweflexRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             if (isVideo) docData["videoUrl"] = mediaDownloadUrl.take(1500)
+            if (canvasDownloadUrl.isNotBlank()) {
+                docData["canvasVideoUrl"] = canvasDownloadUrl.take(5000)
+                docData["canvasStoragePath"] = canvasStoragePath
+                docData["canvasFileName"] = canvasFileName.take(250)
+                docData["canvasContentType"] = canvasContentType.take(115)
+                docData["canvasSizeBytes"] = canvasSizeBytes
+            }
             if (featuring.isNotBlank()) docData["featuring"] = featuring.trim().take(140)
             if (album.isNotBlank()) docData["album"] = album.trim().take(140)
             if (lyrics.isNotBlank()) docData["lyrics"] = lyrics.trim().take(5000)
@@ -1768,6 +1801,7 @@ class KamweflexRepository(
                 audioUrl = mediaDownloadUrl,
                 originalAudioUrl = mediaDownloadUrl,
                 videoUrl = if (isVideo) mediaDownloadUrl else "",
+                canvasVideoUrl = canvasDownloadUrl,
                 storagePath = resolvedStoragePath,
                 coverStoragePath = coverStoragePath,
                 mediaType = if (isVideo) "video" else "audio",
