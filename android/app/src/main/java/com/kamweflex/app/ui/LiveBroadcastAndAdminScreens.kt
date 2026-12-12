@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -894,7 +895,7 @@ fun LiveTvScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "$votes votes · Tap",
+                                            text = "✋ Raise hand · $votes",
                                             color = palette.primaryAccent,
                                             fontSize = 8.sp,
                                             fontWeight = FontWeight.SemiBold
@@ -1057,9 +1058,9 @@ fun LiveTvScreen(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    StageQuickControlPill(
+                                    StageQuickControlIconButton(
                                         icon = if (micOn) Icons.Default.Mic else Icons.Default.MicOff,
-                                        label = if (micOn) "Mic On" else "Muted",
+                                        label = if (micOn) "Microphone on" else "Microphone muted",
                                         active = micOn,
                                         activeColor = palette.primaryAccent
                                     ) {
@@ -1067,9 +1068,9 @@ fun LiveTvScreen(
                                         if (isHost) vm.toggleHostMicMute(room)
                                         else vm.toggleGuestCamOrMic(room.id, currentUid, micMuted = micOn)
                                     }
-                                    StageQuickControlPill(
+                                    StageQuickControlIconButton(
                                         icon = if (camOn) Icons.Default.Videocam else Icons.Default.VideocamOff,
-                                        label = if (camOn) "Cam On" else "Cam Off",
+                                        label = if (camOn) "Camera on" else "Camera off",
                                         active = camOn,
                                         activeColor = palette.primaryAccent
                                     ) {
@@ -1078,9 +1079,9 @@ fun LiveTvScreen(
                                         else vm.toggleGuestCamOrMic(room.id, currentUid, cameraEnabled = !camOn)
                                     }
                                     if (isHost && camOn) {
-                                        StageQuickControlPill(
+                                        StageQuickControlIconButton(
                                             icon = Icons.Default.Cameraswitch,
-                                            label = "Flip",
+                                            label = "Flip camera",
                                             active = true,
                                             activeColor = Color.White
                                         ) {
@@ -1235,7 +1236,7 @@ fun LiveTvScreen(
                                 focusedBorderColor = Color.Transparent,
                                 unfocusedBorderColor = Color.Transparent
                             ),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).widthIn(min = 112.dp).height(48.dp)
                         )
                         if (!isHost && myGuest == null) {
                             IconButton(
@@ -2556,6 +2557,32 @@ private fun LiveRailActionButton(
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun StageQuickControlIconButton(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    activeColor: Color,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(38.dp)
+            .clip(CircleShape)
+            .background(if (active) activeColor.copy(alpha = 0.22f) else Color(0xAA261212))
+            .border(1.dp, if (active) activeColor.copy(alpha = 0.8f) else Color(0xFFEF4444), CircleShape)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (active) activeColor else Color(0xFFFCA5A5),
+            modifier = Modifier.size(18.dp)
         )
     }
 }
