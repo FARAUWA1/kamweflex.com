@@ -74,6 +74,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import com.kamweflex.app.BuildConfig
 import com.kamweflex.app.KAMWEFLEX_GENRES
 import com.kamweflex.app.KamweflexMediaCache
 import com.kamweflex.app.KamweflexPlaybackBus
@@ -670,7 +671,7 @@ fun SocialFeedScreen(
                         )
                         Row(
                             modifier = Modifier.clickable {
-                                val shareUrl = "${KamweflexRuntimeConfig.apiBaseUrl.trimEnd('/')}/?post=${post.id}"
+                                val shareUrl = "${BuildConfig.KAMWEFLEX_MEDIA_BASE_URL.trimEnd('/')}/?post=${post.id}"
                                 val shareText = "${post.title.ifBlank { post.authorName + " on Kamweflex" }}\n${post.body}\n$shareUrl"
                                 val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                     type = "text/plain"
