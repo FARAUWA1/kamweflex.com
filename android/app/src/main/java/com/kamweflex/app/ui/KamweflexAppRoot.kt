@@ -102,7 +102,6 @@ fun KamweflexAppRoot(
     val activeBroadcastGuests by vm.activeBroadcastGuests.collectAsState()
     val activeBroadcastChallenges by vm.activeBroadcastChallenges.collectAsState()
     val activeBroadcastSongRequests by vm.activeBroadcastSongRequests.collectAsState()
-    val repairRequests by vm.repairRequests.collectAsState()
     val karaokeRequireApproval by vm.karaokeRequireApproval.collectAsState()
     val giftCatalog by vm.giftCatalog.collectAsState()
     val notifications by vm.notifications.collectAsState()
