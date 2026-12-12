@@ -1649,7 +1649,7 @@ export const LiveBroadcastView: React.FC = () => {
             disabled={activeFeedIndex <= 0}
             onClick={() => scrollToFeedIndex(activeFeedIndex - 1)}
             aria-label="Previous live broadcast"
-            className="w-11 h-11 rounded-full bg-black/60 hover:bg-black/85 disabled:opacity-30 backdrop-blur-md border border-white/15 text-white flex items-center justify-center cursor-pointer"
+            className="kfx-live-control w-11 h-11 rounded-full bg-black/60 hover:bg-black/85 disabled:opacity-30 backdrop-blur-md border border-white/15 text-white flex items-center justify-center cursor-pointer"
           >
             <ChevronUp className="w-5 h-5" />
           </button>
