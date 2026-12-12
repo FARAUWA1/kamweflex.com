@@ -1105,7 +1105,7 @@ export const LiveBroadcastView: React.FC = () => {
 @media (prefers-reduced-motion: reduce) { .kfx-live-room-motion, .kfx-live-stage-frame, .kfx-live-heart-burst { animation: none !important; } }
 `}</style>
         <div className="pointer-events-none absolute inset-0 z-0 bg-[radial-gradient(ellipse_at_50%_15%,rgba(57,255,20,0.10),transparent_55%)]" aria-hidden="true" />
-        <div className="relative w-full h-full sm:h-full sm:max-h-[94dvh] sm:w-auto sm:aspect-[9/16] sm:max-w-[460px] sm:rounded-3xl overflow-hidden bg-zinc-950 sm:border sm:border-white/15 shadow-2xl flex flex-col justify-between">
+        <div className="kfx-live-stage-frame relative w-full h-full sm:h-full sm:max-h-[94dvh] sm:w-auto sm:aspect-[9/16] sm:max-w-[460px] sm:rounded-3xl overflow-hidden bg-zinc-950 sm:border sm:border-white/15 shadow-2xl flex flex-col justify-between">
           {/* Host Camera Feed (Portrait Stage — Wide Fit preserves head & shoulders) */}
           <div className="absolute inset-0 bg-black flex items-center justify-center">
             {localBroadcastStream &&
