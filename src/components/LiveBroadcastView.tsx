@@ -604,8 +604,11 @@ export const LiveBroadcastView: React.FC = () => {
   );
 
   const effectiveGiftCatalog = useMemo(() => {
-    const source = giftCatalog.length > 0 ? giftCatalog : KAMWEFLEX_DEFAULT_GIFTS;
-    return source
+    // Keep all 50 built-in gifts available while allowing Admin-managed records
+    // to override or disable matching IDs without writing defaults to Firestore.
+    const merged = new Map(KAMWEFLEX_DEFAULT_GIFTS.map((gift) => [gift.id, gift]));
+    giftCatalog.forEach((gift) => merged.set(gift.id, gift));
+    return Array.from(merged.values())
       .filter((g) => g.enabled)
       .filter((g) => (giftCategoryFilter === 'All' ? true : (g.category || 'Popular') === giftCategoryFilter))
       .sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99) || a.priceCoins - b.priceCoins);
