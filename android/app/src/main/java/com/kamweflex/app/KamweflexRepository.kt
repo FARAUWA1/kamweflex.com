@@ -2325,7 +2325,7 @@ class KamweflexRepository(
             if (bucketIsMissing) storageBucketUnavailable = true
             android.util.Log.e(
                 "KamweflexUpload",
-                "Direct Storage upload failed (folder=${vaultFolder}, bucket=${storage.bucket}, objectPath=${bucketPath}, signedInUidMatches=${auth.currentUser?.uid == uploaderUid}, fallbackToSharedVault=true)",
+                "Direct Storage upload failed (folder=${vaultFolder}, bucket=${storage.app.options.storageBucket}, objectPath=${bucketPath}, signedInUidMatches=${auth.currentUser?.uid == uploaderUid}, fallbackToSharedVault=true)",
                 bucketFailure
             )
         }
