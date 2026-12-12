@@ -77,7 +77,9 @@ export function mergeDeduplicatedBroadcastViewers(
     const uid = raw.uid.trim();
     if (hostArtistId && uid === hostArtistId) return;
     const lastSeen = Number(raw.lastSeenMs || raw.joinedAtMs || 0);
-    if (!fromServer && lastSeen > 0 && nowMs - lastSeen > LIVE_VIEWER_STALE_MS) return;
+    // Firestore entries without a usable activity timestamp cannot be proven active.
+    // Keep server roster entries authoritative, but never promote timestamp-less cached docs.
+    if (!fromServer && (!Number.isFinite(lastSeen) || lastSeen <= 0 || nowMs - lastSeen > LIVE_VIEWER_STALE_MS)) return;
 
     const prev = map.get(uid);
     if (!prev) {
