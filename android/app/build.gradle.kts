@@ -19,6 +19,15 @@ fun cfgStr(key: String, fallback: String = ""): String {
     return (if (value.isNotEmpty()) value else fallback).replace("\"", "\\\"")
 }
 
+// The existing web Firebase config is the source of truth. Never let a display label,
+// whitespace, or a malformed applet value become a Cloud Storage bucket name in Android.
+fun storageBucketConfig(): String {
+    val configured = cfgStr("storageBucket").lowercase()
+    val validBucket = configured.matches(Regex("^[a-z0-9][a-z0-9._-]*[a-z0-9]$")) &&
+        !configured.contains(" ")
+    return if (validBucket) configured else "kamweflex-bf4ae.firebasestorage.app"
+}
+
 // Native API calls must go to the existing Cloudflare Worker, not Firebase Hosting's SPA.
 val kamweflexApiUrl = (project.findProperty("KAMWEFLEX_API_BASE_URL") as? String)
     ?.trim()
@@ -53,7 +62,7 @@ android {
         buildConfigField("String", "FIREBASE_API_KEY", "\"${cfgStr("apiKey")}\"")
         buildConfigField("String", "FIREBASE_AUTH_DOMAIN", "\"${cfgStr("authDomain")}\"")
         buildConfigField("String", "FIREBASE_DB_ID", "\"${cfgStr("firestoreDatabaseId", "(default)")}\"")
-        buildConfigField("String", "FIREBASE_STORAGE_BUCKET", "\"${cfgStr("storageBucket")}\"")
+        buildConfigField("String", "FIREBASE_STORAGE_BUCKET", "\"${storageBucketConfig()}\"")
         buildConfigField("String", "FIREBASE_SENDER_ID", "\"${cfgStr("messagingSenderId")}\"")
         buildConfigField("String", "FIREBASE_OAUTH_CLIENT_ID", "\"${cfgStr("oAuthClientId")}\"")
     }
