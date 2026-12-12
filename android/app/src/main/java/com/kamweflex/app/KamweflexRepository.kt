@@ -670,6 +670,40 @@ class KamweflexRepository(
                 _allUsers.value = snap.documents.map { parseUserPublicProfile(it, null) }
             }
 
+        val repairQuery = if (isSuperAdmin) {
+            db.collection("mediaRepairRequests").limit(120)
+        } else {
+            db.collection("mediaRepairRequests").whereArrayContains("adminAclUids", uid).limit(120)
+        }
+        adminRegistrations += repairQuery.addSnapshotListener { snap, _ ->
+            if (snap == null) return@addSnapshotListener
+            val adminItems = snap.documents.mapNotNull { d ->
+                val trackId = d.getString("trackId") ?: return@mapNotNull null
+                MediaRepairRequestItem(
+                    id = d.id,
+                    trackId = trackId,
+                    trackTitle = d.getString("trackTitle") ?: "",
+                    artistId = d.getString("artistId") ?: "",
+                    artistName = d.getString("artistName") ?: "",
+                    mediaType = d.getString("mediaType") ?: "audio",
+                    status = d.getString("status") ?: "pending",
+                    proposedTitle = d.getString("proposedTitle") ?: "",
+                    proposedArtistName = d.getString("proposedArtistName") ?: "",
+                    proposedFeaturing = d.getString("proposedFeaturing") ?: "",
+                    proposedProducer = d.getString("proposedProducer") ?: "",
+                    proposedAlbum = d.getString("proposedAlbum") ?: "",
+                    note = d.getString("note") ?: "",
+                    chargedCoins = safeDouble(d, "chargedCoins", 0.0),
+                    rejectionReason = d.getString("rejectionReason") ?: "",
+                    createdAtMs = safeTimestampMs(d, "createdAt", System.currentTimeMillis())
+                )
+            }
+            val merged = LinkedHashMap<String, MediaRepairRequestItem>()
+            _repairRequests.value.forEach { merged[it.id] = it }
+            adminItems.forEach { merged[it.id] = it }
+            _repairRequests.value = merged.values.sortedByDescending { it.createdAtMs }
+        }
+
         val txQuery = if (isSuperAdmin) {
             db.collection("transactions").limit(120)
         } else {
@@ -3023,6 +3057,41 @@ class KamweflexRepository(
                 put("reqId", reqId)
             }
             onProgress(100)
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun rejectMediaRepairRequest(reqId: String, reason: String): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
+        val profile = ensureAndGetProfile(user)
+            ?: return Result.failure(IllegalStateException("Admin profile is still loading."))
+        if (!profile.isPrivilegedAdmin) {
+            return Result.failure(IllegalStateException("Administrator access is required."))
+        }
+        val cleanReason = reason.trim().ifBlank { "Replacement media did not pass Admin quality review." }.take(580)
+        return try {
+            val ref = db.collection("mediaRepairRequests").document(reqId)
+            val snap = ref.get().await()
+            if (!snap.exists() || snap.getString("status") != "pending") {
+                return Result.failure(IllegalStateException("This repair request is no longer pending."))
+            }
+            ref.update(
+                mapOf(
+                    "status" to "rejected",
+                    "chargedCoins" to 0,
+                    "rejectionReason" to cleanReason,
+                    "reviewedBy" to user.uid,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            realtimeSync.emitPlatformEvent("media_repair_reviewed") {
+                put("reqId", reqId)
+                put("trackId", snap.getString("trackId").orEmpty())
+                put("status", "rejected")
+                put("rejectionReason", cleanReason)
+            }
             Result.success(Unit)
         } catch (t: Throwable) {
             Result.failure(t)
