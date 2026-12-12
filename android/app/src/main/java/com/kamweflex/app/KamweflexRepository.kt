@@ -812,6 +812,50 @@ class KamweflexRepository(
         }
     }
 
+    suspend fun createCommunityPost(caption: String, track: Track): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in to share an update."))
+        val cleanCaption = caption.trim().take(600)
+        if (cleanCaption.isBlank()) {
+            return Result.failure(IllegalArgumentException("Write a short update before publishing."))
+        }
+        if (track.id.isBlank() || track.status != "approved") {
+            return Result.failure(IllegalArgumentException("Choose an approved release to share."))
+        }
+        return try {
+            val profile = ensureAndGetProfile(user)
+                ?: return Result.failure(IllegalStateException("Your profile is still loading. Try again."))
+            if (profile.status != "active") {
+                return Result.failure(IllegalStateException("Your account cannot publish community updates."))
+            }
+            val postRef = db.collection("socialPosts").document()
+            val post = hashMapOf<String, Any>(
+                "id" to postRef.id,
+                "authorId" to user.uid,
+                "authorName" to profile.effectiveName.take(120),
+                "authorRole" to profile.role.takeIf { it in listOf("listener", "artist", "admin") } ?: "listener",
+                "authorVerified" to profile.artistVerified,
+                "postType" to "listening_activity",
+                "caption" to cleanCaption,
+                "trackId" to track.id,
+                "trackTitle" to track.title.take(240),
+                "trackArtist" to track.artistDisplay.take(180),
+                "trackGenre" to track.genre.take(80),
+                "trackMediaType" to if (track.isVideo) "video" else "audio",
+                "likesCount" to 0L,
+                "commentsCount" to 0L,
+                "status" to "active",
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            profile.resolvedAvatarUrl.takeIf { it.isNotBlank() }?.let { post["authorAvatarUrl"] = it.take(5000) }
+            track.resolvedCoverUrl.takeIf { it.isNotBlank() }?.let { post["trackCoverUrl"] = it.take(5000) }
+            postRef.set(post).await()
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
     suspend fun toggleFavorite(trackId: String): Boolean {
         val uid = auth.currentUser?.uid ?: return false
         val ref = db.collection("users").document(uid).collection("favorites").document(trackId)
