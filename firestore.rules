@@ -985,7 +985,7 @@ service cloud.firestore {
         data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120 &&
         data.authorRole in ['listener', 'artist', 'admin'] &&
         data.authorVerified is bool &&
-        data.postType in ['listening_activity', 'favorite_track', 'spotify_playlist'] &&
+        data.postType in ['listening_activity', 'favorite_track', 'spotify_playlist', 'artist_update', 'release_story', 'community_post'] &&
         data.caption is string && data.caption.size() <= 600 &&
         (!('trackMediaType' in data) || data.trackMediaType in ['audio', 'video']) &&
         (!('spotifyTracksTotal' in data) || (data.spotifyTracksTotal is number && data.spotifyTracksTotal >= 0 && data.spotifyTracksTotal <= 20000)) &&
@@ -996,7 +996,8 @@ service cloud.firestore {
         data.updatedAt is timestamp &&
         (data.postType != 'favorite_track' || ('trackId' in data && 'trackTitle' in data)) &&
         (data.postType != 'spotify_playlist' || ('spotifyPlaylistId' in data && 'spotifyPlaylistName' in data && 'spotifyEmbedUrl' in data)) &&
-        (data.postType != 'listening_activity' || (('trackId' in data && 'trackTitle' in data) || ('spotifyPlaylistId' in data && 'spotifyPlaylistName' in data)));
+        (data.postType != 'listening_activity' || (('trackId' in data && 'trackTitle' in data) || ('spotifyPlaylistId' in data && 'spotifyPlaylistName' in data))) &&
+        (data.postType != 'release_story' || ('trackId' in data && 'trackTitle' in data));
     }
 
     function isValidSocialPostLike(data) {
