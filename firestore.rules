@@ -687,7 +687,7 @@ service cloud.firestore {
           'id', 'trackId', 'trackTitle', 'artistId', 'artistName',
           'mediaType', 'currentMediaUrl', 'currentCoverUrl',
           'proposedMediaUrl', 'proposedStoragePath',
-          'proposedCoverUrl', 'proposedCoverStoragePath',
+          'proposedCoverUrl', 'proposedCoverStoragePath', 'proposedCanvasUrl',
           'proposedTitle', 'proposedArtistName', 'proposedFeaturing', 'proposedProducer', 'proposedAlbum',
           'note', 'status', 'chargedCoins', 'rejectionReason', 'reviewedBy',
           'adminAclUids', 'createdAt', 'updatedAt'
@@ -699,6 +699,7 @@ service cloud.firestore {
         data.artistName is string && data.artistName.size() >= 1 && data.artistName.size() <= 120 &&
         data.mediaType in ['audio', 'video'] &&
         data.currentMediaUrl is string && data.currentMediaUrl.size() <= 5000 &&
+        (!('proposedCanvasUrl' in data) || (data.proposedCanvasUrl is string && data.proposedCanvasUrl.size() <= 5000)) &&
         (!('note' in data) || (data.note is string && data.note.size() <= 800)) &&
         data.status in ['pending', 'approved', 'rejected'] &&
         data.chargedCoins is number && data.chargedCoins >= 0 && data.chargedCoins <= 100000000 &&
