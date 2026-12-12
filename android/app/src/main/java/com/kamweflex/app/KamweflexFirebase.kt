@@ -64,6 +64,10 @@ object KamweflexFirebase {
         val cleaned = raw?.trim().orEmpty()
         if (cleaned.isEmpty()) return fallback
         val lower = cleaned.lowercase()
+        val containsPrivateSystemDetail = Regex(
+            "(?i)(api[_ -]?key|client[_ -]?secret|access[_ -]?token|refresh[_ -]?token|service account|stacktrace|\\\\bat\\\\s+[\\\\w.$]+\\\\(|authorization:|bearer\\\\s+[a-z0-9._-]+|localhost|127\\\\.0\\\\.0\\\\.1)"
+        ).containsMatchIn(cleaned)
+        if (containsPrivateSystemDetail || cleaned.contains("://")) return fallback
         return when {
             lower.contains("permission_denied") ||
                 lower.contains("missing or insufficient permissions") ->
