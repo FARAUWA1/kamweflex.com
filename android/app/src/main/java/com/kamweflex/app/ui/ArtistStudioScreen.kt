@@ -1019,7 +1019,16 @@ fun ArtistStudioScreen(
                                     },
                                     color = palette.textMuted,
                                     fontSize = 11.sp
-                                )
+                                )                                if (existingKaraokeRec?.status == "rejected" && existingKaraokeRec.rejectionReason.isNotBlank()) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(palette.danger.copy(alpha = 0.10f)).padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Text("Admin correction requested", color = palette.danger, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                        Text(existingKaraokeRec.rejectionReason, color = palette.textPrimary, fontSize = 12.sp)
+                                        Text("Make the requested changes below, then submit the lyrics again.", color = palette.textMuted, fontSize = 10.sp)
+                                    }
+                                }
 
                                 Box {
                                     OutlinedButton(onClick = { karaokeTrackMenuOpen = true }, modifier = Modifier.fillMaxWidth()) {
