@@ -970,6 +970,33 @@ class KamweflexRepository(
         }
     }
 
+    suspend fun fetchCommunityPostComments(postId: String): Result<List<SocialPostCommentItem>> {
+        if (postId.isBlank()) return Result.failure(IllegalArgumentException("Community post is unavailable."))
+        return try {
+            val snapshot = db.collection("socialPosts").document(postId)
+                .collection("comments")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(30)
+                .get().await()
+            val comments = snapshot.documents.mapNotNull { doc ->
+                if (doc.getString("status")?.let { it != "active" } == true) return@mapNotNull null
+                val body = doc.getString("body")?.trim().orEmpty()
+                if (body.isBlank()) return@mapNotNull null
+                SocialPostCommentItem(
+                    id = doc.id,
+                    authorId = doc.getString("authorId") ?: "",
+                    authorName = doc.getString("authorName") ?: "Kamweflex Listener",
+                    authorRole = doc.getString("authorRole") ?: "listener",
+                    body = body,
+                    createdAtMs = safeTimestampMs(doc, "createdAt", 0L)
+                )
+            }
+            Result.success(comments)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
     suspend fun addCommunityPostComment(postId: String, body: String): Result<Unit> {
         val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in to comment."))
         val cleanBody = body.trim().take(500)
