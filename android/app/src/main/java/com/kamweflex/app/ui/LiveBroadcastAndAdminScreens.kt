@@ -191,6 +191,18 @@ fun LiveTvScreen(
         }
     }
 
+    LaunchedEffect(showGoLiveModal, goLiveMode, cameraPermissionGranted, microphonePermissionGranted) {
+        if (showGoLiveModal && goLiveMode == "video") {
+            if (cameraPermissionGranted && microphonePermissionGranted) {
+                showCameraPreview = true
+            } else {
+                cameraMicPermissionLauncher.launch(
+                    arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+                )
+            }
+        }
+    }
+
     val visibleBroadcasts = remember(broadcasts, currentUid) {
         broadcasts.filter { room ->
             currentUid.isBlank() || !room.blockedUserIds.contains(currentUid)
