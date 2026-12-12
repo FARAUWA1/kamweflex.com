@@ -7,6 +7,7 @@ import android.webkit.MimeTypeMap
 import com.google.firebase.firestore.Blob
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
+import com.google.firebase.storage.StorageReference
 import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
@@ -18,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
@@ -123,6 +125,28 @@ object KamweflexMediaVault {
     }
 
     /**
+     * Verifies the uploaded object exists before requesting its download URL. Firebase Storage
+     * can transiently return object-not-found immediately after an upload completes; retry the
+     * metadata and URL lookup before reporting a failure to the artist.
+     */
+    internal suspend fun resolveUploadedDownloadUrl(ref: StorageReference): String {
+        var lastError: Throwable? = null
+        repeat(3) { attempt ->
+            try {
+                ref.metadata.await()
+                return ref.downloadUrl.await().toString()
+            } catch (t: Throwable) {
+                lastError = t
+                if (attempt < 2) delay(500L * (attempt + 1))
+            }
+        }
+        throw IllegalStateException(
+            "Upload finished, but Firebase Storage could not verify the object at bucket ${ref.bucket}, path ${ref.path}. Check the configured Storage bucket and Storage read rules, then retry.",
+            lastError
+        )
+    }
+
+    /**
      * Uploads a selected Android file directly to the existing Firebase Cloud Storage bucket.
      * Firestore remains the metadata/catalog database; large binary files are not stored as Firestore chunks.
      */
@@ -213,7 +237,7 @@ object KamweflexMediaVault {
             }
             uploadTask.await()
             onProgress(100)
-            val downloadUrl = storageRef.downloadUrl.await().toString()
+            val downloadUrl = resolveUploadedDownloadUrl(storageRef)
 
             Result.success(
                 VaultUploadResult(
