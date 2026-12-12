@@ -2287,9 +2287,12 @@ class KamweflexRepository(
         mimeTypeHint: String,
         onProgress: (Int) -> Unit = {}
     ): VaultUploadResult {
+        // StorageReference.child() expects a relative object path. Normalize legacy callers
+        // that pass "/media/..." so verification and the stored catalog path use one exact key.
+        val normalizedBucketPath = bucketPath.trim().trimStart('/')
         if (!storageBucketUnavailable && BuildConfig.FIREBASE_STORAGE_BUCKET.isNotBlank()) {
             val bucketResult = runCatching {
-                val ref = storage.reference.child(bucketPath)
+                val ref = storage.reference.child(normalizedBucketPath)
                 val metadata = StorageMetadata.Builder()
                     .setContentType(mimeTypeHint)
                     .setCustomMetadata("uploadedBy", uploaderUid)
@@ -2302,9 +2305,9 @@ class KamweflexRepository(
                     onProgress = onProgress
                 )
                 VaultUploadResult(
-                    mediaId = bucketPath.substringAfterLast('/').substringBefore('.'),
+                    mediaId = normalizedBucketPath.substringAfterLast('/').substringBefore('.'),
                     url = downloadUrl,
-                    storagePath = bucketPath,
+                    storagePath = normalizedBucketPath,
                     fileName = fileNameHint,
                     mimeType = mimeTypeHint,
                     sizeBytes = 0L
@@ -2325,7 +2328,7 @@ class KamweflexRepository(
             if (bucketIsMissing) storageBucketUnavailable = true
             android.util.Log.e(
                 "KamweflexUpload",
-                "Direct Storage upload failed (folder=${vaultFolder}, bucket=${storage.app.options.storageBucket}, objectPath=${bucketPath}, signedInUidMatches=${auth.currentUser?.uid == uploaderUid}, fallbackToSharedVault=true)",
+                "Direct Storage upload failed (folder=${vaultFolder}, bucket=${storage.app.options.storageBucket}, objectPath=${normalizedBucketPath}, signedInUidMatches=${auth.currentUser?.uid == uploaderUid}, fallbackToSharedVault=true)",
                 bucketFailure
             )
         }
