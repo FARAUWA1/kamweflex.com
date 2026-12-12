@@ -448,6 +448,15 @@ data class DirectMessageItem(
     val createdAtMs: Long = 0L
 )
 
+data class SocialPostCommentItem(
+    val id: String = "",
+    val authorId: String = "",
+    val authorName: String = "Kamweflex Listener",
+    val authorRole: String = "listener",
+    val body: String = "",
+    val createdAtMs: Long = 0L
+)
+
 data class SocialPostItem(
     val id: String = "",
     val authorId: String = "",
