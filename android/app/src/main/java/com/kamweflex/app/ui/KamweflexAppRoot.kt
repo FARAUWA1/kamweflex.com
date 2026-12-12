@@ -447,6 +447,7 @@ fun KamweflexAppRoot(
                                 allUsers = allUsers,
                                 transactions = transactions,
                                 repairRequests = repairRequests,
+                                songLyricsMap = songLyricsMap,
                                 onlineUsers = onlineUsers,
                                 themeSettings = themeSettings
                             )
