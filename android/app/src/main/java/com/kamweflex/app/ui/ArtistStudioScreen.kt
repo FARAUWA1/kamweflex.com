@@ -266,6 +266,7 @@ fun ArtistStudioScreen(
     var karaokeLyricsDraft by remember(selectedKaraokeTrack?.id, existingKaraokeRec?.lyricsText) {
         mutableStateOf(existingKaraokeRec?.lyricsText?.takeIf { it.isNotBlank() } ?: selectedKaraokeTrack?.lyrics.orEmpty())
     }
+    var lyricsPasteInput by remember(selectedKaraokeTrack?.id) { mutableStateOf("") }
     var syncedLinesDraft by remember(selectedKaraokeTrack?.id, existingKaraokeRec?.syncedLyrics) {
         mutableStateOf(existingKaraokeRec?.syncedLyrics.orEmpty())
     }
@@ -1173,13 +1174,73 @@ fun ArtistStudioScreen(
                                 }
 
                                 OutlinedTextField(
-                                    value = karaokeLyricsDraft,
-                                    onValueChange = { karaokeLyricsDraft = it },
-                                    label = { Text("Song Lyrics (one line per bar)") },
-                                    minLines = 6,
-                                    maxLines = 12,
+                                    value = lyricsPasteInput,
+                                    onValueChange = { lyricsPasteInput = it },
+                                    label = { Text("Paste lyrics here") },
+                                    placeholder = { Text("Paste the complete lyrics. Each new line becomes an editable lyric line.") },
+                                    minLines = 4,
+                                    maxLines = 8,
                                     modifier = Modifier.fillMaxWidth()
                                 )
+                                OutlinedButton(
+                                    enabled = lyricsPasteInput.isNotBlank(),
+                                    onClick = {
+                                        val split = lyricsPasteInput
+                                            .replace("\\r\\n", "\\n")
+                                            .replace('\\r', '\\n')
+                                            .lines()
+                                            .map { it.trim() }
+                                            .filter { it.isNotEmpty() }
+                                            .take(400)
+                                        karaokeLyricsDraft = split.joinToString("\\n")
+                                        syncedLinesDraft = emptyList()
+                                        syncCursorIndex = 0
+                                        lyricsPasteInput = ""
+                                        vm.pushToast("Split ${split.size} lyric lines. You can now edit and sync each line.", ToastTone.SUCCESS)
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Default.Lyrics, null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Split into Editable Lines")
+                                }
+                                Text(
+                                    text = "Editable Lyric Lines (${parsedLines.size})",
+                                    color = palette.textPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                    parsedLines.forEachIndexed { idx, lyric ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(text = "${idx + 1}.", color = palette.secondaryAccent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                            Spacer(Modifier.width(6.dp))
+                                            OutlinedTextField(
+                                                value = lyric,
+                                                onValueChange = { edited ->
+                                                    val updated = parsedLines.toMutableList()
+                                                    updated[idx] = edited
+                                                    karaokeLyricsDraft = updated.joinToString("\\n")
+                                                    if (idx < syncedLinesDraft.size) {
+                                                        val synced = syncedLinesDraft.toMutableList()
+                                                        synced[idx] = synced[idx].copy(text = edited)
+                                                        syncedLinesDraft = synced
+                                                    }
+                                                },
+                                                minLines = 1,
+                                                maxLines = 3,
+                                                modifier = Modifier.weight(1f),
+                                                placeholder = { Text("Lyric line ${idx + 1}") }
+                                            )
+                                            IconButton(onClick = { syncCursorIndex = idx }) {
+                                                Icon(Icons.Default.TouchApp, contentDescription = "Select line ${idx + 1} for timing", tint = if (syncCursorIndex == idx) palette.primaryAccent else palette.textMuted)
+                                            }
+                                        }
+                                    }
+                                }
 
                                 if (syncedLinesDraft.isNotEmpty()) {
                                     Text(
