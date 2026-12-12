@@ -8,11 +8,11 @@
   "fileName": "Kamweflex-Android.apk",
   "versionName": "2.5.3",
   "versionCode": 253,
-  "compiledVersionName": "2.5.0",
-  "compiledVersionCode": 250,
-  "binaryBuildPending": true,
-  "sizeBytes": 5721518,
-  "sha256": "af84747eb530cc4ede0fb7425217286ad4218588c912b63aaff36eabca80e6b3",
+  "compiledVersionName": "2.5.3",
+  "compiledVersionCode": 253,
+  "binaryBuildPending": false,
+  "sizeBytes": 29002681,
+  "sha256": "05a53f0d60205b9ac1e51f0221dfc47644e74369abeba6302f7d5068d8874ca1",
   "packageName": "com.kamweflex.app",
-  "updatedAt": "2026-12-12T11:36:00.000Z"
+  "updatedAt": "2026-12-12T12:29:29.132Z"
 }

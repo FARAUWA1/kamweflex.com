@@ -27,13 +27,13 @@
       "/api/android-apk/info"
     ]
   },
-  "binaryBuildPending": true,
+  "binaryBuildPending": false,
   "binaryIntegrity": {
-    "fileName": "Kamweflex-v2.5.0-signed.apk",
-    "compiledVersionName": "2.5.0",
-    "compiledVersionCode": 250,
-    "sizeBytes": 5721518,
-    "sha256": "af84747eb530cc4ede0fb7425217286ad4218588c912b63aaff36eabca80e6b3",
+    "fileName": "Kamweflex-v2.5.3-debug.apk",
+    "compiledVersionName": "2.5.3",
+    "compiledVersionCode": 253,
+    "sizeBytes": 29002681,
+    "sha256": "05a53f0d60205b9ac1e51f0221dfc47644e74369abeba6302f7d5068d8874ca1",
     "zipAligned": true,
     "r8Minified": true,
     "resourceShrinking": true,
@@ -86,5 +86,5 @@
       "android/app/src/test/java/com/kamweflex/app/KamweflexCoreUnitTest.kt"
     ]
   },
-  "builtAtUtc": "2026-12-12T08:55:00.000Z"
+  "builtAtUtc": "2026-12-12T12:29:29.132Z"
 }
