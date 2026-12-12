@@ -349,6 +349,20 @@ fun LiveTvScreen(
                     )
                 }
 
+                // Keep the host's local camera visible on the live stage after the studio dialog closes.
+                if (
+                    room.artistId == currentUid &&
+                    room.mode != "audio" &&
+                    showCameraPreview &&
+                    cameraPermissionGranted &&
+                    microphonePermissionGranted
+                ) {
+                    NativeLiveCameraPreview(
+                        modifier = Modifier.fillMaxSize(),
+                        useFrontCamera = true
+                    )
+                }
+
                 // Floating Heart Bursts
                 Box(
                     modifier = Modifier
@@ -474,7 +488,10 @@ fun LiveTvScreen(
                             if (isHostOrAdmin) {
                                 Spacer(Modifier.width(4.dp))
                                 IconButton(
-                                    onClick = { vm.endNativeLiveBroadcast(room.id) },
+                                    onClick = {
+                                        showCameraPreview = false
+                                        vm.endNativeLiveBroadcast(room.id)
+                                    },
                                     modifier = Modifier
                                         .size(32.dp)
                                         .clip(CircleShape)
