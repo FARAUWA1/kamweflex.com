@@ -1282,11 +1282,20 @@ class KamweflexRepository(
         val cleanReason = reason.trim().ifBlank { "Withdrawal request declined by KamweFlex Admin." }.take(580)
         return try {
             val ref = db.collection("transactions").document(txId)
-            val snap = ref.get().await()
-            if (!snap.exists() || snap.getString("type") != "withdrawal" || snap.getString("status") != "pending") {
-                return Result.failure(IllegalStateException("This withdrawal is no longer pending."))
-            }
-            ref.update(mapOf("status" to "rejected", "rejectionReason" to cleanReason, "updatedAt" to FieldValue.serverTimestamp())).await()
+            db.runTransaction { transaction ->
+                val snap = transaction.get(ref)
+                if (!snap.exists() || snap.getString("type") != "withdrawal" || snap.getString("status") != "pending") {
+                    throw IllegalStateException("This withdrawal is no longer pending.")
+                }
+                transaction.update(
+                    ref,
+                    mapOf(
+                        "status" to "rejected",
+                        "rejectionReason" to cleanReason,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
             realtimeSync.emitPlatformEvent("withdrawal_reviewed") {
                 put("txId", txId)
                 put("userId", snap.getString("userId").orEmpty())
@@ -3128,19 +3137,22 @@ class KamweflexRepository(
         val cleanReason = reason.trim().ifBlank { "Replacement media did not pass Admin quality review." }.take(580)
         return try {
             val ref = db.collection("mediaRepairRequests").document(reqId)
-            val snap = ref.get().await()
-            if (!snap.exists() || snap.getString("status") != "pending") {
-                return Result.failure(IllegalStateException("This repair request is no longer pending."))
-            }
-            ref.update(
-                mapOf(
-                    "status" to "rejected",
-                    "chargedCoins" to 0,
-                    "rejectionReason" to cleanReason,
-                    "reviewedBy" to user.uid,
-                    "updatedAt" to FieldValue.serverTimestamp()
+            db.runTransaction { transaction ->
+                val snap = transaction.get(ref)
+                if (!snap.exists() || snap.getString("status") != "pending") {
+                    throw IllegalStateException("This repair request is no longer pending.")
+                }
+                transaction.update(
+                    ref,
+                    mapOf(
+                        "status" to "rejected",
+                        "chargedCoins" to 0,
+                        "rejectionReason" to cleanReason,
+                        "reviewedBy" to user.uid,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            ).await()
+            }.await()
             realtimeSync.emitPlatformEvent("media_repair_reviewed") {
                 put("reqId", reqId)
                 put("trackId", snap.getString("trackId").orEmpty())
