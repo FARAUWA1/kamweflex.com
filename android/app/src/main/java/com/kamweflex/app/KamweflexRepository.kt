@@ -357,7 +357,13 @@ class KamweflexRepository(
                         sortOrder = safeLong(d, "sortOrder", 99L).toInt()
                     )
                 }.sortedWith(compareBy({ it.sortOrder }, { it.priceCoins }))
-                if (list.isNotEmpty()) _giftCatalog.value = list
+                // Keep the built-in catalog available even when Firestore contains a
+                // smaller admin-managed list. Remote entries override matching IDs, while
+                // additional remote gifts are preserved; no Firestore data is written here.
+                val mergedCatalog = defaultGiftCatalog().associateBy { it.id }.toMutableMap()
+                list.forEach { remoteGift -> mergedCatalog[remoteGift.id] = remoteGift }
+                _giftCatalog.value = mergedCatalog.values
+                    .sortedWith(compareBy({ it.sortOrder }, { it.priceCoins }))
             }
 
         publicRegistrations += db.collection("socialPosts")
