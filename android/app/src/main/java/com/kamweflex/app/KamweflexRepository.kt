@@ -1233,8 +1233,18 @@ class KamweflexRepository(
 
         val txId = "tx_wd_${System.currentTimeMillis()}"
         val amountNaira = maxOf(1.0, coins * econ.nairaPerCoin)
+        val activeAdminAclUids = runCatching {
+            db.collection("users").whereEqualTo("status", "active").limit(500).get().await().documents.mapNotNull { adminDoc ->
+                val role = adminDoc.getString("role").orEmpty()
+                val scopes = adminDoc.get("assignedAdminScopes") as? List<*>
+                val adminUid = adminDoc.getString("uid") ?: adminDoc.id
+                if ((role == "admin" || !scopes.isNullOrEmpty()) && adminUid.matches(Regex("^[A-Za-z0-9_-]{1,128}$"))) adminUid else null
+            }
+        }.getOrDefault(emptyList()).let { found ->
+            (found + if (prof.isPrivilegedAdmin) listOf(user.uid) else emptyList()).distinct().take(20)
+        }
         return try {
-            // Create ONLY pending withdrawal doc; Admin review deducts kmCoins atomically upon payout approval
+            // Create ONLY pending withdrawal doc; Admin review deducts kmCoins after confirmed payout.
             db.collection("transactions").document(txId).set(
                 mapOf(
                     "id" to txId,
@@ -1250,7 +1260,7 @@ class KamweflexRepository(
                     "accountNumber" to accountNumber.take(20),
                     "accountName" to accountName.take(140),
                     "payoutDestination" to "$bankName • $accountNumber • $accountName".take(230),
-                    "adminAclUids" to emptyList<String>(),
+                    "adminAclUids" to activeAdminAclUids,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -1265,6 +1275,29 @@ class KamweflexRepository(
         }
     }
 
+    suspend fun rejectPendingWithdrawal(txId: String, reason: String): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
+        val profile = ensureAndGetProfile(user) ?: return Result.failure(IllegalStateException("Admin profile is still loading."))
+        if (!profile.isPrivilegedAdmin) return Result.failure(IllegalStateException("Administrator access is required."))
+        val cleanReason = reason.trim().ifBlank { "Withdrawal request declined by KamweFlex Admin." }.take(580)
+        return try {
+            val ref = db.collection("transactions").document(txId)
+            val snap = ref.get().await()
+            if (!snap.exists() || snap.getString("type") != "withdrawal" || snap.getString("status") != "pending") {
+                return Result.failure(IllegalStateException("This withdrawal is no longer pending."))
+            }
+            ref.update(mapOf("status" to "rejected", "rejectionReason" to cleanReason, "updatedAt" to FieldValue.serverTimestamp())).await()
+            realtimeSync.emitPlatformEvent("withdrawal_reviewed") {
+                put("txId", txId)
+                put("userId", snap.getString("userId").orEmpty())
+                put("status", "rejected")
+                put("rejectionReason", cleanReason)
+            }
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
     suspend fun processPremiumMilestone(track: Track, milestonePct: Int): Boolean {
         val user = auth.currentUser ?: return false
         val prof = _currentProfile.value ?: return false
