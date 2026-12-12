@@ -2978,6 +2978,7 @@ fun AdminCenterScreen(
                                 Text("${request.artistName} · ${request.mediaType.uppercase()} · ${request.status.uppercase()}", color = palette.textMuted, fontSize = 11.sp)
                                 if (request.proposedMediaUrl.isNotBlank()) Text("Replacement ${request.mediaType} file attached", color = palette.primaryAccent, fontSize = 11.sp)
                                 if (request.proposedCoverUrl.isNotBlank()) Text("Replacement cover artwork attached", color = palette.primaryAccent, fontSize = 11.sp)
+                                if (request.proposedCanvasUrl.isNotBlank()) Text("Replacement 10-second Canvas video attached", color = palette.primaryAccent, fontSize = 11.sp)
                                 if (request.proposedTitle.isNotBlank()) Text("New title: ${request.proposedTitle}", color = palette.textPrimary, fontSize = 12.sp)
                                 if (request.proposedArtistName.isNotBlank()) Text("New artist: ${request.proposedArtistName}", color = palette.textPrimary, fontSize = 12.sp)
                                 if (request.proposedFeaturing.isNotBlank()) Text("Featuring: ${request.proposedFeaturing}", color = palette.textPrimary, fontSize = 12.sp)
