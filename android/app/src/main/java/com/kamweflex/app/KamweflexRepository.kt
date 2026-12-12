@@ -76,6 +76,9 @@ class KamweflexRepository(
     private val _transactions = MutableStateFlow<List<TransactionRecord>>(emptyList())
     val transactions: StateFlow<List<TransactionRecord>> = _transactions.asStateFlow()
 
+    private val _verificationRequests = MutableStateFlow<List<ArtistVerificationRequestItem>>(emptyList())
+    val verificationRequests: StateFlow<List<ArtistVerificationRequestItem>> = _verificationRequests.asStateFlow()
+
     private val _liveBroadcasts = MutableStateFlow<List<LiveBroadcastSession>>(emptyList())
     val liveBroadcasts: StateFlow<List<LiveBroadcastSession>> = _liveBroadcasts.asStateFlow()
 
@@ -153,6 +156,7 @@ class KamweflexRepository(
             _playlists.value = emptyList()
             _streamCharges.value = emptyMap()
             _transactions.value = emptyList()
+            _verificationRequests.value = emptyList()
             _repairRequests.value = emptyList()
             ownLyricsCache.clear()
             rebuildMergedLyrics()
@@ -695,6 +699,31 @@ class KamweflexRepository(
                 if (snap == null) return@addSnapshotListener
                 _allUsers.value = snap.documents.map { parseUserPublicProfile(it, null) }
             }
+
+        val verificationQuery = if (isSuperAdmin) {
+            db.collection("verificationRequests").whereEqualTo("status", "pending").limit(120)
+        } else {
+            db.collection("verificationRequests").whereArrayContains("adminAclUids", uid).limit(120)
+        }
+        adminRegistrations += verificationQuery.addSnapshotListener { snap, _ ->
+            if (snap == null) return@addSnapshotListener
+            _verificationRequests.value = snap.documents.mapNotNull { d ->
+                val userId = d.getString("userId") ?: return@mapNotNull null
+                ArtistVerificationRequestItem(
+                    id = d.getString("id") ?: d.id,
+                    userId = userId,
+                    stageName = d.getString("stageName") ?: "",
+                    legalName = d.getString("legalName") ?: "",
+                    email = d.getString("email") ?: "",
+                    phone = d.getString("phone") ?: "",
+                    country = d.getString("country") ?: "",
+                    genre = d.getString("genre") ?: "",
+                    note = d.getString("note") ?: "",
+                    status = d.getString("status") ?: "pending",
+                    createdAtMs = safeTimestampMs(d, "createdAt", System.currentTimeMillis())
+                )
+            }.filter { it.status == "pending" }.sortedByDescending { it.createdAtMs }
+        }
 
         val repairQuery = if (isSuperAdmin) {
             db.collection("mediaRepairRequests").limit(120)
@@ -3631,6 +3660,46 @@ class KamweflexRepository(
                 put("trackId", trackId)
                 put("status", newStatus)
             }
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun reviewArtistVerificationRequest(request: ArtistVerificationRequestItem, decision: String): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
+        val profile = ensureAndGetProfile(user) ?: return Result.failure(IllegalStateException("Admin profile is still loading."))
+        if (!profile.isPrivilegedAdmin) return Result.failure(IllegalStateException("Administrator access is required."))
+        if (decision != "approved" && decision != "rejected") return Result.failure(IllegalArgumentException("Invalid review decision."))
+        if (request.id.isBlank() || request.userId.isBlank()) return Result.failure(IllegalArgumentException("Invalid verification request."))
+        return try {
+            val requestRef = db.collection("verificationRequests").document(request.id)
+            val userRef = db.collection("users").document(request.userId)
+            db.runTransaction { transaction ->
+                val requestSnap = transaction.get(requestRef)
+                val userSnap = transaction.get(userRef)
+                if (!requestSnap.exists() || requestSnap.getString("status") != "pending") {
+                    throw IllegalStateException("This artist request is no longer pending.")
+                }
+                if (!userSnap.exists()) throw IllegalStateException("The applicant account could not be found.")
+                transaction.update(requestRef, mapOf("status" to decision, "updatedAt" to FieldValue.serverTimestamp()))
+                val userUpdates = mutableMapOf<String, Any>(
+                    "artistVerified" to (decision == "approved"),
+                    "artistActivationStatus" to decision,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (decision == "approved") {
+                    userUpdates["role"] = "artist"
+                    userUpdates["stageName"] = request.stageName.take(115)
+                }
+                transaction.update(userRef, userUpdates)
+            }.await()
+            realtimeSync.emitPlatformEvent("user_role_updated") {
+                put("userId", request.userId)
+                put("role", if (decision == "approved") "artist" else "unchanged")
+                put("artistActivationStatus", decision)
+            }
+            _verificationRequests.value = _verificationRequests.value.filterNot { it.id == request.id }
             Result.success(Unit)
         } catch (t: Throwable) {
             Result.failure(t)
