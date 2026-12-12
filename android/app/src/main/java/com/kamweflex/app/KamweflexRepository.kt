@@ -2758,10 +2758,24 @@ class KamweflexRepository(
     private fun defaultGiftCatalog(): List<GiftCatalogItem> = listOf(
         GiftCatalogItem("gift_heart", "Heart", "❤️", "Popular", 10.0, "floating_hearts", true, "Show pure love", 1),
         GiftCatalogItem("gift_rose", "Rose", "🌹", "Popular", 20.0, "floating_hearts", true, "Stage rose", 2),
+        GiftCatalogItem("gift_star", "Star", "⭐", "Popular", 35.0, "sparkle", true, "Spotlight the artist", 3),
         GiftCatalogItem("gift_music_note", "Music Note", "🎵", "Music", 50.0, "sparkle", true, "Hype the beat", 4),
         GiftCatalogItem("gift_microphone", "Microphone", "🎤", "Music", 75.0, "confetti", true, "Studio mic salute", 5),
         GiftCatalogItem("gift_crown", "Crown", "👑", "Royal", 150.0, "confetti", true, "Crown the artist", 6),
-        GiftCatalogItem("gift_diamond", "Diamond", "💎", "Luxury", 250.0, "fireworks", true, "Spotlight burst", 7)
+        GiftCatalogItem("gift_diamond", "Diamond", "💎", "Luxury", 250.0, "fireworks", true, "Spotlight burst", 7),
+        GiftCatalogItem("gift_trophy", "Golden Trophy", "🏆", "Royal", 400.0, "confetti", true, "Celebrate a champion", 8),
+        GiftCatalogItem("gift_car", "Luxury Car", "🏎️", "Luxury", 750.0, "fireworks", true, "Make a grand entrance", 9),
+        GiftCatalogItem("gift_rocket", "Rocket", "🚀", "Luxury", 1200.0, "fireworks", true, "Launch the stage", 10),
+        GiftCatalogItem("gift_superstar", "Superstar", "🌟", "Royal", 2000.0, "fireworks", true, "A superstar moment", 11),
+        GiftCatalogItem("gift_throne", "Royal Throne", "🪑", "Royal", 3500.0, "fireworks", true, "The royal seat", 12),
+        GiftCatalogItem("gift_fire", "Fire Flame", "🔥", "Popular", 15.0, "sparkle", true, "Turn up the heat", 13),
+        GiftCatalogItem("gift_clap", "Applause", "👏", "Popular", 25.0, "floating_hearts", true, "Show appreciation", 14),
+        GiftCatalogItem("gift_headphones", "Headphones", "🎧", "Music", 90.0, "sparkle", true, "For the sound lover", 15),
+        GiftCatalogItem("gift_guitar", "Electric Guitar", "🎸", "Music", 180.0, "confetti", true, "Rock the stage", 16),
+        GiftCatalogItem("gift_drums", "Drum Set", "🥁", "Music", 300.0, "confetti", true, "Bring the rhythm", 17),
+        GiftCatalogItem("gift_yacht", "Gold Yacht", "🛥️", "Luxury", 5000.0, "fireworks", true, "Luxury arrival", 18),
+        GiftCatalogItem("gift_galaxy", "Galaxy Burst", "🌌", "Luxury", 8000.0, "fireworks", true, "A galaxy of support", 19),
+        GiftCatalogItem("gift_legend", "Legendary Icon", "🐐", "Royal", 15000.0, "fireworks", true, "Honor a true legend", 20)
     )
 
     companion object {
