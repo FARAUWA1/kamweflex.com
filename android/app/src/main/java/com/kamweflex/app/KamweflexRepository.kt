@@ -2257,7 +2257,7 @@ class KamweflexRepository(
                 }
                 uploadTask.await()
                 onProgress(100)
-                val downloadUrl = ref.downloadUrl.await().toString()
+                val downloadUrl = KamweflexMediaVault.resolveUploadedDownloadUrl(ref)
                 VaultUploadResult(
                     mediaId = bucketPath.substringAfterLast('/').substringBefore('.'),
                     url = downloadUrl,
