@@ -72,6 +72,18 @@ service firebase.storage {
       allow delete: if isSuperAdmin() || (isSignedIn() && request.auth.uid == userId);
     }
 
+    // Canvas loop videos (/media/canvas/{uid}/{fileName})
+    // Canvas clips are videos and must be readable by the shared web/native catalog.
+    match /media/canvas/{userId}/{fileName} {
+      allow read: if true;
+      allow create, update: if isSignedIn() &&
+        (request.auth.uid == userId || isSuperAdmin()) &&
+        request.resource.size > 0 &&
+        request.resource.size <= 150 * 1024 * 1024 &&
+        isValidVideoType();
+      allow delete: if isSuperAdmin() || (isSignedIn() && request.auth.uid == userId);
+    }
+
     // Primary cover artwork, avatars & documentation images (/media/images/{uid}/{fileName})
     match /media/images/{userId}/{fileName} {
       allow read: if true;
