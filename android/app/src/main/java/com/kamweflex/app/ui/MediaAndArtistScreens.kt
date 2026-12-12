@@ -623,7 +623,7 @@ fun SocialFeedScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(Modifier.width(5.dp))
-                            Text(formatCompactCount(post.likesCount + if (liked) 1L else 0L), color = palette.textMuted, fontSize = 12.sp)
+                            Text(formatCompactCount(post.likesCount), color = palette.textMuted, fontSize = 12.sp)
                         }
                         Text("💬 " + formatCompactCount(post.commentsCount) + " comments", color = palette.textMuted, fontSize = 12.sp)
                     }
