@@ -1163,20 +1163,22 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun addCommunityPostComment(postId: String, body: String, onPublished: () -> Unit = {}) {
+    fun addCommunityPostComment(postId: String, body: String, onComplete: (Boolean) -> Unit = {}) {
         if (currentUser.value == null) {
             _showAuthModal.value = true
             pushToast("Sign in to comment on community posts.", ToastTone.WARNING)
+            onComplete(false)
             return
         }
         viewModelScope.launch {
             repository.addCommunityPostComment(postId, body)
                 .onSuccess {
                     pushToast("Comment posted.", ToastTone.SUCCESS)
-                    onPublished()
+                    onComplete(true)
                 }
                 .onFailure { error ->
                     pushToast(KamweflexFirebase.sanitizeErrorMessage(error.message, "Could not post your comment."), ToastTone.ERROR)
+                    onComplete(false)
                 }
         }
     }
