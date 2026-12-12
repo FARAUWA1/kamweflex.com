@@ -1223,7 +1223,7 @@ fun ArtistStudioScreen(
                                                 onValueChange = { edited ->
                                                     val updated = parsedLines.toMutableList()
                                                     updated[idx] = edited
-                                                    karaokeLyricsDraft = updated.joinToString("\\n")
+                                                    karaokeLyricsDraft = updated.joinToString("\n")
                                                     if (idx < syncedLinesDraft.size) {
                                                         val synced = syncedLinesDraft.toMutableList()
                                                         synced[idx] = synced[idx].copy(text = edited)
