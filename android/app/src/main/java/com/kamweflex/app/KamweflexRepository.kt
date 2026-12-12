@@ -3416,6 +3416,61 @@ class KamweflexRepository(
         }
     }
 
+    suspend fun reviewSongLyrics(songId: String, decision: String, rejectionReason: String = ""): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
+        val profile = ensureAndGetProfile(user) ?: return Result.failure(IllegalStateException("Admin profile is still loading."))
+        if (!profile.isPrivilegedAdmin) return Result.failure(IllegalStateException("Administrator access is required."))
+        if (decision !in listOf("published", "rejected")) return Result.failure(IllegalArgumentException("Choose a valid lyrics review decision."))
+        val cleanReason = rejectionReason.trim().take(600)
+        if (decision == "rejected" && cleanReason.length < 3) {
+            return Result.failure(IllegalArgumentException("Enter a clear correction reason of at least 3 characters."))
+        }
+        return try {
+            val lyricsRef = db.collection("songLyrics").document(songId)
+            val trackRef = db.collection("tracks").document(songId)
+            val nowIso = java.time.Instant.now().toString()
+            db.runTransaction { transaction ->
+                val lyricsSnap = transaction.get(lyricsRef)
+                if (!lyricsSnap.exists() || lyricsSnap.getString("status") != "pending_review") {
+                    throw IllegalStateException("This lyrics submission is no longer pending review.")
+                }
+                val trackSnap = if (decision == "published") transaction.get(trackRef) else null
+                if (decision == "published" && trackSnap?.exists() != true) {
+                    throw IllegalStateException("The linked release could not be found.")
+                }
+                val updates = mutableMapOf<String, Any>(
+                    "status" to decision,
+                    "approvalState" to if (decision == "published") "approved" else "rejected",
+                    "reviewedBy" to user.uid,
+                    "reviewedByName" to profile.effectiveName.take(120),
+                    "rejectionReason" to if (decision == "rejected") cleanReason else "",
+                    "updatedAtIso" to nowIso,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (decision == "published") {
+                    updates["visibility"] = lyricsSnap.getString("visibility")?.ifBlank { "public" } ?: "public"
+                    updates["approvedAtIso"] = nowIso
+                    val plainLyrics = lyricsSnap.getString("lyricsText").orEmpty().take(5000)
+                    if (plainLyrics.isNotBlank()) {
+                        transaction.update(trackRef, mapOf(
+                            "lyrics" to plainLyrics,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        ))
+                    }
+                }
+                transaction.update(lyricsRef, updates)
+            }.await()
+            realtimeSync.emitPlatformEvent("song_lyrics_reviewed") {
+                put("songId", songId)
+                put("status", decision)
+                put("reviewedBy", user.uid)
+            }
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
     suspend fun saveTrackPlainOrSyncedLyrics(
         track: Track,
         lyricsText: String,
@@ -3825,6 +3880,8 @@ class KamweflexRepository(
             lyricsText = doc.getString("lyricsText") ?: "",
             syncedLyrics = lines,
             status = doc.getString("status") ?: "published",
+            approvalState = doc.getString("approvalState") ?: "approved",
+            rejectionReason = doc.getString("rejectionReason") ?: "",
             syncStatus = doc.getString("lastAiSyncStatus") ?: doc.getString("syncStatus") ?: "synced",
             syncMode = doc.getString("synchronizationMethod") ?: doc.getString("syncMode") ?: "ai",
             language = doc.getString("language") ?: "English",
