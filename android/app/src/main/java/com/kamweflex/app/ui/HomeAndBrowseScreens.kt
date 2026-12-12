@@ -57,6 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
@@ -98,8 +99,8 @@ private fun HomeCatalogLoadingFlash(palette: KamweflexPalette) {
             palette.surfaceElevated.copy(alpha = 0.55f + phase * 0.4f),
             palette.surface
         ),
-        startX = phase * 420f,
-        endX = phase * 920f + 420f
+        start = Offset(phase * 420f, 0f),
+        end = Offset(phase * 920f + 420f, 220f)
     )
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
         Text(
