@@ -167,7 +167,9 @@ class KamweflexPaymentEngine(
         val creditRes = repository.completeVerifiedPaystackDeposit(
             reference = cleanRef,
             coins = coins,
-            amountNaira = max(100.0, verified.amountNaira)
+            amountNaira = max(100.0, verified.amountNaira),
+            transactionId = verified.transactionId,
+            serverBalance = verified.balance
         )
         return creditRes.map { coins }
     }

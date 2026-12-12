@@ -13515,8 +13515,8 @@ Live Public State: ${JSON.stringify({
       const manifestPath = path.join(process.cwd(), 'android', 'release', 'apk-manifest.json');
       if (fs.existsSync(manifestPath)) {
         const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-        const versionName = String(parsed?.versionName || '2.5.1');
-        const versionCode = Number(parsed?.versionCode || 251);
+        const versionName = String(parsed?.versionName || '2.5.2');
+        const versionCode = Number(parsed?.versionCode || 252);
         return {
           versionName,
           versionCode,
@@ -13530,22 +13530,26 @@ Live Public State: ${JSON.stringify({
       // Fallback safely to compiled release metadata
     }
     return {
-      versionName: '2.5.1',
-      versionCode: 251,
-      compiledVersionName: '2.5.1',
-      compiledVersionCode: 251,
+      versionName: '2.5.2',
+      versionCode: 252,
+      compiledVersionName: '2.5.2',
+      compiledVersionCode: 252,
       binaryBuildPending: false,
       sha256: null,
     };
   };
 
+  const OFFICIAL_GITHUB_RELEASE_APK_URL =
+    'https://github.com/FARAUWA1/kamweflex.com/releases/latest/download/Kamweflex-Android.apk';
+
   const resolveLocalApkBinary = (): { filePath: string; sizeBytes: number; updatedAt: string } | null => {
     const candidates = [
       path.join(uploadsDir, 'kamweflex.apk'),
-      path.join(process.cwd(), 'android', 'release', 'Kamweflex-v2.5.1-signed.apk'),
+      path.join(process.cwd(), 'android', 'release', 'Kamweflex-v2.5.2-signed.apk'),
       path.join(process.cwd(), 'public', 'kamweflex.apk'),
       path.join(process.cwd(), 'android', 'app', 'build', 'outputs', 'apk', 'release', 'app-release.apk'),
       path.join(process.cwd(), 'android', 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk'),
+      path.join(process.cwd(), 'android', 'release', 'Kamweflex-v2.5.1-signed.apk'),
       path.join(process.cwd(), 'android', 'release', 'Kamweflex-v2.5.0-signed.apk'),
       path.join(process.cwd(), 'android', 'release', 'Kamweflex-v2.4.0-signed.apk'),
     ];
@@ -13573,12 +13577,14 @@ Live Public State: ${JSON.stringify({
     const localApk = resolveLocalApkBinary();
     const manifest = readApkReleaseManifest();
     const rawExternal = String(process.env.ANDROID_APK_URL || '').trim();
-    const externalUrl = isSafeExternalHttpUrl(rawExternal) ? rawExternal : '';
+    const externalUrl = isSafeExternalHttpUrl(rawExternal)
+      ? rawExternal
+      : OFFICIAL_GITHUB_RELEASE_APK_URL;
     const available = Boolean(localApk || externalUrl || serverless);
     const usesUploadedOverride = Boolean(
       localApk &&
         (localApk.filePath === path.join(uploadsDir, 'kamweflex.apk') ||
-          localApk.filePath.includes('Kamweflex-v2.5.1-signed.apk'))
+          localApk.filePath.includes('Kamweflex-v2.5.2-signed.apk'))
     );
     res.json({
       ok: true,
@@ -13627,11 +13633,7 @@ Live Public State: ${JSON.stringify({
     if (serverless && req.path !== '/kamweflex.apk') {
       return res.redirect(302, '/kamweflex.apk');
     }
-    return res.status(404).json({
-      ok: false,
-      error:
-        'No compiled APK binary is currently uploaded. Build android/app/build/outputs/apk/release/app-release.apk, upload it to public/kamweflex.apk (or Admin Master Controls), or set ANDROID_APK_URL.',
-    });
+    return res.redirect(302, OFFICIAL_GITHUB_RELEASE_APK_URL);
   };
 
   app.get('/kamweflex.apk', handleAndroidApkDownload);

@@ -379,7 +379,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
       for (const bank of rows) {
         const name = String(bank?.name || "").trim();
         const code = String(bank?.code || "").trim();
-        if (!bank?.active || !name || !/^\d{1,12}$/.test(code) || seen.has(code)) continue;
+        if (!bank?.active || !name || !/^[a-zA-Z0-9_-]{1,18}$/.test(code) || seen.has(code)) continue;
         seen.add(code);
         banks.push({ name, code, ...(bank.slug ? { slug: String(bank.slug) } : {}) });
       }
@@ -393,7 +393,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
     const body = await request.json().catch(() => ({})) as any;
     const account = String(body.accountNumber || "").replace(/\D/g, "");
     const bank = String(body.bankCode || "").trim();
-    if (!/^\d{10}$/.test(account) || !/^\d{1,12}$/.test(bank)) return json({ ok: false, resolved: false, error: "Enter a valid 10-digit account number and bank." }, 400);
+    if (!/^\d{10}$/.test(account) || !/^[a-zA-Z0-9_-]{1,18}$/.test(bank)) return json({ ok: false, resolved: false, error: "Enter a valid 10-digit account number and bank." }, 400);
     const result = await paystack(`/bank/resolve?account_number=${encodeURIComponent(account)}&bank_code=${encodeURIComponent(bank)}`, env);
     if (result instanceof Response) return result;
     if (!result.response.ok || !result.body?.status || !result.body?.data?.account_name) return json({ ok: false, resolved: false, error: result.body?.message || "Account could not be verified." }, 422);

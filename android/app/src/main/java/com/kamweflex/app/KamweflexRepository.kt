@@ -9,11 +9,13 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
+import com.google.firebase.firestore.Source
 import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.storage.StorageMetadata
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,6 +38,9 @@ class KamweflexRepository(
     private val adminRegistrations = mutableListOf<ListenerRegistration>()
     private var liveRoomCommentsReg: ListenerRegistration? = null
     private var liveRoomViewersReg: ListenerRegistration? = null
+    private var liveRoomGuestsReg: ListenerRegistration? = null
+    private var liveRoomChallengesReg: ListenerRegistration? = null
+    private var liveRoomSongRequestsReg: ListenerRegistration? = null
     private var liveUserBroadcastsReg: ListenerRegistration? = null
 
     private val _currentUser = MutableStateFlow<FirebaseUser?>(auth.currentUser)
@@ -79,6 +84,15 @@ class KamweflexRepository(
 
     private val _activeBroadcastViewers = MutableStateFlow<List<LiveBroadcastViewer>>(emptyList())
     val activeBroadcastViewers: StateFlow<List<LiveBroadcastViewer>> = _activeBroadcastViewers.asStateFlow()
+
+    private val _activeBroadcastGuests = MutableStateFlow<List<LiveStageGuest>>(emptyList())
+    val activeBroadcastGuests: StateFlow<List<LiveStageGuest>> = _activeBroadcastGuests.asStateFlow()
+
+    private val _activeBroadcastChallenges = MutableStateFlow<List<LiveMusicChallenge>>(emptyList())
+    val activeBroadcastChallenges: StateFlow<List<LiveMusicChallenge>> = _activeBroadcastChallenges.asStateFlow()
+
+    private val _activeBroadcastSongRequests = MutableStateFlow<List<LiveSongRequest>>(emptyList())
+    val activeBroadcastSongRequests: StateFlow<List<LiveSongRequest>> = _activeBroadcastSongRequests.asStateFlow()
 
     private val _repairRequests = MutableStateFlow<List<MediaRepairRequestItem>>(emptyList())
     val repairRequests: StateFlow<List<MediaRepairRequestItem>> = _repairRequests.asStateFlow()
@@ -161,6 +175,12 @@ class KamweflexRepository(
         liveRoomCommentsReg = null
         liveRoomViewersReg?.remove()
         liveRoomViewersReg = null
+        liveRoomGuestsReg?.remove()
+        liveRoomGuestsReg = null
+        liveRoomChallengesReg?.remove()
+        liveRoomChallengesReg = null
+        liveRoomSongRequestsReg?.remove()
+        liveRoomSongRequestsReg = null
         liveUserBroadcastsReg?.remove()
         liveUserBroadcastsReg = null
         publicRegistrations.forEach { it.remove() }
@@ -430,8 +450,9 @@ class KamweflexRepository(
                 if (doc == null || !doc.exists()) return@addSnapshotListener
                 val prof = parseUserPublicProfile(doc, user.email)
                 _currentProfile.value = prof
-                if (prof.isPrivilegedAdmin || user.email.equals(SUPER_ADMIN_EMAIL, ignoreCase = true)) {
-                    bindAdminListeners(uid)
+                val isSuper = user.email.equals(SUPER_ADMIN_EMAIL, ignoreCase = true)
+                if (prof.isPrivilegedAdmin || isSuper) {
+                    bindAdminListeners(uid, isSuper)
                 }
             }
 
@@ -602,15 +623,20 @@ class KamweflexRepository(
             }
 
         if (user.email.equals(SUPER_ADMIN_EMAIL, ignoreCase = true)) {
-            bindAdminListeners(uid)
+            bindAdminListeners(uid, isSuperAdmin = true)
         }
     }
 
-    private fun bindAdminListeners(uid: String) {
+    private fun bindAdminListeners(uid: String, isSuperAdmin: Boolean) {
         if (activeAdminUid == uid) return
         activeAdminUid = uid
 
-        adminRegistrations += db.collection("tracks")
+        val tracksQuery = if (isSuperAdmin) {
+            db.collection("tracks")
+        } else {
+            db.collection("tracks").whereArrayContains("adminAclUids", uid).limit(120)
+        }
+        adminRegistrations += tracksQuery
             .addSnapshotListener { snap, _ ->
                 if (snap == null) return@addSnapshotListener
                 adminTracksCache.clear()
@@ -621,19 +647,35 @@ class KamweflexRepository(
                 rebuildMergedTracks()
             }
 
-        adminRegistrations += db.collection("users")
-            .limit(120)
+        val usersQuery = if (isSuperAdmin) {
+            db.collection("users").limit(120)
+        } else {
+            db.collection("users").whereEqualTo("status", "active").limit(120)
+        }
+        adminRegistrations += usersQuery
             .addSnapshotListener { snap, _ ->
                 if (snap == null) return@addSnapshotListener
                 _allUsers.value = snap.documents.map { parseUserPublicProfile(it, null) }
             }
 
-        adminRegistrations += db.collection("transactions")
-            .limit(120)
+        val txQuery = if (isSuperAdmin) {
+            db.collection("transactions").limit(120)
+        } else {
+            db.collection("transactions").whereArrayContains("adminAclUids", uid).limit(120)
+        }
+        adminRegistrations += txQuery
             .addSnapshotListener { snap, _ ->
                 if (snap == null) return@addSnapshotListener
-                _transactions.value = snap.documents.mapNotNull { parseTransaction(it) }
-                    .sortedByDescending { it.createdAtMs }
+                val incoming = snap.documents.mapNotNull { parseTransaction(it) }
+                if (isSuperAdmin) {
+                    _transactions.value = incoming.sortedByDescending { it.createdAtMs }
+                } else {
+                    val ownExisting = _transactions.value.filter { it.userId == uid }
+                    val merged = LinkedHashMap<String, TransactionRecord>()
+                    ownExisting.forEach { merged[it.id] = it }
+                    incoming.forEach { merged[it.id] = it }
+                    _transactions.value = merged.values.sortedByDescending { it.createdAtMs }
+                }
             }
     }
 
@@ -690,6 +732,46 @@ class KamweflexRepository(
     }
 
     private fun ensureUserProfileExists(user: FirebaseUser) = createInitialUserProfileIfNeeded(user)
+
+    private suspend fun ensureAndGetProfile(user: FirebaseUser): UserPublicProfile? {
+        _currentProfile.value?.let { existing ->
+            if (existing.uid == user.uid) return existing
+        }
+        return runCatching {
+            val userRef = db.collection("users").document(user.uid)
+            var snap = userRef.get().await()
+            if (!snap.exists()) {
+                val isSuperAdmin = user.email.equals(SUPER_ADMIN_EMAIL, ignoreCase = true)
+                val safeRole = if (isSuperAdmin) "admin" else "listener"
+                val displayName = user.displayName?.takeIf { it.isNotBlank() }
+                    ?: user.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
+                    ?: "Kamweflex Listener"
+                val profileData = hashMapOf<String, Any>(
+                    "uid" to user.uid,
+                    "displayName" to displayName.take(120),
+                    "role" to safeRole,
+                    "status" to "active",
+                    "artistVerified" to isSuperAdmin,
+                    "artistActivationStatus" to if (isSuperAdmin) "approved" else "none",
+                    "kmCoins" to 0.0,
+                    "favoritesCount" to 0L,
+                    "tracksCount" to 0L,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                user.photoUrl?.toString()?.takeIf { it.isNotBlank() }?.let {
+                    profileData["avatarUrl"] = it.take(500)
+                }
+                userRef.set(profileData).await()
+                snap = userRef.get(Source.SERVER).await()
+            }
+            if (snap.exists()) {
+                parseUserPublicProfile(snap, user.email).also { parsed ->
+                    _currentProfile.value = parsed
+                }
+            } else null
+        }.getOrNull()
+    }
 
     private fun registerFcmTokenForUser(uid: String) {
         runCatching {
@@ -978,48 +1060,47 @@ class KamweflexRepository(
     suspend fun completeVerifiedPaystackDeposit(
         reference: String,
         coins: Double,
-        amountNaira: Double
+        amountNaira: Double,
+        transactionId: String = "",
+        serverBalance: Double = -1.0
     ): Result<Unit> {
         val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
-        val prof = _currentProfile.value ?: return Result.failure(IllegalStateException("Profile loading."))
-        val txId = "tx_dep_${reference.replace(Regex("[^a-zA-Z0-9_-]"), "_")}".take(120)
+        val prof = ensureAndGetProfile(user) ?: return Result.failure(IllegalStateException("Profile loading. Please try again."))
+        val cleanRefId = "tx_dep_${reference.replace(Regex("[^a-zA-Z0-9_-]"), "_")}".take(120)
+        val resolvedTxId = transactionId.trim().takeIf { it.startsWith("tx_dep_") } ?: cleanRefId
         return try {
-            val txRef = db.collection("transactions").document(txId)
-            val existingTx = runCatching { txRef.get().await() }.getOrNull()
-            if (existingTx != null && existingTx.exists() && existingTx.getString("status") == "completed") {
-                return Result.success(Unit)
+            val txRef = db.collection("transactions").document(resolvedTxId)
+            var confirmedCompleted = serverBalance >= 0.0 && transactionId.startsWith("tx_dep_")
+            for (attempt in 0 until 3) {
+                val txSnap = runCatching { txRef.get(Source.SERVER).await() }
+                    .getOrNull() ?: runCatching { txRef.get().await() }.getOrNull()
+                if (txSnap != null && txSnap.exists() && txSnap.getString("status") == "completed") {
+                    confirmedCompleted = true
+                    break
+                }
+                if (confirmedCompleted) break
+                if (attempt < 2) delay(700L)
             }
-            val safeNaira = maxOf(100.0, amountNaira)
-            val batch = db.batch()
-            batch.set(
-                txRef,
-                mapOf(
-                    "id" to txId,
-                    "userId" to user.uid,
-                    "userName" to prof.effectiveName.take(120),
-                    "type" to "deposit",
-                    "amountCoins" to coins,
-                    "amountNaira" to safeNaira,
-                    "status" to "completed",
-                    "reference" to reference.take(150),
-                    "payoutDestination" to "Paystack Verified",
-                    "adminAclUids" to emptyList<String>(),
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
+            if (!confirmedCompleted) {
+                return Result.failure(
+                    IllegalStateException("Payment confirmed, awaiting server wallet credit. Tap Verify again in a moment.")
                 )
-            )
-            batch.update(
-                db.collection("users").document(user.uid),
-                mapOf(
-                    "kmCoins" to FieldValue.increment(coins),
-                    "lastDepositTxId" to txId,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-            batch.commit().await()
+            }
+
+            // Pull fresh balance directly from server; backend Worker already wrote the deposit tx & incremented kmCoins.
+            val userSnap = runCatching {
+                db.collection("users").document(user.uid).get(Source.SERVER).await()
+            }.getOrNull()
+            if (userSnap != null && userSnap.exists()) {
+                _currentProfile.value = parseUserPublicProfile(userSnap, user.email)
+            } else if (serverBalance >= 0.0) {
+                _currentProfile.value = prof.copy(kmCoins = serverBalance)
+            }
             realtimeSync.emitPlatformEvent("deposit_completed") {
                 put("userId", user.uid)
-                put("txId", txId)
+                put("txId", resolvedTxId)
+                put("amountNaira", maxOf(100.0, amountNaira))
+                put("amountCoins", coins)
             }
             Result.success(Unit)
         } catch (t: Throwable) {
@@ -1035,7 +1116,7 @@ class KamweflexRepository(
         accountName: String
     ): Result<Unit> {
         val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
-        val prof = _currentProfile.value ?: return Result.failure(IllegalStateException("Profile loading."))
+        val prof = ensureAndGetProfile(user) ?: return Result.failure(IllegalStateException("Profile loading. Please try again."))
         val econ = _coinEconomy.value
         if (coins < econ.minimumWithdrawalCoins) {
             return Result.failure(IllegalArgumentException("Minimum withdrawal is ${econ.minimumWithdrawalCoins.toInt()} KM Coins."))
@@ -1227,6 +1308,8 @@ class KamweflexRepository(
                         giftName = d.getString("giftName") ?: "",
                         giftIcon = d.getString("giftEmoji") ?: "",
                         giftCoins = d.getDouble("giftCoins") ?: 0.0,
+                        recipientUid = d.getString("recipientUid") ?: "",
+                        recipientName = d.getString("recipientName") ?: "",
                         pinned = d.getBoolean("isPinned") ?: false,
                         createdAtMs = d.getLong("createdAtMs") ?: 0L
                     )
@@ -1261,6 +1344,116 @@ class KamweflexRepository(
                         lastSeenMs = lastSeen
                     )
                 }.sortedByDescending { it.joinedAtMs }
+            }
+    }
+
+    fun observeBroadcastGuests(broadcastId: String) {
+        liveRoomGuestsReg?.remove()
+        if (broadcastId.isBlank()) {
+            _activeBroadcastGuests.value = emptyList()
+            return
+        }
+        liveRoomGuestsReg = db.collection("liveBroadcasts")
+            .document(broadcastId)
+            .collection("guests")
+            .limit(40)
+            .addSnapshotListener { snap, _ ->
+                if (snap == null) return@addSnapshotListener
+                _activeBroadcastGuests.value = snap.documents.mapNotNull { d ->
+                    val status = d.getString("status") ?: return@mapNotNull null
+                    if (status == "left" || status == "removed") return@mapNotNull null
+                    LiveStageGuest(
+                        uid = d.getString("uid") ?: d.id,
+                        broadcastId = broadcastId,
+                        displayName = d.getString("displayName") ?: "Guest",
+                        avatarUrl = resolveKamweflexUrl(d.getString("avatarUrl")),
+                        role = d.getString("role") ?: "listener",
+                        status = status,
+                        seatIndex = safeLong(d, "seatIndex", 1L).toInt().coerceIn(0, 3),
+                        cameraEnabled = d.getBoolean("cameraEnabled") ?: true,
+                        micMuted = d.getBoolean("micMuted") ?: false,
+                        cheersCount = safeLong(d, "cheersCount", 0L),
+                        joinedAtMs = safeLong(d, "joinedAtMs", 0L)
+                    )
+                }.sortedWith(compareBy<LiveStageGuest> { it.seatIndex }.thenBy { it.joinedAtMs })
+            }
+    }
+
+    fun observeBroadcastChallenges(broadcastId: String) {
+        liveRoomChallengesReg?.remove()
+        if (broadcastId.isBlank()) {
+            _activeBroadcastChallenges.value = emptyList()
+            return
+        }
+        liveRoomChallengesReg = db.collection("liveBroadcasts")
+            .document(broadcastId)
+            .collection("challenges")
+            .limit(20)
+            .addSnapshotListener { snap, _ ->
+                if (snap == null) return@addSnapshotListener
+                _activeBroadcastChallenges.value = snap.documents.mapNotNull { d ->
+                    val title = d.getString("title") ?: return@mapNotNull null
+                    @Suppress("UNCHECKED_CAST")
+                    val uids = (d.get("contestantUids") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
+                    @Suppress("UNCHECKED_CAST")
+                    val names = (d.get("contestantNames") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
+                    @Suppress("UNCHECKED_CAST")
+                    val rawVotes = (d.get("contestantVotes") as? Map<*, *>)
+                        ?.mapNotNull { (k, v) ->
+                            val ks = k?.toString()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                            val vi = (v as? Number)?.toInt() ?: 0
+                            ks to vi
+                        }?.toMap() ?: emptyMap()
+                    LiveMusicChallenge(
+                        id = d.id,
+                        broadcastId = broadcastId,
+                        creatorId = d.getString("creatorId") ?: "",
+                        creatorName = d.getString("creatorName") ?: "",
+                        title = title,
+                        category = d.getString("category") ?: "Freestyle",
+                        status = d.getString("status") ?: "active",
+                        giftId = d.getString("giftId") ?: "",
+                        giftName = d.getString("giftName") ?: "",
+                        giftEmoji = d.getString("giftEmoji") ?: "🎁",
+                        prizeCoins = safeDouble(d, "prizeCoins", 0.0),
+                        contestantUids = uids,
+                        contestantNames = names,
+                        contestantVotes = rawVotes,
+                        winnerUid = d.getString("winnerUid") ?: "",
+                        winnerName = d.getString("winnerName") ?: "",
+                        createdAtMs = safeLong(d, "createdAtMs", 0L),
+                        completedAtMs = safeLong(d, "completedAtMs", 0L)
+                    )
+                }.sortedByDescending { it.createdAtMs }
+            }
+    }
+
+    fun observeBroadcastSongRequests(broadcastId: String) {
+        liveRoomSongRequestsReg?.remove()
+        if (broadcastId.isBlank()) {
+            _activeBroadcastSongRequests.value = emptyList()
+            return
+        }
+        liveRoomSongRequestsReg = db.collection("liveBroadcasts")
+            .document(broadcastId)
+            .collection("songRequests")
+            .limit(40)
+            .addSnapshotListener { snap, _ ->
+                if (snap == null) return@addSnapshotListener
+                _activeBroadcastSongRequests.value = snap.documents.mapNotNull { d ->
+                    val trackTitle = d.getString("trackTitle") ?: return@mapNotNull null
+                    LiveSongRequest(
+                        id = d.id,
+                        broadcastId = broadcastId,
+                        requesterUid = d.getString("requesterUid") ?: "",
+                        requesterName = d.getString("requesterName") ?: "Fan",
+                        trackId = d.getString("trackId") ?: "",
+                        trackTitle = trackTitle,
+                        artistName = d.getString("artistName") ?: "",
+                        status = d.getString("status") ?: "pending",
+                        createdAtMs = safeLong(d, "createdAtMs", 0L)
+                    )
+                }.sortedByDescending { it.createdAtMs }
             }
     }
 
@@ -1490,17 +1683,41 @@ class KamweflexRepository(
         }
     }
 
-    suspend fun sendLiveGift(broadcast: LiveBroadcastSession, gift: GiftCatalogItem): Result<Unit> {
+    suspend fun sendLiveGift(
+        broadcast: LiveBroadcastSession,
+        gift: GiftCatalogItem,
+        targetUid: String? = null,
+        targetName: String? = null
+    ): Result<Unit> {
         val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in to send gifts."))
         val prof = _currentProfile.value ?: return Result.failure(IllegalStateException("Profile loading."))
         if (prof.kmCoins < gift.priceCoins) {
             return Result.failure(IllegalArgumentException("Insufficient KM Coins (${gift.priceCoins.toInt()} required)."))
         }
+        val recipientUid = targetUid?.trim()?.takeIf { it.isNotBlank() }
+            ?: broadcast.artistId.ifBlank { user.uid }
+        if (recipientUid == user.uid) {
+            return Result.failure(IllegalArgumentException("Pick another artist, guest, or fan to gift."))
+        }
+        val recipientName = targetName?.trim()?.takeIf { it.isNotBlank() }
+            ?: broadcast.artistName.ifBlank { "Creator" }
+        val giftingRoomHost = recipientUid == broadcast.artistId
         val econ = _coinEconomy.value
-        val netArtistCoins = gift.priceCoins * (econ.artistSharePercent / 100.0)
-        val commissionCoins = gift.priceCoins - netArtistCoins
-        val txId = "tx_gift_${System.currentTimeMillis()}"
-        val cId = "g_${System.currentTimeMillis()}_${user.uid.take(6)}"
+        val netRecipientCoins = if (giftingRoomHost) {
+            gift.priceCoins * (econ.artistSharePercent / 100.0)
+        } else {
+            gift.priceCoins
+        }
+        val commissionCoins = (gift.priceCoins - netRecipientCoins).coerceAtLeast(0.0)
+        val nowMs = System.currentTimeMillis()
+        val txId = "tx_gift_${nowMs}_${user.uid.take(5)}"
+        val cId = "g_${nowMs}_${user.uid.take(6)}"
+        val safeRole = prof.role.takeIf { it in listOf("listener", "artist", "admin") } ?: "listener"
+        val giftCommentBody = if (giftingRoomHost) {
+            "Sent ${gift.iconEmoji} ${gift.name} (${gift.priceCoins.toInt()} KM Coins)"
+        } else {
+            "Gifted $recipientName ${gift.iconEmoji} ${gift.name} (${gift.priceCoins.toInt()} KM)"
+        }
         return try {
             val batch = db.batch()
             batch.update(
@@ -1511,18 +1728,29 @@ class KamweflexRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
-            if (broadcast.artistId.isNotBlank() && broadcast.artistId != user.uid) {
-                batch.update(
-                    db.collection("users").document(broadcast.artistId),
-                    mapOf(
-                        "kmCoins" to FieldValue.increment(netArtistCoins),
-                        "creatorGiftEarningsCoins" to FieldValue.increment(netArtistCoins),
-                        "totalGiftCoinsReceived" to FieldValue.increment(gift.priceCoins),
-                        "totalGiftsReceivedCount" to FieldValue.increment(1L),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
+            val recipientUpdates = mutableMapOf<String, Any>(
+                "kmCoins" to FieldValue.increment(netRecipientCoins),
+                "totalGiftCoinsReceived" to FieldValue.increment(gift.priceCoins),
+                "totalGiftsReceivedCount" to FieldValue.increment(1L),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (giftingRoomHost) {
+                recipientUpdates["creatorGiftEarningsCoins"] = FieldValue.increment(netRecipientCoins)
             }
+            batch.update(db.collection("users").document(recipientUid), recipientUpdates)
+            batch.update(
+                db.collection("liveBroadcasts").document(broadcast.id),
+                buildMap<String, Any> {
+                    put("totalGiftsCoins", FieldValue.increment(gift.priceCoins))
+                    put("giftsCount", FieldValue.increment(1L))
+                    put("lastGiftAtMs", nowMs)
+                    if (giftingRoomHost) {
+                        put("creatorEarnedCoins", FieldValue.increment(netRecipientCoins))
+                        put("platformCommissionCoins", FieldValue.increment(commissionCoins))
+                    }
+                    put("updatedAt", FieldValue.serverTimestamp())
+                }
+            )
             batch.set(
                 db.collection("transactions").document(txId),
                 mapOf(
@@ -1534,13 +1762,482 @@ class KamweflexRepository(
                     "amountNaira" to (gift.priceCoins * econ.nairaPerCoin),
                     "status" to "completed",
                     "reference" to "GIFT-${gift.id}-${broadcast.id}",
-                    "recipientId" to broadcast.artistId.ifBlank { user.uid },
+                    "recipientId" to recipientUid,
                     "giftId" to gift.id,
                     "giftName" to gift.name,
                     "broadcastId" to broadcast.id,
                     "commissionCoins" to commissionCoins,
-                    "netRecipientCoins" to netArtistCoins,
+                    "netRecipientCoins" to netRecipientCoins,
                     "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            val commentDoc = mutableMapOf<String, Any>(
+                "id" to cId,
+                "broadcastId" to broadcast.id,
+                "senderId" to user.uid,
+                "senderName" to prof.effectiveName.take(120),
+                "senderRole" to safeRole,
+                "kind" to "gift",
+                "body" to giftCommentBody.take(500),
+                "giftId" to gift.id,
+                "giftName" to gift.name,
+                "giftEmoji" to gift.iconEmoji,
+                "giftCoins" to gift.priceCoins,
+                "recipientUid" to recipientUid,
+                "recipientName" to recipientName.take(120),
+                "createdAtMs" to nowMs,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            if (prof.avatarUrl.isNotBlank()) {
+                commentDoc["senderAvatarUrl"] = prof.avatarUrl.take(500)
+            }
+            batch.set(
+                db.collection("liveBroadcasts").document(broadcast.id)
+                    .collection("comments").document(cId),
+                commentDoc
+            )
+            batch.commit().await()
+            scope.launch {
+                apiClient.publishLiveBroadcastComment(
+                    broadcast.id,
+                    prof.effectiveName,
+                    prof.avatarUrl,
+                    safeRole,
+                    giftCommentBody,
+                    gift
+                )
+            }
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun updateLiveMediaControls(
+        broadcastId: String,
+        hasVideo: Boolean? = null,
+        hasAudio: Boolean? = null,
+        cameraFacing: String? = null
+    ): Result<Unit> {
+        if (broadcastId.isBlank() || auth.currentUser == null) return Result.failure(IllegalStateException("Not live."))
+        val updates = mutableMapOf<String, Any>("updatedAt" to FieldValue.serverTimestamp())
+        if (hasVideo != null) updates["hasVideo"] = hasVideo
+        if (hasAudio != null) updates["hasAudio"] = hasAudio
+        if (cameraFacing == "front" || cameraFacing == "back") updates["cameraFacing"] = cameraFacing
+        return try {
+            db.collection("liveBroadcasts").document(broadcastId).update(updates).await()
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun setLiveStageTrack(broadcastId: String, track: Track?): Result<Unit> {
+        if (broadcastId.isBlank() || auth.currentUser == null) return Result.failure(IllegalStateException("Not live."))
+        val nowMs = System.currentTimeMillis()
+        val updates = if (track != null) {
+            mapOf(
+                "nowPlayingTrackId" to track.id.take(128),
+                "nowPlayingTrackTitle" to track.title.take(180),
+                "nowPlayingArtistName" to track.artistName.take(140),
+                "nowPlayingCoverUrl" to track.resolvedCoverUrl.take(5000),
+                "nowPlayingStartedAtMs" to nowMs,
+                "nowPlayingPaused" to false,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        } else {
+            mapOf(
+                "nowPlayingTrackId" to "",
+                "nowPlayingTrackTitle" to "",
+                "nowPlayingArtistName" to "",
+                "nowPlayingCoverUrl" to "",
+                "nowPlayingStartedAtMs" to 0L,
+                "nowPlayingPaused" to true,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        }
+        return try {
+            db.collection("liveBroadcasts").document(broadcastId).update(updates).await()
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun toggleLiveStageTrackPause(broadcastId: String, paused: Boolean): Result<Unit> {
+        if (broadcastId.isBlank() || auth.currentUser == null) return Result.failure(IllegalStateException("Not live."))
+        return try {
+            db.collection("liveBroadcasts").document(broadcastId).update(
+                mapOf(
+                    "nowPlayingPaused" to paused,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun pinLiveComment(broadcastId: String, comment: LiveBroadcastComment?): Result<Unit> {
+        if (broadcastId.isBlank() || auth.currentUser == null) return Result.failure(IllegalStateException("Not live."))
+        return try {
+            db.collection("liveBroadcasts").document(broadcastId).update(
+                mapOf(
+                    "pinnedCommentId" to (comment?.id ?: "").take(128),
+                    "pinnedCommentText" to (comment?.text ?: "").take(300),
+                    "pinnedCommentAuthor" to (comment?.userName ?: "").take(120),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun requestToJoinStage(broadcastId: String): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in to join stage."))
+        val prof = _currentProfile.value ?: return Result.failure(IllegalStateException("Profile loading."))
+        val nowMs = System.currentTimeMillis()
+        val safeRole = prof.role.takeIf { it in listOf("listener", "artist", "admin") } ?: "listener"
+        val payload = mutableMapOf<String, Any>(
+            "uid" to user.uid,
+            "broadcastId" to broadcastId,
+            "displayName" to prof.effectiveName.ifBlank { "Fan" }.take(120),
+            "role" to safeRole,
+            "status" to "requested",
+            "seatIndex" to 0,
+            "cameraEnabled" to true,
+            "micMuted" to false,
+            "cheersCount" to 0L,
+            "joinedAtMs" to nowMs,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        if (prof.avatarUrl.isNotBlank()) payload["avatarUrl"] = prof.avatarUrl.take(500)
+        return try {
+            db.collection("liveBroadcasts").document(broadcastId)
+                .collection("guests").document(user.uid)
+                .set(payload).await()
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun inviteOrApproveStageGuest(
+        broadcast: LiveBroadcastSession,
+        targetUid: String,
+        targetName: String,
+        targetAvatarUrl: String,
+        targetRole: String,
+        putDirectlyOnStage: Boolean = true
+    ): Result<Int> {
+        auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
+        if (targetUid == broadcast.artistId) {
+            return Result.failure(IllegalArgumentException("Host already holds the main stage."))
+        }
+        val activeOnStage = _activeBroadcastGuests.value.filter { it.status == "on_stage" || it.status == "invited" }
+        val existingGuest = activeOnStage.firstOrNull { it.uid == targetUid }
+        val usedSeats = activeOnStage.map { it.seatIndex }.toSet()
+        val seatIndex = existingGuest?.seatIndex?.takeIf { it in 1..3 }
+            ?: (1..3).firstOrNull { it !in usedSeats }
+            ?: return Result.failure(IllegalStateException("Stage already has the maximum 3 on-board guests."))
+        val nowMs = System.currentTimeMillis()
+        val safeRole = targetRole.takeIf { it in listOf("listener", "artist", "admin") } ?: "listener"
+        val payload = mutableMapOf<String, Any>(
+            "uid" to targetUid,
+            "broadcastId" to broadcast.id,
+            "displayName" to targetName.ifBlank { "Stage Guest" }.take(120),
+            "role" to safeRole,
+            "status" to if (putDirectlyOnStage) "on_stage" else "invited",
+            "seatIndex" to seatIndex,
+            "cameraEnabled" to true,
+            "micMuted" to false,
+            "cheersCount" to (existingGuest?.cheersCount ?: 0L),
+            "joinedAtMs" to (existingGuest?.joinedAtMs?.takeIf { it > 0L } ?: nowMs),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        if (targetAvatarUrl.isNotBlank()) payload["avatarUrl"] = targetAvatarUrl.take(500)
+        return try {
+            db.collection("liveBroadcasts").document(broadcast.id)
+                .collection("guests").document(targetUid)
+                .set(payload).await()
+            Result.success(seatIndex)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun updateGuestMediaOrStatus(
+        broadcastId: String,
+        guestUid: String,
+        status: String? = null,
+        cameraEnabled: Boolean? = null,
+        micMuted: Boolean? = null
+    ): Result<Unit> {
+        auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
+        val updates = mutableMapOf<String, Any>("updatedAt" to FieldValue.serverTimestamp())
+        if (status != null) updates["status"] = status
+        if (cameraEnabled != null) updates["cameraEnabled"] = cameraEnabled
+        if (micMuted != null) updates["micMuted"] = micMuted
+        return try {
+            db.collection("liveBroadcasts").document(broadcastId)
+                .collection("guests").document(guestUid)
+                .update(updates).await()
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun removeStageGuest(broadcastId: String, guestUid: String): Result<Unit> {
+        auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
+        return try {
+            db.collection("liveBroadcasts").document(broadcastId)
+                .collection("guests").document(guestUid)
+                .update(
+                    mapOf(
+                        "status" to "removed",
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun cheerStageGuest(broadcastId: String, guestUid: String): Result<Unit> {
+        auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
+        return try {
+            db.collection("liveBroadcasts").document(broadcastId)
+                .collection("guests").document(guestUid)
+                .update(
+                    mapOf(
+                        "cheersCount" to FieldValue.increment(1L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun createLiveMusicChallenge(
+        broadcast: LiveBroadcastSession,
+        title: String,
+        category: String,
+        contestants: List<Pair<String, String>>,
+        gift: GiftCatalogItem
+    ): Result<LiveMusicChallenge> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
+        val prof = _currentProfile.value ?: return Result.failure(IllegalStateException("Profile loading."))
+        if (contestants.size !in 2..3) {
+            return Result.failure(IllegalArgumentException("Select 2 or 3 on-board stage contestants."))
+        }
+        if (prof.kmCoins < gift.priceCoins) {
+            return Result.failure(IllegalArgumentException("You need ${gift.priceCoins.toInt()} KM Coins to back ${gift.name}."))
+        }
+        val cleanTitle = title.trim().ifBlank { "${category} Battle" }.take(120)
+        val nowMs = System.currentTimeMillis()
+        val challengeId = "chal_${nowMs}_${user.uid.take(5)}"
+        val cId = "chmsg_${nowMs}_${user.uid.take(5)}"
+        val uids = contestants.map { it.first }
+        val names = contestants.map { it.second.ifBlank { "Contestant" }.take(80) }
+        val initialVotes = uids.associateWith { 0 }
+        val safeRole = prof.role.takeIf { it in listOf("listener", "artist", "admin") } ?: "artist"
+        return try {
+            val batch = db.batch()
+            batch.set(
+                db.collection("liveBroadcasts").document(broadcast.id)
+                    .collection("challenges").document(challengeId),
+                mapOf(
+                    "id" to challengeId,
+                    "broadcastId" to broadcast.id,
+                    "creatorId" to user.uid,
+                    "creatorName" to prof.effectiveName.ifBlank { broadcast.artistName }.take(120),
+                    "title" to cleanTitle,
+                    "category" to category,
+                    "status" to "active",
+                    "giftId" to gift.id,
+                    "giftName" to gift.name.take(80),
+                    "giftEmoji" to gift.iconEmoji.take(24),
+                    "prizeCoins" to gift.priceCoins,
+                    "contestantUids" to uids,
+                    "contestantNames" to names,
+                    "contestantVotes" to initialVotes,
+                    "createdAtMs" to nowMs,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.update(
+                db.collection("liveBroadcasts").document(broadcast.id),
+                mapOf(
+                    "activeChallengeId" to challengeId,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            val commentDoc = mutableMapOf<String, Any>(
+                "id" to cId,
+                "broadcastId" to broadcast.id,
+                "senderId" to user.uid,
+                "senderName" to prof.effectiveName.take(120),
+                "senderRole" to safeRole,
+                "kind" to "system",
+                "body" to "⚔️ Challenge Started: $cleanTitle (${names.joinToString(" vs ")}) · Winner takes ${gift.iconEmoji} ${gift.name} (${gift.priceCoins.toInt()} KM)!".take(500),
+                "createdAtMs" to nowMs,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            if (prof.avatarUrl.isNotBlank()) commentDoc["senderAvatarUrl"] = prof.avatarUrl.take(500)
+            batch.set(
+                db.collection("liveBroadcasts").document(broadcast.id)
+                    .collection("comments").document(cId),
+                commentDoc
+            )
+            batch.commit().await()
+            Result.success(
+                LiveMusicChallenge(
+                    id = challengeId,
+                    broadcastId = broadcast.id,
+                    creatorId = user.uid,
+                    creatorName = prof.effectiveName,
+                    title = cleanTitle,
+                    category = category,
+                    status = "active",
+                    giftId = gift.id,
+                    giftName = gift.name,
+                    giftEmoji = gift.iconEmoji,
+                    prizeCoins = gift.priceCoins,
+                    contestantUids = uids,
+                    contestantNames = names,
+                    contestantVotes = initialVotes,
+                    createdAtMs = nowMs
+                )
+            )
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun voteInLiveChallenge(
+        broadcastId: String,
+        challengeId: String,
+        contestantUid: String
+    ): Result<Unit> {
+        auth.currentUser ?: return Result.failure(IllegalStateException("Sign in to vote."))
+        return try {
+            val chalRef = db.collection("liveBroadcasts").document(broadcastId)
+                .collection("challenges").document(challengeId)
+            db.runTransaction { tx ->
+                val snap = tx.get(chalRef)
+                if (!snap.exists()) throw IllegalStateException("Challenge not found.")
+                if (snap.getString("status") != "active") throw IllegalStateException("Challenge already ended.")
+                @Suppress("UNCHECKED_CAST")
+                val currentVotes = ((snap.get("contestantVotes") as? Map<*, *>)
+                    ?.mapNotNull { (k, v) ->
+                        val ks = k?.toString() ?: return@mapNotNull null
+                        ks to ((v as? Number)?.toInt() ?: 0)
+                    }?.toMap() ?: emptyMap()).toMutableMap()
+                currentVotes[contestantUid] = (currentVotes[contestantUid] ?: 0) + 1
+                tx.update(
+                    chalRef,
+                    mapOf(
+                        "contestantVotes" to currentVotes,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun awardChallengeWinner(
+        broadcast: LiveBroadcastSession,
+        challenge: LiveMusicChallenge,
+        winnerUid: String,
+        winnerName: String
+    ): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
+        val prof = _currentProfile.value ?: return Result.failure(IllegalStateException("Profile loading."))
+        if (challenge.status != "active") {
+            return Result.failure(IllegalStateException("This challenge is already completed."))
+        }
+        val prizeCoins = challenge.prizeCoins
+        if (prof.kmCoins < prizeCoins) {
+            return Result.failure(IllegalArgumentException("Insufficient KM Coins (${prizeCoins.toInt()} required to award prize)."))
+        }
+        val nowMs = System.currentTimeMillis()
+        val txId = "tx_chal_${nowMs}_${user.uid.take(5)}"
+        val cId = "chw_${nowMs}_${user.uid.take(5)}"
+        val econ = _coinEconomy.value
+        val selfWin = winnerUid == user.uid
+        val bodyText = "🏆 $winnerName won \"${challenge.title}\" & claimed ${challenge.giftEmoji} ${challenge.giftName} (${prizeCoins.toInt()} KM)!"
+        return try {
+            val batch = db.batch()
+            if (!selfWin) {
+                batch.update(
+                    db.collection("users").document(user.uid),
+                    mapOf(
+                        "kmCoins" to FieldValue.increment(-prizeCoins),
+                        "lastWalletTxId" to txId,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                batch.update(
+                    db.collection("users").document(winnerUid),
+                    mapOf(
+                        "kmCoins" to FieldValue.increment(prizeCoins),
+                        "totalGiftCoinsReceived" to FieldValue.increment(prizeCoins),
+                        "totalGiftsReceivedCount" to FieldValue.increment(1L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                batch.set(
+                    db.collection("transactions").document(txId),
+                    mapOf(
+                        "id" to txId,
+                        "userId" to user.uid,
+                        "userName" to prof.effectiveName.take(120),
+                        "type" to "tip",
+                        "amountCoins" to prizeCoins,
+                        "amountNaira" to (prizeCoins * econ.nairaPerCoin),
+                        "status" to "completed",
+                        "reference" to "CHAL-${challenge.id}-${broadcast.id}",
+                        "recipientId" to winnerUid,
+                        "giftId" to challenge.giftId,
+                        "giftName" to challenge.giftName,
+                        "broadcastId" to broadcast.id,
+                        "commissionCoins" to 0.0,
+                        "netRecipientCoins" to prizeCoins,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.update(
+                db.collection("liveBroadcasts").document(broadcast.id)
+                    .collection("challenges").document(challenge.id),
+                mapOf(
+                    "status" to "completed",
+                    "winnerUid" to winnerUid,
+                    "winnerName" to winnerName.take(120),
+                    "completedAtMs" to maxOf(nowMs, challenge.createdAtMs + 1L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.update(
+                db.collection("liveBroadcasts").document(broadcast.id),
+                mapOf(
+                    "activeChallengeId" to "",
+                    "totalGiftsCoins" to FieldValue.increment(prizeCoins),
+                    "giftsCount" to FieldValue.increment(1L),
+                    "lastGiftAtMs" to nowMs,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
@@ -1552,29 +2249,94 @@ class KamweflexRepository(
                     "broadcastId" to broadcast.id,
                     "senderId" to user.uid,
                     "senderName" to prof.effectiveName.take(120),
-                    "senderAvatarUrl" to prof.avatarUrl,
-                    "senderRole" to prof.role,
+                    "senderRole" to (prof.role.takeIf { it in listOf("listener", "artist", "admin") } ?: "artist"),
                     "kind" to "gift",
-                    "body" to "Sent ${gift.iconEmoji} ${gift.name} (${gift.priceCoins.toInt()} KM Coins)",
-                    "giftId" to gift.id,
-                    "giftName" to gift.name,
-                    "giftEmoji" to gift.iconEmoji,
-                    "giftCoins" to gift.priceCoins,
-                    "createdAtMs" to System.currentTimeMillis(),
+                    "body" to bodyText.take(500),
+                    "giftId" to challenge.giftId,
+                    "giftName" to challenge.giftName,
+                    "giftEmoji" to challenge.giftEmoji,
+                    "giftCoins" to prizeCoins,
+                    "recipientUid" to winnerUid,
+                    "recipientName" to winnerName.take(120),
+                    "createdAtMs" to nowMs,
                     "createdAt" to FieldValue.serverTimestamp()
                 )
             )
             batch.commit().await()
-            scope.launch {
-                apiClient.publishLiveBroadcastComment(
-                    broadcast.id,
-                    prof.effectiveName,
-                    prof.avatarUrl,
-                    prof.role,
-                    "Sent ${gift.iconEmoji} ${gift.name}",
-                    gift
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun cancelLiveChallenge(broadcastId: String, challengeId: String): Result<Unit> {
+        auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
+        return try {
+            val batch = db.batch()
+            batch.update(
+                db.collection("liveBroadcasts").document(broadcastId)
+                    .collection("challenges").document(challengeId),
+                mapOf(
+                    "status" to "cancelled",
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
-            }
+            )
+            batch.update(
+                db.collection("liveBroadcasts").document(broadcastId),
+                mapOf(
+                    "activeChallengeId" to "",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun submitLiveSongRequest(
+        broadcastId: String,
+        trackTitle: String,
+        artistName: String,
+        trackId: String = ""
+    ): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in to request songs."))
+        val prof = ensureAndGetProfile(user) ?: return Result.failure(IllegalStateException("Profile loading. Please try again."))
+        val cleanTitle = trackTitle.trim().take(180)
+        if (cleanTitle.isEmpty()) return Result.failure(IllegalArgumentException("Enter a song title."))
+        val nowMs = System.currentTimeMillis()
+        val reqId = "req_${nowMs}_${user.uid.take(6)}"
+        val payload = mutableMapOf<String, Any>(
+            "id" to reqId,
+            "broadcastId" to broadcastId,
+            "requesterUid" to user.uid,
+            "requesterName" to prof.effectiveName.ifBlank { "Fan" }.take(120),
+            "trackTitle" to cleanTitle,
+            "artistName" to artistName.trim().take(140),
+            "status" to "pending",
+            "createdAtMs" to nowMs,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        if (trackId.isNotBlank()) payload["trackId"] = trackId.take(128)
+        return try {
+            db.collection("liveBroadcasts").document(broadcastId)
+                .collection("songRequests").document(reqId)
+                .set(payload).await()
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun updateSongRequestStatus(broadcastId: String, requestId: String, status: String): Result<Unit> {
+        auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
+        return try {
+            db.collection("liveBroadcasts").document(broadcastId)
+                .collection("songRequests").document(requestId)
+                .update(mapOf("status" to status, "updatedAt" to FieldValue.serverTimestamp()))
+                .await()
             Result.success(Unit)
         } catch (t: Throwable) {
             Result.failure(t)
@@ -1595,7 +2357,7 @@ class KamweflexRepository(
         onProgress: (Int) -> Unit = {}
     ): Result<Track> = withContext(Dispatchers.IO) {
         val user = auth.currentUser ?: return@withContext Result.failure(IllegalStateException("Sign in required."))
-        val prof = _currentProfile.value ?: return@withContext Result.failure(IllegalStateException("Profile loading."))
+        val prof = ensureAndGetProfile(user) ?: return@withContext Result.failure(IllegalStateException("Profile loading. Please try again."))
         if (prof.status != "active") {
             return@withContext Result.failure(IllegalStateException("Your account is suspended and cannot upload releases."))
         }
@@ -1979,7 +2741,7 @@ class KamweflexRepository(
         coverUri: Uri?
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val user = auth.currentUser ?: return@withContext Result.failure(IllegalStateException("Sign in required."))
-        val prof = _currentProfile.value ?: return@withContext Result.failure(IllegalStateException("Profile loading."))
+        val prof = ensureAndGetProfile(user) ?: return@withContext Result.failure(IllegalStateException("Profile loading. Please try again."))
         if (track.uploaderId != user.uid && !prof.isPrivilegedAdmin) {
             return@withContext Result.failure(IllegalStateException("Only the release creator can submit a media repair request."))
         }
@@ -2253,11 +3015,13 @@ class KamweflexRepository(
                 )
                 uploadTask.addOnProgressListener { snapshot ->
                     val total = snapshot.totalByteCount
-                    if (total > 0L) onProgress(((snapshot.bytesTransferred * 100L) / total).toInt().coerceIn(0, 100))
+                    if (total > 0L) onProgress(((snapshot.bytesTransferred * 100L) / total).toInt().coerceIn(0, 95))
                 }
-                uploadTask.await()
+                val downloadUrl = kotlinx.coroutines.withTimeout(14_000L) {
+                    uploadTask.await()
+                    ref.downloadUrl.await().toString()
+                }
                 onProgress(100)
-                val downloadUrl = ref.downloadUrl.await().toString()
                 VaultUploadResult(
                     mediaId = bucketPath.substringAfterLast('/').substringBefore('.'),
                     url = downloadUrl,
@@ -2266,6 +3030,8 @@ class KamweflexRepository(
                     mimeType = mimeTypeHint,
                     sizeBytes = 0L
                 )
+            }.onFailure {
+                // Ensure stalled GCS task stops cleanly before Media Vault upload runs
             }
             if (bucketResult.isSuccess) {
                 return bucketResult.getOrThrow()
@@ -2273,8 +3039,7 @@ class KamweflexRepository(
             storageBucketUnavailable = true
             android.util.Log.w(
                 "KamweflexUpload",
-                "Storage bucket upload failed; falling back to shared Firestore Media Vault ($vaultFolder)",
-                bucketResult.exceptionOrNull()
+                "Storage bucket unavailable; transferring via shared Firestore Media Vault ($vaultFolder)"
             )
         }
         return KamweflexMediaVault.uploadUriToMediaVault(
@@ -2609,7 +3374,17 @@ class KamweflexRepository(
             mutedUserIds = mutedList,
             blockedUserIds = blockedList,
             peakViewerCount = peakCount.toInt(),
-            isLiveNow = status == "live"
+            isLiveNow = status == "live",
+            cameraFacing = doc.getString("cameraFacing") ?: "front",
+            hasAudio = doc.getBoolean("hasAudio") ?: true,
+            nowPlayingTrackId = doc.getString("nowPlayingTrackId") ?: "",
+            nowPlayingTrackTitle = doc.getString("nowPlayingTrackTitle") ?: "",
+            nowPlayingArtistName = doc.getString("nowPlayingArtistName") ?: "",
+            nowPlayingCoverUrl = resolveKamweflexUrl(doc.getString("nowPlayingCoverUrl")),
+            nowPlayingStartedAtMs = safeLong(doc, "nowPlayingStartedAtMs", 0L),
+            nowPlayingPaused = doc.getBoolean("nowPlayingPaused") ?: false,
+            activeChallengeId = doc.getString("activeChallengeId") ?: "",
+            maxStageGuests = safeLong(doc, "maxStageGuests", 3L).toInt().coerceIn(1, 3)
         )
     }
 

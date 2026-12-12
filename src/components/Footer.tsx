@@ -50,7 +50,7 @@ export const Footer: React.FC = () => {
 
   const footerApkUrl = resolveDashboardApkUrl(masterControls.androidApkUrl, apkInfo);
   const footerApkVersion = String(
-    apkInfo?.versionName || masterControls.androidApkVersion || '2.5.1'
+    apkInfo?.versionName || masterControls.androidApkVersion || '2.5.2'
   ).trim();
   const footerApkReady =
     Boolean(footerApkUrl) &&

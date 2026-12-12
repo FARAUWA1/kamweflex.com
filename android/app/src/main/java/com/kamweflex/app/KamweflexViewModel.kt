@@ -50,6 +50,9 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     val liveBroadcasts = repository.liveBroadcasts
     val activeBroadcastComments = repository.activeBroadcastComments
     val activeBroadcastViewers = repository.activeBroadcastViewers
+    val activeBroadcastGuests = repository.activeBroadcastGuests
+    val activeBroadcastChallenges = repository.activeBroadcastChallenges
+    val activeBroadcastSongRequests = repository.activeBroadcastSongRequests
     val repairRequests = repository.repairRequests
     val karaokeRequireApproval = repository.karaokeRequireApproval
     val giftCatalog = repository.giftCatalog
@@ -132,6 +135,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     private var liveHeartbeatJob: Job? = null
     private var liveJoinedBroadcastId: String? = null
     private var liveJoinedAtMs: Long = 0L
+    private var stageBackingTrackId: String? = null
 
     init {
         KamweflexPlaybackBus.connect(application)
@@ -312,6 +316,9 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         _selectedBroadcastId.value = broadcastId
         repository.observeBroadcastComments(broadcastId)
         repository.observeBroadcastViewers(broadcastId)
+        repository.observeBroadcastGuests(broadcastId)
+        repository.observeBroadcastChallenges(broadcastId)
+        repository.observeBroadcastSongRequests(broadcastId)
         KamweflexPlaybackBus.pausePlayback()
         if (_activePage.value != KamweflexPage.LIVE_TV) {
             navigateTo(KamweflexPage.LIVE_TV)
@@ -338,12 +345,19 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         liveHeartbeatJob?.cancel()
         liveHeartbeatJob = null
         liveJoinedBroadcastId = null
+        if (stageBackingTrackId != null) {
+            KamweflexPlaybackBus.pausePlayback()
+            stageBackingTrackId = null
+        }
         if (!prevId.isNullOrBlank()) {
             viewModelScope.launch { repository.leaveLiveViewer(prevId) }
         }
         _selectedBroadcastId.value = null
         repository.observeBroadcastComments("")
         repository.observeBroadcastViewers("")
+        repository.observeBroadcastGuests("")
+        repository.observeBroadcastChallenges("")
+        repository.observeBroadcastSongRequests("")
     }
 
     fun startNativeLiveBroadcast(
@@ -351,12 +365,16 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         category: String,
         description: String,
         mode: String,
+        cameraFacing: String = "front",
         onDone: (Boolean, String?) -> Unit
     ) {
         viewModelScope.launch {
             val res = repository.startNativeLiveBroadcast(title, category, description, mode)
             if (res.isSuccess) {
                 val session = res.getOrNull()!!
+                if (cameraFacing == "back") {
+                    repository.updateLiveMediaControls(session.id, cameraFacing = "back")
+                }
                 joinLiveBroadcast(session.id)
                 pushToast("Live broadcast started!", ToastTone.SUCCESS)
                 onDone(true, null)
@@ -408,6 +426,348 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     fun sendLiveHeartTap(broadcastId: String) {
         viewModelScope.launch {
             repository.sendLiveHeartTap(broadcastId)
+        }
+    }
+
+    fun toggleHostCameraFacing(broadcast: LiveBroadcastSession) {
+        val next = if (broadcast.cameraFacing == "back") "front" else "back"
+        viewModelScope.launch {
+            val res = repository.updateLiveMediaControls(broadcast.id, cameraFacing = next)
+            if (res.isFailure) {
+                pushToast("Could not flip camera right now.", ToastTone.WARNING)
+            }
+        }
+    }
+
+    fun toggleHostMicMute(broadcast: LiveBroadcastSession) {
+        val nextHasAudio = !broadcast.hasAudio
+        viewModelScope.launch {
+            val res = repository.updateLiveMediaControls(broadcast.id, hasAudio = nextHasAudio)
+            if (res.isSuccess) {
+                pushToast(if (nextHasAudio) "Stage microphone unmuted." else "Stage microphone muted.", ToastTone.INFO)
+            }
+        }
+    }
+
+    fun toggleHostVideoCamera(broadcast: LiveBroadcastSession) {
+        val nextHasVideo = broadcast.mode == "audio"
+        viewModelScope.launch {
+            val res = repository.updateLiveMediaControls(broadcast.id, hasVideo = nextHasVideo)
+            if (res.isSuccess) {
+                pushToast(if (nextHasVideo) "Stage camera turned ON." else "Switched to Audio Stage.", ToastTone.INFO)
+            }
+        }
+    }
+
+    fun pinLiveComment(broadcast: LiveBroadcastSession, comment: LiveBroadcastComment?) {
+        val unpinning = comment != null && broadcast.pinnedCommentId == comment.id
+        viewModelScope.launch {
+            val res = repository.pinLiveComment(broadcast.id, if (unpinning) null else comment)
+            if (res.isSuccess) {
+                pushToast(if (unpinning || comment == null) "Unpinned comment." else "Comment pinned to stage!", ToastTone.INFO)
+            }
+        }
+    }
+
+    fun setLiveStageTrack(broadcast: LiveBroadcastSession, track: Track?) {
+        viewModelScope.launch {
+            val res = repository.setLiveStageTrack(broadcast.id, track)
+            if (res.isSuccess) {
+                if (track != null) {
+                    stageBackingTrackId = track.id
+                    _playerExpanded.value = false
+                    KamweflexPlaybackBus.playTrack(track, approvedAudioTracks.value)
+                    pushToast("Spinning \"${track.title}\" on live stage!", ToastTone.SUCCESS)
+                } else {
+                    stageBackingTrackId = null
+                    KamweflexPlaybackBus.pausePlayback()
+                    pushToast("Stopped live stage music deck.", ToastTone.INFO)
+                }
+            } else {
+                pushToast(KamweflexFirebase.sanitizeErrorMessage(res.exceptionOrNull()?.message), ToastTone.ERROR)
+            }
+        }
+    }
+
+    fun toggleLiveStageTrackPause(broadcast: LiveBroadcastSession) {
+        val nextPaused = !broadcast.nowPlayingPaused
+        viewModelScope.launch {
+            val res = repository.toggleLiveStageTrackPause(broadcast.id, nextPaused)
+            if (res.isSuccess) {
+                if (nextPaused) {
+                    KamweflexPlaybackBus.pausePlayback()
+                } else {
+                    val cur = playerSnapshot.value.currentTrack
+                    if (cur?.id == broadcast.nowPlayingTrackId) {
+                        KamweflexPlaybackBus.resumePlayback()
+                    } else {
+                        approvedAudioTracks.value.firstOrNull { it.id == broadcast.nowPlayingTrackId }?.let { tr ->
+                            stageBackingTrackId = tr.id
+                            _playerExpanded.value = false
+                            KamweflexPlaybackBus.playTrack(tr, approvedAudioTracks.value)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun syncStageTrackForParticipant(broadcast: LiveBroadcastSession, autoPlayEnabled: Boolean) {
+        if (!autoPlayEnabled) return
+        val tid = broadcast.nowPlayingTrackId
+        if (tid.isBlank()) {
+            if (stageBackingTrackId != null) {
+                stageBackingTrackId = null
+                KamweflexPlaybackBus.pausePlayback()
+            }
+            return
+        }
+        if (broadcast.nowPlayingPaused) {
+            if (stageBackingTrackId == tid) {
+                KamweflexPlaybackBus.pausePlayback()
+            }
+            return
+        }
+        val cur = playerSnapshot.value.currentTrack
+        val isPlayingSame = cur?.id == tid && playerSnapshot.value.isPlaying
+        if (!isPlayingSame) {
+            val matched = approvedAudioTracks.value.firstOrNull { it.id == tid }
+                ?: allTracks.value.firstOrNull { it.id == tid && !it.isVideo }
+            if (matched != null) {
+                stageBackingTrackId = matched.id
+                _playerExpanded.value = false
+                KamweflexPlaybackBus.playTrack(matched, approvedAudioTracks.value)
+            }
+        }
+    }
+
+    fun requestToJoinStage(broadcastId: String) {
+        if (currentUser.value == null) {
+            openAuthModal(true)
+            pushToast("Sign in to request a live stage seat.", ToastTone.WARNING)
+            return
+        }
+        viewModelScope.launch {
+            val res = repository.requestToJoinStage(broadcastId)
+            if (res.isSuccess) {
+                pushToast("Stage join request sent to the artist!", ToastTone.SUCCESS)
+            } else {
+                pushToast(KamweflexFirebase.sanitizeErrorMessage(res.exceptionOrNull()?.message), ToastTone.ERROR)
+            }
+        }
+    }
+
+    fun inviteOrApproveStageGuest(
+        broadcast: LiveBroadcastSession,
+        targetUid: String,
+        targetName: String,
+        targetAvatarUrl: String,
+        targetRole: String,
+        putDirectlyOnStage: Boolean = true
+    ) {
+        viewModelScope.launch {
+            val res = repository.inviteOrApproveStageGuest(
+                broadcast = broadcast,
+                targetUid = targetUid,
+                targetName = targetName,
+                targetAvatarUrl = targetAvatarUrl,
+                targetRole = targetRole,
+                putDirectlyOnStage = putDirectlyOnStage
+            )
+            if (res.isSuccess) {
+                val msg = if (putDirectlyOnStage) "$targetName is now LIVE on stage!" else "Invited $targetName to join the stage!"
+                pushToast(msg, ToastTone.SUCCESS)
+            } else {
+                pushToast(KamweflexFirebase.sanitizeErrorMessage(res.exceptionOrNull()?.message), ToastTone.WARNING)
+            }
+        }
+    }
+
+    fun acceptStageInvite(broadcastId: String, guestUid: String) {
+        viewModelScope.launch {
+            val res = repository.updateGuestMediaOrStatus(
+                broadcastId = broadcastId,
+                guestUid = guestUid,
+                status = "on_stage",
+                cameraEnabled = true,
+                micMuted = false
+            )
+            if (res.isSuccess) {
+                pushToast("You're ON STAGE! Camera & Mic ready.", ToastTone.SUCCESS)
+            } else {
+                pushToast(KamweflexFirebase.sanitizeErrorMessage(res.exceptionOrNull()?.message), ToastTone.ERROR)
+            }
+        }
+    }
+
+    fun leaveStageSeat(broadcastId: String, guestUid: String) {
+        viewModelScope.launch {
+            val res = repository.updateGuestMediaOrStatus(broadcastId = broadcastId, guestUid = guestUid, status = "left")
+            if (res.isSuccess) {
+                pushToast("Stepped down from stage seat.", ToastTone.INFO)
+            }
+        }
+    }
+
+    fun toggleGuestCamOrMic(
+        broadcastId: String,
+        guestUid: String,
+        cameraEnabled: Boolean? = null,
+        micMuted: Boolean? = null
+    ) {
+        viewModelScope.launch {
+            repository.updateGuestMediaOrStatus(
+                broadcastId = broadcastId,
+                guestUid = guestUid,
+                cameraEnabled = cameraEnabled,
+                micMuted = micMuted
+            )
+        }
+    }
+
+    fun removeStageGuest(broadcastId: String, guestUid: String) {
+        viewModelScope.launch {
+            val res = repository.removeStageGuest(broadcastId, guestUid)
+            if (res.isSuccess) {
+                pushToast("Guest removed from stage.", ToastTone.INFO)
+            }
+        }
+    }
+
+    fun cheerStageGuest(broadcastId: String, guestUid: String) {
+        if (currentUser.value == null) {
+            openAuthModal(true)
+            return
+        }
+        viewModelScope.launch {
+            repository.cheerStageGuest(broadcastId, guestUid)
+        }
+    }
+
+    fun sendTwoWayLiveGift(
+        broadcast: LiveBroadcastSession,
+        gift: GiftCatalogItem,
+        recipientUid: String?,
+        recipientName: String?,
+        onDone: (Boolean) -> Unit
+    ) {
+        if (currentUser.value == null) {
+            openAuthModal(true)
+            onDone(false)
+            return
+        }
+        viewModelScope.launch {
+            val res = repository.sendLiveGift(broadcast, gift, recipientUid, recipientName)
+            if (res.isSuccess) {
+                val targetLabel = recipientName?.takeIf { it.isNotBlank() } ?: broadcast.artistName
+                pushToast("Gifted ${gift.iconEmoji} ${gift.name} to $targetLabel!", ToastTone.SUCCESS)
+                onDone(true)
+            } else {
+                pushToast(KamweflexFirebase.sanitizeErrorMessage(res.exceptionOrNull()?.message), ToastTone.WARNING)
+                onDone(false)
+            }
+        }
+    }
+
+    fun createLiveMusicChallenge(
+        broadcast: LiveBroadcastSession,
+        title: String,
+        category: String,
+        contestants: List<Pair<String, String>>,
+        gift: GiftCatalogItem,
+        onDone: (Boolean) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = repository.createLiveMusicChallenge(broadcast, title, category, contestants, gift)
+            if (res.isSuccess) {
+                pushToast("Music Challenge LIVE! Winner takes ${gift.iconEmoji} ${gift.name}!", ToastTone.SUCCESS)
+                onDone(true)
+            } else {
+                pushToast(KamweflexFirebase.sanitizeErrorMessage(res.exceptionOrNull()?.message), ToastTone.WARNING)
+                onDone(false)
+            }
+        }
+    }
+
+    fun voteInLiveChallenge(broadcastId: String, challengeId: String, contestantUid: String) {
+        if (currentUser.value == null) {
+            openAuthModal(true)
+            return
+        }
+        viewModelScope.launch {
+            val res = repository.voteInLiveChallenge(broadcastId, challengeId, contestantUid)
+            if (res.isSuccess) {
+                pushToast("Vote counted!", ToastTone.SUCCESS)
+            } else {
+                pushToast(KamweflexFirebase.sanitizeErrorMessage(res.exceptionOrNull()?.message), ToastTone.WARNING)
+            }
+        }
+    }
+
+    fun awardChallengeWinner(
+        broadcast: LiveBroadcastSession,
+        challenge: LiveMusicChallenge,
+        winnerUid: String,
+        winnerName: String,
+        onDone: (Boolean) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val res = repository.awardChallengeWinner(broadcast, challenge, winnerUid, winnerName)
+            if (res.isSuccess) {
+                pushToast("🏆 $winnerName won ${challenge.giftEmoji} ${challenge.giftName} (${challenge.prizeCoins.toInt()} KM)!", ToastTone.SUCCESS)
+                onDone(true)
+            } else {
+                pushToast(KamweflexFirebase.sanitizeErrorMessage(res.exceptionOrNull()?.message), ToastTone.WARNING)
+                onDone(false)
+            }
+        }
+    }
+
+    fun cancelLiveChallenge(broadcastId: String, challengeId: String) {
+        viewModelScope.launch {
+            val res = repository.cancelLiveChallenge(broadcastId, challengeId)
+            if (res.isSuccess) {
+                pushToast("Challenge closed.", ToastTone.INFO)
+            }
+        }
+    }
+
+    fun submitLiveSongRequest(
+        broadcastId: String,
+        trackTitle: String,
+        artistName: String,
+        trackId: String = "",
+        onDone: (Boolean) -> Unit = {}
+    ) {
+        if (currentUser.value == null) {
+            openAuthModal(true)
+            onDone(false)
+            return
+        }
+        viewModelScope.launch {
+            val res = repository.submitLiveSongRequest(broadcastId, trackTitle, artistName, trackId)
+            if (res.isSuccess) {
+                pushToast("Song request sent to the DJ/Host!", ToastTone.SUCCESS)
+                onDone(true)
+            } else {
+                pushToast(KamweflexFirebase.sanitizeErrorMessage(res.exceptionOrNull()?.message), ToastTone.WARNING)
+                onDone(false)
+            }
+        }
+    }
+
+    fun updateSongRequestStatus(broadcast: LiveBroadcastSession, req: LiveSongRequest, status: String) {
+        viewModelScope.launch {
+            repository.updateSongRequestStatus(broadcast.id, req.id, status)
+            if (status == "played") {
+                val matched = approvedAudioTracks.value.firstOrNull {
+                    (req.trackId.isNotBlank() && it.id == req.trackId) ||
+                        it.title.equals(req.trackTitle, ignoreCase = true)
+                }
+                if (matched != null) {
+                    setLiveStageTrack(broadcast, matched)
+                }
+            }
         }
     }
 

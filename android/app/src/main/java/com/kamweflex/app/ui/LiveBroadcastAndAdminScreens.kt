@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -38,26 +39,37 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -85,6 +97,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -105,7 +118,11 @@ import com.kamweflex.app.KamweflexViewModel
 import com.kamweflex.app.LiveBroadcastComment
 import com.kamweflex.app.LiveBroadcastSession
 import com.kamweflex.app.LiveBroadcastViewer
+import com.kamweflex.app.LiveMusicChallenge
+import com.kamweflex.app.LiveSongRequest
+import com.kamweflex.app.LiveStageGuest
 import com.kamweflex.app.OnlinePresenceUser
+import com.kamweflex.app.PlayerSnapshot
 import com.kamweflex.app.R
 import com.kamweflex.app.ThemeSettings
 import com.kamweflex.app.ToastTone
@@ -122,6 +139,12 @@ private data class FloatingHeartBurst(
     val offsetX: Int
 )
 
+private data class GiftRecipientOption(
+    val uid: String,
+    val name: String,
+    val roleLabel: String
+)
+
 @Composable
 fun LiveTvScreen(
     vm: KamweflexViewModel,
@@ -129,6 +152,11 @@ fun LiveTvScreen(
     selectedBroadcastId: String?,
     comments: List<LiveBroadcastComment>,
     viewers: List<LiveBroadcastViewer>,
+    guests: List<LiveStageGuest>,
+    challenges: List<LiveMusicChallenge>,
+    songRequests: List<LiveSongRequest>,
+    catalogTracks: List<Track>,
+    playerSnapshot: PlayerSnapshot,
     giftCatalog: List<GiftCatalogItem>,
     followedIds: Set<String>,
     currentProfile: UserPublicProfile?
@@ -138,17 +166,25 @@ fun LiveTvScreen(
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
     val currentUid = currentProfile?.uid.orEmpty()
+    val mediaPermissions = rememberLiveMediaPermissions()
 
     var categoryTab by remember { mutableStateOf("For You") }
     var commentDraft by remember { mutableStateOf("") }
     var showGiftDrawer by remember { mutableStateOf(false) }
     var selectedGiftCategory by remember { mutableStateOf("All") }
+    var selectedGiftRecipientUid by remember(selectedBroadcastId) { mutableStateOf("") }
+    var selectedGiftRecipientName by remember(selectedBroadcastId) { mutableStateOf("") }
     var showViewersSheet by remember { mutableStateOf(false) }
+    var showStageBoardSheet by remember { mutableStateOf(false) }
+    var showChallengeModal by remember { mutableStateOf(false) }
+    var showMusicDeckModal by remember { mutableStateOf(false) }
+    var showMoreActionsModal by remember { mutableStateOf(false) }
     var showReportModal by remember { mutableStateOf(false) }
     var showGoLiveModal by remember { mutableStateOf(false) }
     var reportReason by remember { mutableStateOf("Inappropriate or harmful content") }
     var reportDetails by remember { mutableStateOf("") }
     var userExitedStage by remember { mutableStateOf(false) }
+    var stageAudioSyncEnabled by remember(selectedBroadcastId) { mutableStateOf(true) }
     var localHeartTapCount by remember(selectedBroadcastId) { mutableIntStateOf(0) }
     val heartBursts = remember { mutableStateListOf<FloatingHeartBurst>() }
 
@@ -157,7 +193,22 @@ fun LiveTvScreen(
     var goLiveCategory by remember { mutableStateOf("Music Showcase") }
     var goLiveDesc by remember { mutableStateOf("") }
     var goLiveMode by remember { mutableStateOf("video") }
+    var goLiveFacing by remember { mutableStateOf("front") }
     var goLiveSubmitting by remember { mutableStateOf(false) }
+
+    // Challenge builder state
+    var chalTitle by remember { mutableStateOf("") }
+    var chalCategory by remember { mutableStateOf("Freestyle") }
+    val selectedContestantUids = remember(selectedBroadcastId) { mutableStateListOf<String>() }
+    var selectedPrizeGiftId by remember(giftCatalog) {
+        mutableStateOf(giftCatalog.firstOrNull()?.id.orEmpty())
+    }
+    var chalSubmitting by remember { mutableStateOf(false) }
+
+    // Song deck / request state
+    var deckSearchQuery by remember { mutableStateOf("") }
+    var customReqTitle by remember { mutableStateOf("") }
+    var customReqArtist by remember { mutableStateOf("") }
 
     val visibleBroadcasts = remember(broadcasts, currentUid) {
         broadcasts.filter { room ->
@@ -165,7 +216,6 @@ fun LiveTvScreen(
         }
     }
 
-    // Automatically open the first active live room when entering Live TV unless the user stepped back to browse
     LaunchedEffect(visibleBroadcasts.size, selectedBroadcastId, userExitedStage) {
         if (selectedBroadcastId.isNullOrBlank() && visibleBroadcasts.isNotEmpty() && !userExitedStage) {
             vm.joinLiveBroadcast(visibleBroadcasts.first().id)
@@ -178,6 +228,30 @@ fun LiveTvScreen(
     }
 
     if (activeRoom != null) {
+        val isActiveHost = currentUid.isNotBlank() && currentUid == activeRoom.artistId
+        val myGuestRecord = remember(guests, currentUid) {
+            guests.firstOrNull { it.uid == currentUid }
+        }
+        val isOnStageLocal = isActiveHost || myGuestRecord?.status == "on_stage"
+        val localMicActive = when {
+            isActiveHost -> activeRoom.hasAudio
+            myGuestRecord?.status == "on_stage" -> !myGuestRecord.micMuted
+            else -> false
+        }
+        val micAmplitude = rememberMicAmplitudeLevel(
+            enabled = isOnStageLocal && localMicActive,
+            hasAudioPermission = mediaPermissions.hasAudio
+        )
+
+        LaunchedEffect(
+            activeRoom.id,
+            activeRoom.nowPlayingTrackId,
+            activeRoom.nowPlayingPaused,
+            stageAudioSyncEnabled
+        ) {
+            vm.syncStageTrackForParticipant(activeRoom, stageAudioSyncEnabled)
+        }
+
         val pagerRooms = remember(visibleBroadcasts, activeRoom.id) {
             if (visibleBroadcasts.any { it.id == activeRoom.id }) visibleBroadcasts else listOf(activeRoom)
         }
@@ -196,13 +270,19 @@ fun LiveTvScreen(
         val triggerHeartBurst: (LiveBroadcastSession) -> Unit = { room ->
             localHeartTapCount += 1
             val burstId = System.nanoTime()
-            val xShift = ((-36)..36).random()
+            val xShift = ((-32)..32).random()
             heartBursts.add(FloatingHeartBurst(burstId, xShift))
             vm.sendLiveHeartTap(room.id)
             scope.launch {
                 delay(900L)
                 heartBursts.removeAll { it.id == burstId }
             }
+        }
+
+        val openGiftSheetFor: (String, String) -> Unit = { targetUid, targetName ->
+            selectedGiftRecipientUid = targetUid
+            selectedGiftRecipientName = targetName
+            showGiftDrawer = true
         }
 
         VerticalPager(
@@ -218,14 +298,29 @@ fun LiveTvScreen(
                     runCatching { commentsListState.animateScrollToItem(comments.lastIndex) }
                 }
             }
+            val isHost = currentUid.isNotBlank() && currentUid == room.artistId
+            val isHostOrAdmin = isHost || (currentProfile?.isPrivilegedAdmin == true)
             val isFollowed = followedIds.contains(room.artistId)
-            val isHostOrAdmin = currentUid.isNotBlank() &&
-                (currentUid == room.artistId || currentProfile?.isPrivilegedAdmin == true)
+            val roomGuests = if (room.id == activeRoom.id) guests else emptyList()
+            val onStageGuests = remember(roomGuests) {
+                roomGuests.filter { it.status == "on_stage" }.take(3)
+            }
+            val pendingRequests = remember(roomGuests) {
+                roomGuests.filter { it.status == "requested" }
+            }
+            val myGuest = remember(roomGuests, currentUid) {
+                roomGuests.firstOrNull { it.uid == currentUid }
+            }
+            val activeChallenge = remember(challenges, room.activeChallengeId, room.id) {
+                if (room.id != activeRoom.id) null
+                else challenges.firstOrNull { it.id == room.activeChallengeId && it.status == "active" }
+                    ?: challenges.firstOrNull { it.status == "active" }
+            }
+            val latestGiftOrWin = remember(comments, room.id) {
+                if (room.id == activeRoom.id) comments.lastOrNull { it.type == "gift" } else null
+            }
             val displayLikes = room.totalLikes.toLong() + if (room.id == activeRoom.id) localHeartTapCount.toLong() else 0L
             val displayViewers = maxOf(room.viewerCount, if (room.id == activeRoom.id) viewers.size else 0)
-            val latestGift = remember(comments) {
-                comments.lastOrNull { it.type == "gift" }
-            }
             val shareLiveUrl = remember(room.id) {
                 "${KamweflexRuntimeConfig.apiBaseUrl.trimEnd('/')}/?broadcast=${room.id}"
             }
@@ -235,14 +330,19 @@ fun LiveTvScreen(
                     .fillMaxSize()
                     .background(Color(0xFF050505))
                     .pointerInput(room.id) {
-                        detectTapGestures(
-                            onDoubleTap = { triggerHeartBurst(room) },
-                            onTap = { triggerHeartBurst(room) }
-                        )
+                        detectTapGestures(onDoubleTap = { triggerHeartBurst(room) })
                     }
             ) {
-                // Full-bleed Portrait Stage Backdrop
-                if (room.thumbnailUrl.isNotBlank()) {
+                // LAYER 1: Portrait 9:16 Video Camera (Host local preview) or Concert Stage Backdrop
+                if (isHost && room.id == activeRoom.id && room.mode != "audio") {
+                    KamweflexPortraitCameraPreview(
+                        useFrontCamera = room.cameraFacing != "back",
+                        enabled = true,
+                        hasCameraPermission = mediaPermissions.hasCamera,
+                        onRequestPermission = mediaPermissions.requestPermissions,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (room.thumbnailUrl.isNotBlank()) {
                     AsyncImage(
                         model = room.thumbnailUrl,
                         contentDescription = room.title,
@@ -254,88 +354,99 @@ fun LiveTvScreen(
                         painter = painterResource(id = R.drawable.kamweflex_logo),
                         contentDescription = room.title,
                         modifier = Modifier
-                            .size(160.dp)
+                            .size(150.dp)
                             .align(Alignment.Center)
-                            .alpha(0.35f)
+                            .alpha(0.32f)
                     )
                 }
 
-                // Atmospheric TikTok Stage Gradient Overlay
+                // Clean TikTok Vertical Stage Scrim for high legibility
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    Color(0xB3000000),
-                                    Color(0x28000000),
-                                    Color(0x66000000),
-                                    Color(0xEC000000)
+                                    Color(0xBF000000),
+                                    Color(0x18000000),
+                                    Color(0x45000000),
+                                    Color(0xEB000000)
                                 )
                             )
                         )
                 )
 
-                // Center Creator Stage Identity
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(horizontal = 24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Box(
+                // Center Stage Identity (when camera preview isn't showing full-screen video OR audio stage)
+                if (!(isHost && room.id == activeRoom.id && room.mode != "audio")) {
+                    Column(
                         modifier = Modifier
-                            .size(92.dp)
-                            .clip(CircleShape)
-                            .border(2.5.dp, palette.danger, CircleShape)
-                            .background(Color(0xFF1A1A1A)),
-                        contentAlignment = Alignment.Center
+                            .align(Alignment.Center)
+                            .padding(horizontal = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        if (room.artistAvatarUrl.isNotBlank()) {
-                            AsyncImage(
-                                model = room.artistAvatarUrl,
-                                contentDescription = room.artistName,
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Crop
-                            )
-                        } else {
-                            Icon(Icons.Default.LiveTv, null, tint = palette.primaryAccent, modifier = Modifier.size(38.dp))
+                        val pulseGlow = if (room.hasAudio) 0.5f + micAmplitude * 0.5f else 0.25f
+                        Box(
+                            modifier = Modifier
+                                .size(92.dp)
+                                .clip(CircleShape)
+                                .border(
+                                    width = if (room.mode == "audio") (2.5.dp + (micAmplitude * 3f).dp) else 2.dp,
+                                    color = palette.primaryAccent.copy(alpha = pulseGlow),
+                                    shape = CircleShape
+                                )
+                                .background(Color(0xCC121212)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (room.artistAvatarUrl.isNotBlank()) {
+                                AsyncImage(
+                                    model = room.artistAvatarUrl,
+                                    contentDescription = room.artistName,
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Crop
+                                )
+                            } else {
+                                Icon(Icons.Default.LiveTv, null, tint = palette.primaryAccent, modifier = Modifier.size(36.dp))
+                            }
                         }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = room.title,
+                            color = Color.White,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 17.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${room.category.ifBlank { room.genre }} · ${if (room.mode == "audio") "Audio Stage" else "Live Video"} · Double tap ❤️",
+                            color = Color(0xFFD4D4D8),
+                            fontSize = 11.sp
+                        )
                     }
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = room.title,
-                        color = Color.White,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 18.sp,
-                        maxLines = 2
-                    )
-                    Text(
-                        text = "${room.category.ifBlank { room.genre }} · Tap for hearts · Swipe up/down",
-                        color = Color(0xFFD0D0D0),
-                        fontSize = 11.sp
-                    )
                 }
 
                 // Floating Heart Bursts
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
-                        .padding(end = 28.dp, bottom = 80.dp)
+                        .padding(end = 26.dp, bottom = 72.dp)
                 ) {
                     heartBursts.forEach { burst ->
                         FloatingHeartAnimatedBadge(burst.offsetX)
                     }
                 }
 
-                // Top TikTok Creator Pill + Viewer Pill + End Live / Back
+                // LAYER 2: TOP SAFE-ZONE HUD (Organized Column — Nothing Clips or Hides)
                 Column(
                     modifier = Modifier
+                        .align(Alignment.TopCenter)
                         .fillMaxWidth()
                         .statusBarsPadding()
                         .displayCutoutPadding()
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    // Row 1: Creator Pill + Live Viewer Pill + End / Back
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -346,14 +457,14 @@ fun LiveTvScreen(
                             modifier = Modifier
                                 .weight(1f, fill = false)
                                 .clip(RoundedCornerShape(50))
-                                .background(Color(0x99000000))
-                                .padding(start = 5.dp, end = 8.dp, top = 4.dp, bottom = 4.dp)
+                                .background(Color(0xA6000000))
+                                .padding(start = 4.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(34.dp)
+                                    .size(32.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFF282828))
+                                    .background(Color(0xFF222222))
                                     .clickable { vm.openArtistProfile(room.artistId, room.artistName) },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -365,10 +476,10 @@ fun LiveTvScreen(
                                         contentScale = ContentScale.Crop
                                     )
                                 } else {
-                                    Icon(Icons.Default.LiveTv, null, tint = palette.primaryAccent, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Default.LiveTv, null, tint = palette.primaryAccent, modifier = Modifier.size(16.dp))
                                 }
                             }
-                            Spacer(Modifier.width(7.dp))
+                            Spacer(Modifier.width(6.dp))
                             Column(
                                 modifier = Modifier
                                     .weight(1f, fill = false)
@@ -385,36 +496,33 @@ fun LiveTvScreen(
                                     )
                                     if (room.artistVerified) {
                                         Spacer(Modifier.width(3.dp))
-                                        Icon(Icons.Default.Verified, null, tint = palette.primaryAccent, modifier = Modifier.size(12.dp))
+                                        Icon(Icons.Default.Verified, null, tint = palette.primaryAccent, modifier = Modifier.size(11.dp))
                                     }
                                 }
                                 Text(
-                                    text = "${formatCompactCount(displayLikes)} hearts · ${room.totalGiftsCoins.toInt()} KM gifts",
+                                    text = "${formatCompactCount(displayLikes)} ❤️ · ${room.totalGiftsCoins.toInt()} KM",
                                     color = palette.secondaryAccent,
                                     fontSize = 10.sp,
                                     maxLines = 1
                                 )
                             }
-                            if (currentUid != room.artistId) {
-                                Spacer(Modifier.width(8.dp))
+                            if (!isHost) {
+                                Spacer(Modifier.width(6.dp))
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(50))
-                                        .background(if (isFollowed) Color(0xFF333333) else palette.danger)
+                                        .background(if (isFollowed) Color(0xFF2E2E2E) else palette.primaryAccent)
                                         .clickable {
-                                            if (vm.currentUser.value == null) {
-                                                vm.openAuthModal(true)
-                                            } else {
-                                                scope.launch {
-                                                    vm.repository.toggleFollowArtist(room.artistId, room.artistName)
-                                                }
+                                            if (vm.currentUser.value == null) vm.openAuthModal(true)
+                                            else scope.launch {
+                                                vm.repository.toggleFollowArtist(room.artistId, room.artistName)
                                             }
                                         }
-                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
                                 ) {
                                     Text(
                                         text = if (isFollowed) "Following" else "+ Follow",
-                                        color = Color.White,
+                                        color = if (isFollowed) Color.White else Color.Black,
                                         fontWeight = FontWeight.ExtraBold,
                                         fontSize = 10.sp
                                     )
@@ -424,97 +532,449 @@ fun LiveTvScreen(
 
                         Spacer(Modifier.width(6.dp))
 
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(50))
                                     .background(palette.danger)
                                     .clickable { showViewersSheet = true }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    .padding(horizontal = 7.dp, vertical = 4.dp)
                             ) {
                                 Text("LIVE", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 9.sp)
-                                Spacer(Modifier.width(5.dp))
-                                Icon(Icons.Default.Visibility, null, tint = Color.White, modifier = Modifier.size(12.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Icon(Icons.Default.Visibility, null, tint = Color.White, modifier = Modifier.size(11.dp))
                                 Spacer(Modifier.width(2.dp))
                                 Text(formatCompactCount(displayViewers.toLong()), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 10.sp)
                             }
                             if (isHostOrAdmin) {
-                                Spacer(Modifier.width(4.dp))
-                                IconButton(
-                                    onClick = { vm.endNativeLiveBroadcast(room.id) },
+                                Box(
                                     modifier = Modifier
-                                        .size(32.dp)
+                                        .size(30.dp)
                                         .clip(CircleShape)
                                         .background(palette.danger)
+                                        .clickable { vm.endNativeLiveBroadcast(room.id) },
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Default.StopCircle, contentDescription = "End Live", tint = Color.White, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Default.StopCircle, contentDescription = "End Live", tint = Color.White, modifier = Modifier.size(17.dp))
                                 }
                             }
-                            Spacer(Modifier.width(4.dp))
-                            IconButton(
-                                onClick = {
-                                    userExitedStage = true
-                                    vm.leaveLiveBroadcastRoom()
-                                },
+                            Box(
                                 modifier = Modifier
-                                    .size(32.dp)
+                                    .size(30.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0x99000000))
+                                    .background(Color(0xA6000000))
+                                    .clickable {
+                                        userExitedStage = true
+                                        vm.leaveLiveBroadcastRoom()
+                                    },
+                                contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Default.ArrowBack, contentDescription = "Exit Stage", tint = Color.White, modifier = Modifier.size(17.dp))
                             }
                         }
                     }
 
+                    // Row 2: Music Stage Backing Deck Pill (Spinning Song Sync)
+                    if (room.nowPlayingTrackTitle.isNotBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xBF101812))
+                                .border(1.dp, palette.primaryAccent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                .clickable { showMusicDeckModal = true }
+                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color(0xFF1F2937)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (room.nowPlayingCoverUrl.isNotBlank()) {
+                                    AsyncImage(
+                                        model = room.nowPlayingCoverUrl,
+                                        contentDescription = room.nowPlayingTrackTitle,
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                } else {
+                                    Icon(Icons.Default.MusicNote, null, tint = palette.primaryAccent, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = room.nowPlayingTrackTitle,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${room.nowPlayingArtistName.ifBlank { room.artistName }} · ${if (room.nowPlayingPaused) "Paused" else "Stage Deck Live"}",
+                                    color = palette.primaryAccent,
+                                    fontSize = 9.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (isHostOrAdmin) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .background(palette.primaryAccent)
+                                        .clickable { vm.toggleLiveStageTrackPause(room) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (room.nowPlayingPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                                        contentDescription = "Toggle Music",
+                                        tint = Color.Black,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Spacer(Modifier.width(4.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF27272A))
+                                        .clickable { vm.setLiveStageTrack(room, null) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.Close, contentDescription = "Stop Music", tint = Color.White, modifier = Modifier.size(14.dp))
+                                }
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(if (stageAudioSyncEnabled) palette.primaryAccent else Color(0xFF27272A))
+                                        .clickable {
+                                            stageAudioSyncEnabled = !stageAudioSyncEnabled
+                                            if (!stageAudioSyncEnabled) com.kamweflex.app.KamweflexPlaybackBus.pausePlayback()
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = if (stageAudioSyncEnabled) "Audio ON" else "Muted",
+                                        color = if (stageAudioSyncEnabled) Color.Black else Color.White,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 9.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Row 3: On-Board Co-Host / Fan Stage Seats (up to 3 seats — Sized Cleanly, Never Hiding Chat)
+                    if (onStageGuests.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            onStageGuests.forEach { guest ->
+                                val isSelfGuest = guest.uid == currentUid
+                                val tileHeight = 104.dp
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(tileHeight)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color(0xCC111613))
+                                        .border(
+                                            width = 1.dp,
+                                            color = if (isSelfGuest && !guest.micMuted) palette.primaryAccent else Color(0x44FFFFFF),
+                                            shape = RoundedCornerShape(12.dp)
+                                        )
+                                        .clickable {
+                                            if (!isSelfGuest) openGiftSheetFor(guest.uid, guest.displayName)
+                                            else showStageBoardSheet = true
+                                        }
+                                ) {
+                                    if (isSelfGuest && guest.cameraEnabled) {
+                                        KamweflexPortraitCameraPreview(
+                                            useFrontCamera = true,
+                                            enabled = true,
+                                            hasCameraPermission = mediaPermissions.hasCamera,
+                                            onRequestPermission = mediaPermissions.requestPermissions,
+                                            compactTile = true,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(38.dp)
+                                                    .clip(CircleShape)
+                                                    .border(
+                                                        width = if (guest.micMuted) 1.dp else 2.dp,
+                                                        color = if (guest.micMuted) palette.danger else palette.primaryAccent,
+                                                        shape = CircleShape
+                                                    )
+                                                    .background(Color(0xFF1E2923)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (guest.avatarUrl.isNotBlank()) {
+                                                    AsyncImage(
+                                                        model = guest.avatarUrl,
+                                                        contentDescription = guest.displayName,
+                                                        modifier = Modifier.fillMaxSize(),
+                                                        contentScale = ContentScale.Crop
+                                                    )
+                                                } else {
+                                                    Icon(Icons.Default.Group, null, tint = palette.primaryAccent, modifier = Modifier.size(18.dp))
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Top corner seat + mic badge
+                                    Row(
+                                        modifier = Modifier
+                                            .align(Alignment.TopStart)
+                                            .fillMaxWidth()
+                                            .padding(4.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .background(Color(0xB3000000))
+                                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                                        ) {
+                                            Text("#${guest.seatIndex}", color = palette.secondaryAccent, fontSize = 8.sp, fontWeight = FontWeight.ExtraBold)
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(18.dp)
+                                                    .clip(CircleShape)
+                                                    .background(if (guest.micMuted) palette.danger else Color(0xB3000000))
+                                                    .clickable {
+                                                        if (isHostOrAdmin || isSelfGuest) {
+                                                            vm.toggleGuestCamOrMic(room.id, guest.uid, micMuted = !guest.micMuted)
+                                                        }
+                                                    },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (guest.micMuted) Icons.Default.MicOff else Icons.Default.Mic,
+                                                    contentDescription = "Guest Mic",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(11.dp)
+                                                )
+                                            }
+                                            if (isHostOrAdmin) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(18.dp)
+                                                        .clip(CircleShape)
+                                                        .background(Color(0xCC7F1D1D))
+                                                        .clickable { vm.removeStageGuest(room.id, guest.uid) },
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(Icons.Default.Close, contentDescription = "Remove Guest", tint = Color.White, modifier = Modifier.size(11.dp))
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Bottom gradient + name + cheer/gift bar
+                                    Row(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .fillMaxWidth()
+                                            .background(Color(0xB3000000))
+                                            .padding(horizontal = 5.dp, vertical = 3.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = guest.displayName,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 9.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (!isSelfGuest) {
+                                            Text(
+                                                text = "👏${guest.cheersCount}",
+                                                color = palette.primaryAccent,
+                                                fontSize = 8.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                modifier = Modifier
+                                                    .clickable { vm.cheerStageGuest(room.id, guest.uid) }
+                                                    .padding(horizontal = 3.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Row 4: Live Winner-Takes-Gift Music Challenge Card
+                    if (activeChallenge != null) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xCC181308))
+                                .border(1.dp, palette.secondaryAccent.copy(alpha = 0.75f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 9.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                    Icon(Icons.Default.EmojiEvents, null, tint = palette.secondaryAccent, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = "${activeChallenge.category}: ${activeChallenge.title}",
+                                        color = Color.White,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(palette.secondaryAccent)
+                                        .clickable { showChallengeModal = true }
+                                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = "${activeChallenge.giftEmoji} ${activeChallenge.prizeCoins.toInt()} KM",
+                                        color = Color.Black,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 9.sp
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                activeChallenge.contestantUids.forEachIndexed { idx, cUid ->
+                                    val cName = activeChallenge.contestantNames.getOrNull(idx) ?: "Challenger"
+                                    val votes = activeChallenge.contestantVotes[cUid] ?: 0
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color(0x99262626))
+                                            .clickable { vm.voteInLiveChallenge(room.id, activeChallenge.id, cUid) }
+                                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(
+                                            text = cName,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 10.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "$votes votes · Tap",
+                                            color = palette.primaryAccent,
+                                            fontSize = 8.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        if (isHostOrAdmin) {
+                                            Spacer(Modifier.height(2.dp))
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(50))
+                                                    .background(palette.secondaryAccent)
+                                                    .clickable {
+                                                        vm.awardChallengeWinner(room, activeChallenge, cUid, cName)
+                                                    }
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                            ) {
+                                                Text(
+                                                    text = "🏆 Win",
+                                                    color = Color.Black,
+                                                    fontSize = 8.sp,
+                                                    fontWeight = FontWeight.ExtraBold
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Pinned Comment Banner
                     if (room.pinnedCommentText.isNotBlank()) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
-                                .padding(top = 8.dp)
+                                .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(Color(0xB318181B))
                                 .border(1.dp, palette.primaryAccent.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                .clickable { if (isHostOrAdmin) vm.pinLiveComment(room, null) }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
-                            Icon(Icons.Default.PushPin, null, tint = palette.primaryAccent, modifier = Modifier.size(13.dp))
-                            Spacer(Modifier.width(6.dp))
+                            Icon(Icons.Default.PushPin, null, tint = palette.primaryAccent, modifier = Modifier.size(12.dp))
+                            Spacer(Modifier.width(5.dp))
                             Text(
                                 text = "${room.pinnedCommentAuthor.ifBlank { room.artistName }}: ${room.pinnedCommentText}",
                                 color = Color.White,
-                                fontSize = 11.sp,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
                         }
                     }
 
+                    // Compact Celebration Pill (Latest Gift / Challenge Award)
                     AnimatedVisibility(
-                        visible = latestGift != null,
+                        visible = latestGiftOrWin != null,
                         enter = fadeIn(),
                         exit = fadeOut()
                     ) {
-                        if (latestGift != null) {
+                        if (latestGiftOrWin != null) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
-                                    .padding(top = 8.dp)
                                     .clip(RoundedCornerShape(50))
                                     .background(
                                         Brush.horizontalGradient(
-                                            listOf(palette.secondaryAccent.copy(alpha = 0.92f), Color(0xFFF59E0B))
+                                            listOf(palette.secondaryAccent.copy(alpha = 0.94f), Color(0xFFF59E0B))
                                         )
                                     )
-                                    .padding(horizontal = 12.dp, vertical = 5.dp)
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
                             ) {
-                                Text(latestGift.giftIcon.ifBlank { "🎁" }, fontSize = 16.sp)
-                                Spacer(Modifier.width(6.dp))
+                                Text(latestGiftOrWin.giftIcon.ifBlank { "🎁" }, fontSize = 14.sp)
+                                Spacer(Modifier.width(5.dp))
                                 Text(
-                                    text = "${latestGift.userName} · ${latestGift.text}",
+                                    text = "${latestGiftOrWin.userName} · ${latestGiftOrWin.text}",
                                     color = Color.Black,
                                     fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 11.sp,
+                                    fontSize = 10.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -523,191 +983,251 @@ fun LiveTvScreen(
                     }
                 }
 
-                // Bottom Overlay: Floating Chat + Right TikTok Action Rail + Comment Bar
+                // LAYER 3: BOTTOM SAFE-ZONE OVERLAY (Self Controls + Comments + Compact Right Rail + Chat Input)
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(start = 12.dp, end = 12.dp, bottom = 78.dp)
+                        .imePadding()
+                        .padding(start = 10.dp, end = 10.dp, bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.Bottom
-                    ) {
-                        // Left Floating Translucent Comments
-                        LazyColumn(
-                            state = commentsListState,
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                    // Stage Invitation Banner if host invited this fan
+                    if (myGuest?.status == "invited") {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 90.dp, max = 215.dp)
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(palette.primaryAccent)
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
                         ) {
-                            if (comments.isEmpty()) {
-                                item {
-                                    Text(
-                                        text = "Tap the screen for hearts or send a gift & comment to ${room.artistName}!",
-                                        color = Color.White,
-                                        fontSize = 12.sp,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(Color(0x7A000000))
-                                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                                    )
-                                }
-                            } else {
-                                items(comments, key = { it.id }) { msg ->
-                                    val isGift = msg.type == "gift"
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(
-                                                if (isGift) palette.secondaryAccent.copy(alpha = 0.25f)
-                                                else Color(0x88000000)
-                                            )
-                                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                                    ) {
-                                        if (isGift && msg.giftIcon.isNotBlank()) {
-                                            Text(msg.giftIcon, fontSize = 16.sp)
-                                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "${room.artistName} invited you ON BOARD Live Stage!",
+                                color = Color.Black,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 11.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Color.Black)
+                                        .clickable {
+                                            mediaPermissions.requestPermissions()
+                                            vm.acceptStageInvite(room.id, currentUid)
                                         }
-                                        Text(
-                                            text = "${msg.userName}: ",
-                                            color = if (isGift) palette.secondaryAccent else palette.primaryAccent,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            fontSize = 12.sp
-                                        )
-                                        Text(
-                                            text = msg.text,
-                                            color = Color.White,
-                                            fontSize = 12.sp
-                                        )
-                                    }
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text("Join Cam/Mic", color = palette.primaryAccent, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
                                 }
-                            }
-                        }
-
-                        Spacer(Modifier.width(10.dp))
-
-                        // Right TikTok Vertical Action Rail (Heart, Gift, Comments, Viewers, Share, Report)
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.padding(bottom = 6.dp)
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Box(
                                     modifier = Modifier
-                                        .size(46.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0x99000000))
-                                        .clickable { triggerHeartBurst(room) },
-                                    contentAlignment = Alignment.Center
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Color(0x33000000))
+                                        .clickable { vm.leaveStageSeat(room.id, currentUid) }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
                                 ) {
-                                    Icon(Icons.Default.Favorite, contentDescription = "Heart", tint = Color(0xFFFF2D55), modifier = Modifier.size(26.dp))
-                                }
-                                Text(formatCompactCount(displayLikes), color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(46.dp)
-                                        .clip(CircleShape)
-                                        .background(palette.secondaryAccent)
-                                        .clickable { showGiftDrawer = true },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(Icons.Default.CardGiftcard, contentDescription = "Gift", tint = Color.Black, modifier = Modifier.size(24.dp))
-                                }
-                                Text("Gift", color = palette.secondaryAccent, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
-                            }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0x99000000))
-                                        .clickable {
-                                            if (comments.isNotEmpty()) {
-                                                scope.launch { runCatching { commentsListState.animateScrollToItem(comments.lastIndex) } }
-                                            }
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(Icons.Default.ChatBubble, contentDescription = "Comments", tint = Color.White, modifier = Modifier.size(19.dp))
-                                }
-                                Text(formatCompactCount(comments.size.toLong()), color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0x99000000))
-                                        .clickable { showViewersSheet = true },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(Icons.Default.Group, contentDescription = "Viewers", tint = Color.White, modifier = Modifier.size(19.dp))
-                                }
-                                Text(formatCompactCount(displayViewers.toLong()), color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0x99000000))
-                                        .clickable {
-                                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                                type = "text/plain"
-                                                putExtra(Intent.EXTRA_TEXT, "Watch ${room.artistName} LIVE on Kamweflex!\n$shareLiveUrl")
-                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                            }
-                                            context.startActivity(Intent.createChooser(sendIntent, "Share Live").apply {
-                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                            })
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(Icons.Default.Share, contentDescription = "Share Live", tint = Color.White, modifier = Modifier.size(19.dp))
-                                }
-                                Text("Share", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            }
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0x99000000))
-                                        .clickable {
-                                            if (vm.currentUser.value == null) vm.openAuthModal(true)
-                                            else showReportModal = true
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(Icons.Default.Flag, contentDescription = "Report", tint = Color(0xFFFCA5A5), modifier = Modifier.size(18.dp))
+                                    Text("Decline", color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
                     }
 
-                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        // Left Column: Self Media Controls (for Host / On-Stage Guest) + Compact Live Chat Feed
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (isOnStageLocal) {
+                                val camOn = if (isHost) room.mode != "audio" else (myGuest?.cameraEnabled == true)
+                                val micOn = if (isHost) room.hasAudio else (myGuest?.micMuted == false)
+                                Row(
+                                    modifier = Modifier
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    StageQuickControlPill(
+                                        icon = if (micOn) Icons.Default.Mic else Icons.Default.MicOff,
+                                        label = if (micOn) "Mic On" else "Muted",
+                                        active = micOn,
+                                        activeColor = palette.primaryAccent
+                                    ) {
+                                        if (!mediaPermissions.hasAudio) mediaPermissions.requestPermissions()
+                                        if (isHost) vm.toggleHostMicMute(room)
+                                        else vm.toggleGuestCamOrMic(room.id, currentUid, micMuted = micOn)
+                                    }
+                                    StageQuickControlPill(
+                                        icon = if (camOn) Icons.Default.Videocam else Icons.Default.VideocamOff,
+                                        label = if (camOn) "Cam On" else "Cam Off",
+                                        active = camOn,
+                                        activeColor = palette.primaryAccent
+                                    ) {
+                                        if (!mediaPermissions.hasCamera) mediaPermissions.requestPermissions()
+                                        if (isHost) vm.toggleHostVideoCamera(room)
+                                        else vm.toggleGuestCamOrMic(room.id, currentUid, cameraEnabled = !camOn)
+                                    }
+                                    if (isHost && camOn) {
+                                        StageQuickControlPill(
+                                            icon = Icons.Default.Cameraswitch,
+                                            label = "Flip",
+                                            active = true,
+                                            activeColor = Color.White
+                                        ) {
+                                            vm.toggleHostCameraFacing(room)
+                                        }
+                                    }
+                                    if (!isHost) {
+                                        StageQuickControlPill(
+                                            icon = Icons.Default.Close,
+                                            label = "Step Down",
+                                            active = false,
+                                            activeColor = palette.danger
+                                        ) {
+                                            vm.leaveStageSeat(room.id, currentUid)
+                                        }
+                                    }
+                                }
+                            }
 
-                    // Bottom Sleek Chat Input + Copy Link + Gift + Send CTA
+                            LazyColumn(
+                                state = commentsListState,
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 68.dp, max = 152.dp)
+                            ) {
+                                if (comments.isEmpty()) {
+                                    item {
+                                        Text(
+                                            text = "Tap ❤️ for hearts, request a song, or join stage with ${room.artistName}!",
+                                            color = Color.White,
+                                            fontSize = 11.sp,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(Color(0x88000000))
+                                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                } else {
+                                    items(comments, key = { it.id }) { msg ->
+                                        val isGift = msg.type == "gift"
+                                        val isSystem = msg.type == "system"
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(
+                                                    when {
+                                                        isGift -> palette.secondaryAccent.copy(alpha = 0.25f)
+                                                        isSystem -> palette.primaryAccent.copy(alpha = 0.22f)
+                                                        else -> Color(0x88000000)
+                                                    }
+                                                )
+                                                .clickable {
+                                                    if (isHostOrAdmin && !isSystem) {
+                                                        vm.pinLiveComment(room, msg)
+                                                    }
+                                                }
+                                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                        ) {
+                                            if (isGift && msg.giftIcon.isNotBlank()) {
+                                                Text(msg.giftIcon, fontSize = 13.sp)
+                                                Spacer(Modifier.width(4.dp))
+                                            }
+                                            Text(
+                                                text = if (isSystem) msg.text else "${msg.userName}: ${msg.text}",
+                                                color = when {
+                                                    isGift -> palette.secondaryAccent
+                                                    isSystem -> palette.primaryAccent
+                                                    else -> Color.White
+                                                },
+                                                fontWeight = if (isGift || isSystem) FontWeight.Bold else FontWeight.Normal,
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Right TikTok Compact Vertical Action Rail (Sized cleanly so nothing overlaps Top HUD)
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(7.dp),
+                            modifier = Modifier.width(50.dp)
+                        ) {
+                            LiveRailActionButton(
+                                icon = Icons.Default.Favorite,
+                                label = formatCompactCount(displayLikes),
+                                iconTint = Color(0xFFFF2D55),
+                                containerColor = Color(0x99000000)
+                            ) { triggerHeartBurst(room) }
+
+                            LiveRailActionButton(
+                                icon = Icons.Default.CardGiftcard,
+                                label = "Gift",
+                                iconTint = Color.Black,
+                                containerColor = palette.secondaryAccent,
+                                labelColor = palette.secondaryAccent
+                            ) { openGiftSheetFor(room.artistId, room.artistName) }
+
+                            LiveRailActionButton(
+                                icon = Icons.Default.Group,
+                                label = "Board ${onStageGuests.size}/3",
+                                iconTint = if (isHostOrAdmin && pendingRequests.isNotEmpty()) Color.Black else Color.White,
+                                containerColor = if (isHostOrAdmin && pendingRequests.isNotEmpty()) palette.primaryAccent else Color(0x99000000),
+                                labelColor = if (pendingRequests.isNotEmpty()) palette.primaryAccent else Color.White
+                            ) { showStageBoardSheet = true }
+
+                            LiveRailActionButton(
+                                icon = Icons.Default.EmojiEvents,
+                                label = if (activeChallenge != null) "Battle!" else "Battle",
+                                iconTint = if (activeChallenge != null) Color.Black else palette.secondaryAccent,
+                                containerColor = if (activeChallenge != null) palette.secondaryAccent else Color(0x99000000),
+                                labelColor = palette.secondaryAccent
+                            ) { showChallengeModal = true }
+
+                            LiveRailActionButton(
+                                icon = Icons.Default.MusicNote,
+                                label = if (songRequests.any { it.status == "pending" }) "Deck (${songRequests.count { it.status == "pending" }})" else "Music",
+                                iconTint = palette.primaryAccent,
+                                containerColor = Color(0x99000000)
+                            ) { showMusicDeckModal = true }
+
+                            LiveRailActionButton(
+                                icon = Icons.Default.MoreHoriz,
+                                label = "More",
+                                iconTint = Color.White,
+                                containerColor = Color(0x99000000)
+                            ) { showMoreActionsModal = true }
+                        }
+                    }
+
+                    // Bottom Sleek Comment Pill Bar
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(50))
-                            .background(Color(0xB30F0F0F))
-                            .border(1.dp, Color(0x44FFFFFF), RoundedCornerShape(50))
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                            .background(Color(0xBF0E0E0E))
+                            .border(1.dp, Color(0x3DFFFFFF), RoundedCornerShape(50))
+                            .padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         OutlinedTextField(
                             value = commentDraft,
                             onValueChange = { commentDraft = it },
-                            placeholder = { Text("Say something nice...", color = Color(0xFFB3B3B3), fontSize = 13.sp) },
+                            placeholder = { Text("Say something...", color = Color(0xFF9CA3AF), fontSize = 12.sp) },
                             singleLine = true,
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedTextColor = Color.White,
@@ -717,16 +1237,22 @@ fun LiveTvScreen(
                             ),
                             modifier = Modifier.weight(1f)
                         )
-                        IconButton(
-                            onClick = {
-                                clipboardManager.setText(AnnotatedString(shareLiveUrl))
-                                vm.pushToast("Live broadcast link copied!", ToastTone.SUCCESS)
+                        if (!isHost && myGuest == null) {
+                            IconButton(
+                                onClick = {
+                                    mediaPermissions.requestPermissions()
+                                    vm.requestToJoinStage(room.id)
+                                },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(Icons.Default.PersonAdd, contentDescription = "Join Stage", tint = palette.primaryAccent, modifier = Modifier.size(18.dp))
                             }
-                        ) {
-                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy Live Link", tint = Color(0xFFD4D4D8), modifier = Modifier.size(18.dp))
                         }
-                        IconButton(onClick = { showGiftDrawer = true }) {
-                            Icon(Icons.Default.CardGiftcard, contentDescription = "Send Gift", tint = palette.secondaryAccent)
+                        IconButton(
+                            onClick = { openGiftSheetFor(room.artistId, room.artistName) },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(Icons.Default.CardGiftcard, contentDescription = "Gift", tint = palette.secondaryAccent, modifier = Modifier.size(18.dp))
                         }
                         IconButton(
                             onClick = {
@@ -743,16 +1269,39 @@ fun LiveTvScreen(
                                         vm.pushToast(KamweflexFirebase.sanitizeErrorMessage(res.exceptionOrNull()?.message), ToastTone.ERROR)
                                     }
                                 }
-                            }
+                            },
+                            modifier = Modifier.size(34.dp)
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", tint = palette.primaryAccent)
+                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", tint = palette.primaryAccent, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
             }
         }
 
+        // 1. TWO-WAY GIFT DRAWER (Fan -> Artist/Guest, Artist -> Fan/Guest)
         if (showGiftDrawer) {
+            val recipientOptions = remember(activeRoom, guests, viewers, currentUid) {
+                buildList {
+                    if (activeRoom.artistId != currentUid && activeRoom.artistId.isNotBlank()) {
+                        add(GiftRecipientOption(activeRoom.artistId, activeRoom.artistName, "Host Artist"))
+                    }
+                    guests.filter { it.status == "on_stage" && it.uid != currentUid }.forEach { g ->
+                        add(GiftRecipientOption(g.uid, g.displayName, "Stage #${g.seatIndex}"))
+                    }
+                    viewers.filter { it.uid != currentUid && it.uid != activeRoom.artistId }.forEach { v ->
+                        if (none { it.uid == v.uid }) {
+                            add(GiftRecipientOption(v.uid, v.displayName, if (v.role == "artist") "Artist" else "Fan"))
+                        }
+                    }
+                }
+            }
+            val effectiveTargetUid = selectedGiftRecipientUid.takeIf { uid ->
+                uid.isNotBlank() && recipientOptions.any { it.uid == uid }
+            } ?: recipientOptions.firstOrNull()?.uid.orEmpty()
+            val effectiveTargetName = recipientOptions.firstOrNull { it.uid == effectiveTargetUid }?.name
+                ?: selectedGiftRecipientName.ifBlank { activeRoom.artistName }
+
             val giftCategories = remember(giftCatalog) {
                 listOf("All") + giftCatalog.map { it.category.ifBlank { "Popular" } }.distinct()
             }
@@ -760,6 +1309,7 @@ fun LiveTvScreen(
                 if (selectedGiftCategory == "All") giftCatalog
                 else giftCatalog.filter { it.category.equals(selectedGiftCategory, ignoreCase = true) }
             }
+
             Dialog(onDismissRequest = { showGiftDrawer = false }) {
                 Surface(
                     color = palette.surface,
@@ -768,7 +1318,11 @@ fun LiveTvScreen(
                         .fillMaxWidth()
                         .border(1.dp, palette.border, RoundedCornerShape(16.dp))
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .padding(14.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -776,10 +1330,12 @@ fun LiveTvScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Send Gift to ${activeRoom.artistName}",
+                                    text = "Gift $effectiveTargetName",
                                     color = palette.secondaryAccent,
                                     fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 15.sp
+                                    fontSize = 15.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = "Balance: ${(currentProfile?.kmCoins ?: 0.0).toInt()} KM Coins",
@@ -795,6 +1351,44 @@ fun LiveTvScreen(
                             ) {
                                 Text("+ Top Up", color = palette.primaryAccent, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
                             }
+                        }
+
+                        if (recipientOptions.isNotEmpty()) {
+                            Text("Send Gift To (Two-Way Gifting)", color = palette.textMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(4.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                recipientOptions.forEach { rec ->
+                                    val selected = rec.uid == effectiveTargetUid
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(if (selected) palette.secondaryAccent else palette.surfaceElevated)
+                                            .clickable {
+                                                selectedGiftRecipientUid = rec.uid
+                                                selectedGiftRecipientName = rec.name
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                                    ) {
+                                        Text(
+                                            text = "${rec.name} (${rec.roleLabel})",
+                                            color = if (selected) Color.Black else palette.textPrimary,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 10.sp
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = "Waiting for fans or stage guests to join so you can gift them directly!",
+                                color = palette.textMuted,
+                                fontSize = 11.sp
+                            )
                         }
 
                         Row(
@@ -827,39 +1421,33 @@ fun LiveTvScreen(
                             items(visibleGifts, key = { it.id }) { gift ->
                                 Column(
                                     modifier = Modifier
-                                        .width(96.dp)
+                                        .width(92.dp)
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(palette.surfaceElevated)
                                         .clickable {
-                                            if (vm.currentUser.value == null) {
-                                                showGiftDrawer = false
-                                                vm.openAuthModal(true)
+                                            if (effectiveTargetUid.isBlank()) {
+                                                vm.pushToast("Wait for a participant to gift.", ToastTone.WARNING)
                                                 return@clickable
                                             }
-                                            scope.launch {
-                                                val res = vm.repository.sendLiveGift(activeRoom, gift)
-                                                if (res.isSuccess) {
-                                                    vm.pushToast("Sent ${gift.iconEmoji} ${gift.name}!", ToastTone.SUCCESS)
-                                                    showGiftDrawer = false
-                                                } else {
-                                                    vm.pushToast(
-                                                        KamweflexFirebase.sanitizeErrorMessage(res.exceptionOrNull()?.message),
-                                                        ToastTone.WARNING
-                                                    )
-                                                }
+                                            vm.sendTwoWayLiveGift(
+                                                broadcast = activeRoom,
+                                                gift = gift,
+                                                recipientUid = effectiveTargetUid,
+                                                recipientName = effectiveTargetName
+                                            ) { ok ->
+                                                if (ok) showGiftDrawer = false
                                             }
                                         }
                                         .padding(10.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
-                                    Text(gift.iconEmoji, fontSize = 26.sp)
+                                    Text(gift.iconEmoji, fontSize = 24.sp)
                                     Spacer(Modifier.height(4.dp))
-                                    Text(gift.name, color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
-                                    Text("${gift.priceCoins.toInt()} KM", color = palette.secondaryAccent, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                                    Text(gift.name, color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1)
+                                    Text("${gift.priceCoins.toInt()} KM", color = palette.secondaryAccent, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
                                 }
                             }
                         }
-                        Spacer(Modifier.height(10.dp))
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                             TextButton(onClick = { showGiftDrawer = false }) {
                                 Text("Close", color = palette.textMuted)
@@ -870,7 +1458,645 @@ fun LiveTvScreen(
             }
         }
 
+        // 2. ON-BOARD STAGE GUESTS & INVITES DIALOG (Bring 2–3 people onto stage)
+        if (showStageBoardSheet) {
+            val isHostOrAdmin = currentUid.isNotBlank() &&
+                (currentUid == activeRoom.artistId || currentProfile?.isPrivilegedAdmin == true)
+            val onStageList = guests.filter { it.status == "on_stage" }
+            val requestsList = guests.filter { it.status == "requested" }
+            val myGuest = guests.firstOrNull { it.uid == currentUid }
+            val availableWatchers = viewers.filter { v ->
+                v.uid != activeRoom.artistId && guests.none { it.uid == v.uid && (it.status == "on_stage" || it.status == "invited") }
+            }
+
+            Dialog(onDismissRequest = { showStageBoardSheet = false }) {
+                Surface(
+                    color = palette.surface,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .padding(14.dp)
+                            .heightIn(max = 500.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text("Live Stage Board (${onStageList.size}/3)", color = palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                                Text("Bring up to 3 co-hosts or fans on stage", color = palette.textMuted, fontSize = 11.sp)
+                            }
+                            IconButton(onClick = { showStageBoardSheet = false }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "Close", tint = palette.textMuted)
+                            }
+                        }
+
+                        if (!isHostOrAdmin) {
+                            if (myGuest?.status == "invited") {
+                                Button(
+                                    onClick = {
+                                        mediaPermissions.requestPermissions()
+                                        vm.acceptStageInvite(activeRoom.id, currentUid)
+                                        showStageBoardSheet = false
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Accept Invite & Go On Stage", fontWeight = FontWeight.ExtraBold)
+                                }
+                            } else if (myGuest?.status == "on_stage") {
+                                OutlinedButton(
+                                    onClick = { vm.leaveStageSeat(activeRoom.id, currentUid) },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Leave Stage Seat", color = palette.danger, fontWeight = FontWeight.Bold)
+                                }
+                            } else {
+                                Button(
+                                    enabled = myGuest?.status != "requested",
+                                    onClick = {
+                                        mediaPermissions.requestPermissions()
+                                        vm.requestToJoinStage(activeRoom.id)
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = if (myGuest?.status == "requested") "Request Pending..." else "Request to Join Live Stage",
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
+                            }
+                        }
+
+                        if (onStageList.isNotEmpty()) {
+                            Text("Currently On Stage", color = palette.primaryAccent, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                            onStageList.forEach { g ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(palette.surfaceElevated)
+                                        .padding(8.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("#${g.seatIndex} ${g.displayName}", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                        Text("${if (g.micMuted) "Mic Muted" else "Mic Live"} · ${g.cheersCount} cheers", color = palette.textMuted, fontSize = 10.sp)
+                                    }
+                                    if (g.uid != currentUid) {
+                                        TextButton(onClick = {
+                                            showStageBoardSheet = false
+                                            openGiftSheetFor(g.uid, g.displayName)
+                                        }) {
+                                            Text("Gift", color = palette.secondaryAccent, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp)
+                                        }
+                                    }
+                                    if (isHostOrAdmin || g.uid == currentUid) {
+                                        IconButton(onClick = { vm.toggleGuestCamOrMic(activeRoom.id, g.uid, micMuted = !g.micMuted) }) {
+                                            Icon(if (g.micMuted) Icons.Default.MicOff else Icons.Default.Mic, null, tint = if (g.micMuted) palette.danger else palette.primaryAccent, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                    if (isHostOrAdmin) {
+                                        IconButton(onClick = { vm.removeStageGuest(activeRoom.id, g.uid) }) {
+                                            Icon(Icons.Default.Close, null, tint = palette.danger, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (isHostOrAdmin && requestsList.isNotEmpty()) {
+                            Text("Stage Requests", color = palette.secondaryAccent, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                            requestsList.forEach { req ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(palette.surfaceElevated)
+                                        .padding(8.dp)
+                                ) {
+                                    Text(req.displayName, color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                                    Button(
+                                        onClick = {
+                                            vm.inviteOrApproveStageGuest(activeRoom, req.uid, req.displayName, req.avatarUrl, req.role, putDirectlyOnStage = true)
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
+                                        modifier = Modifier.height(30.dp)
+                                    ) {
+                                        Text("Put On Stage", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                                    }
+                                }
+                            }
+                        }
+
+                        if (isHostOrAdmin) {
+                            Text("Invite Viewers On Stage", color = palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                            if (availableWatchers.isEmpty()) {
+                                Text("Audience members watching this room appear here for one-tap stage invites.", color = palette.textMuted, fontSize = 11.sp)
+                            } else {
+                                availableWatchers.forEach { v ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(palette.surfaceElevated)
+                                            .padding(8.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(v.displayName, color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                            Text(v.role.uppercase(), color = palette.primaryAccent, fontSize = 10.sp)
+                                        }
+                                        Button(
+                                            onClick = {
+                                                vm.inviteOrApproveStageGuest(activeRoom, v.uid, v.displayName, v.avatarUrl, v.role, putDirectlyOnStage = true)
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
+                                            modifier = Modifier.height(30.dp)
+                                        ) {
+                                            Text("+ Stage", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. MUSIC CHALLENGE DIALOG (Pick 2–3 Challengers + Gift Prize, Vote & Crown Winner)
+        if (showChallengeModal) {
+            val isHostOrAdmin = currentUid.isNotBlank() &&
+                (currentUid == activeRoom.artistId || currentProfile?.isPrivilegedAdmin == true)
+            val currentChallenge = challenges.firstOrNull { it.id == activeRoom.activeChallengeId && it.status == "active" }
+                ?: challenges.firstOrNull { it.status == "active" }
+            val candidatePeople = remember(activeRoom, guests, viewers) {
+                buildList<Pair<String, String>> {
+                    guests.filter { it.status == "on_stage" }.forEach { g -> add(g.uid to "${g.displayName} (On Stage)") }
+                    viewers.filter { it.uid != activeRoom.artistId }.forEach { v ->
+                        if (none { it.first == v.uid }) add(v.uid to v.displayName)
+                    }
+                    if (activeRoom.artistId.isNotBlank() && none { it.first == activeRoom.artistId }) {
+                        add(activeRoom.artistId to "${activeRoom.artistName} (Host)")
+                    }
+                }
+            }
+            val prizeGift = giftCatalog.firstOrNull { it.id == selectedPrizeGiftId } ?: giftCatalog.firstOrNull()
+
+            Dialog(onDismissRequest = { if (!chalSubmitting) showChallengeModal = false }) {
+                Surface(
+                    color = palette.surface,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .padding(14.dp)
+                            .heightIn(max = 520.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Music Challenge Battle", color = palette.secondaryAccent, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                            IconButton(onClick = { showChallengeModal = false }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "Close", tint = palette.textMuted)
+                            }
+                        }
+
+                        if (currentChallenge != null) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(palette.surfaceElevated)
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "${currentChallenge.category}: ${currentChallenge.title}",
+                                    color = palette.textPrimary,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 14.sp
+                                )
+                                Text(
+                                    text = "Prize: ${currentChallenge.giftEmoji} ${currentChallenge.giftName} (${currentChallenge.prizeCoins.toInt()} KM Coins)",
+                                    color = palette.secondaryAccent,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                )
+                                currentChallenge.contestantUids.forEachIndexed { idx, cUid ->
+                                    val cName = currentChallenge.contestantNames.getOrNull(idx) ?: "Challenger"
+                                    val votes = currentChallenge.contestantVotes[cUid] ?: 0
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(palette.surface)
+                                            .padding(8.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(cName, color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                            Text("$votes audience votes", color = palette.primaryAccent, fontSize = 11.sp)
+                                        }
+                                        OutlinedButton(
+                                            onClick = { vm.voteInLiveChallenge(activeRoom.id, currentChallenge.id, cUid) },
+                                            contentPadding = PaddingValues(horizontal = 8.dp),
+                                            modifier = Modifier.height(30.dp)
+                                        ) {
+                                            Text("Vote", color = palette.primaryAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                        if (isHostOrAdmin) {
+                                            Spacer(Modifier.width(4.dp))
+                                            Button(
+                                                onClick = {
+                                                    vm.awardChallengeWinner(activeRoom, currentChallenge, cUid, cName) { ok ->
+                                                        if (ok) showChallengeModal = false
+                                                    }
+                                                },
+                                                colors = ButtonDefaults.buttonColors(containerColor = palette.secondaryAccent, contentColor = Color.Black),
+                                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                                modifier = Modifier.height(30.dp)
+                                            ) {
+                                                Text("🏆 Crown", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                                            }
+                                        }
+                                    }
+                                }
+                                if (isHostOrAdmin) {
+                                    TextButton(onClick = { vm.cancelLiveChallenge(activeRoom.id, currentChallenge.id) }) {
+                                        Text("Cancel Challenge", color = palette.danger, fontSize = 11.sp)
+                                    }
+                                }
+                            }
+                        } else if (isHostOrAdmin) {
+                            OutlinedTextField(
+                                value = chalTitle,
+                                onValueChange = { chalTitle = it },
+                                label = { Text("Challenge Title (e.g. 16-Bar Freestyle)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Text("Style", color = palette.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf("Freestyle", "Vocal Duel", "Beat Battle", "Acoustic Cover", "Lyric Clash").forEach { cat ->
+                                    val selected = chalCategory == cat
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(if (selected) palette.primaryAccent else palette.surfaceElevated)
+                                            .clickable { chalCategory = cat }
+                                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                                    ) {
+                                        Text(cat, color = if (selected) Color.Black else palette.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                            Text("Pick 2 or 3 Contestants (${selectedContestantUids.size}/3)", color = palette.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            if (candidatePeople.size < 2) {
+                                Text(
+                                    text = "Bring 2 or 3 co-hosts/fans on board or wait for viewers to join so you can pair them in a battle!",
+                                    color = palette.warning,
+                                    fontSize = 11.sp
+                                )
+                            } else {
+                                candidatePeople.forEach { (uid, label) ->
+                                    val chosen = selectedContestantUids.contains(uid)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (chosen) palette.primaryAccent.copy(alpha = 0.2f) else palette.surfaceElevated)
+                                            .clickable {
+                                                if (chosen) selectedContestantUids.remove(uid)
+                                                else if (selectedContestantUids.size < 3) selectedContestantUids.add(uid)
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.CheckCircle,
+                                            contentDescription = null,
+                                            tint = if (chosen) palette.primaryAccent else palette.textMuted,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(label, color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    }
+                                }
+                            }
+
+                            Text("Winner Gift Prize (Balance ${(currentProfile?.kmCoins ?: 0.0).toInt()} KM)", color = palette.secondaryAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(giftCatalog, key = { it.id }) { g ->
+                                    val chosen = prizeGift?.id == g.id
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier
+                                            .width(82.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (chosen) palette.secondaryAccent else palette.surfaceElevated)
+                                            .clickable { selectedPrizeGiftId = g.id }
+                                            .padding(6.dp)
+                                    ) {
+                                        Text(g.iconEmoji, fontSize = 20.sp)
+                                        Text(g.name, color = if (chosen) Color.Black else palette.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                        Text("${g.priceCoins.toInt()} KM", color = if (chosen) Color.Black else palette.secondaryAccent, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
+                                    }
+                                }
+                            }
+
+                            Button(
+                                enabled = !chalSubmitting && selectedContestantUids.size in 2..3 && prizeGift != null,
+                                onClick = {
+                                    val chosenGift = prizeGift ?: return@Button
+                                    val pairs = selectedContestantUids.mapNotNull { uid ->
+                                        val cleanLabel = candidatePeople.firstOrNull { it.first == uid }?.second
+                                            ?.replace(" (On Stage)", "")
+                                            ?.replace(" (Host)", "")
+                                        cleanLabel?.let { uid to it }
+                                    }
+                                    chalSubmitting = true
+                                    vm.createLiveMusicChallenge(activeRoom, chalTitle, chalCategory, pairs, chosenGift) { ok ->
+                                        chalSubmitting = false
+                                        if (ok) {
+                                            chalTitle = ""
+                                            selectedContestantUids.clear()
+                                            showChallengeModal = false
+                                        }
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = palette.secondaryAccent, contentColor = Color.Black),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = if (chalSubmitting) "Launching..." else "Start Challenge (${selectedContestantUids.size} Challengers)",
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = "When the artist launches a music battle between stage guests, you can vote here and watch the winner claim the gift prize!",
+                                color = palette.textMuted,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. MUSIC STAGE DECK & FAN SONG REQUESTS DIALOG
+        if (showMusicDeckModal) {
+            val isHostOrAdmin = currentUid.isNotBlank() &&
+                (currentUid == activeRoom.artistId || currentProfile?.isPrivilegedAdmin == true)
+            val filteredCatalog = remember(catalogTracks, deckSearchQuery) {
+                val q = deckSearchQuery.trim()
+                if (q.isEmpty()) catalogTracks.take(25)
+                else catalogTracks.filter {
+                    it.title.contains(q, ignoreCase = true) || it.artistName.contains(q, ignoreCase = true)
+                }.take(25)
+            }
+
+            Dialog(onDismissRequest = { showMusicDeckModal = false }) {
+                Surface(
+                    color = palette.surface,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .padding(14.dp)
+                            .heightIn(max = 520.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.QueueMusic, null, tint = palette.primaryAccent, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Live Music Stage Deck", color = palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                            }
+                            IconButton(onClick = { showMusicDeckModal = false }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "Close", tint = palette.textMuted)
+                            }
+                        }
+
+                        if (!isHostOrAdmin) {
+                            OutlinedTextField(
+                                value = customReqTitle,
+                                onValueChange = { customReqTitle = it },
+                                label = { Text("Request a song title") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedTextField(
+                                    value = customReqArtist,
+                                    onValueChange = { customReqArtist = it },
+                                    label = { Text("Artist (optional)") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Button(
+                                    enabled = customReqTitle.trim().isNotBlank(),
+                                    onClick = {
+                                        vm.submitLiveSongRequest(activeRoom.id, customReqTitle, customReqArtist) { ok ->
+                                            if (ok) {
+                                                customReqTitle = ""
+                                                customReqArtist = ""
+                                            }
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black)
+                                ) {
+                                    Text("Request", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                                }
+                            }
+                        }
+
+                        if (songRequests.isNotEmpty()) {
+                            Text("Fan Song Requests (${songRequests.count { it.status == "pending" }} pending)", color = palette.secondaryAccent, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                            songRequests.take(10).forEach { req ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(palette.surfaceElevated)
+                                        .padding(8.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(req.trackTitle, color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1)
+                                        Text("By ${req.requesterName} · ${req.status.uppercase()}", color = palette.textMuted, fontSize = 10.sp)
+                                    }
+                                    if (isHostOrAdmin && req.status == "pending") {
+                                        Button(
+                                            onClick = { vm.updateSongRequestStatus(activeRoom, req, "played") },
+                                            contentPadding = PaddingValues(horizontal = 8.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
+                                            modifier = Modifier.height(28.dp)
+                                        ) {
+                                            Text("Play", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = deckSearchQuery,
+                            onValueChange = { deckSearchQuery = it },
+                            label = { Text(if (isHostOrAdmin) "Search catalog songs to spin live" else "Pick from Kamweflex catalog") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        filteredCatalog.forEach { tr ->
+                            val isSpinning = activeRoom.nowPlayingTrackId == tr.id && !activeRoom.nowPlayingPaused
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (isSpinning) palette.primaryAccent.copy(alpha = 0.18f) else palette.surfaceElevated)
+                                    .padding(8.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(tr.title, color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(tr.artistName, color = palette.textMuted, fontSize = 10.sp, maxLines = 1)
+                                }
+                                if (isHostOrAdmin) {
+                                    Button(
+                                        onClick = { vm.setLiveStageTrack(activeRoom, tr) },
+                                        contentPadding = PaddingValues(horizontal = 10.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
+                                        modifier = Modifier.height(28.dp)
+                                    ) {
+                                        Text(if (isSpinning) "Playing" else "Spin", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                                    }
+                                } else {
+                                    OutlinedButton(
+                                        onClick = {
+                                            vm.submitLiveSongRequest(activeRoom.id, tr.title, tr.artistName, tr.id)
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp),
+                                        modifier = Modifier.height(28.dp)
+                                    ) {
+                                        Text("Request", color = palette.primaryAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. MORE STAGE ACTIONS SHEET (Share, Copy Link, Watchers, Report)
+        if (showMoreActionsModal) {
+            val shareLiveUrl = "${KamweflexRuntimeConfig.apiBaseUrl.trimEnd('/')}/?broadcast=${activeRoom.id}"
+            Dialog(onDismissRequest = { showMoreActionsModal = false }) {
+                Surface(
+                    color = palette.surface,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Stage Options", color = palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                        Button(
+                            onClick = {
+                                showMoreActionsModal = false
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, "Watch ${activeRoom.artistName} LIVE on Kamweflex!\n$shareLiveUrl")
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                context.startActivity(Intent.createChooser(sendIntent, "Share Live").apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                })
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Share, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Share Live Room", fontWeight = FontWeight.ExtraBold)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                clipboardManager.setText(AnnotatedString(shareLiveUrl))
+                                vm.pushToast("Live broadcast link copied!", ToastTone.SUCCESS)
+                                showMoreActionsModal = false
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.ContentCopy, null, tint = palette.textPrimary, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Copy Stage Link", color = palette.textPrimary)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                showMoreActionsModal = false
+                                showViewersSheet = true
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Group, null, tint = palette.textPrimary, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("View Audience (${viewers.size})", color = palette.textPrimary)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                showMoreActionsModal = false
+                                if (vm.currentUser.value == null) vm.openAuthModal(true)
+                                else showReportModal = true
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Flag, null, tint = palette.danger, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Report Live Broadcast", color = palette.danger)
+                        }
+                    }
+                }
+            }
+        }
+
         if (showViewersSheet) {
+            val isHostOrAdmin = currentUid.isNotBlank() &&
+                (currentUid == activeRoom.artistId || currentProfile?.isPrivilegedAdmin == true)
             Dialog(onDismissRequest = { showViewersSheet = false }) {
                 Surface(
                     color = palette.surface,
@@ -896,7 +2122,7 @@ fun LiveTvScreen(
                         } else {
                             LazyColumn(
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.heightIn(max = 280.dp)
+                                modifier = Modifier.heightIn(max = 300.dp)
                             ) {
                                 items(viewers, key = { it.uid }) { viewer ->
                                     Row(
@@ -929,6 +2155,32 @@ fun LiveTvScreen(
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(viewer.displayName, color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
                                             Text(viewer.role.uppercase(), color = palette.primaryAccent, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                        if (viewer.uid != currentUid) {
+                                            TextButton(
+                                                onClick = {
+                                                    showViewersSheet = false
+                                                    openGiftSheetFor(viewer.uid, viewer.displayName)
+                                                }
+                                            ) {
+                                                Text("Gift", color = palette.secondaryAccent, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp)
+                                            }
+                                        }
+                                        if (isHostOrAdmin && viewer.uid != activeRoom.artistId) {
+                                            TextButton(
+                                                onClick = {
+                                                    vm.inviteOrApproveStageGuest(
+                                                        activeRoom,
+                                                        viewer.uid,
+                                                        viewer.displayName,
+                                                        viewer.avatarUrl,
+                                                        viewer.role,
+                                                        putDirectlyOnStage = true
+                                                    )
+                                                }
+                                            ) {
+                                                Text("+ Stage", color = palette.primaryAccent, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp)
+                                            }
                                         }
                                     }
                                 }
@@ -1029,12 +2281,15 @@ fun LiveTvScreen(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text("Live TV", color = palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 24.sp)
-                Text("Only live stages on air right now", color = palette.textMuted, fontSize = 12.sp)
+                Text("Portrait Music Stages, Co-Host Battles & Live Gifting", color = palette.textMuted, fontSize = 11.sp)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (currentProfile != null && (currentProfile.role == "artist" || currentProfile.isPrivilegedAdmin || currentProfile.artistVerified)) {
                     Button(
-                        onClick = { showGoLiveModal = true },
+                        onClick = {
+                            mediaPermissions.requestPermissions()
+                            showGoLiveModal = true
+                        },
                         shape = RoundedCornerShape(50),
                         colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
@@ -1179,9 +2434,13 @@ fun LiveTvScreen(
                     .fillMaxWidth()
                     .border(1.dp, palette.border, RoundedCornerShape(16.dp))
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text("Start Live Broadcast", color = palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
-                    Spacer(Modifier.height(10.dp))
+                Column(
+                    modifier = Modifier
+                        .padding(16.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("Start Portrait Music Live", color = palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
                     OutlinedTextField(
                         value = goLiveTitle,
                         onValueChange = { goLiveTitle = it },
@@ -1189,24 +2448,21 @@ fun LiveTvScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
                         value = goLiveCategory,
                         onValueChange = { goLiveCategory = it },
-                        label = { Text("Category (e.g. Acoustic, Studio, Q&A)") },
+                        label = { Text("Category (e.g. Freestyle, Acoustic, Studio)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
                         value = goLiveDesc,
                         onValueChange = { goLiveDesc = it },
                         label = { Text("Description") },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("video" to "Video Stage", "audio" to "Audio Stage").forEach { (m, lbl) ->
+                        listOf("video" to "Portrait Video", "audio" to "Audio Stage").forEach { (m, lbl) ->
                             val active = goLiveMode == m
                             Box(
                                 modifier = Modifier
@@ -1221,7 +2477,24 @@ fun LiveTvScreen(
                             }
                         }
                     }
-                    Spacer(Modifier.height(12.dp))
+                    if (goLiveMode == "video") {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("front" to "Front Camera", "back" to "Back Camera").forEach { (f, lbl) ->
+                                val active = goLiveFacing == f
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(if (active) palette.secondaryAccent else palette.surfaceElevated)
+                                        .clickable { goLiveFacing = f }
+                                        .padding(vertical = 7.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(lbl, color = if (active) Color.Black else palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         TextButton(onClick = { if (!goLiveSubmitting) showGoLiveModal = false }) {
                             Text("Cancel", color = palette.textMuted)
@@ -1230,9 +2503,12 @@ fun LiveTvScreen(
                         Button(
                             enabled = !goLiveSubmitting && goLiveTitle.trim().length >= 3,
                             onClick = {
+                                if (goLiveMode == "video" && !mediaPermissions.hasCamera) {
+                                    mediaPermissions.requestPermissions()
+                                }
                                 goLiveSubmitting = true
                                 userExitedStage = false
-                                vm.startNativeLiveBroadcast(goLiveTitle, goLiveCategory, goLiveDesc, goLiveMode) { ok, _ ->
+                                vm.startNativeLiveBroadcast(goLiveTitle, goLiveCategory, goLiveDesc, goLiveMode, goLiveFacing) { ok, _ ->
                                     goLiveSubmitting = false
                                     if (ok) {
                                         showGoLiveModal = false
@@ -1253,6 +2529,61 @@ fun LiveTvScreen(
 }
 
 @Composable
+private fun LiveRailActionButton(
+    icon: ImageVector,
+    label: String,
+    iconTint: Color,
+    containerColor: Color,
+    labelColor: Color = Color.White,
+    onClick: () -> Unit
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(containerColor)
+                .clickable { onClick() },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = label, tint = iconTint, modifier = Modifier.size(19.dp))
+        }
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = label,
+            color = labelColor,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun StageQuickControlPill(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    activeColor: Color,
+    onClick: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (active) activeColor.copy(alpha = 0.22f) else Color(0xAA261212))
+            .border(1.dp, if (active) activeColor.copy(alpha = 0.7f) else Color(0xFFEF4444), RoundedCornerShape(50))
+            .clickable { onClick() }
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+    ) {
+        Icon(icon, contentDescription = label, tint = if (active) activeColor else Color(0xFFFCA5A5), modifier = Modifier.size(13.dp))
+        Spacer(Modifier.width(4.dp))
+        Text(label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
 private fun FloatingHeartAnimatedBadge(offsetX: Int) {
     var started by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { started = true }
@@ -1268,7 +2599,7 @@ private fun FloatingHeartAnimatedBadge(offsetX: Int) {
     )
     Text(
         text = "❤️",
-        fontSize = 26.sp,
+        fontSize = 24.sp,
         modifier = Modifier
             .offset { IntOffset(offsetX, riseDp.roundToInt()) }
             .alpha(fade)

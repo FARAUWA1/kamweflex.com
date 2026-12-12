@@ -984,11 +984,11 @@ async function listExistingVaultChunkIndicesViaRest(
   try {
     const idToken = await getFreshAuthTokenForUpload(false);
     const dbSegment = encodeURIComponent(FIREBASE_DB_ID || '(default)');
-    const listUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    const runQueryUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
       FIREBASE_PROJECT_ID
     )}/databases/${dbSegment}/documents/mediaFiles/${encodeURIComponent(
       mediaId
-    )}/chunks?pageSize=200&mask.fieldPaths=index&key=${encodeURIComponent(firebaseConfig.apiKey)}`;
+    )}:runQuery?key=${encodeURIComponent(firebaseConfig.apiKey)}`;
 
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 8000);
@@ -996,18 +996,36 @@ async function listExistingVaultChunkIndicesViaRest(
     signal?.addEventListener('abort', onAbort, { once: true });
 
     try {
-      const resp = await fetch(listUrl, {
-        method: 'GET',
-        headers: { Authorization: `Bearer ${idToken}` },
+      const resp = await fetch(runQueryUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          structuredQuery: {
+            from: [{ collectionId: 'chunks' }],
+            select: { fields: [{ fieldPath: 'index' }] },
+            where: {
+              fieldFilter: {
+                field: { fieldPath: 'uploaderId' },
+                op: 'EQUAL',
+                value: { stringValue: auth.currentUser.uid },
+              },
+            },
+            limit: 200,
+          },
+        }),
         cache: 'no-store',
         signal: controller.signal,
       });
       if (!resp.ok) return existing;
-      const json = (await resp.json().catch(() => null)) as {
-        documents?: Array<{ name?: string }>;
-      } | null;
-      for (const docItem of json?.documents || []) {
-        const match = String(docItem.name || '').match(/\/chunk_(\d+)$/);
+      const rows = (await resp.json().catch(() => null)) as Array<{
+        document?: { name?: string };
+      }> | null;
+      if (!Array.isArray(rows)) return existing;
+      for (const row of rows) {
+        const match = String(row.document?.name || '').match(/\/chunk_(\d+)$/);
         if (match?.[1]) {
           existing.add(Number(match[1]));
         }
@@ -1158,9 +1176,9 @@ async function uploadToPermanentMediaVault(
 
   const safeFileName =
     (file.name || 'media_file').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 140) || 'media_file';
-  const mediaId = buildDeterministicUploadId(folder, file, opts.uploadId);
-  const storagePath = `firestore://mediaFiles/${mediaId}`;
-  const manifestRef = doc(db, 'mediaFiles', mediaId);
+  let mediaId = buildDeterministicUploadId(folder, file, opts.uploadId);
+  let storagePath = `firestore://mediaFiles/${mediaId}`;
+  let manifestRef = doc(db, 'mediaFiles', mediaId);
 
   emitUploadTelemetry(opts, {
     uploadId: mediaId,
@@ -1225,6 +1243,12 @@ async function uploadToPermanentMediaVault(
           existingChunkIndices = await listExistingVaultChunkIndicesViaRest(mediaId, opts.signal);
         }
       }
+      // If an existing document occupies this ID with mismatched size/status/owner, allocate a fresh unique vault ID
+      if (!manifestAlreadyCreated) {
+        mediaId = buildDeterministicUploadId(folder, file);
+        storagePath = `firestore://mediaFiles/${mediaId}`;
+        manifestRef = doc(db, 'mediaFiles', mediaId);
+      }
     }
   }
 
@@ -1251,23 +1275,77 @@ async function uploadToPermanentMediaVault(
         'SDK manifest write timed out; switching to direct HTTPS transfer.'
       );
     } catch {
-      await commitFirestoreDocumentViaRest({
-        pathSegments: ['mediaFiles', mediaId],
-        fields: {
-          id: { stringValue: mediaId },
-          folder: { stringValue: folder },
-          fileName: { stringValue: safeFileName },
-          mimeType: { stringValue: mimeType },
-          sizeBytes: { integerValue: String(totalBytes) },
-          chunkCount: { integerValue: String(chunkCount) },
-          status: { stringValue: 'uploading' },
-          uploaderId: { stringValue: ownerUid },
-          storagePath: { stringValue: storagePath },
-        },
-        serverTimestampFields: ['createdAt', 'updatedAt'],
-        timeoutMs: 12_000,
-        signal: opts.signal,
-      });
+      const afterTimeout = await fetchFirestoreDocumentViaRest<{
+        status?: string;
+        sizeBytes?: number;
+        uploaderId?: string;
+        chunkCount?: number;
+      }>(['mediaFiles', mediaId], auth.currentUser, 6000);
+
+      let skipRestCreate = false;
+      if (afterTimeout.status === 'found') {
+        const mData = afterTimeout.data;
+        if (mData.uploaderId === ownerUid && Number(mData.sizeBytes) === totalBytes) {
+          if (mData.status === 'ready') {
+            emitUploadTelemetry(opts, {
+              uploadId: mediaId,
+              fileName: file.name,
+              fileSizeBytes: totalBytes,
+              bytesTransferred: totalBytes,
+              totalBytes,
+              percent: 100,
+              speedBytesPerSec: 0,
+              etaSeconds: 0,
+              stage: 'completed',
+              statusText: 'Media file verified on cloud.',
+              storageKind: 'firestore_vault',
+            });
+            return {
+              url: `/api/media/${mediaId}`,
+              downloadUrl: `/api/media/${mediaId}`,
+              storagePath,
+              objectPath: mediaId,
+              storageKind: 'firestore_vault',
+              uploadId: mediaId,
+              fileName: file.name,
+              contentType: mimeType,
+              sizeBytes: totalBytes,
+              fileSizeBytes: totalBytes,
+              mimeType,
+              createdAt: createdAtIso,
+            };
+          }
+          if (mData.status === 'uploading' && Number(mData.chunkCount) === chunkCount) {
+            skipRestCreate = true;
+            existingChunkIndices = await listExistingVaultChunkIndicesViaRest(mediaId, opts.signal);
+          }
+        }
+        if (!skipRestCreate) {
+          mediaId = buildDeterministicUploadId(folder, file);
+          storagePath = `firestore://mediaFiles/${mediaId}`;
+          manifestRef = doc(db, 'mediaFiles', mediaId);
+        }
+      }
+
+      if (!skipRestCreate) {
+        await commitFirestoreDocumentViaRest({
+          pathSegments: ['mediaFiles', mediaId],
+          fields: {
+            id: { stringValue: mediaId },
+            folder: { stringValue: folder },
+            fileName: { stringValue: safeFileName },
+            mimeType: { stringValue: mimeType },
+            sizeBytes: { integerValue: String(totalBytes) },
+            chunkCount: { integerValue: String(chunkCount) },
+            status: { stringValue: 'uploading' },
+            uploaderId: { stringValue: ownerUid },
+            storagePath: { stringValue: storagePath },
+          },
+          serverTimestampFields: ['createdAt', 'updatedAt'],
+          timeoutMs: 12_000,
+          signal: opts.signal,
+        });
+      }
     }
     void createdAtIso;
   }
@@ -1577,13 +1655,16 @@ export async function uploadFileToStorageBucket(
     }
   }
 
-  // Firebase Cloud Storage is the sole default upload destination.
-  // Do not silently route new uploads into Firestore documents/chunks when the bucket is unavailable.
+  // Tier 1: Direct upload to Firebase Cloud Storage bucket when enabled & reachable.
+  // Tier 2: Automatic fallback to Firestore Media Vault (/mediaFiles/{mediaId}/chunks/...) when the bucket is unprovisioned or unreachable.
   const bucketReady = await checkFirebaseBucketAvailable();
   if (!bucketReady) {
+    if (activeFile.size <= MAX_VAULT_UPLOAD_BYTES) {
+      return uploadToPermanentMediaVault(activeFile, folder, ownerUid, opts);
+    }
     throw new UploadError(
       'STORAGE_BUCKET_UNAVAILABLE',
-      'Kamweflex Cloud Storage is not reachable. Confirm Cloud Storage is enabled for the existing Firebase project and that storage.rules are deployed, then retry.',
+      `File "${activeFile.name}" (${formatBytes(activeFile.size)}) exceeds the 115 MB fallback limit while Cloud Storage is offline. Confirm Cloud Storage is enabled or compress the file under 115 MB.`,
       'uploading',
       true
     );
@@ -1763,19 +1844,29 @@ export async function uploadFileToStorageBucket(
           continue;
         }
 
-        // If storage rules denied or quota exceeded, surface real error instead of hiding it
-        if (classified.code === 'STORAGE_UNAUTHORIZED' || classified.code === 'STORAGE_QUOTA') {
+        // If quota exceeded or unauthorized on Cloud Storage bucket, fall back to Firestore Media Vault when eligible
+        if (classified.code === 'STORAGE_QUOTA') {
           throw classified;
         }
 
-        // Keep Firebase Storage as the single source of truth for new media uploads.
-        // Surface bucket/network problems instead of silently writing large binary chunks to Firestore.
-        if (classified.code === 'STORAGE_CORS_OR_NETWORK') {
+        // Fall back to Firestore Media Vault when the Cloud Storage bucket rejects CORS/network/verification or rules aren't deployed yet.
+        if (
+          classified.code === 'STORAGE_UNAUTHORIZED' ||
+          classified.code === 'STORAGE_CORS_OR_NETWORK' ||
+          classified.code === 'NETWORK_STALLED' ||
+          classified.code === 'STORAGE_BUCKET_UNAVAILABLE'
+        ) {
           const bucketProbe = await probeFirebaseStorageStatus(true);
           cachedBucketProbe = { ...bucketProbe, available: false, checkedAtMs: Date.now() };
+          if (activeFile.size <= MAX_VAULT_UPLOAD_BYTES) {
+            return uploadToPermanentMediaVault(activeFile, folder, ownerUid, opts);
+          }
+          if (classified.code === 'STORAGE_UNAUTHORIZED') {
+            throw classified;
+          }
           throw new UploadError(
             'STORAGE_BUCKET_UNAVAILABLE',
-            'Upload could not reach the Firebase Storage bucket. Check that Cloud Storage is enabled, the configured bucket exists, and storage.rules are deployed.',
+            `Upload of "${activeFile.name}" could not reach Cloud Storage and exceeds the 115 MB fallback limit.`,
             'uploading',
             true
           );
@@ -1790,9 +1881,13 @@ export async function uploadFileToStorageBucket(
     }
   }
 
+  if (activeFile.size <= MAX_VAULT_UPLOAD_BYTES) {
+    return uploadToPermanentMediaVault(activeFile, folder, ownerUid, opts);
+  }
+
   throw new UploadError(
     'STORAGE_BUCKET_UNAVAILABLE',
-    'Upload could not be saved to the Firebase Storage bucket. Please check the bucket configuration and storage rules, then retry.',
+    'Upload could not be saved to the Cloud Storage bucket and exceeds the 115 MB fallback limit.',
     'uploading',
     true
   );

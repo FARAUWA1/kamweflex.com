@@ -1,8 +1,8 @@
 {
   "appName": "Kamweflex",
   "applicationId": "com.kamweflex.app",
-  "versionName": "2.5.1",
-  "versionCode": 251,
+  "versionName": "2.5.2",
+  "versionCode": 252,
   "minSdk": 24,
   "targetSdk": 35,
   "compileSdk": 35,
@@ -17,8 +17,8 @@
   "apkLocations": {
     "websitePublicDownload": "public/kamweflex.apk",
     "cloudflareApkInfo": "public/apk-info.json",
-    "aiLocatorRelease": "android/release/Kamweflex-v2.5.1-signed.apk",
-    "previousSignedRelease": "android/release/Kamweflex-v2.5.0-signed.apk",
+    "aiLocatorRelease": "android/release/Kamweflex-v2.5.2-signed.apk",
+    "previousSignedRelease": "android/release/Kamweflex-v2.5.1-signed.apk",
     "gradleReleaseOutput": "android/app/build/outputs/apk/release/app-release.apk",
     "webEndpoints": [
       "/kamweflex.apk",
@@ -27,7 +27,7 @@
       "/api/android-apk/info"
     ]
   },
-  "binaryBuildPending": false,
+  "binaryBuildPending": true,
   "binaryIntegrity": {
     "fileName": "Kamweflex-v2.5.1-debug.apk",
     "compiledVersionName": "2.5.1",
@@ -79,6 +79,7 @@
       "android/app/src/main/java/com/kamweflex/app/ui/ArtistStudioScreen.kt",
       "android/app/src/main/java/com/kamweflex/app/ui/KamweflexPlayerCompose.kt",
       "android/app/src/main/java/com/kamweflex/app/ui/LiveBroadcastAndAdminScreens.kt",
+      "android/app/src/main/java/com/kamweflex/app/ui/LiveStageCameraComponents.kt",
       "android/app/src/main/java/com/kamweflex/app/ui/ProfileAndAuthScreens.kt"
     ],
     "unitTests": [

@@ -18,6 +18,9 @@ export interface AndroidApkServerInfo {
   sha256?: string | null;
 }
 
+export const OFFICIAL_GITHUB_RELEASE_APK_URL =
+  'https://github.com/FARAUWA1/kamweflex.com/releases/latest/download/Kamweflex-Android.apk';
+
 export function isExplicitExternalApkUrl(url?: string | null): boolean {
   const clean = String(url || '').trim();
   return /^https?:\/\//i.test(clean);
@@ -85,7 +88,7 @@ export function resolveDashboardApkUrl(
   if (hasExternalFallback) {
     return String(serverInfo?.externalUrl).trim();
   }
-  return resolveApiUrl('/kamweflex.apk');
+  return serverInfo ? resolveApiUrl('/kamweflex.apk') : OFFICIAL_GITHUB_RELEASE_APK_URL;
 }
 
 export function formatApkSizeMb(sizeBytes?: number | null): string {
@@ -220,7 +223,8 @@ export async function downloadAndroidApkFile(
             return 'blob';
           }
         }
-        return 'unavailable';
+        triggerAnchor(OFFICIAL_GITHUB_RELEASE_APK_URL);
+        return 'anchor';
       }
     } catch {
       // Cross-origin custom URL: fall through to native browser anchor download

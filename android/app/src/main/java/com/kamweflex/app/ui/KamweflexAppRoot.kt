@@ -98,6 +98,9 @@ fun KamweflexAppRoot(
     val liveBroadcasts by vm.liveBroadcasts.collectAsState()
     val activeComments by vm.activeBroadcastComments.collectAsState()
     val activeBroadcastViewers by vm.activeBroadcastViewers.collectAsState()
+    val activeBroadcastGuests by vm.activeBroadcastGuests.collectAsState()
+    val activeBroadcastChallenges by vm.activeBroadcastChallenges.collectAsState()
+    val activeBroadcastSongRequests by vm.activeBroadcastSongRequests.collectAsState()
     val repairRequests by vm.repairRequests.collectAsState()
     val karaokeRequireApproval by vm.karaokeRequireApproval.collectAsState()
     val giftCatalog by vm.giftCatalog.collectAsState()
@@ -288,58 +291,66 @@ fun KamweflexAppRoot(
                 }
             }
         ) {
+            val isImmersiveLiveStage = activePage == KamweflexPage.LIVE_TV &&
+                !selectedBroadcastId.isNullOrBlank() &&
+                liveBroadcasts.any { it.id == selectedBroadcastId }
+
             Box(modifier = Modifier.fillMaxSize().background(palette.background)) {
                 Scaffold(
                     containerColor = palette.background,
                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
                     topBar = {
-                        Column {
-                            KamweflexTopHeader(
-                                brandTitle = themeSettings.brandTitle,
-                                unreadNotifications = unreadCount,
-                                onlineCount = onlineUsers.size,
-                                allowThemeToggle = themeSettings.allowUserThemeToggle,
-                                isDark = palette.isDark,
-                                onOpenMenu = { scope.launch { drawerState.open() } },
-                                onOpenSearch = { vm.navigateTo(KamweflexPage.SEARCH) },
-                                onOpenNotifications = { vm.navigateTo(KamweflexPage.PROFILE) },
-                                onToggleTheme = { vm.toggleThemeMode() },
-                                onLogoClick = { vm.navigateTo(KamweflexPage.HOME) }
-                            )
-                            KamweflexAnnouncementTicker(
-                                text = themeSettings.announcementText.ifBlank { masterControls.announcementText },
-                                enabled = themeSettings.announcementEnabled,
-                                speed = themeSettings.announcementSpeed,
-                                theme = themeSettings.announcementTheme,
-                                isAdmin = currentProfile?.isPrivilegedAdmin == true,
-                                onAdminEditClick = { showAnnouncementEditor = true }
-                            )
+                        if (!isImmersiveLiveStage) {
+                            Column {
+                                KamweflexTopHeader(
+                                    brandTitle = themeSettings.brandTitle,
+                                    unreadNotifications = unreadCount,
+                                    onlineCount = onlineUsers.size,
+                                    allowThemeToggle = themeSettings.allowUserThemeToggle,
+                                    isDark = palette.isDark,
+                                    onOpenMenu = { scope.launch { drawerState.open() } },
+                                    onOpenSearch = { vm.navigateTo(KamweflexPage.SEARCH) },
+                                    onOpenNotifications = { vm.navigateTo(KamweflexPage.PROFILE) },
+                                    onToggleTheme = { vm.toggleThemeMode() },
+                                    onLogoClick = { vm.navigateTo(KamweflexPage.HOME) }
+                                )
+                                KamweflexAnnouncementTicker(
+                                    text = themeSettings.announcementText.ifBlank { masterControls.announcementText },
+                                    enabled = themeSettings.announcementEnabled,
+                                    speed = themeSettings.announcementSpeed,
+                                    theme = themeSettings.announcementTheme,
+                                    isAdmin = currentProfile?.isPrivilegedAdmin == true,
+                                    onAdminEditClick = { showAnnouncementEditor = true }
+                                )
+                            }
                         }
                     },
                     bottomBar = {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(palette.chrome)
-                        ) {
-                            if (playerSnapshot.currentTrack != null && !playerExpanded) {
-                                KamweflexMiniPlayerBar(
-                                    snapshot = playerSnapshot,
-                                    isFavorite = favoriteIds.contains(playerSnapshot.currentTrack?.id),
-                                    onExpand = { vm.setPlayerExpanded(true) },
-                                    onToggleFavorite = {
-                                        playerSnapshot.currentTrack?.let { vm.toggleFavorite(it) }
-                                    },
-                                    onClose = { KamweflexPlaybackBus.stopAndClear() }
+                        if (!isImmersiveLiveStage) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(palette.chrome)
+                            ) {
+                                if (playerSnapshot.currentTrack != null && !playerExpanded) {
+                                    KamweflexMiniPlayerBar(
+                                        snapshot = playerSnapshot,
+                                        isFavorite = favoriteIds.contains(playerSnapshot.currentTrack?.id),
+                                        onExpand = { vm.setPlayerExpanded(true) },
+                                        onToggleFavorite = {
+                                            playerSnapshot.currentTrack?.let { vm.toggleFavorite(it) }
+                                        },
+                                        onClose = { KamweflexPlaybackBus.stopAndClear() }
+                                    )
+                                }
+                                KamweflexBottomNavBar(
+                                    activePage = activePage,
+                                    onNavigate = { page ->
+                                        if (page == KamweflexPage.ARTIST_STUDIO) onOpenArtistStudio()
+                                        else vm.navigateTo(page)
+                                    }
                                 )
                             }
-                            KamweflexBottomNavBar(
-                                activePage = activePage,
-                                onNavigate = { page ->
-                                    if (page == KamweflexPage.ARTIST_STUDIO) onOpenArtistStudio()
-                                    else vm.navigateTo(page)
-                                }
-                            )
                         }
                     }
                 ) { innerPadding ->
@@ -393,6 +404,11 @@ fun KamweflexAppRoot(
                                 selectedBroadcastId = selectedBroadcastId,
                                 comments = activeComments,
                                 viewers = activeBroadcastViewers,
+                                guests = activeBroadcastGuests,
+                                challenges = activeBroadcastChallenges,
+                                songRequests = activeBroadcastSongRequests,
+                                catalogTracks = audioTracks,
+                                playerSnapshot = playerSnapshot,
                                 giftCatalog = giftCatalog,
                                 followedIds = followedIds,
                                 currentProfile = currentProfile

@@ -15,6 +15,7 @@ import {
   verifyFirebaseIdToken,
   type StorageControlConfig,
 } from './storageControlRoutes.js';
+import { queryFirestoreCollectionRest } from './firestoreRest.js';
 
 const WS_READY_OPEN = 1;
 
@@ -253,41 +254,6 @@ async function fetchFirestoreDocument(
     return out;
   } catch {
     return null;
-  }
-}
-
-async function listFirestoreCollection(
-  cfg: StorageControlConfig,
-  collectionName: string,
-  idToken?: string,
-  pageSize = 60
-): Promise<Record<string, unknown>[]> {
-  if (!cfg.projectId) return [];
-  const dbId = cfg.firestoreDatabaseId || '(default)';
-  const baseUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
-    cfg.projectId
-  )}/databases/${encodeURIComponent(dbId)}/documents/${encodeURIComponent(
-    collectionName
-  )}?pageSize=${pageSize}${!idToken && cfg.apiKey ? `&key=${encodeURIComponent(cfg.apiKey)}` : ''}`;
-
-  try {
-    const resp = await fetch(baseUrl, {
-      headers: idToken ? { Authorization: `Bearer ${idToken}` } : undefined,
-    });
-    if (!resp.ok) return [];
-    const json = (await resp.json()) as {
-      documents?: Array<{ fields?: Record<string, unknown> }>;
-    };
-    const docs = Array.isArray(json?.documents) ? json.documents : [];
-    return docs.map((d) => {
-      const out: Record<string, unknown> = {};
-      for (const [k, fv] of Object.entries(d.fields || {})) {
-        out[k] = fromFirestoreValue(fv);
-      }
-      return out;
-    });
-  } catch {
-    return [];
   }
 }
 
@@ -789,7 +755,13 @@ export function registerLiveSyncRoutes(
     const map = new Map<string, LiveBroadcastSession>(local.map((b) => [b.id, b]));
     const now = Date.now();
     try {
-      const firestoreLive = await listFirestoreCollection(cfg, 'liveBroadcasts', idToken, 40);
+      const firestoreLive = await queryFirestoreCollectionRest(
+        cfg,
+        'liveBroadcasts',
+        [{ field: 'status', op: 'IN', value: ['live', 'ended'] }],
+        idToken,
+        40
+      );
       for (const docItem of firestoreLive) {
         if (
           typeof docItem.id === 'string' &&
@@ -816,7 +788,13 @@ export function registerLiveSyncRoutes(
     const now = Date.now();
     const map = new Map<string, LiveBroadcastSession>();
     try {
-      const firestoreDocs = await listFirestoreCollection(cfg, 'liveBroadcasts', idToken, 40);
+      const firestoreDocs = await queryFirestoreCollectionRest(
+        cfg,
+        'liveBroadcasts',
+        [{ field: 'status', op: 'IN', value: ['live', 'ended'] }],
+        idToken,
+        40
+      );
       for (const docItem of firestoreDocs) {
         if (typeof docItem.id !== 'string') continue;
         const lastHb = Number(docItem.lastHeartbeatMs || docItem.startedAtMs || 0);
@@ -893,7 +871,13 @@ export function registerLiveSyncRoutes(
     res.setHeader('Cache-Control', 'no-store');
     const caller = await extractVerifiedCaller(req);
     const [firestoreGiftDocs, broadcasts, inactiveBroadcasts] = await Promise.all([
-      listFirestoreCollection(cfg, 'giftCatalog', caller?.rawToken, 60),
+      queryFirestoreCollectionRest(
+        cfg,
+        'giftCatalog',
+        [{ field: 'enabled', value: true }],
+        caller?.rawToken,
+        60
+      ),
       getHybridLiveBroadcasts(caller?.rawToken),
       getHybridInactiveLiveBroadcasts(caller?.rawToken),
     ]);
@@ -1736,7 +1720,13 @@ export function registerLiveSyncRoutes(
   // 2. Gift Catalog Endpoints (Public Read + Admin CRUD)
   // -----------------------------------------------------------------------
   app.get('/api/gifts', async (_req, res) => {
-    const docs = await listFirestoreCollection(cfg, 'giftCatalog', undefined, 60);
+    const docs = await queryFirestoreCollectionRest(
+      cfg,
+      'giftCatalog',
+      [{ field: 'enabled', value: true }],
+      undefined,
+      60
+    );
     for (const item of docs) {
       if (typeof item.id === 'string' && typeof item.name === 'string') {
         giftCatalogMap.set(item.id, normalizeGiftDoc(item));

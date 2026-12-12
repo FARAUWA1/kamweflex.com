@@ -65,15 +65,21 @@ object KamweflexFirebase {
         if (cleaned.isEmpty()) return fallback
         val lower = cleaned.lowercase()
         return when {
-            lower.contains("firebase") ||
-                lower.contains("firestore") ||
-                lower.contains("google") ||
-                lower.contains("permission_denied") ||
+            lower.contains("permission_denied") ||
                 lower.contains("missing or insufficient permissions") ->
                 "Account permission or cloud sync notice. Please verify sign-in and retry."
+            lower.contains("bucket=") ||
+                lower.contains("could not find the uploaded object") ||
+                lower.contains("object does not exist") ||
+                lower.contains("storage") ->
+                "Cloud media transfer could not be verified. Please retry the upload."
+            lower.contains("firebase") ||
+                lower.contains("firestore") ||
+                lower.contains("google") ->
+                "Cloud sync notice. Please check your connection and retry."
             else -> cleaned
-                .replace(Regex("Firebase", RegexOption.IGNORE_CASE), "Kamweflex Cloud")
-                .replace(Regex("Firestore", RegexOption.IGNORE_CASE), "Kamweflex Database")
+                .replace(Regex("\\bfirebase\\b", RegexOption.IGNORE_CASE), "Kamweflex Cloud")
+                .replace(Regex("\\bfirestore\\b", RegexOption.IGNORE_CASE), "Kamweflex Database")
                 .take(220)
         }
     }

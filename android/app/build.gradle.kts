@@ -41,8 +41,8 @@ android {
         applicationId = "com.kamweflex.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 251
-        versionName = "2.5.1"
+        versionCode = 252
+        versionName = "2.5.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
@@ -116,6 +116,13 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.4.1")
     implementation("androidx.media3:media3-datasource-okhttp:1.4.1")
     implementation("androidx.media3:media3-database:1.4.1")
+
+    // Jetpack CameraX for native portrait 9:16 Live Stage broadcasting
+    val cameraxVersion = "1.4.0"
+    implementation("androidx.camera:camera-core:$cameraxVersion")
+    implementation("androidx.camera:camera-camera2:$cameraxVersion")
+    implementation("androidx.camera:camera-lifecycle:$cameraxVersion")
+    implementation("androidx.camera:camera-view:$cameraxVersion")
 
     // Shared Production Firebase (Auth, Named Firestore DB, Storage, FCM)
     implementation(platform("com.google.firebase:firebase-bom:33.5.1"))

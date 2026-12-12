@@ -257,7 +257,17 @@ data class LiveBroadcastSession(
     val mutedUserIds: List<String> = emptyList(),
     val blockedUserIds: List<String> = emptyList(),
     val peakViewerCount: Int = 0,
-    val isLiveNow: Boolean = true
+    val isLiveNow: Boolean = true,
+    val cameraFacing: String = "front",
+    val hasAudio: Boolean = true,
+    val nowPlayingTrackId: String = "",
+    val nowPlayingTrackTitle: String = "",
+    val nowPlayingArtistName: String = "",
+    val nowPlayingCoverUrl: String = "",
+    val nowPlayingStartedAtMs: Long = 0L,
+    val nowPlayingPaused: Boolean = false,
+    val activeChallengeId: String = "",
+    val maxStageGuests: Int = 3
 ) {
     fun isLiveBroadcastActive(nowMs: Long = System.currentTimeMillis()): Boolean {
         if (id.isBlank()) return false
@@ -278,6 +288,53 @@ data class LiveBroadcastViewer(
     val role: String = "listener",
     val joinedAtMs: Long = 0L,
     val lastSeenMs: Long = 0L
+)
+
+data class LiveStageGuest(
+    val uid: String = "",
+    val broadcastId: String = "",
+    val displayName: String = "Guest",
+    val avatarUrl: String = "",
+    val role: String = "listener",
+    val status: String = "on_stage", // requested | invited | on_stage | left | removed
+    val seatIndex: Int = 1,
+    val cameraEnabled: Boolean = true,
+    val micMuted: Boolean = false,
+    val cheersCount: Long = 0L,
+    val joinedAtMs: Long = 0L
+)
+
+data class LiveMusicChallenge(
+    val id: String = "",
+    val broadcastId: String = "",
+    val creatorId: String = "",
+    val creatorName: String = "",
+    val title: String = "",
+    val category: String = "Freestyle",
+    val status: String = "active", // active | completed | cancelled
+    val giftId: String = "",
+    val giftName: String = "",
+    val giftEmoji: String = "🎁",
+    val prizeCoins: Double = 0.0,
+    val contestantUids: List<String> = emptyList(),
+    val contestantNames: List<String> = emptyList(),
+    val contestantVotes: Map<String, Int> = emptyMap(),
+    val winnerUid: String = "",
+    val winnerName: String = "",
+    val createdAtMs: Long = 0L,
+    val completedAtMs: Long = 0L
+)
+
+data class LiveSongRequest(
+    val id: String = "",
+    val broadcastId: String = "",
+    val requesterUid: String = "",
+    val requesterName: String = "",
+    val trackId: String = "",
+    val trackTitle: String = "",
+    val artistName: String = "",
+    val status: String = "pending", // pending | queued | played | declined
+    val createdAtMs: Long = 0L
 )
 
 data class MediaRepairRequestItem(
@@ -312,6 +369,8 @@ data class LiveBroadcastComment(
     val giftName: String = "",
     val giftIcon: String = "",
     val giftCoins: Double = 0.0,
+    val recipientUid: String = "",
+    val recipientName: String = "",
     val pinned: Boolean = false,
     val createdAtMs: Long = 0L
 )

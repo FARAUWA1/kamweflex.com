@@ -903,7 +903,7 @@ export const ArtistDashboard: React.FC = () => {
             (usesLocalApk ? apkInfo?.versionName : masterControls.androidApkVersion) ||
               apkInfo?.versionName ||
               masterControls.androidApkVersion ||
-              '2.5.1'
+              '2.5.2'
           ).trim();
           const apkReady = Boolean(apkHref) && (hasExplicitExternal || apkInfo?.available !== false);
           const sizeMb = formatApkSizeMb(apkInfo?.sizeBytes);

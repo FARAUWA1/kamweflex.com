@@ -346,7 +346,7 @@ export const UserProfileView: React.FC = () => {
             (usesLocalApk ? profileApkInfo?.versionName : masterControls.androidApkVersion) ||
               profileApkInfo?.versionName ||
               masterControls.androidApkVersion ||
-              '2.5.1'
+              '2.5.2'
           ).trim();
           const apkReady = Boolean(apkHref) && (hasExplicitExternal || profileApkInfo?.available !== false);
           const sizeMb = formatApkSizeMb(profileApkInfo?.sizeBytes);

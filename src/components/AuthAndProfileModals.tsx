@@ -58,6 +58,7 @@ import {
   downloadAndroidApkFile,
   fetchAndroidApkInfo,
   formatApkSizeMb,
+  isLocalApkPath,
   isRunningInsideIframe,
   probeApkBinaryAvailable,
   resolveDashboardApkUrl,
@@ -451,10 +452,11 @@ export const AuthAndProfileModals: React.FC = () => {
                   href={resolveDashboardApkUrl(null, androidApkInfo)}
                   download="Kamweflex-Android.apk"
                   onClick={(e) => {
-                    if (isRunningInsideIframe()) {
+                    const targetUrl = resolveDashboardApkUrl(null, androidApkInfo);
+                    if (isRunningInsideIframe() || isLocalApkPath(targetUrl)) {
                       e.preventDefault();
                       void downloadAndroidApkFile(
-                        resolveDashboardApkUrl(null, androidApkInfo),
+                        targetUrl,
                         'Kamweflex-Android.apk'
                       );
                     }
@@ -464,7 +466,7 @@ export const AuthAndProfileModals: React.FC = () => {
                 >
                   <Download className="w-4 h-4 text-[#1DB954]" />
                   <span>
-                    Download Kamweflex Android App (v{androidApkInfo?.versionName || '2.5.1'}
+                    Download Kamweflex Android App (v{androidApkInfo?.versionName || '2.5.2'}
                     {formatApkSizeMb(androidApkInfo?.sizeBytes)
                       ? ` • ${formatApkSizeMb(androidApkInfo?.sizeBytes)}`
                       : ''})

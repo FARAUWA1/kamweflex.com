@@ -25,6 +25,9 @@ data class PaystackVerifyResult(
     val paid: Boolean = false,
     val amountNaira: Double = 0.0,
     val coins: Double = 0.0,
+    val transactionId: String = "",
+    val balance: Double = -1.0,
+    val alreadyVerified: Boolean = false,
     val error: String = ""
 )
 
@@ -287,11 +290,20 @@ class KamweflexApiClient(
         )
         val naira = resp.optDouble("amountNaira", 0.0)
         val coinsVal = resp.optDouble("coins", resp.optDouble("amountCoins", naira))
+        val txId = resp.optStringOrEmpty("transactionId")
+        val balanceVal = if (resp.has("balance") && !resp.isNull("balance")) {
+            resp.optDouble("balance", -1.0)
+        } else {
+            -1.0
+        }
         return PaystackVerifyResult(
             ok = resp.optBoolean("ok", verified || paid),
             paid = paid,
             amountNaira = naira,
             coins = coinsVal,
+            transactionId = txId,
+            balance = balanceVal,
+            alreadyVerified = resp.optBoolean("alreadyVerified", false),
             error = resp.optStringOrEmpty("error")
         )
     }

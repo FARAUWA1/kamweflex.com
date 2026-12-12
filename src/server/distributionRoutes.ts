@@ -783,8 +783,26 @@ export function registerDistributionRoutes(
   app.get('/api/distribution/catalog.json', async (req, res) => {
     const origin = computeOrigin(req);
     const [tracks, releases] = await Promise.all([
-      listFirestoreCollectionRest(cfg, 'tracks', undefined, 120),
-      listFirestoreCollectionRest(cfg, 'distributionReleases', undefined, 120),
+      queryFirestoreCollectionRest(
+        cfg,
+        'tracks',
+        [{ field: 'status', value: 'approved' }],
+        undefined,
+        120
+      ),
+      queryFirestoreCollectionRest(
+        cfg,
+        'distributionReleases',
+        [
+          {
+            field: 'overallStatus',
+            op: 'IN',
+            value: ['queued_ddex', 'submitted_to_aggregator', 'api_submitted', 'live_verified'],
+          },
+        ],
+        undefined,
+        120
+      ),
     ]);
     const releaseMap = new Map<string, Record<string, unknown>>();
     for (const r of releases) {
@@ -842,8 +860,26 @@ export function registerDistributionRoutes(
   app.get('/api/distribution/feed.xml', async (req, res) => {
     const origin = computeOrigin(req);
     const [tracks, releases] = await Promise.all([
-      listFirestoreCollectionRest(cfg, 'tracks', undefined, 100),
-      listFirestoreCollectionRest(cfg, 'distributionReleases', undefined, 100),
+      queryFirestoreCollectionRest(
+        cfg,
+        'tracks',
+        [{ field: 'status', value: 'approved' }],
+        undefined,
+        100
+      ),
+      queryFirestoreCollectionRest(
+        cfg,
+        'distributionReleases',
+        [
+          {
+            field: 'overallStatus',
+            op: 'IN',
+            value: ['queued_ddex', 'submitted_to_aggregator', 'api_submitted', 'live_verified'],
+          },
+        ],
+        undefined,
+        100
+      ),
     ]);
     const releaseMap = new Map<string, Record<string, unknown>>();
     for (const r of releases) {

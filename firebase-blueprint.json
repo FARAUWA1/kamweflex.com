@@ -424,7 +424,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "folder": { "type": "string", "enum": ["tracks", "videos", "covers", "avatars"], "minLength": 1, "maxLength": 24 },
+        "folder": { "type": "string", "enum": ["tracks", "videos", "covers", "avatars", "documents"], "minLength": 1, "maxLength": 24 },
         "fileName": { "type": "string", "minLength": 1, "maxLength": 200 },
         "mimeType": { "type": "string", "minLength": 3, "maxLength": 120 },
         "sizeBytes": { "type": "number" },
@@ -852,6 +852,15 @@
         "blockedUserIds": { "type": "array", "description": "Bounded up to 200 blocked user UIDs" },
         "hasVideo": { "type": "boolean" },
         "hasAudio": { "type": "boolean" },
+        "cameraFacing": { "type": "string", "enum": ["front", "back"] },
+        "nowPlayingTrackId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "nowPlayingTrackTitle": { "type": "string", "minLength": 0, "maxLength": 180 },
+        "nowPlayingArtistName": { "type": "string", "minLength": 0, "maxLength": 140 },
+        "nowPlayingCoverUrl": { "type": "string", "minLength": 0, "maxLength": 5000 },
+        "nowPlayingStartedAtMs": { "type": "number" },
+        "nowPlayingPaused": { "type": "boolean" },
+        "activeChallengeId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "maxStageGuests": { "type": "number" },
         "endedReason": { "type": "string", "minLength": 0, "maxLength": 120 },
         "startedAtMs": { "type": "number" },
         "endedAtMs": { "type": "number" },
@@ -878,6 +887,8 @@
         "giftName": { "type": "string", "minLength": 0, "maxLength": 80 },
         "giftEmoji": { "type": "string", "minLength": 0, "maxLength": 24 },
         "giftCoins": { "type": "number" },
+        "recipientUid": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "recipientName": { "type": "string", "minLength": 0, "maxLength": 120 },
         "isPinned": { "type": "boolean" },
         "hiddenByHost": { "type": "boolean" },
         "createdAtMs": { "type": "number" },
@@ -900,6 +911,73 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "broadcastId", "displayName", "joinedAtMs", "lastSeenMs", "updatedAt"]
+    },
+    "LiveStageGuest": {
+      "title": "LiveStageGuest",
+      "description": "Up to 3 invited/on-board stage co-hosts or challengers in a music live broadcast.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "broadcastId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "avatarUrl": { "type": "string", "minLength": 0, "maxLength": 5000 },
+        "role": { "type": "string", "enum": ["listener", "artist", "admin"] },
+        "status": { "type": "string", "enum": ["requested", "invited", "on_stage", "left", "removed"] },
+        "seatIndex": { "type": "number" },
+        "cameraEnabled": { "type": "boolean" },
+        "micMuted": { "type": "boolean" },
+        "cheersCount": { "type": "number" },
+        "joinedAtMs": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "broadcastId", "displayName", "status", "seatIndex", "cameraEnabled", "micMuted", "joinedAtMs", "updatedAt"]
+    },
+    "LiveMusicChallenge": {
+      "title": "LiveMusicChallenge",
+      "description": "Live music battle or fan challenge between 2 or 3 on-board stage contestants where the winner takes the placed gift.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "broadcastId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "creatorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["Freestyle", "Vocal Duel", "Beat Battle", "Acoustic Cover", "Lyric Clash"] },
+        "status": { "type": "string", "enum": ["active", "completed", "cancelled"] },
+        "giftId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "giftName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "giftEmoji": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "prizeCoins": { "type": "number" },
+        "contestantUids": { "type": "array", "description": "2 to 3 stage participant UIDs" },
+        "contestantNames": { "type": "array", "description": "2 to 3 stage participant display names" },
+        "contestantVotes": { "type": "object", "description": "Map of contestantUid -> fan vote count" },
+        "winnerUid": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "winnerName": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "createdAtMs": { "type": "number" },
+        "completedAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "broadcastId", "creatorId", "creatorName", "title", "category", "status", "giftId", "giftName", "giftEmoji", "prizeCoins", "contestantUids", "contestantNames", "createdAtMs", "createdAt", "updatedAt"]
+    },
+    "LiveSongRequest": {
+      "title": "LiveSongRequest",
+      "description": "Audience song or karaoke request in a live music broadcast.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "broadcastId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "requesterUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "requesterName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "trackId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "trackTitle": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "artistName": { "type": "string", "minLength": 0, "maxLength": 140 },
+        "status": { "type": "string", "enum": ["pending", "queued", "played", "declined"] },
+        "createdAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "broadcastId", "requesterUid", "requesterName", "trackTitle", "status", "createdAtMs", "createdAt", "updatedAt"]
     },
     "BroadcastReport": {
       "title": "BroadcastReport",
@@ -1427,6 +1505,18 @@
     "/liveBroadcasts/{broadcastId}/viewers/{viewerId}": {
       "schema": { "$ref": "#/entities/LiveBroadcastViewer" },
       "description": "Real-time audience viewer presence inside a live broadcast."
+    },
+    "/liveBroadcasts/{broadcastId}/guests/{guestId}": {
+      "schema": { "$ref": "#/entities/LiveStageGuest" },
+      "description": "Invited and active on-board guests (max 3 seats) inside a music live broadcast."
+    },
+    "/liveBroadcasts/{broadcastId}/challenges/{challengeId}": {
+      "schema": { "$ref": "#/entities/LiveMusicChallenge" },
+      "description": "Live music challenges between 2 or 3 on-board stage contestants with gift prizes."
+    },
+    "/liveBroadcasts/{broadcastId}/songRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/LiveSongRequest" },
+      "description": "Live fan song requests for the music stage backing deck."
     },
     "/broadcastReports/{reportId}": {
       "schema": { "$ref": "#/entities/BroadcastReport" },

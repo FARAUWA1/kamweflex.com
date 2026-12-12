@@ -92,17 +92,50 @@ service cloud.firestore {
 
     // Full Admin check: verified Super Admin email OR cryptographic UID in trusted /admins registry OR admin-granted role/scopes on active /users/{uid}
     function isAdmin() {
-      return isSignedIn() && (
-        (
-          request.auth.token.email_verified == true &&
-          ('email' in request.auth.token) &&
-          request.auth.token.email.lower() == 'davidfarauwa1@gmail.com'
-        ) ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        (
-          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-          isActiveAdminProfile(get(/databases/$(database)/documents/users/$(request.auth.uid)).data)
+      return isSuperAdminEmail() || (
+        isSignedIn() && (
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+          (
+            exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            isActiveAdminProfile(get(/databases/$(database)/documents/users/$(request.auth.uid)).data)
+          )
         )
+      );
+    }
+
+    function hasValidSyncPass(uid) {
+      return exists(/databases/$(database)/documents/syncRoomPasses/$(uid)) &&
+        get(/databases/$(database)/documents/syncRoomPasses/$(uid)).data.expiresAt > request.time;
+    }
+
+    function isSyncRoomCreator(roomId) {
+      return isAuthenticatedAccount() &&
+        exists(/databases/$(database)/documents/syncRooms/$(roomId)) &&
+        get(/databases/$(database)/documents/syncRooms/$(roomId)).data.creatorId == request.auth.uid;
+    }
+
+    function isBroadcastDocReadable(b) {
+      return b.status in ['live', 'ended'] ||
+        (isSignedIn() && b.artistId == request.auth.uid) ||
+        isSuperAdminEmail();
+    }
+
+    function canReadBroadcastParent(broadcastId) {
+      return isValidId(broadcastId) &&
+        exists(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)) &&
+        isBroadcastDocReadable(get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data);
+    }
+
+    function isBroadcastArtist(broadcastId) {
+      return exists(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)) &&
+        get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.artistId == request.auth.uid;
+    }
+
+    function isFreeSyncRoomMode() {
+      return exists(/databases/$(database)/documents/settings/sync-room-settings) && (
+        get(/databases/$(database)/documents/settings/sync-room-settings).data.payload.feeEnabled == false ||
+        get(/databases/$(database)/documents/settings/sync-room-settings).data.payload.freeEntryToggle == true ||
+        get(/databases/$(database)/documents/settings/sync-room-settings).data.payload.entryFeeCoins == 0
       );
     }
 
@@ -444,6 +477,8 @@ service cloud.firestore {
           'totalGiftsCoins', 'platformCommissionCoins', 'creatorEarnedCoins', 'giftsCount', 'totalLikes', 'lastGiftAtMs',
           'pinnedCommentId', 'pinnedCommentText', 'pinnedCommentAuthor', 'mutedUserIds', 'blockedUserIds',
           'startedAtMs', 'endedAtMs', 'lastHeartbeatMs', 'hasVideo', 'hasAudio', 'endedReason',
+          'cameraFacing', 'nowPlayingTrackId', 'nowPlayingTrackTitle', 'nowPlayingArtistName',
+          'nowPlayingCoverUrl', 'nowPlayingStartedAtMs', 'nowPlayingPaused', 'activeChallengeId', 'maxStageGuests',
           'createdAt', 'updatedAt'
         ]) &&
         isNonEmptyId(data.id) &&
@@ -459,6 +494,15 @@ service cloud.firestore {
         (!('platformCommissionCoins' in data) || (data.platformCommissionCoins is number && data.platformCommissionCoins >= 0 && data.platformCommissionCoins <= 100000000)) &&
         (!('creatorEarnedCoins' in data) || (data.creatorEarnedCoins is number && data.creatorEarnedCoins >= 0 && data.creatorEarnedCoins <= 100000000)) &&
         (!('totalLikes' in data) || (data.totalLikes is number && data.totalLikes >= 0 && data.totalLikes <= 1000000000)) &&
+        (!('cameraFacing' in data) || data.cameraFacing in ['front', 'back']) &&
+        (!('nowPlayingTrackId' in data) || (data.nowPlayingTrackId is string && data.nowPlayingTrackId.size() <= 128)) &&
+        (!('nowPlayingTrackTitle' in data) || (data.nowPlayingTrackTitle is string && data.nowPlayingTrackTitle.size() <= 180)) &&
+        (!('nowPlayingArtistName' in data) || (data.nowPlayingArtistName is string && data.nowPlayingArtistName.size() <= 140)) &&
+        (!('nowPlayingCoverUrl' in data) || (data.nowPlayingCoverUrl is string && data.nowPlayingCoverUrl.size() <= 5000)) &&
+        (!('nowPlayingStartedAtMs' in data) || (data.nowPlayingStartedAtMs is number && data.nowPlayingStartedAtMs >= 0)) &&
+        (!('nowPlayingPaused' in data) || data.nowPlayingPaused is bool) &&
+        (!('activeChallengeId' in data) || (data.activeChallengeId is string && data.activeChallengeId.size() <= 128)) &&
+        (!('maxStageGuests' in data) || (data.maxStageGuests is number && data.maxStageGuests >= 1 && data.maxStageGuests <= 3)) &&
         hasValidUidModerationList(data, 'mutedUserIds') &&
         hasValidUidModerationList(data, 'blockedUserIds') &&
         data.startedAtMs is number && data.startedAtMs > 0 &&
@@ -475,6 +519,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'id', 'broadcastId', 'senderId', 'senderName', 'senderAvatarUrl', 'senderRole',
           'kind', 'body', 'giftId', 'giftName', 'giftEmoji', 'giftCoins',
+          'recipientUid', 'recipientName',
           'isPinned', 'hiddenByHost', 'createdAtMs', 'createdAt'
         ]) &&
         isNonEmptyId(data.id) &&
@@ -485,6 +530,8 @@ service cloud.firestore {
         data.kind in ['chat', 'gift', 'system'] &&
         data.body is string && data.body.size() >= 1 && data.body.size() <= 500 &&
         (!('giftCoins' in data) || (data.giftCoins is number && data.giftCoins >= 0 && data.giftCoins <= 1000000)) &&
+        (!('recipientUid' in data) || (data.recipientUid is string && data.recipientUid.size() <= 128)) &&
+        (!('recipientName' in data) || (data.recipientName is string && data.recipientName.size() <= 120)) &&
         (!('isPinned' in data) || data.isPinned is bool) &&
         (!('hiddenByHost' in data) || data.hiddenByHost is bool) &&
         data.createdAtMs is number && data.createdAtMs > 0 &&
@@ -501,6 +548,44 @@ service cloud.firestore {
         data.joinedAtMs is number && data.joinedAtMs > 0 &&
         data.lastSeenMs is number && data.lastSeenMs >= data.joinedAtMs &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidLiveStageGuest(d) {
+      return d.keys().hasAll(['uid', 'broadcastId', 'displayName', 'status', 'seatIndex', 'cameraEnabled', 'micMuted', 'joinedAtMs', 'updatedAt']) &&
+        d.keys().hasOnly(['uid', 'broadcastId', 'displayName', 'avatarUrl', 'role', 'status', 'seatIndex', 'cameraEnabled', 'micMuted', 'cheersCount', 'joinedAtMs', 'updatedAt']) &&
+        isNonEmptyId(d.uid) && isNonEmptyId(d.broadcastId) &&
+        d.displayName is string && d.displayName.size() >= 1 && d.displayName.size() <= 120 &&
+        d.status in ['requested', 'invited', 'on_stage', 'left', 'removed'] &&
+        d.seatIndex is number && d.seatIndex >= 0 && d.seatIndex <= 3 &&
+        d.cameraEnabled is bool && d.micMuted is bool &&
+        d.joinedAtMs is number && d.joinedAtMs > 0 && d.updatedAt is timestamp;
+    }
+
+    function isValidLiveMusicChallenge(d) {
+      return d.keys().hasAll(['id', 'broadcastId', 'creatorId', 'creatorName', 'title', 'category', 'status', 'giftId', 'giftName', 'giftEmoji', 'prizeCoins', 'contestantUids', 'contestantNames', 'createdAtMs', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['id', 'broadcastId', 'creatorId', 'creatorName', 'title', 'category', 'status', 'giftId', 'giftName', 'giftEmoji', 'prizeCoins', 'contestantUids', 'contestantNames', 'contestantVotes', 'winnerUid', 'winnerName', 'createdAtMs', 'completedAtMs', 'createdAt', 'updatedAt']) &&
+        isNonEmptyId(d.id) && isNonEmptyId(d.broadcastId) && isNonEmptyId(d.creatorId) &&
+        d.creatorName is string && d.creatorName.size() <= 120 &&
+        d.title is string && d.title.size() >= 1 && d.title.size() <= 120 &&
+        d.category in ['Freestyle', 'Vocal Duel', 'Beat Battle', 'Acoustic Cover', 'Lyric Clash'] &&
+        d.status in ['active', 'completed', 'cancelled'] &&
+        isNonEmptyId(d.giftId) && d.giftName is string && d.giftName.size() <= 80 &&
+        d.giftEmoji is string && d.giftEmoji.size() <= 24 &&
+        d.prizeCoins is number && d.prizeCoins >= 1 && d.prizeCoins <= 1000000 &&
+        d.contestantUids is list && d.contestantUids.size() >= 2 && d.contestantUids.size() <= 3 &&
+        d.contestantNames is list && d.contestantNames.size() >= 2 && d.contestantNames.size() <= 3 &&
+        (!('contestantVotes' in d) || (d.contestantVotes is map && d.contestantVotes.keys().size() <= 3)) &&
+        d.createdAtMs is number && d.createdAtMs > 0 && d.createdAt is timestamp && d.updatedAt is timestamp;
+    }
+
+    function isValidLiveSongRequest(d) {
+      return d.keys().hasAll(['id', 'broadcastId', 'requesterUid', 'requesterName', 'trackTitle', 'status', 'createdAtMs', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['id', 'broadcastId', 'requesterUid', 'requesterName', 'trackId', 'trackTitle', 'artistName', 'status', 'createdAtMs', 'createdAt', 'updatedAt']) &&
+        isNonEmptyId(d.id) && isNonEmptyId(d.broadcastId) && isNonEmptyId(d.requesterUid) &&
+        d.requesterName is string && d.requesterName.size() <= 120 &&
+        d.trackTitle is string && d.trackTitle.size() >= 1 && d.trackTitle.size() <= 180 &&
+        d.status in ['pending', 'queued', 'played', 'declined'] &&
+        d.createdAtMs is number && d.createdAtMs > 0 && d.createdAt is timestamp && d.updatedAt is timestamp;
     }
 
     function isValidBroadcastReport(data) {
@@ -1664,9 +1749,13 @@ service cloud.firestore {
       allow get: if isValidId(trackId) && (
         resource == null ||
         existing().status == 'approved' ||
-        isSignedIn()
+        (isSignedIn() && existing().uploaderId == request.auth.uid) ||
+        isAdmin()
       );
-      allow list: if existing().status == 'approved' || isSignedIn();
+      allow list: if existing().status == 'approved' ||
+        (isSignedIn() && existing().uploaderId == request.auth.uid) ||
+        isSuperAdminEmail() ||
+        isInAdminAcl(existing());
 
       allow create, update: if isAuthenticatedAccount() && isValidId(trackId) && isValidTrack(incoming()) && (
         (
@@ -1850,13 +1939,7 @@ service cloud.firestore {
                   asFloat(get(/databases/$(database)/documents/users/$(userId)).data.kmCoins) - asFloat(incoming().feePaid) + 0.01
               ) ||
               (
-                incoming().feePaid == 0 &&
-                exists(/databases/$(database)/documents/settings/sync-room-settings) &&
-                (
-                  get(/databases/$(database)/documents/settings/sync-room-settings).data.payload.feeEnabled == false ||
-                  get(/databases/$(database)/documents/settings/sync-room-settings).data.payload.freeEntryToggle == true ||
-                  get(/databases/$(database)/documents/settings/sync-room-settings).data.payload.entryFeeCoins == 0
-                )
+                incoming().feePaid == 0 && isFreeSyncRoomMode()
               )
             )
           )
@@ -1875,9 +1958,7 @@ service cloud.firestore {
                 (
                   existing().feePaid > 0 ||
                   !exists(/databases/$(database)/documents/settings/sync-room-settings) ||
-                  get(/databases/$(database)/documents/settings/sync-room-settings).data.payload.feeEnabled == false ||
-                  get(/databases/$(database)/documents/settings/sync-room-settings).data.payload.freeEntryToggle == true ||
-                  get(/databases/$(database)/documents/settings/sync-room-settings).data.payload.entryFeeCoins == 0
+                  isFreeSyncRoomMode()
                 ) &&
                 incoming().grantedAt == existing().grantedAt &&
                 incoming().expiresAt == existing().expiresAt &&
@@ -1899,13 +1980,7 @@ service cloud.firestore {
                       asFloat(get(/databases/$(database)/documents/users/$(userId)).data.kmCoins) - asFloat(incoming().feePaid) + 0.01
                   ) ||
                   (
-                    incoming().feePaid == 0 &&
-                    exists(/databases/$(database)/documents/settings/sync-room-settings) &&
-                    (
-                      get(/databases/$(database)/documents/settings/sync-room-settings).data.payload.feeEnabled == false ||
-                      get(/databases/$(database)/documents/settings/sync-room-settings).data.payload.freeEntryToggle == true ||
-                      get(/databases/$(database)/documents/settings/sync-room-settings).data.payload.entryFeeCoins == 0
-                    )
+                    incoming().feePaid == 0 && isFreeSyncRoomMode()
                   )
                 )
               )
@@ -1918,20 +1993,19 @@ service cloud.firestore {
 
     // 6. /syncRooms/{roomId} (Custom User/Artist Sync Rooms, Members & Live Chat)
     match /syncRooms/{roomId} {
-      allow get: if isSignedIn() && isValidId(roomId);
-      allow list: if isSignedIn();
+      allow get: if isValidId(roomId) && (
+        resource == null ||
+        isAdmin() ||
+        (isAuthenticatedAccount() && (existing().creatorId == request.auth.uid || hasValidSyncPass(request.auth.uid)))
+      );
+      allow list: if (isAuthenticatedAccount() && existing().creatorId == request.auth.uid) || isSuperAdminEmail();
 
       allow create: if isAuthenticatedAccount() && isValidId(roomId) && isValidCustomSyncRoom(incoming()) &&
         incoming().id == roomId &&
         incoming().creatorId == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        (
-          isAdmin() || (
-            exists(/databases/$(database)/documents/syncRoomPasses/$(request.auth.uid)) &&
-            get(/databases/$(database)/documents/syncRoomPasses/$(request.auth.uid)).data.expiresAt > request.time
-          )
-        );
+        (isAdmin() || hasValidSyncPass(request.auth.uid));
 
       allow update: if isAuthenticatedAccount() && isValidId(roomId) && isValidCustomSyncRoom(incoming()) &&
         incoming().id == existing().id &&
@@ -1940,8 +2014,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time && (
           isAdmin() ||
           existing().creatorId == request.auth.uid || (
-            exists(/databases/$(database)/documents/syncRoomPasses/$(request.auth.uid)) &&
-            get(/databases/$(database)/documents/syncRoomPasses/$(request.auth.uid)).data.expiresAt > request.time &&
+            hasValidSyncPass(request.auth.uid) &&
             incoming().diff(existing()).affectedKeys().hasOnly(['trackId', 'mediaType', 'isPlaying', 'positionSec', 'hostName', 'updatedAt'])
           )
         );
@@ -1950,8 +2023,18 @@ service cloud.firestore {
 
       // Subcollection: Room Members (Creator has the right to kick/remove any member)
       match /members/{memberId} {
-        allow get: if isSignedIn() && isValidId(roomId) && isValidId(memberId);
-        allow list: if isSignedIn();
+        allow get: if isValidId(roomId) && isValidId(memberId) && (
+          resource == null ||
+          isAdmin() ||
+          isOwner(memberId) ||
+          isSyncRoomCreator(roomId) ||
+          (isAuthenticatedAccount() && exists(/databases/$(database)/documents/syncRooms/$(roomId)) && hasValidSyncPass(request.auth.uid))
+        );
+        allow list: if isAuthenticatedAccount() && (
+          existing().uid == request.auth.uid ||
+          (isValidId(roomId) && isSyncRoomCreator(roomId)) ||
+          isSuperAdminEmail()
+        );
 
         allow create: if isAuthenticatedAccount() && isValidId(roomId) && isValidId(memberId) &&
           isValidSyncRoomMember(incoming()) &&
@@ -1962,8 +2045,7 @@ service cloud.firestore {
             isAdmin() || (
               isOwner(memberId) &&
               incoming().kicked == false &&
-              exists(/databases/$(database)/documents/syncRoomPasses/$(memberId)) &&
-              get(/databases/$(database)/documents/syncRoomPasses/$(memberId)).data.expiresAt > request.time
+              hasValidSyncPass(memberId)
             )
           );
 
@@ -1973,11 +2055,7 @@ service cloud.firestore {
           incoming().joinedAt == existing().joinedAt &&
           incoming().updatedAt == request.time && (
             isAdmin() ||
-            (
-              exists(/databases/$(database)/documents/syncRooms/$(roomId)) &&
-              get(/databases/$(database)/documents/syncRooms/$(roomId)).data.creatorId == request.auth.uid &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['kicked', 'updatedAt'])
-            ) ||
+            (isSyncRoomCreator(roomId) && incoming().diff(existing()).affectedKeys().hasOnly(['kicked', 'updatedAt'])) ||
             (
               isOwner(memberId) &&
               existing().kicked == false &&
@@ -1987,19 +2065,26 @@ service cloud.firestore {
           );
 
         allow delete: if isAuthenticatedAccount() && isValidId(roomId) && isValidId(memberId) && (
-          isAdmin() ||
-          isOwner(memberId) ||
-          (
-            exists(/databases/$(database)/documents/syncRooms/$(roomId)) &&
-            get(/databases/$(database)/documents/syncRooms/$(roomId)).data.creatorId == request.auth.uid
-          )
+          isAdmin() || isOwner(memberId) || isSyncRoomCreator(roomId)
         );
       }
 
       // Subcollection: Live Room Chat & Coin Gift Announcements
       match /messages/{msgId} {
-        allow get: if isSignedIn() && isValidId(roomId) && isValidId(msgId);
-        allow list: if isSignedIn();
+        allow get: if isValidId(roomId) && isValidId(msgId) && (
+          resource == null ||
+          isAdmin() ||
+          (isAuthenticatedAccount() && (
+            existing().senderId == request.auth.uid ||
+            isSyncRoomCreator(roomId) ||
+            (exists(/databases/$(database)/documents/syncRooms/$(roomId)) && hasValidSyncPass(request.auth.uid))
+          ))
+        );
+        allow list: if isAuthenticatedAccount() && (
+          existing().senderId == request.auth.uid ||
+          (isValidId(roomId) && isSyncRoomCreator(roomId)) ||
+          isSuperAdminEmail()
+        );
 
         allow create: if isAuthenticatedAccount() && isValidId(roomId) && isValidId(msgId) &&
           isValidSyncRoomMessage(incoming()) &&
@@ -2007,20 +2092,12 @@ service cloud.firestore {
           incoming().roomId == roomId &&
           incoming().senderId == request.auth.uid &&
           incoming().createdAt == request.time &&
-          exists(/databases/$(database)/documents/syncRooms/$(roomId)) && (
-            isAdmin() || (
-              exists(/databases/$(database)/documents/syncRoomPasses/$(request.auth.uid)) &&
-              get(/databases/$(database)/documents/syncRoomPasses/$(request.auth.uid)).data.expiresAt > request.time
-            )
-          );
+          exists(/databases/$(database)/documents/syncRooms/$(roomId)) &&
+          (isAdmin() || hasValidSyncPass(request.auth.uid));
 
         allow update: if false;
         allow delete: if isValidId(roomId) && isValidId(msgId) && (
-          isAdmin() || (
-            isAuthenticatedAccount() &&
-            exists(/databases/$(database)/documents/syncRooms/$(roomId)) &&
-            get(/databases/$(database)/documents/syncRooms/$(roomId)).data.creatorId == request.auth.uid
-          )
+          isAdmin() || isSyncRoomCreator(roomId)
         );
       }
     }
@@ -2226,10 +2303,9 @@ service cloud.firestore {
         incoming().status == 'uploading' &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time && (
-          isAdmin() || (
-            exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active'
-          )
+          isAdmin() ||
+          !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active'
         );
 
       allow update: if isAuthenticatedAccount() && isValidId(mediaId) && isValidMediaManifest(incoming()) &&
@@ -2243,6 +2319,14 @@ service cloud.firestore {
             existing().status == 'uploading' &&
             incoming().status == 'ready' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) || (
+            // Action: Idempotent uploading keepalive on slow-connection retries
+            existing().uploaderId == request.auth.uid &&
+            existing().status == 'uploading' &&
+            incoming().status == 'uploading' &&
+            incoming().sizeBytes == existing().sizeBytes &&
+            incoming().chunkCount == existing().chunkCount &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['updatedAt'])
           )
         );
 
@@ -2792,8 +2876,15 @@ service cloud.firestore {
 
     // 24. /liveBroadcasts/{broadcastId} (Artist Live Video/Audio Broadcast Sessions)
     match /liveBroadcasts/{broadcastId} {
-      allow get: if isSignedIn() && isValidId(broadcastId);
-      allow list: if isSignedIn() && (existing().status in ['live', 'ended'] || existing().artistId == request.auth.uid || isSuperAdminEmail());
+      allow get: if isValidId(broadcastId) && (
+        resource == null ||
+        existing().status in ['live', 'ended'] ||
+        (isSignedIn() && existing().artistId == request.auth.uid) ||
+        isAdmin()
+      );
+      allow list: if existing().status in ['live', 'ended'] ||
+        (isSignedIn() && existing().artistId == request.auth.uid) ||
+        isSuperAdminEmail();
 
       allow create: if isAuthenticatedAccount() && isValidId(broadcastId) && isValidLiveBroadcast(incoming()) &&
         incoming().id == broadcastId &&
@@ -2834,7 +2925,7 @@ service cloud.firestore {
 
       // Subcollection: Live Broadcast Comments & Pinned Chat Feed
       match /comments/{commentId} {
-        allow get, list: if isSignedIn() && isValidId(broadcastId);
+        allow get, list: if canReadBroadcastParent(broadcastId);
 
         allow create: if isAuthenticatedAccount() && isValidId(broadcastId) && isValidId(commentId) &&
           isValidLiveBroadcastComment(incoming()) &&
@@ -2855,24 +2946,21 @@ service cloud.firestore {
           incoming().broadcastId == existing().broadcastId &&
           incoming().senderId == existing().senderId && (
             isAdmin() || (
-              exists(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)) &&
-              get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.artistId == request.auth.uid &&
+              isBroadcastArtist(broadcastId) &&
               incoming().diff(existing()).affectedKeys().hasOnly(['isPinned', 'hiddenByHost'])
             )
           );
 
         allow delete: if isAuthenticatedAccount() && isValidId(broadcastId) && isValidId(commentId) && (
           isAdmin() ||
-          existing().senderId == request.auth.uid || (
-            exists(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)) &&
-            get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.artistId == request.auth.uid
-          )
+          existing().senderId == request.auth.uid ||
+          isBroadcastArtist(broadcastId)
         );
       }
 
       // Subcollection: Real-Time Active Audience Viewer Presence
       match /viewers/{viewerId} {
-        allow get, list: if isSignedIn() && isValidId(broadcastId);
+        allow get, list: if canReadBroadcastParent(broadcastId);
 
         allow create, update: if isAuthenticatedAccount() && isValidId(broadcastId) && isValidId(viewerId) &&
           isOwner(viewerId) &&
@@ -2886,11 +2974,88 @@ service cloud.firestore {
 
         allow delete: if isValidId(broadcastId) && isValidId(viewerId) && (
           isOwner(viewerId) ||
-          isAdmin() || (
-            isAuthenticatedAccount() &&
-            exists(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)) &&
-            get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.artistId == request.auth.uid
-          )
+          isAdmin() ||
+          (isAuthenticatedAccount() && isBroadcastArtist(broadcastId))
+        );
+      }
+
+      // Subcollection: On-Board Stage Guests (up to 3 invited or approved co-hosts)
+      match /guests/{guestId} {
+        allow get, list: if canReadBroadcastParent(broadcastId);
+
+        allow create: if isAuthenticatedAccount() && isValidId(guestId) && isValidLiveStageGuest(incoming()) &&
+          incoming().uid == guestId && incoming().broadcastId == broadcastId && incoming().updatedAt == request.time && (
+            isBroadcastArtist(broadcastId) ||
+            (isOwner(guestId) && incoming().status == 'requested') ||
+            isSuperAdminEmail()
+          );
+
+        allow update: if isAuthenticatedAccount() && isValidLiveStageGuest(incoming()) &&
+          incoming().uid == existing().uid && incoming().broadcastId == existing().broadcastId && incoming().updatedAt == request.time && (
+            isBroadcastArtist(broadcastId) ||
+            isSuperAdminEmail() ||
+            (isOwner(guestId) && incoming().status in ['requested', 'on_stage', 'left'] &&
+              incoming().seatIndex == existing().seatIndex &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'cameraEnabled', 'micMuted', 'displayName', 'avatarUrl', 'updatedAt'])) ||
+            (existingOrZero(incoming(), 'cheersCount') == existingOrZero(existing(), 'cheersCount') + 1 &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['cheersCount', 'updatedAt']))
+          );
+
+        allow delete: if isAuthenticatedAccount() && (
+          isOwner(guestId) ||
+          isBroadcastArtist(broadcastId) ||
+          isSuperAdminEmail()
+        );
+      }
+
+      // Subcollection: Live Music Challenges between 2 or 3 Stage Guests (Winner Takes Gift)
+      match /challenges/{challengeId} {
+        allow get, list: if canReadBroadcastParent(broadcastId);
+
+        allow create: if isAuthenticatedAccount() && isValidId(challengeId) && isValidLiveMusicChallenge(incoming()) &&
+          incoming().id == challengeId && incoming().broadcastId == broadcastId &&
+          incoming().creatorId == request.auth.uid && incoming().status == 'active' &&
+          incoming().createdAt == request.time && incoming().updatedAt == request.time && (
+            isBroadcastArtist(broadcastId) ||
+            isSuperAdminEmail()
+          );
+
+        allow update: if isAuthenticatedAccount() && isValidLiveMusicChallenge(incoming()) &&
+          incoming().id == existing().id && incoming().broadcastId == existing().broadcastId &&
+          incoming().creatorId == existing().creatorId && incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            isBroadcastArtist(broadcastId) ||
+            isSuperAdminEmail() ||
+            (existing().status == 'active' && incoming().diff(existing()).affectedKeys().hasOnly(['contestantVotes', 'updatedAt']))
+          );
+
+        allow delete: if isAuthenticatedAccount() && (
+          isBroadcastArtist(broadcastId) ||
+          isSuperAdminEmail()
+        );
+      }
+
+      // Subcollection: Fan Song Requests for Live Music Stage
+      match /songRequests/{requestId} {
+        allow get, list: if canReadBroadcastParent(broadcastId);
+
+        allow create: if isAuthenticatedAccount() && isValidId(requestId) && isValidLiveSongRequest(incoming()) &&
+          incoming().id == requestId && incoming().broadcastId == broadcastId &&
+          incoming().requesterUid == request.auth.uid && incoming().status == 'pending' &&
+          incoming().createdAt == request.time && incoming().updatedAt == request.time;
+
+        allow update: if isAuthenticatedAccount() && isValidLiveSongRequest(incoming()) &&
+          incoming().id == existing().id && incoming().broadcastId == existing().broadcastId &&
+          incoming().requesterUid == existing().requesterUid && incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time && (
+            isBroadcastArtist(broadcastId) ||
+            isSuperAdminEmail()
+          ) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+        allow delete: if isAuthenticatedAccount() && (
+          existing().requesterUid == request.auth.uid ||
+          isBroadcastArtist(broadcastId) ||
+          isSuperAdminEmail()
         );
       }
     }
@@ -2949,9 +3114,13 @@ service cloud.firestore {
       allow get: if isValidId(trackId) && (
         resource == null ||
         existing().overallStatus in ['queued_ddex', 'submitted_to_aggregator', 'api_submitted', 'live_verified'] ||
-        isSignedIn()
+        (isSignedIn() && existing().uploaderId == request.auth.uid) ||
+        isAdmin()
       );
-      allow list: if existing().overallStatus in ['queued_ddex', 'submitted_to_aggregator', 'api_submitted', 'live_verified'] || isSignedIn();
+      allow list: if existing().overallStatus in ['queued_ddex', 'submitted_to_aggregator', 'api_submitted', 'live_verified'] ||
+        (isSignedIn() && existing().uploaderId == request.auth.uid) ||
+        isSuperAdminEmail() ||
+        isInAdminAcl(existing());
 
       allow create, update: if isAuthenticatedAccount() && isValidId(trackId) &&
         isValidDistributionRelease(incoming()) &&

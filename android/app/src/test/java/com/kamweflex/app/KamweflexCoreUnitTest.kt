@@ -248,4 +248,61 @@ class KamweflexCoreUnitTest {
         assertTrue(largeCount in 1..200)
         assertTrue(largeChunk.toLong() * largeCount >= 130L * 1024L * 1024L)
     }
+
+    @Test
+    fun musicLiveStageChallengeAndRequestModels_preserveContracts() {
+        val guest = LiveStageGuest(
+            uid = "fan_1",
+            broadcastId = "live_music_1",
+            displayName = "Zainab",
+            seatIndex = 2,
+            status = "on_stage",
+            micMuted = false,
+            cameraEnabled = true,
+            cheersCount = 15L,
+            giftsReceivedCoins = 250.0
+        )
+        assertEquals(2, guest.seatIndex)
+        assertEquals("on_stage", guest.status)
+        assertFalse(guest.micMuted)
+        assertTrue(guest.cameraEnabled)
+
+        val challenge = LiveMusicChallenge(
+            id = "ch_1",
+            broadcastId = "live_music_1",
+            title = "Hook Duel",
+            category = "Vocal Duel",
+            giftName = "Crown",
+            giftEmoji = "👑",
+            giftPrizeCoins = 500.0,
+            status = "active",
+            contestantUids = listOf("fan_1", "fan_2"),
+            votesByUid = mapOf("fan_1" to 8, "fan_2" to 5)
+        )
+        assertEquals(500.0, challenge.giftPrizeCoins, 0.001)
+        assertEquals(2, challenge.contestantUids.size)
+        assertEquals(8, challenge.votesByUid["fan_1"])
+
+        val songReq = LiveSongRequest(
+            id = "req_1",
+            broadcastId = "live_music_1",
+            trackId = "tr_99",
+            trackTitle = "Lagos Sunset",
+            trackArtist = "Kamweflex Artist",
+            requesterName = "Tolu",
+            tipCoins = 50.0,
+            status = "pending"
+        )
+        assertEquals("Lagos Sunset", songReq.trackTitle)
+        assertEquals("pending", songReq.status)
+    }
+
+    @Test
+    fun firebaseSanitizer_hidesInternalStorageBucketStrings() {
+        val cleaned = KamweflexFirebase.sanitizeErrorMessage(
+            "Firebase Storage could not find the uploaded object when verifying it. (bucket=kamweflex-bf4ae.firebasestorage.app)"
+        )
+        assertFalse(cleaned.contains("firebasestorage.app"))
+        assertFalse(cleaned.contains("Firebase Storage"))
+    }
 }

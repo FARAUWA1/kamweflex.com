@@ -64,6 +64,7 @@ import {
   sanitizeKamweflexText,
   testFirestoreConnection,
   uploadFileToStorageBucket,
+  UploadError,
   UploadProgressDetail,
 } from '../firebase';
 import {
@@ -5837,21 +5838,79 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     // 3b. Global 16-DSP Music Distribution Releases Stream
     list.push({
       key: 'distribution:releases',
-      signature: `dist_rel:v1:${authReady ? '1' : '0'}`,
+      signature: `dist_rel:v2:${authReady ? '1' : '0'}:${uid}:${isSuperAdmin ? 'sa' : 'pub'}`,
       label: 'distribution:releases',
       operationType: OperationType.LIST,
       path: 'distributionReleases',
       enabled: Boolean(authReady),
-      target: query(collection(db, 'distributionReleases'), limit(150)),
+      target: isSuperAdmin
+        ? query(collection(db, 'distributionReleases'), limit(150))
+        : query(
+            collection(db, 'distributionReleases'),
+            where('overallStatus', 'in', [
+              'queued_ddex',
+              'submitted_to_aggregator',
+              'api_submitted',
+              'live_verified',
+            ]),
+            limit(150)
+          ),
       onData: (rawSnap) => {
         const snap = rawSnap as import('firebase/firestore').QuerySnapshot<DocumentData>;
         const items: TrackDistributionRecord[] = [];
         snap.forEach((d) => {
           items.push(d.data() as TrackDistributionRecord);
         });
-        setCloudDistributionReleases(items);
+        setCloudDistributionReleases((prev) => {
+          if (isSuperAdmin) return items;
+          const map = new Map<string, TrackDistributionRecord>();
+          for (const existingItem of prev) {
+            if (existingItem.uploaderId === uid) {
+              map.set(existingItem.trackId || existingItem.id, existingItem);
+            }
+          }
+          for (const item of items) {
+            map.set(item.trackId || item.id, item);
+          }
+          return Array.from(map.values());
+        });
       },
     });
+
+    if (hasAuthUser && !isSuperAdmin) {
+      list.push({
+        key: 'distribution:own_releases',
+        signature: `dist_own:v1:${uid}`,
+        label: 'distribution:own_releases',
+        operationType: OperationType.LIST,
+        path: 'distributionReleases/own',
+        enabled: Boolean(authReady && hasAuthUser),
+        target: query(
+          collection(db, 'distributionReleases'),
+          where('uploaderId', '==', uid),
+          limit(100)
+        ),
+        onData: (rawSnap) => {
+          const snap = rawSnap as import('firebase/firestore').QuerySnapshot<DocumentData>;
+          const ownItems: TrackDistributionRecord[] = [];
+          snap.forEach((d) => {
+            ownItems.push(d.data() as TrackDistributionRecord);
+          });
+          setCloudDistributionReleases((prev) => {
+            const map = new Map<string, TrackDistributionRecord>();
+            for (const existingItem of prev) {
+              if (existingItem.uploaderId !== uid) {
+                map.set(existingItem.trackId || existingItem.id, existingItem);
+              }
+            }
+            for (const item of ownItems) {
+              map.set(item.trackId || item.id, item);
+            }
+            return Array.from(map.values());
+          });
+        },
+      });
+    }
 
     // 4. Personal Authenticated User Listeners
     if (hasAuthUser) {
@@ -14728,13 +14787,19 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
         onProgress?.(97);
         const trackRef = doc(db, 'tracks', trackId);
-        await updateDoc(trackRef, updates);
+        let verifiedTrack: Track;
+        try {
+          await updateDoc(trackRef, updates);
 
-        const verifiedSnap = await getDocFromServer(trackRef);
-        if (!verifiedSnap.exists()) {
-          throw new Error('Could not verify updated track record on Kamweflex server.');
+          const verifiedSnap = await getDocFromServer(trackRef);
+          if (!verifiedSnap.exists()) {
+            throw new Error('Could not verify updated track record on Kamweflex server.');
+          }
+          verifiedTrack = verifiedSnap.data() as Track;
+        } catch (firestoreErr) {
+          logFirestoreListenerWarning(firestoreErr, OperationType.UPDATE, `tracks/${trackId}`);
+          throw firestoreErr;
         }
-        const verifiedTrack = verifiedSnap.data() as Track;
 
         // Clean up superseded Cloud Storage files ONLY after Firestore update succeeded
         const activePaths = new Set(
@@ -14791,7 +14856,9 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         );
         return true;
       } catch (err) {
-        logFirestoreListenerWarning(err, OperationType.UPDATE, `tracks/${trackId}`);
+        if (!(err instanceof UploadError)) {
+          console.error('[Kamweflex repairTrackMedia] Repair failed:', err);
+        }
         pushToast(
           sanitizeKamweflexText(
             err instanceof Error
@@ -15042,15 +15109,20 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         };
 
         const reqRef = doc(db, 'mediaRepairRequests', reqId);
-        await setDoc(reqRef, {
-          ...reqRecord,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+        try {
+          await setDoc(reqRef, {
+            ...reqRecord,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
 
-        const verifiedSnap = await getDocFromServer(reqRef);
-        if (!verifiedSnap.exists()) {
-          throw new Error('Could not verify media repair request on Kamweflex server.');
+          const verifiedSnap = await getDocFromServer(reqRef);
+          if (!verifiedSnap.exists()) {
+            throw new Error('Could not verify media repair request on Kamweflex server.');
+          }
+        } catch (firestoreErr) {
+          logFirestoreListenerWarning(firestoreErr, OperationType.CREATE, `mediaRepairRequests/${reqId}`);
+          throw firestoreErr;
         }
 
         const savedReq = { ...reqRecord, createdAt: Date.now(), updatedAt: Date.now() };
@@ -15084,7 +15156,9 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         );
         return true;
       } catch (err) {
-        logFirestoreListenerWarning(err, OperationType.CREATE, `mediaRepairRequests/${reqId}`);
+        if (!(err instanceof UploadError)) {
+          console.error('[Kamweflex submitMediaRepairRequest] Request failed:', err);
+        }
         pushToast(
           sanitizeKamweflexText(
             err instanceof Error
@@ -16461,7 +16535,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   // Admin: Save Native Android APK Download Link & Version to Master Controls
   const saveAndroidApkSettings = useCallback(
-    async (apkUrl: string, apkVersion = '2.5.1'): Promise<boolean> => {
+    async (apkUrl: string, apkVersion = '2.5.2'): Promise<boolean> => {
       if (!isAdmin) return false;
       const trimmedUrl = apkUrl.trim();
       if (
@@ -16474,7 +16548,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const next: MasterControls = {
         ...masterControls,
         androidApkUrl: trimmedUrl || '/kamweflex.apk',
-        androidApkVersion: apkVersion.trim() || '2.5.1',
+        androidApkVersion: apkVersion.trim() || '2.5.2',
       };
       setMasterControls(next);
       emitWs('platform:event', { kind: 'master_controls_synced', controls: next });
