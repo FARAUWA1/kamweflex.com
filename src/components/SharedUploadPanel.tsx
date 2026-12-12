@@ -757,7 +757,7 @@ export const SharedUploadPanel: React.FC<SharedUploadPanelProps> = ({
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-extrabold uppercase text-emerald-600 dark:text-emerald-400">
-                  {isStandardUploadDisabled ? 'Free Upload Disabled' : 'Standard Release'}
+                  {isStandardUploadDisabled ? 'Free Upload Disabled' : 'Free Upload / Standard Release'}
                 </span>
                 <span className="text-xs font-mono-num font-extrabold">
                   {standardUploadFee > 0
