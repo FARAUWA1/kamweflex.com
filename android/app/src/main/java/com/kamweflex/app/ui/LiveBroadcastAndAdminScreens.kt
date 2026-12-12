@@ -3008,20 +3008,42 @@ fun AdminCenterScreen(
                 }
 
                 "payouts" -> {
-                    items(transactions.take(60), key = { it.id }) { tx ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(palette.surface)
-                                .padding(12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("${tx.userName} · ${tx.type.uppercase()}", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                Text("${tx.status} · ${tx.description}", color = palette.textMuted, fontSize = 11.sp)
+                    val visibleTransactions = transactions.sortedByDescending { it.createdAtMs }.take(60)
+                    if (visibleTransactions.isEmpty()) {
+                        item { Text("No transactions are available to review.", color = palette.textMuted, modifier = Modifier.padding(16.dp)) }
+                    } else {
+                        items(visibleTransactions, key = { it.id }) { tx ->
+                            Column(
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(palette.surface).padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("${tx.userName} · ${tx.type.uppercase()}", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                        Text("${tx.status.uppercase()} · ${tx.description}", color = palette.textMuted, fontSize = 11.sp)
+                                    }
+                                    Text("${tx.amountCoins.toInt()} KM", color = palette.secondaryAccent, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                                }
+                                if (tx.type == "withdrawal" && tx.status == "pending") {
+                                    Text("Pending Paystack review. This request will not be paid from the app until the secure transfer service is enabled.", color = palette.textMuted, fontSize = 11.sp)
+                                    OutlinedButton(
+                                        onClick = {
+                                            scope.launch {
+                                                vm.repository.rejectPendingWithdrawal(tx.id, "Withdrawal request declined after Admin review.")
+                                                    .onSuccess { vm.pushToast("Withdrawal request declined.", ToastTone.SUCCESS) }
+                                                    .onFailure { vm.pushToast(it.message ?: "Could not decline withdrawal.", ToastTone.ERROR) }
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(50),
+                                        contentPadding = PaddingValues(horizontal = 12.dp),
+                                        modifier = Modifier.height(34.dp)
+                                    ) {
+                                        Icon(Icons.Default.Block, null, tint = palette.danger, modifier = Modifier.size(14.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("Decline Withdrawal", color = palette.danger, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
                             }
-                            Text("${tx.amountCoins.toInt()} KM", color = palette.secondaryAccent, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
                         }
                     }
                 }
