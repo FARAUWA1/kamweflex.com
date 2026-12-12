@@ -1258,8 +1258,34 @@ fun ArtistStudioScreen(
                                             IconButton(onClick = { syncCursorIndex = idx }) {
                                                 Icon(Icons.Default.TouchApp, contentDescription = "Select line ${idx + 1} for timing", tint = if (syncCursorIndex == idx) palette.primaryAccent else palette.textMuted)
                                             }
+                                            IconButton(
+                                                onClick = {
+                                                    val updated = parsedLines.toMutableList().also { it.removeAt(idx) }
+                                                    karaokeLyricsDraft = updated.joinToString("\n")
+                                                    if (idx < syncedLinesDraft.size) {
+                                                        syncedLinesDraft = syncedLinesDraft.toMutableList().also { it.removeAt(idx) }
+                                                    }
+                                                    syncCursorIndex = if (updated.isEmpty()) 0 else syncCursorIndex.coerceAtMost(updated.lastIndex)
+                                                },
+                                                enabled = parsedLines.isNotEmpty()
+                                            ) {
+                                                Icon(Icons.Default.Close, contentDescription = "Remove lyric line ${idx + 1}", tint = palette.danger)
+                                            }
                                         }
                                     }
+                                }
+                                OutlinedButton(
+                                    enabled = parsedLines.size < 400,
+                                    onClick = {
+                                        val updated = parsedLines + "New lyric line"
+                                        karaokeLyricsDraft = updated.joinToString("\n")
+                                        syncCursorIndex = updated.lastIndex
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Default.Add, null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("Add Lyric Line")
                                 }
 
                                 if (syncedLinesDraft.isNotEmpty()) {
