@@ -3682,6 +3682,11 @@ class KamweflexRepository(
                     throw IllegalStateException("This artist request is no longer pending.")
                 }
                 if (!userSnap.exists()) throw IllegalStateException("The applicant account could not be found.")
+                val applicantRole = userSnap.getString("role").orEmpty()
+                val applicantScopes = userSnap.get("assignedAdminScopes") as? List<*>
+                if (applicantRole == "admin" || !applicantScopes.isNullOrEmpty()) {
+                    throw IllegalStateException("Admin accounts cannot be processed as artist applicants.")
+                }
                 transaction.update(requestRef, mapOf("status" to decision, "updatedAt" to FieldValue.serverTimestamp()))
                 val userUpdates = mutableMapOf<String, Any>(
                     "artistVerified" to (decision == "approved"),
