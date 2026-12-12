@@ -1239,7 +1239,7 @@ export const LiveBroadcastView: React.FC = () => {
                 type="button"
                 onClick={() => void flipLiveBroadcastCamera()}
                 aria-label="Flip Camera"
-                className="w-11 h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center cursor-pointer"
+                className="kfx-live-control w-11 h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center cursor-pointer"
               >
                 <SwitchCamera className="w-5 h-5" />
               </button>
@@ -1271,7 +1271,7 @@ export const LiveBroadcastView: React.FC = () => {
                 type="button"
                 onClick={() => setShowViewersSheet(true)}
                 aria-label="Viewers & Moderation"
-                className="w-11 h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center cursor-pointer"
+                className="kfx-live-control w-11 h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center cursor-pointer"
               >
                 <Users className="w-5 h-5" />
               </button>
@@ -1279,7 +1279,7 @@ export const LiveBroadcastView: React.FC = () => {
                 type="button"
                 onClick={() => void handleShareBroadcast(activeLiveBroadcast)}
                 aria-label="Share Broadcast"
-                className="w-11 h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center cursor-pointer"
+                className="kfx-live-control w-11 h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center cursor-pointer"
               >
                 <Share2 className="w-4 h-4" />
               </button>
@@ -1367,7 +1367,7 @@ export const LiveBroadcastView: React.FC = () => {
                 type="submit"
                 disabled={sendingComment || !commentInput.trim()}
                 aria-label="Send Live Comment"
-                className="kfx-neon-btn min-h-[44px] min-w-[44px] rounded-full bg-gradient-to-r from-[#1DB954] to-[#1ED760] hover:brightness-105 text-[#050505] flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-45"
+                className="kfx-live-control kfx-neon-btn min-h-[44px] min-w-[44px] rounded-full bg-gradient-to-r from-[#1DB954] to-[#1ED760] hover:brightness-105 text-[#050505] flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-45"
               >
                 <Send className="w-4 h-4" />
               </button>
@@ -2022,7 +2022,7 @@ export const LiveBroadcastView: React.FC = () => {
                         }}
                         aria-label={viewerAudioMuted ? 'Unmute Audio' : 'Mute Audio'}
                         title={viewerAudioMuted ? 'Unmute Audio' : 'Mute Audio'}
-                        className="w-11 h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center cursor-pointer"
+                        className="kfx-live-control w-11 h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center cursor-pointer"
                       >
                         {viewerAudioMuted ? (
                           <VolumeX className="w-5 h-5 text-rose-400" />
@@ -2072,7 +2072,7 @@ export const LiveBroadcastView: React.FC = () => {
                         type="button"
                         onClick={() => void handleShareBroadcast(stream)}
                         aria-label="Share Broadcast"
-                        className="w-11 h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center cursor-pointer"
+                        className="kfx-live-control w-11 h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center cursor-pointer"
                       >
                         <Share2 className="w-4 h-4" />
                       </button>
@@ -2229,7 +2229,7 @@ export const LiveBroadcastView: React.FC = () => {
                           type="submit"
                           disabled={sendingComment || !commentInput.trim() || !firebaseUser}
                           aria-label="Send Live Comment"
-                          className="kfx-neon-btn min-h-[44px] min-w-[44px] rounded-full bg-gradient-to-r from-[#1DB954] to-[#1ED760] hover:brightness-105 text-[#050505] flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-45"
+                          className="kfx-live-control kfx-neon-btn min-h-[44px] min-w-[44px] rounded-full bg-gradient-to-r from-[#1DB954] to-[#1ED760] hover:brightness-105 text-[#050505] flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-45"
                         >
                           <Send className="w-4 h-4" />
                         </button>
