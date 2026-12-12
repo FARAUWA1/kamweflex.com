@@ -12512,26 +12512,27 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           : curBlocked;
 
       const patch = { mutedUserIds: nextMuted, blockedUserIds: nextBlocked };
-      activeLiveBroadcastRef.current = { ...bcast, ...patch };
-      setActiveLiveBroadcast((prev) => (prev ? { ...prev, ...patch } : prev));
-      emitWs('live:broadcast-moderation', { broadcastId: bcast.id, ...patch });
 
       try {
-        const headers = await getFirebaseAuthHeaders();
-        await fetch(resolveApiUrl(`/api/live-rooms/broadcasts/${encodeURIComponent(bcast.id)}/moderate`), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...headers },
-          body: JSON.stringify({ action, targetUid }),
-        });
-        if (canWriteUserCloudData(firebaseUser)) {
-          await updateDoc(doc(db, 'liveBroadcasts', bcast.id), {
-            ...patch,
-            updatedAt: serverTimestamp(),
-          }).catch(() => {});
-          if (action === 'block') {
-            await deleteDoc(doc(db, 'liveBroadcasts', bcast.id, 'viewers', targetUid)).catch(() => {});
-          }
+        // Firestore is the configured persistence source for live broadcasts.
+        // Persist first so the UI never reports a moderation action that failed to save.
+        if (!canWriteUserCloudData(firebaseUser)) {
+          throw new Error('Live moderation is not permitted for this account.');
         }
+        await updateDoc(doc(db, 'liveBroadcasts', bcast.id), {
+          ...patch,
+          updatedAt: serverTimestamp(),
+        });
+        if (action === 'block') {
+          // Removing the viewer-presence record is cleanup; the persisted blockedUserIds
+          // list is the enforcement source. Do not report failure after the block itself saved.
+          await deleteDoc(doc(db, 'liveBroadcasts', bcast.id, 'viewers', targetUid)).catch(() => {});
+        }
+
+        // Only reflect moderation locally after the moderation list persists.
+        activeLiveBroadcastRef.current = { ...bcast, ...patch };
+        setActiveLiveBroadcast((prev) => (prev && prev.id === bcast.id ? { ...prev, ...patch } : prev));
+        emitWs('live:broadcast-moderation', { broadcastId: bcast.id, ...patch });
         const label = targetName || 'Viewer';
         pushToast(
           action === 'mute'
@@ -12545,7 +12546,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         );
         return true;
       } catch {
-        pushToast('Unable to apply moderation right now.', 'error');
+        pushToast('Moderation could not be saved. No local moderation change was applied.', 'error');
         return false;
       }
     },
