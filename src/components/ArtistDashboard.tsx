@@ -103,6 +103,17 @@ const ARTIST_ADMIN_SCOPE_LABELS: Record<AdminSectionTab, string> = {
 import { KfxWallet } from './KfxWallet';
 import { KaraokeLyricsStudio } from './KaraokeLyricsStudio';
 
+function readCanvasVideoDuration(file: File): Promise<number | null> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const video = document.createElement('video');
+    video.preload = 'metadata';
+    video.onloadedmetadata = () => { const d = Number(video.duration); URL.revokeObjectURL(url); resolve(Number.isFinite(d) && d > 0 ? d : null); };
+    video.onerror = () => { URL.revokeObjectURL(url); resolve(null); };
+    video.src = url;
+  });
+}
+
 function isSafeHttpUrl(url?: string): boolean {
   const s = String(url || '').trim();
   if (!s) return false;
@@ -484,7 +495,9 @@ export const ArtistDashboard: React.FC = () => {
   const [repairingSongId, setRepairingSongId] = useState<string | null>(null);
   const [repairMediaFile, setRepairMediaFile] = useState<File | null>(null);
   const [repairCoverFile, setRepairCoverFile] = useState<File | null>(null);
+  const [repairCanvasFile, setRepairCanvasFile] = useState<File | null>(null);
   const [repairCoverPreview, setRepairCoverPreview] = useState<string | null>(null);
+  const [repairCanvasPreview, setRepairCanvasPreview] = useState<string | null>(null);
   const [repairTitle, setRepairTitle] = useState('');
   const [repairArtistName, setRepairArtistName] = useState('');
   const [repairFeaturing, setRepairFeaturing] = useState('');
@@ -508,6 +521,12 @@ export const ArtistDashboard: React.FC = () => {
       URL.revokeObjectURL(url);
     };
   }, [repairCoverFile]);
+  useEffect(() => {
+    if (!repairCanvasFile) { setRepairCanvasPreview(null); return; }
+    const url = URL.createObjectURL(repairCanvasFile);
+    setRepairCanvasPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [repairCanvasFile]);
   const [styleDraftByTrackId, setStyleDraftByTrackId] = useState<Record<string, string>>({});
   const [savingStyleTrackId, setSavingStyleTrackId] = useState<string | null>(null);
   const [quickStyleTrackId, setQuickStyleTrackId] = useState<string>('');
@@ -1773,11 +1792,13 @@ export const ArtistDashboard: React.FC = () => {
                                 setRepairingSongId(null);
                                 setRepairMediaFile(null);
                                 setRepairCoverFile(null);
+                                setRepairCanvasFile(null);
                                 setRepairNote('');
                               } else {
                                 setRepairingSongId(song.id);
                                 setRepairMediaFile(null);
                                 setRepairCoverFile(null);
+                                setRepairCanvasFile(null);
                                 setRepairTitle(song.title || '');
                                 setRepairArtistName(song.artistName || '');
                                 setRepairFeaturing(song.featuring || '');
@@ -2139,6 +2160,25 @@ export const ArtistDashboard: React.FC = () => {
                           </div>
                         </div>
 
+                        {song.mediaType !== 'video' && (
+                          <div className="p-3 rounded-xl bg-white dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-extrabold uppercase tracking-wider text-violet-600 dark:text-violet-400">Repair Canvas Background Video</span>
+                              {repairCanvasFile && <button type="button" onClick={() => setRepairCanvasFile(null)} className="text-[11px] font-bold text-rose-500 hover:underline cursor-pointer">Clear Canvas</button>}
+                            </div>
+                            <p className="text-[10px] text-zinc-500">Optional muted looping Canvas for this audio release. MP4/WebM only, maximum 10 seconds.</p>
+                            {song.canvasVideoUrl && <div className="max-w-xs"><div className="text-[10px] font-bold text-zinc-500 mb-1">Current Canvas</div><video src={song.canvasVideoUrl} muted loop playsInline controls preload="metadata" className="w-full max-h-36 rounded-lg bg-black" /></div>}
+                            <input type="file" accept="video/mp4,video/webm,.mp4,.webm" onChange={async (e) => {
+                              const file = e.target.files?.[0] || null; e.target.value = ''; if (!file) return;
+                              if (!/\.(mp4|webm)$/i.test(file.name) || (file.type && !['video/mp4','video/webm'].includes(file.type))) { setRepairErrorMsg('Canvas must be an MP4 or WebM video.'); return; }
+                              const duration = await readCanvasVideoDuration(file);
+                              if (duration === null || duration > 10.15) { setRepairErrorMsg('Canvas video must be readable and no longer than 10 seconds.'); return; }
+                              setRepairErrorMsg(null); setRepairCanvasFile(file);
+                            }} className="w-full text-xs file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-violet-600 file:text-white file:font-bold cursor-pointer" />
+                            {repairCanvasPreview && <div className="max-w-xs"><div className="text-[10px] font-bold text-emerald-500 mb-1">New Canvas Preview</div><video src={repairCanvasPreview} muted loop playsInline controls preload="metadata" className="w-full max-h-36 rounded-lg bg-black" /></div>}
+                          </div>
+                        )}
+
                         {!isAdmin && (
                           <div>
                             <label className="block text-[11px] font-bold mb-1">
@@ -2158,6 +2198,8 @@ export const ArtistDashboard: React.FC = () => {
                           primaryFile={repairMediaFile}
                           secondaryFile={repairCoverFile}
                           secondaryLabel="Replacement Cover"
+                          tertiaryFile={repairCanvasFile}
+                          tertiaryLabel="Canvas video"
                           isUploading={savingRepair}
                           overallPercent={repairProgress}
                           errorMessage={repairErrorMsg}
@@ -2173,7 +2215,7 @@ export const ArtistDashboard: React.FC = () => {
                           const canSubmitRepair =
                             repairTitle.trim().length > 0 &&
                             repairArtistName.trim().length > 0 &&
-                            (!!repairMediaFile || !!repairCoverFile || hasNameChanges);
+                            (!!repairMediaFile || !!repairCoverFile || !!repairCanvasFile || hasNameChanges);
 
                           return (
                             <button
@@ -2196,6 +2238,7 @@ export const ArtistDashboard: React.FC = () => {
                                         {
                                           mediaFile: repairMediaFile || undefined,
                                           coverFile: repairCoverFile || undefined,
+                                          canvasFile: repairCanvasFile || undefined,
                                           title: repairTitle,
                                           artistName: repairArtistName,
                                           featuring: repairFeaturing,
@@ -2210,6 +2253,7 @@ export const ArtistDashboard: React.FC = () => {
                                         {
                                           mediaFile: repairMediaFile || undefined,
                                           coverFile: repairCoverFile || undefined,
+                                          canvasFile: repairCanvasFile || undefined,
                                           title: repairTitle,
                                           artistName: repairArtistName,
                                           featuring: repairFeaturing,
@@ -2224,6 +2268,7 @@ export const ArtistDashboard: React.FC = () => {
                                     setRepairingSongId(null);
                                     setRepairMediaFile(null);
                                     setRepairCoverFile(null);
+                                    setRepairCanvasFile(null);
                                     setRepairNote('');
                                     setRepairErrorMsg(null);
                                   } else {
