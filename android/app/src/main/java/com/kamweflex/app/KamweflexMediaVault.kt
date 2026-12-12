@@ -160,7 +160,7 @@ object KamweflexMediaVault {
         onProgress: (Int) -> Unit = {}
     ): String {
         var lastError: Throwable? = null
-        repeat(3) { attempt ->
+        for (attempt in 0 until 3) {
             try {
                 val task = ref.putFile(uri, metadata)
                 task.addOnProgressListener { snapshot ->
