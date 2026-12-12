@@ -12,6 +12,8 @@ interface UploadProgressPanelProps {
   primaryFile: File | null;
   secondaryFile?: File | null;
   secondaryLabel?: string;
+  tertiaryFile?: File | null;
+  tertiaryLabel?: string;
   isUploading: boolean;
   overallPercent: number;
   errorMessage: string | null;
@@ -26,6 +28,8 @@ export const UploadProgressPanel: React.FC<UploadProgressPanelProps> = ({
   primaryFile,
   secondaryFile,
   secondaryLabel = 'Cover Artwork',
+  tertiaryFile,
+  tertiaryLabel = 'Canvas Video',
   isUploading,
   overallPercent,
   errorMessage,
@@ -34,7 +38,7 @@ export const UploadProgressPanel: React.FC<UploadProgressPanelProps> = ({
   onRetry,
   completedMessage,
 }) => {
-  if (!isUploading && !errorMessage && !completedMessage) {
+  if (!isUploading && !errorMessage && !completedMessage && !primaryFile && !secondaryFile && !tertiaryFile) {
     return null;
   }
 
@@ -45,7 +49,7 @@ export const UploadProgressPanel: React.FC<UploadProgressPanelProps> = ({
   return (
     <div className="space-y-2.5">
       {/* File Selection Summary Pills */}
-      {(primaryFile || secondaryFile) && (isUploading || errorMessage) && (
+      {(primaryFile || secondaryFile || tertiaryFile) && (
         <div className="flex flex-wrap gap-2 text-[11px]">
           {primaryFile && (
             <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-100 dark:bg-[#242424] border border-zinc-200 dark:border-[#282828] text-zinc-700 dark:text-zinc-300 font-semibold max-w-full">
@@ -65,6 +69,13 @@ export const UploadProgressPanel: React.FC<UploadProgressPanelProps> = ({
               <span className="font-mono-num text-zinc-500 shrink-0">
                 ({formatBytes(secondaryFile.size)})
               </span>
+            </div>
+          )}
+          {tertiaryFile && (
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-100 dark:bg-[#242424] border border-zinc-200 dark:border-[#282828] text-zinc-700 dark:text-zinc-300 font-semibold max-w-full">
+              <FileAudio className="w-3.5 h-3.5 text-[#15803D] dark:text-[#1DB954] shrink-0" />
+              <span className="truncate max-w-[190px]">{tertiaryLabel}: {tertiaryFile.name}</span>
+              <span className="font-mono-num text-zinc-500 shrink-0">({formatBytes(tertiaryFile.size)})</span>
             </div>
           )}
         </div>
