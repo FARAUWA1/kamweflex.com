@@ -1093,7 +1093,17 @@ export const LiveBroadcastView: React.FC = () => {
   if (isBroadcastingLive && activeLiveBroadcast) {
     return (
       <div className="fixed inset-0 z-[70] h-[100dvh] w-full bg-black text-white flex items-center justify-center sm:p-4">
-        <div className="relative w-full h-full sm:h-full sm:max-h-[94dvh] sm:w-auto sm:aspect-[9/16] sm:max-w-[460px] sm:rounded-3xl overflow-hidden bg-zinc-950 sm:border sm:border-white/15 shadow-2xl flex flex-col justify-between">
+        <style>{`
+@keyframes kfx-live-room-enter { from { opacity: 0; transform: translateY(14px) scale(.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes kfx-live-ambient-pulse { 0%,100% { box-shadow: 0 0 0 1px rgba(57,255,20,.12), 0 0 24px rgba(57,255,20,.04); } 50% { box-shadow: 0 0 0 1px rgba(57,255,20,.36), 0 0 34px rgba(57,255,20,.12); } }
+@keyframes kfx-live-heart-burst { 0% { opacity: 0; transform: translateY(8px) scale(.55) rotate(-10deg); } 18% { opacity: 1; transform: translateY(0) scale(1.12) rotate(4deg); } 70% { opacity: 1; } 100% { opacity: 0; transform: translateY(-76px) scale(.9) rotate(8deg); } }
+.kfx-live-room-motion { animation: kfx-live-room-enter .38s cubic-bezier(.2,.75,.25,1) both; }
+.kfx-live-stage-frame { animation: kfx-live-ambient-pulse 4.5s ease-in-out infinite; }
+.kfx-live-heart-burst { animation: kfx-live-heart-burst 950ms ease-out both; }
+@media (prefers-reduced-motion: reduce) { .kfx-live-room-motion, .kfx-live-stage-frame, .kfx-live-heart-burst { animation: none !important; } }
+`}</style>
+        <div className="pointer-events-none absolute inset-0 z-0 bg-[radial-gradient(ellipse_at_50%_15%,rgba(57,255,20,0.10),transparent_55%)]" aria-hidden="true" />
+        <div className="kfx-live-stage-frame relative w-full h-full sm:h-full sm:max-h-[94dvh] sm:w-auto sm:aspect-[9/16] sm:max-w-[460px] sm:rounded-3xl overflow-hidden bg-zinc-950 sm:border sm:border-white/15 shadow-2xl flex flex-col justify-between">
           {/* Host Camera Feed (Portrait Stage — Wide Fit preserves head & shoulders) */}
           <div className="absolute inset-0 bg-black flex items-center justify-center">
             {localBroadcastStream &&
@@ -1322,7 +1332,7 @@ export const LiveBroadcastView: React.FC = () => {
                   comment.kind === 'gift' ? (
                     <div
                       key={comment.id}
-                      className="kfx-live-chat-pop px-3 py-1.5 rounded-2xl bg-gradient-to-r from-[#FFD000]/25 to-[#FFA42B]/20 border border-[#FFD000]/45 text-xs text-white flex items-center gap-2"
+                      className="kfx-live-chat-pop kfx-live-room-motion px-3 py-1.5 rounded-2xl bg-gradient-to-r from-[#FFD000]/25 to-[#FFA42B]/20 border border-[#FFD000]/45 text-xs text-white flex items-center gap-2"
                     >
                       <KamweflexGiftSvg
                         visualKey={resolveGiftVisualKey(comment.giftSvgKey || comment.giftName)}
@@ -1335,7 +1345,7 @@ export const LiveBroadcastView: React.FC = () => {
                       key={comment.id}
                       type="button"
                       onClick={() => setSelectedComment(comment)}
-                      className="kfx-live-chat-pop w-full text-left px-2.5 py-1.5 rounded-xl bg-black/45 hover:bg-black/65 border border-white/10 text-xs flex items-start gap-2 cursor-pointer"
+                      className="kfx-live-chat-pop kfx-live-room-motion w-full text-left px-2.5 py-1.5 rounded-xl bg-black/45 hover:bg-black/65 border border-white/10 text-xs flex items-start gap-2 cursor-pointer"
                     >
                       <ResilientImage
                         src={comment.senderAvatarUrl}
@@ -1523,6 +1533,16 @@ export const LiveBroadcastView: React.FC = () => {
   // =========================================================================
   return (
     <div className="fixed inset-0 z-[65] h-[100dvh] w-full bg-black text-white overflow-hidden select-none">
+      <style>{`
+@keyframes kfx-live-room-enter { from { opacity: 0; transform: translateY(14px) scale(.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes kfx-live-ambient-pulse { 0%,100% { box-shadow: 0 0 0 1px rgba(57,255,20,.12), 0 0 24px rgba(57,255,20,.04); } 50% { box-shadow: 0 0 0 1px rgba(57,255,20,.36), 0 0 34px rgba(57,255,20,.12); } }
+@keyframes kfx-live-heart-burst { 0% { opacity: 0; transform: translateY(8px) scale(.55) rotate(-10deg); } 18% { opacity: 1; transform: translateY(0) scale(1.12) rotate(4deg); } 70% { opacity: 1; } 100% { opacity: 0; transform: translateY(-76px) scale(.9) rotate(8deg); } }
+.kfx-live-room-motion { animation: kfx-live-room-enter .38s cubic-bezier(.2,.75,.25,1) both; }
+.kfx-live-stage-frame { animation: kfx-live-ambient-pulse 4.5s ease-in-out infinite; }
+.kfx-live-heart-burst { animation: kfx-live-heart-burst 950ms ease-out both; }
+@media (prefers-reduced-motion: reduce) { .kfx-live-room-motion, .kfx-live-stage-frame, .kfx-live-heart-burst { animation: none !important; } }
+`}</style>
+      <div className="pointer-events-none absolute inset-0 z-0 bg-[radial-gradient(ellipse_at_50%_15%,rgba(57,255,20,0.10),transparent_55%)]" aria-hidden="true" />
       {/* Compact Translucent Top Navigation & Filter Header */}
       <header className="absolute top-0 inset-x-0 z-30 bg-gradient-to-b from-black/90 via-black/60 to-transparent px-3 sm:px-5 pt-3 pb-4 pointer-events-none">
         <div className="max-w-5xl mx-auto flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 pointer-events-auto">
@@ -1865,7 +1885,7 @@ export const LiveBroadcastView: React.FC = () => {
                         key={heart.id}
                         aria-hidden="true"
                         style={{ left: heart.x, top: heart.y }}
-                        className="kfx-double-tap-heart pointer-events-none absolute z-30 text-rose-500 drop-shadow-[0_0_18px_rgba(244,63,94,0.85)]"
+                        className="kfx-double-tap-heart kfx-live-heart-burst pointer-events-none absolute z-30 text-rose-500 drop-shadow-[0_0_18px_rgba(244,63,94,0.85)]"
                       >
                         <Heart className="w-16 h-16 fill-current" />
                       </div>
