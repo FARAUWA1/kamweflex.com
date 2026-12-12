@@ -1186,13 +1186,13 @@ fun ArtistStudioScreen(
                                     enabled = lyricsPasteInput.isNotBlank(),
                                     onClick = {
                                         val split = lyricsPasteInput
-                                            .replace("\\r\\n", "\\n")
-                                            .replace('\\r', '\\n')
+                                            .replace("\r\n", "\n")
+                                            .replace('\r', '\n')
                                             .lines()
                                             .map { it.trim() }
                                             .filter { it.isNotEmpty() }
                                             .take(400)
-                                        karaokeLyricsDraft = split.joinToString("\\n")
+                                        karaokeLyricsDraft = split.joinToString("\n")
                                         syncedLinesDraft = emptyList()
                                         syncCursorIndex = 0
                                         lyricsPasteInput = ""
