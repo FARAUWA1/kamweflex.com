@@ -1596,8 +1596,8 @@ function classifyStorageSdkError(err: unknown): UploadError {
 /**
  * Permanently uploads an audio MP3/WAV/FLAC/AAC, HD MP4/WebM/MOV video, cover art, or avatar image.
  * - Pre-validates file type & size, checks fresh auth token, tracks real speed/ETA, supports AbortSignal cancel.
- * - Tier 1: Direct resumable upload (`uploadBytesResumable`) to Firebase Storage bucket whenever provisioned & CORS-reachable.
- * - Tier 2: Resumable chunked upload over direct HTTPS REST into `/mediaFiles/{mediaId}` (zero WebChannel hangs at 3%).
+ * - Uploads new media into the shared Firestore Media Vault (`mediaFiles/{mediaId}/chunks`) using resumable chunked HTTPS writes.
+ * - Existing Firebase Storage media remains supported by the playback and legacy-reference resolvers.
  */
 export async function uploadFileToStorageBucket(
   file: File,
@@ -1628,12 +1628,7 @@ export async function uploadFileToStorageBucket(
   throwIfUploadCanceled(opts.signal);
 
   const ownerUid = auth.currentUser!.uid.replace(/[^a-zA-Z0-9_-]/g, '_');
-  const safeBaseName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80) || 'media_file';
-
   let activeFile: File = file;
-  let activeMime = mimeType;
-  let activeSafeName = safeBaseName;
-  let originalFileToPreserve: File | null = null;
 
   if ((folder === 'covers' || folder === 'avatars') && mimeType.startsWith('image/')) {
     try {
@@ -1653,14 +1648,7 @@ export async function uploadFileToStorageBucket(
         });
         const opt = await perfMod.optimizeImageFileInBrowser(file);
         if (!opt.skippedBecauseSmallerOriginal && opt.optimizedFile.size < file.size) {
-          const settings = perfMod.getCachedPerformanceSettings();
-          if (settings.preserveOriginals) {
-            originalFileToPreserve = file;
-          }
           activeFile = opt.optimizedFile;
-          activeMime = opt.mimeType;
-          activeSafeName =
-            activeFile.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80) || safeBaseName;
         }
       }
     } catch {
@@ -1668,242 +1656,9 @@ export async function uploadFileToStorageBucket(
     }
   }
 
-  // Tier 1: Direct upload to Firebase Cloud Storage bucket when enabled & reachable.
-  // Tier 2: Automatic fallback to Firestore Media Vault (/mediaFiles/{mediaId}/chunks/...) when the bucket is unprovisioned or unreachable.
-  const bucketReady = await checkFirebaseBucketAvailable();
-  if (!bucketReady) {
-    if (activeFile.size <= MAX_VAULT_UPLOAD_BYTES) {
-      return uploadToPermanentMediaVault(activeFile, folder, ownerUid, opts);
-    }
-    throw new UploadError(
-      'STORAGE_BUCKET_UNAVAILABLE',
-      `File "${activeFile.name}" (${formatBytes(activeFile.size)}) exceeds the 115 MB fallback limit while Cloud Storage is offline. Confirm Cloud Storage is enabled or compress the file under 115 MB.`,
-      'uploading',
-      true
-    );
-  }
-  if (bucketReady) {
-    const cloudDir = mapFolderToCloudStorageDirectory(folder);
-    const fileTag = folder === 'covers' ? 'cover_' : folder === 'avatars' ? 'avatar_' : '';
-    const objectPath = `${cloudDir}/${ownerUid}/${fileTag}${uploadId}_${activeSafeName}`;
-    const storageRef = ref(storage, objectPath);
-    const maxAttempts = 2;
-
-    if (originalFileToPreserve) {
-      const origBackupPath = `media/images/${ownerUid}/orig_${uploadId}_${safeBaseName}`;
-      void uploadBytes(ref(storage, origBackupPath), originalFileToPreserve, {
-        contentType: mimeType,
-        cacheControl: 'public, max-age=31536000, immutable',
-        customMetadata: {
-          copiedFrom: objectPath,
-          originalFileName: originalFileToPreserve.name.slice(0, 180),
-          uploadedBy: ownerUid,
-        },
-      }).catch(() => undefined);
-    }
-
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      throwIfUploadCanceled(opts.signal);
-      try {
-        const snapshot = await new Promise<ReturnType<typeof uploadBytesResumable>['snapshot']>((resolve, reject) => {
-          const uploadTask = uploadBytesResumable(storageRef, activeFile, {
-            contentType: activeMime,
-            cacheControl: 'public, max-age=31536000, immutable',
-            customMetadata: {
-              originalFileName: file.name.slice(0, 180),
-              folder,
-              uploadId,
-              uploadedBy: ownerUid,
-              ...(originalFileToPreserve ? { optimizedFromBytes: String(file.size) } : {}),
-            },
-          });
-
-          const speedTracker = new TransferSpeedTracker(0);
-          let lastProgressAt = Date.now();
-          let lastBytesSeen = 0;
-
-          const onAbort = () => {
-            uploadTask.cancel();
-          };
-          opts.signal?.addEventListener('abort', onAbort, { once: true });
-
-          // Stall Watchdog: prevents indefinite 0% / 3% / mid-stream silent hangs (e.g. missing CORS or dead mobile socket)
-          const stallTimer = window.setInterval(() => {
-            const idleMs = Date.now() - lastProgressAt;
-            if (lastBytesSeen === 0 && idleMs > 18_000) {
-              window.clearInterval(stallTimer);
-              uploadTask.cancel();
-              reject(
-                new UploadError(
-                  'STORAGE_CORS_OR_NETWORK',
-                  'Direct cloud bucket did not respond within 18s (possible CORS or network block).',
-                  'uploading',
-                  true
-                )
-              );
-            } else if (lastBytesSeen > 0 && idleMs > 40_000) {
-              window.clearInterval(stallTimer);
-              uploadTask.cancel();
-              reject(
-                new UploadError(
-                  'NETWORK_STALLED',
-                  'Upload stalled with no progress for 40 seconds. Check your internet connection and retry.',
-                  'uploading',
-                  true
-                )
-              );
-            }
-          }, 2500);
-
-          uploadTask.on(
-            'state_changed',
-            (snap) => {
-              if (snap.bytesTransferred > lastBytesSeen) {
-                lastBytesSeen = snap.bytesTransferred;
-                lastProgressAt = Date.now();
-              }
-              const total = snap.totalBytes || activeFile.size;
-              const { speedBytesPerSec, etaSeconds } = speedTracker.update(snap.bytesTransferred, total);
-              const pct =
-                total > 0 ? Math.min(98, Math.round((snap.bytesTransferred / total) * 98)) : 0;
-
-              emitUploadTelemetry(opts, {
-                uploadId,
-                fileName: activeFile.name,
-                fileSizeBytes: activeFile.size,
-                bytesTransferred: snap.bytesTransferred,
-                totalBytes: total,
-                percent: pct,
-                speedBytesPerSec,
-                etaSeconds,
-                stage: snap.state === 'paused' ? 'preparing' : 'uploading',
-                statusText:
-                  snap.bytesTransferred === 0
-                    ? 'Connecting to Kamweflex Media Server...'
-                    : `Uploading ${activeFile.name}... ${pct}%`,
-                storageKind: 'firebase_bucket',
-                attempt,
-              });
-            },
-            (err) => {
-              window.clearInterval(stallTimer);
-              opts.signal?.removeEventListener('abort', onAbort);
-              reject(classifyStorageSdkError(err));
-            },
-            () => {
-              window.clearInterval(stallTimer);
-              opts.signal?.removeEventListener('abort', onAbort);
-              resolve(uploadTask.snapshot);
-            }
-          );
-        });
-
-        emitUploadTelemetry(opts, {
-          uploadId,
-          fileName: activeFile.name,
-          fileSizeBytes: activeFile.size,
-          bytesTransferred: activeFile.size,
-          totalBytes: activeFile.size,
-          percent: 99,
-          speedBytesPerSec: 0,
-          etaSeconds: 0,
-          stage: 'verifying',
-          statusText: 'Generating verified download URL...',
-          storageKind: 'firebase_bucket',
-        });
-
-        const downloadUrl = await getDownloadURL(snapshot.ref);
-        const createdAt = new Date().toISOString();
-
-        emitUploadTelemetry(opts, {
-          uploadId,
-          fileName: activeFile.name,
-          fileSizeBytes: activeFile.size,
-          bytesTransferred: activeFile.size,
-          totalBytes: activeFile.size,
-          percent: 100,
-          speedBytesPerSec: 0,
-          etaSeconds: 0,
-          stage: 'completed',
-          statusText: `${activeFile.name} uploaded & verified.`,
-          storageKind: 'firebase_bucket',
-        });
-
-        return {
-          url: downloadUrl,
-          downloadUrl,
-          storagePath: `gs://${FIREBASE_STORAGE_BUCKET}/${objectPath}`,
-          objectPath,
-          storageKind: 'firebase_bucket',
-          uploadId,
-          fileName: activeFile.name,
-          contentType: activeMime,
-          sizeBytes: activeFile.size,
-          fileSizeBytes: activeFile.size,
-          mimeType: activeMime,
-          createdAt,
-        };
-      } catch (bucketErr) {
-        if (opts.signal?.aborted || (bucketErr instanceof UploadError && bucketErr.code === 'UPLOAD_CANCELED')) {
-          throw new UploadError('UPLOAD_CANCELED', 'Upload canceled by user.', 'canceled', true);
-        }
-
-        const classified =
-          bucketErr instanceof UploadError ? bucketErr : classifyStorageSdkError(bucketErr);
-
-        // If auth token was stale, force refresh once and retry
-        if (classified.code === 'AUTH_EXPIRED' && attempt === 1) {
-          await getFreshAuthTokenForUpload(true);
-          continue;
-        }
-
-        // If quota exceeded or unauthorized on Cloud Storage bucket, fall back to Firestore Media Vault when eligible
-        if (classified.code === 'STORAGE_QUOTA') {
-          throw classified;
-        }
-
-        // Fall back to Firestore Media Vault when the Cloud Storage bucket rejects CORS/network/verification or rules aren't deployed yet.
-        if (
-          classified.code === 'STORAGE_UNAUTHORIZED' ||
-          classified.code === 'STORAGE_CORS_OR_NETWORK' ||
-          classified.code === 'NETWORK_STALLED' ||
-          classified.code === 'STORAGE_BUCKET_UNAVAILABLE'
-        ) {
-          const bucketProbe = await probeFirebaseStorageStatus(true);
-          cachedBucketProbe = { ...bucketProbe, available: false, checkedAtMs: Date.now() };
-          if (activeFile.size <= MAX_VAULT_UPLOAD_BYTES) {
-            return uploadToPermanentMediaVault(activeFile, folder, ownerUid, opts);
-          }
-          if (classified.code === 'STORAGE_UNAUTHORIZED') {
-            throw classified;
-          }
-          throw new UploadError(
-            'STORAGE_BUCKET_UNAVAILABLE',
-            `Upload of "${activeFile.name}" could not reach Cloud Storage and exceeds the 115 MB fallback limit.`,
-            'uploading',
-            true
-          );
-        }
-
-        if (attempt < maxAttempts && classified.recoverable) {
-          await sleepWithAbortMs(1200 * attempt, opts.signal);
-          continue;
-        }
-        throw classified;
-      }
-    }
-  }
-
-  if (activeFile.size <= MAX_VAULT_UPLOAD_BYTES) {
-    return uploadToPermanentMediaVault(activeFile, folder, ownerUid, opts);
-  }
-
-  throw new UploadError(
-    'STORAGE_BUCKET_UNAVAILABLE',
-    'Upload could not be saved to the Cloud Storage bucket and exceeds the 115 MB fallback limit.',
-    'uploading',
-    true
-  );
+  // Firestore Media Vault is the canonical destination for all new media uploads.
+  // Legacy Firebase Storage URLs remain supported by the existing playback/resolution code.
+  return uploadToPermanentMediaVault(activeFile, folder, ownerUid, opts);
 }
 
 export function extractVaultMediaId(rawUrl?: string, storagePath?: string): string | null {

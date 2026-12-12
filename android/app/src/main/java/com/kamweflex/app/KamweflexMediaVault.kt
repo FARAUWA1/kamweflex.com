@@ -82,7 +82,7 @@ object KamweflexMediaVault {
     private const val VAULT_CACHE_FOLDER = "kamweflex_vault_cache"
     private const val MAX_VAULT_CACHE_BYTES = 320L * 1024L * 1024L
     private const val CHUNK_BATCH_SIZE = 6
-    private const val MAX_VAULT_FILE_BYTES = 130L * 1024L * 1024L
+    private const val MAX_VAULT_FILE_BYTES = 115L * 1024L * 1024L
     private const val MAX_VAULT_CHUNKS = 200
     private const val DEFAULT_UPLOAD_CHUNK_BYTES = 524_288
     private const val LARGE_UPLOAD_CHUNK_BYTES = 700_000

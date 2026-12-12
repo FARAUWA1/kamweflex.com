@@ -3075,6 +3075,9 @@ class KamweflexRepository(
         mimeTypeHint: String,
         onProgress: (Int) -> Unit = {}
     ): VaultUploadResult {
+        // All new Android uploads use the same canonical Firestore Media Vault as the website.
+        // Keep bucketPath in the signature for compatibility with existing callers; legacy
+        // Firebase Storage objects remain readable through the existing resolver.
         val staged = KamweflexMediaVault.stageUriToTempFile(
             context = context,
             uri = uri,
@@ -3085,47 +3088,6 @@ class KamweflexRepository(
 
         var vaultHandedOff = false
         return try {
-            if (!storageBucketUnavailable && BuildConfig.FIREBASE_STORAGE_BUCKET.isNotBlank()) {
-                var activeUploadTask: com.google.firebase.storage.UploadTask? = null
-                val stagedFileUri = Uri.fromFile(staged.file)
-                val bucketResult = runCatching {
-                    val ref = storage.reference.child(bucketPath)
-                    val uploadTask = ref.putFile(
-                        stagedFileUri,
-                        StorageMetadata.Builder().setContentType(staged.mimeType).build()
-                    )
-                    activeUploadTask = uploadTask
-                    uploadTask.addOnProgressListener { snapshot ->
-                        val total = snapshot.totalByteCount
-                        if (total > 0L) onProgress(((snapshot.bytesTransferred * 100L) / total).toInt().coerceIn(0, 95))
-                    }
-                    val downloadUrl = kotlinx.coroutines.withTimeout(10_000L) {
-                        val snap = uploadTask.await()
-                        val url = ref.downloadUrl.await().toString()
-                        url to snap.totalByteCount
-                    }
-                    onProgress(100)
-                    VaultUploadResult(
-                        mediaId = bucketPath.substringAfterLast('/').substringBefore('.'),
-                        url = downloadUrl.first,
-                        storagePath = bucketPath,
-                        fileName = staged.fileName,
-                        mimeType = staged.mimeType,
-                        sizeBytes = maxOf(staged.sizeBytes, downloadUrl.second.coerceAtLeast(0L))
-                    )
-                }.onFailure {
-                    runCatching { activeUploadTask?.cancel() }
-                }
-                if (bucketResult.isSuccess) {
-                    return bucketResult.getOrThrow()
-                }
-                storageBucketUnavailable = true
-                onProgress(0)
-                android.util.Log.w(
-                    "KamweflexUpload",
-                    "Storage bucket unavailable; transferring via shared Firestore Media Vault ($vaultFolder)"
-                )
-            }
             vaultHandedOff = true
             KamweflexMediaVault.uploadStagedFileToMediaVault(
                 context = context,
