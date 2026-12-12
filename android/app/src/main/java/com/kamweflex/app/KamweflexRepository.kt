@@ -129,6 +129,7 @@ class KamweflexRepository(
     private val adminTracksCache = mutableMapOf<String, Track>()
     private val publishedLyricsCache = mutableMapOf<String, SongLyricsRecord>()
     private val ownLyricsCache = mutableMapOf<String, SongLyricsRecord>()
+    private val adminLyricsCache = mutableMapOf<String, SongLyricsRecord>()
     private val broadcastNotifCache = mutableListOf<UserNotificationItem>()
     private val personalNotifCache = mutableListOf<UserNotificationItem>()
     private val notificationReadStateCache = mutableSetOf<String>()
@@ -442,6 +443,8 @@ class KamweflexRepository(
         liveUserBroadcastsReg = null
         ownTracksCache.clear()
         adminTracksCache.clear()
+        adminLyricsCache.clear()
+        rebuildMergedLyrics()
         notificationReadStateCache.clear()
         activeBoundUid = null
         activeAdminUid = null
@@ -657,6 +660,22 @@ class KamweflexRepository(
         } else {
             db.collection("tracks").whereArrayContains("adminAclUids", uid).limit(120)
         }
+        val lyricsQuery = if (isSuperAdmin) {
+            db.collection("songLyrics").whereEqualTo("status", "pending_review").limit(120)
+        } else {
+            db.collection("songLyrics").whereArrayContains("adminAclUids", uid).limit(120)
+        }
+        adminRegistrations += lyricsQuery.addSnapshotListener { snap, _ ->
+            if (snap == null) return@addSnapshotListener
+            adminLyricsCache.clear()
+            snap.documents.forEach { doc ->
+                parseSongLyrics(doc)?.let { record ->
+                    if (record.songId.isNotBlank()) adminLyricsCache[record.songId] = record
+                }
+            }
+            rebuildMergedLyrics()
+        }
+
         adminRegistrations += tracksQuery
             .addSnapshotListener { snap, _ ->
                 if (snap == null) return@addSnapshotListener
@@ -3774,6 +3793,7 @@ class KamweflexRepository(
         val merged = LinkedHashMap<String, SongLyricsRecord>()
         publishedLyricsCache.values.forEach { merged[it.songId] = it }
         ownLyricsCache.values.forEach { merged[it.songId] = it }
+        adminLyricsCache.values.forEach { merged[it.songId] = it }
         _songLyricsMap.value = merged
     }
 
