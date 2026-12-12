@@ -188,8 +188,38 @@ object KamweflexMediaVault {
                 delay(700L * (attempt + 1))
             }
         }
+        val storageError = generateSequence(lastError) { it.cause }
+            .filterIsInstance<com.google.firebase.storage.StorageException>()
+            .firstOrNull()
+        val diagnosis = when (storageError?.errorCode) {
+            com.google.firebase.storage.StorageException.ERROR_NOT_AUTHENTICATED ->
+                "Firebase Storage rejected the upload as unauthenticated. The native Firebase Auth session was not accepted."
+            com.google.firebase.storage.StorageException.ERROR_NOT_AUTHORIZED ->
+                "Firebase Storage denied the upload. Check the Storage Rules for this exact object path and confirm the authenticated UID matches the folder UID."
+            com.google.firebase.storage.StorageException.ERROR_BUCKET_NOT_FOUND ->
+                "Firebase Storage reports that bucket '${ref.bucket}' does not exist or is not configured for this project."
+            com.google.firebase.storage.StorageException.ERROR_PROJECT_NOT_FOUND ->
+                "Firebase Storage reports that the configured Firebase project was not found."
+            com.google.firebase.storage.StorageException.ERROR_OBJECT_NOT_FOUND ->
+                "Firebase Storage could not find the uploaded object when verifying it."
+            com.google.firebase.storage.StorageException.ERROR_QUOTA_EXCEEDED ->
+                "Firebase Storage quota or billing limits blocked this upload."
+            com.google.firebase.storage.StorageException.ERROR_RETRY_LIMIT_EXCEEDED ->
+                "Firebase Storage reached its retry/time limit. Check the connection and retry."
+            else -> {
+                val detail = generateSequence(lastError) { it.cause }
+                    .mapNotNull { it.message?.trim()?.takeIf(String::isNotBlank) }
+                    .firstOrNull()
+                "Kamweflex could not finish and verify the upload: " + (detail ?: "unknown Storage error")
+            }
+        }
+        android.util.Log.e(
+            "KamweflexUpload",
+            "Upload/verification failed (storageCode=${storageError?.errorCode}, httpCode=${storageError?.httpResultCode}, bucket=${ref.bucket}, path=${ref.path})",
+            lastError
+        )
         throw IllegalStateException(
-            "Kamweflex could not finish and verify the upload in bucket ${ref.bucket}, path ${ref.path}. Check the native app's configured cloud bucket and access rules.",
+            "$diagnosis (bucket=${ref.bucket}, path=${ref.path})",
             lastError
         )
     }
@@ -292,6 +322,11 @@ object KamweflexMediaVault {
                 )
             )
         } catch (t: Throwable) {
+            android.util.Log.e(
+                "KamweflexUpload",
+                "Media Vault upload failed (folder=${safeFolder}, bucket=${KamweflexFirebase.storage.reference.bucket}, uidPresent=${uploaderUid.isNotBlank()}, uriScheme=${uri.scheme})",
+                t
+            )
             Result.failure(t)
         }
     }
