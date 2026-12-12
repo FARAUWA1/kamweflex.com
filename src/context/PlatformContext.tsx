@@ -14723,6 +14723,10 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       const isVideo = existing.mediaType === 'video';
       if (files.canvasFile) {
+        if (!/\.(mp4|webm)$/i.test(files.canvasFile.name) || (files.canvasFile.type && !['video/mp4', 'video/webm'].includes(files.canvasFile.type))) {
+          pushToast('Canvas must be an MP4 or WebM video.', 'warning');
+          return false;
+        }
         const duration = await new Promise<number | null>((resolve) => {
           const url = URL.createObjectURL(files.canvasFile!);
           const video = document.createElement('video');
@@ -15073,6 +15077,10 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       const isVideo = existing.mediaType === 'video';
       if (files.canvasFile) {
+        if (!/\.(mp4|webm)$/i.test(files.canvasFile.name) || (files.canvasFile.type && !['video/mp4', 'video/webm'].includes(files.canvasFile.type))) {
+          pushToast('Canvas must be an MP4 or WebM video.', 'warning');
+          return false;
+        }
         const duration = await new Promise<number | null>((resolve) => {
           const url = URL.createObjectURL(files.canvasFile!);
           const video = document.createElement('video');
