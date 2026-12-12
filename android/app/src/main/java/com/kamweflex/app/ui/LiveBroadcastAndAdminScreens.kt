@@ -96,6 +96,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -319,6 +320,20 @@ fun LiveTvScreen(
             }
             val latestGiftOrWin = remember(comments, room.id) {
                 if (room.id == activeRoom.id) comments.lastOrNull { it.type == "gift" } else null
+            }
+            var visibleGiftCelebration by remember(room.id) { mutableStateOf<LiveBroadcastComment?>(null) }
+            var giftCelebrationCompact by remember(room.id) { mutableStateOf(false) }
+            LaunchedEffect(room.id, latestGiftOrWin?.id) {
+                val incomingGift = latestGiftOrWin ?: return@LaunchedEffect
+                visibleGiftCelebration = incomingGift
+                giftCelebrationCompact = false
+                delay(850L)
+                giftCelebrationCompact = true
+                delay(1850L)
+                if (visibleGiftCelebration?.id == incomingGift.id) {
+                    visibleGiftCelebration = null
+                    giftCelebrationCompact = false
+                }
             }
             val displayLikes = room.totalLikes.toLong() + if (room.id == activeRoom.id) localHeartTapCount.toLong() else 0L
             val displayViewers = maxOf(room.viewerCount, if (room.id == activeRoom.id) viewers.size else 0)
@@ -951,34 +966,58 @@ fun LiveTvScreen(
                         }
                     }
 
-                    // Compact Celebration Pill (Latest Gift / Challenge Award)
+                    // Gift celebration: briefly prominent, then compact and self-dismisses.
                     AnimatedVisibility(
-                        visible = latestGiftOrWin != null,
-                        enter = fadeIn(),
-                        exit = fadeOut()
+                        visible = visibleGiftCelebration != null,
+                        enter = fadeIn(tween(180)),
+                        exit = fadeOut(tween(320))
                     ) {
-                        if (latestGiftOrWin != null) {
+                        val celebration = visibleGiftCelebration
+                        if (celebration != null) {
+                            val giftScale by animateFloatAsState(
+                                targetValue = if (giftCelebrationCompact) 0.72f else 1.35f,
+                                animationSpec = tween(durationMillis = 520),
+                                label = "giftCelebrationScale"
+                            )
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
+                                    .scale(giftScale)
+                                    .clip(RoundedCornerShape(if (giftCelebrationCompact) 50 else 22))
                                     .background(
                                         Brush.horizontalGradient(
-                                            listOf(palette.secondaryAccent.copy(alpha = 0.94f), Color(0xFFF59E0B))
+                                            listOf(palette.secondaryAccent.copy(alpha = 0.96f), Color(0xFFF59E0B))
                                         )
                                     )
-                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(if (giftCelebrationCompact) 50 else 22))
+                                    .padding(
+                                        horizontal = if (giftCelebrationCompact) 10.dp else 18.dp,
+                                        vertical = if (giftCelebrationCompact) 4.dp else 12.dp
+                                    )
                             ) {
-                                Text(latestGiftOrWin.giftIcon.ifBlank { "🎁" }, fontSize = 14.sp)
-                                Spacer(Modifier.width(5.dp))
                                 Text(
-                                    text = "${latestGiftOrWin.userName} · ${latestGiftOrWin.text}",
-                                    color = Color.Black,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 10.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    celebration.giftIcon.ifBlank { "🎁" },
+                                    fontSize = if (giftCelebrationCompact) 14.sp else 42.sp
                                 )
+                                Spacer(Modifier.width(if (giftCelebrationCompact) 5.dp else 10.dp))
+                                Column {
+                                    if (!giftCelebrationCompact) {
+                                        Text(
+                                            "GIFT RECEIVED",
+                                            color = Color(0xFF422006),
+                                            fontWeight = FontWeight.Black,
+                                            fontSize = 9.sp
+                                        )
+                                    }
+                                    Text(
+                                        text = "${celebration.userName} · ${celebration.text}",
+                                        color = Color.Black,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = if (giftCelebrationCompact) 10.sp else 12.sp,
+                                        maxLines = if (giftCelebrationCompact) 1 else 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
