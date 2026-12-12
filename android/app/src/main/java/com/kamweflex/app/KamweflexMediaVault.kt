@@ -7,6 +7,7 @@ import android.webkit.MimeTypeMap
 import com.google.firebase.firestore.Blob
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
+import com.google.firebase.storage.StorageMetadata
 import com.google.firebase.storage.StorageReference
 import java.io.File
 import java.io.FileOutputStream
@@ -147,6 +148,53 @@ object KamweflexMediaVault {
     }
 
     /**
+     * Uploads and verifies the same object as one retryable operation. A successful putFile followed
+     * by an immediate object-not-found response can otherwise leave the UI reporting failure even
+     * though the file transfer itself completed. Retrying the same reference is safe: it replaces
+     * the same object instead of creating duplicate media paths.
+     */
+    internal suspend fun uploadAndResolveDownloadUrl(
+        ref: StorageReference,
+        uri: Uri,
+        metadata: StorageMetadata,
+        onProgress: (Int) -> Unit = {}
+    ): String {
+        var lastError: Throwable? = null
+        repeat(3) { attempt ->
+            try {
+                val task = ref.putFile(uri, metadata)
+                task.addOnProgressListener { snapshot ->
+                    val total = snapshot.totalByteCount
+                    if (total > 0L) {
+                        onProgress(((snapshot.bytesTransferred * 100L) / total).toInt().coerceIn(0, 99))
+                    }
+                }
+                task.await()
+                val url = resolveUploadedDownloadUrl(ref)
+                onProgress(100)
+                return url
+            } catch (t: Throwable) {
+                lastError = t
+                val message = generateSequence(t as Throwable?) { it.cause }
+                    .mapNotNull { it.message }
+                    .joinToString(" ")
+                    .lowercase()
+                val permanent = listOf(
+                    "storage/unauthorized", "permission denied", "unauthorized",
+                    "quota-exceeded", "quota exceeded", "invalid argument",
+                    "file not found", "could not open selected file"
+                ).any(message::contains)
+                if (permanent || attempt >= 2) break
+                delay(700L * (attempt + 1))
+            }
+        }
+        throw IllegalStateException(
+            "Kamweflex could not finish and verify the upload in bucket ${ref.bucket}, path ${ref.path}. Check the native app's Firebase Storage configuration and access rules.",
+            lastError
+        )
+    }
+
+    /**
      * Uploads a selected Android file directly to the existing Firebase Cloud Storage bucket.
      * Firestore remains the metadata/catalog database; large binary files are not stored as Firestore chunks.
      */
@@ -161,7 +209,7 @@ object KamweflexMediaVault {
     ): Result<VaultUploadResult> = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         KamweflexFirebase.ensureInitialized(appCtx)
-        val safeFolder = folder.takeIf { it in listOf("tracks", "videos", "covers", "avatars", "documents") }
+        val safeFolder = folder.takeIf { it in listOf("tracks", "videos", "covers", "avatars", "documents", "canvas") }
             ?: "tracks"
 
         var resolvedName = preferredFileName?.trim().orEmpty()
@@ -200,6 +248,7 @@ object KamweflexMediaVault {
         val pathFolder = when (safeFolder) {
             "tracks" -> "media/audio"
             "videos" -> "media/video"
+            "canvas" -> "media/canvas"
             "covers", "avatars" -> "media/images"
             "documents" -> "media/documents"
             else -> "media/audio"
@@ -230,14 +279,7 @@ object KamweflexMediaVault {
                 .setCustomMetadata("uploadId", mediaId)
                 .build()
             val storageRef = KamweflexFirebase.storage.reference.child(objectPath)
-            val uploadTask = storageRef.putFile(uri, metadata)
-            uploadTask.addOnProgressListener { snapshot ->
-                val total = snapshot.totalByteCount
-                if (total > 0L) onProgress(((snapshot.bytesTransferred * 100L) / total).toInt().coerceIn(0, 100))
-            }
-            uploadTask.await()
-            onProgress(100)
-            val downloadUrl = resolveUploadedDownloadUrl(storageRef)
+            val downloadUrl = uploadAndResolveDownloadUrl(storageRef, uri, metadata, onProgress)
 
             Result.success(
                 VaultUploadResult(
