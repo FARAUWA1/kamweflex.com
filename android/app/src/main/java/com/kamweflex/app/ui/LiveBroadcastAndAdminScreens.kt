@@ -191,7 +191,7 @@ fun LiveTvScreen(
         }
     }
 
-    LaunchedEffect(showGoLiveModal, goLiveMode, cameraPermissionGranted, microphonePermissionGranted) {
+    LaunchedEffect(showGoLiveModal, goLiveMode) {
         if (showGoLiveModal && goLiveMode == "video") {
             if (cameraPermissionGranted && microphonePermissionGranted) {
                 showCameraPreview = true
