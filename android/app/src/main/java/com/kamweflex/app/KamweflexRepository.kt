@@ -1613,7 +1613,7 @@ class KamweflexRepository(
 
         val trackId = "track_${System.currentTimeMillis()}_${user.uid.take(8)}"
         val isVideo = mediaType == "video"
-        fun fileInfo(uri: Uri): Triple<String, Long, String> {
+        fun fileInfo(uri: Uri, fallbackMime: String? = null): Triple<String, Long, String> {
             var name = uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { null } ?: "upload"
             var size = 0L
             runCatching {
@@ -1628,7 +1628,7 @@ class KamweflexRepository(
                     }
             }
             val mime = context.contentResolver.getType(uri).orEmpty().ifBlank {
-                if (isVideo) "video/mp4" else "audio/mpeg"
+                fallbackMime ?: if (isVideo) "video/mp4" else "audio/mpeg"
             }
             return Triple(name, size, mime)
         }
@@ -1691,7 +1691,7 @@ class KamweflexRepository(
             var canvasContentType = ""
             var canvasSizeBytes = 0L
             if (canvasUri != null) {
-                val canvasInfo = fileInfo(canvasUri)
+                val canvasInfo = fileInfo(canvasUri, "video/mp4")
                 val canvasExtension = safeExtension(canvasInfo.first, "mp4")
                 val canvasStoragePathHint = "media/canvas/${user.uid}/${trackId}_canvas.$canvasExtension"
                 val uploadedCanvas = uploadUriWithVaultFallback(
