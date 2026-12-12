@@ -246,6 +246,7 @@ fun ArtistStudioScreen(
     var lyricsInput by remember { mutableStateOf("") }
     var pickedMediaUri by remember { mutableStateOf<Uri?>(null) }
     var pickedCoverUri by remember { mutableStateOf<Uri?>(null) }
+    var pickedCanvasUri by remember { mutableStateOf<Uri?>(null) }
     var uploading by remember { mutableStateOf(false) }
     var uploadProgress by remember { mutableIntStateOf(0) }
 
@@ -325,6 +326,15 @@ fun ArtistStudioScreen(
         if (uri != null) {
             retainReadableUri(uri)
             pickedCoverUri = uri
+        }
+    }
+
+    val canvasPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            retainReadableUri(uri)
+            pickedCanvasUri = uri
         }
     }
 
@@ -766,16 +776,29 @@ fun ArtistStudioScreen(
                             }
                         }
                         Spacer(Modifier.height(8.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Premium Monetized Release", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                Text("Earn KM Coin listener royalties when unlocked by listeners", color = palette.textMuted, fontSize = 11.sp)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Text("Choose Upload Type", color = palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                listOf(false to "Free Upload", true to "Premium Upload").forEach { (premium, label) ->
+                                    val selected = isPremium == premium
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(if (selected) palette.primaryAccent.copy(alpha = 0.14f) else palette.surfaceElevated)
+                                            .border(1.dp, if (selected) palette.primaryAccent else palette.textMuted.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+                                            .clickable { isPremium = premium }
+                                            .padding(12.dp)
+                                    ) {
+                                        Text(label, color = if (selected) palette.primaryAccent else palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                                        Text(
+                                            if (premium) "Premium monetized release" else "Standard free-to-stream release",
+                                            color = palette.textMuted,
+                                            fontSize = 10.sp
+                                        )
+                                    }
+                                }
                             }
-                            Switch(checked = isPremium, onCheckedChange = { isPremium = it })
                         }
                         Spacer(Modifier.height(6.dp))
                         Row(
@@ -816,6 +839,25 @@ fun ArtistStudioScreen(
                                 text = if (pickedCoverUri != null) "Selected Cover Artwork ✓" else "Select Cover Artwork (JPG/PNG)",
                                 color = if (pickedCoverUri != null) palette.secondaryAccent else palette.textPrimary
                             )
+                        }
+
+                        if (mediaType == "audio") {
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = { canvasPickerLauncher.launch(arrayOf("video/mp4", "video/webm", "video/quicktime")) },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.VideoLibrary, null, tint = palette.primaryAccent, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = if (pickedCanvasUri != null) "Selected 10-Second Canvas ✓" else "Add Canvas Video (Optional · Up to 10 Seconds)",
+                                    color = if (pickedCanvasUri != null) palette.primaryAccent else palette.textPrimary
+                                )
+                            }
+                            pickedCanvasUri?.let { uri ->
+                                val name = remember(uri) { uploadUriDisplayName(uploadContext, uri) ?: "Canvas video" }
+                                Text("Canvas: $name · Muted looping background", color = palette.primaryAccent, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                         Spacer(Modifier.height(8.dp))
                         pickedMediaUri?.let { uri ->
@@ -869,6 +911,7 @@ fun ArtistStudioScreen(
                                     isPremium = isPremium,
                                     mediaUri = uri,
                                     coverUri = pickedCoverUri,
+                                    canvasUri = pickedCanvasUri,
                                     autoDistribute = autoDistribute,
                                     onProgress = { progress -> uploadProgress = progress.coerceIn(0, 100) }
                                 ) { ok, _ ->
@@ -881,6 +924,7 @@ fun ArtistStudioScreen(
                                         lyricsInput = ""
                                         pickedMediaUri = null
                                         pickedCoverUri = null
+                                        pickedCanvasUri = null
                                         uploadProgress = 0
                                         jumpToSection(StudioJumpTarget.RELEASES)
                                     }
