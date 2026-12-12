@@ -186,9 +186,13 @@ fun HomeScreen(
         else audioTracks.filter { it.genre.equals(selectedGenre, ignoreCase = true) }
     }
 
+    // Spotlight is reserved for tracks explicitly selected as featured or trending.
+    // Latest Releases remains the full approved catalog below, so the sections stay distinct.
     val soundstageTracks = remember(audioTracks) {
-        val curated = audioTracks.filter { it.isFeatured || it.isTrending }
-        (curated + audioTracks).distinctBy { it.id }.take(14)
+        audioTracks
+            .filter { it.isFeatured || it.isTrending }
+            .distinctBy { it.id }
+            .take(14)
     }
 
     val quickShortcuts = remember(audioTracks) {
