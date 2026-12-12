@@ -1327,7 +1327,9 @@ fun LiveTvScreen(
                         }
                         Spacer(Modifier.width(8.dp))
                         Button(
-                            enabled = !goLiveSubmitting && goLiveTitle.trim().length >= 3,
+                            enabled = !goLiveSubmitting &&
+                                goLiveTitle.trim().length >= 3 &&
+                                (goLiveMode != "video" || (showCameraPreview && cameraPermissionGranted && microphonePermissionGranted)),
                             onClick = {
                                 goLiveSubmitting = true
                                 userExitedStage = false
