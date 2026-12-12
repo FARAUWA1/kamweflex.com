@@ -3689,12 +3689,12 @@ class KamweflexRepository(
                 }
                 transaction.update(requestRef, mapOf("status" to decision, "updatedAt" to FieldValue.serverTimestamp()))
                 val userUpdates = mutableMapOf<String, Any>(
-                    "artistVerified" to (decision == "approved"),
                     "artistActivationStatus" to decision,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 if (decision == "approved") {
                     userUpdates["role"] = "artist"
+                    userUpdates["artistVerified"] = true
                     userUpdates["stageName"] = request.stageName.take(115)
                 }
                 transaction.update(userRef, userUpdates)
