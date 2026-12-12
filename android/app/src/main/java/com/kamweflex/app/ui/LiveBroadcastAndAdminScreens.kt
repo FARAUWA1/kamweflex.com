@@ -122,6 +122,7 @@ import com.kamweflex.app.LiveBroadcastSession
 import com.kamweflex.app.LiveBroadcastViewer
 import com.kamweflex.app.LiveMusicChallenge
 import com.kamweflex.app.LiveSongRequest
+import com.kamweflex.app.MediaRepairRequestItem
 import com.kamweflex.app.LiveStageGuest
 import com.kamweflex.app.OnlinePresenceUser
 import com.kamweflex.app.PlayerSnapshot
@@ -2679,6 +2680,7 @@ fun AdminCenterScreen(
     allTracks: List<Track>,
     allUsers: List<UserPublicProfile>,
     transactions: List<TransactionRecord>,
+    repairRequests: List<MediaRepairRequestItem>,
     onlineUsers: List<OnlinePresenceUser>,
     themeSettings: ThemeSettings = ThemeSettings()
 ) {
@@ -2733,6 +2735,7 @@ fun AdminCenterScreen(
                 "banner" to "Banner",
                 "artists" to "Artists (${allUsers.size})",
                 "payouts" to "Transactions (${transactions.size})",
+                "repairs" to "Media Repairs (${repairRequests.count { it.status == "pending" }})",
                 "live" to "Online (${onlineUsers.size})"
             ).forEach { (id, label) ->
                 val active = tab == id
@@ -2950,6 +2953,55 @@ fun AdminCenterScreen(
                                 modifier = Modifier.height(32.dp)
                             ) {
                                 Text(if (user.artistVerified) "Revoke" else "Verify", color = palette.primaryAccent, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+
+                "repairs" -> {
+                    val pendingRepairs = repairRequests.filter { it.status == "pending" }
+                    if (pendingRepairs.isEmpty()) {
+                        item {
+                            Text("No pending media repair requests.", color = palette.textMuted, modifier = Modifier.padding(16.dp))
+                        }
+                    } else {
+                        items(pendingRepairs, key = { it.id }) { request ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(palette.surface)
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(request.trackTitle, color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Text("${request.artistName} · ${request.mediaType.uppercase()} · ${request.status.uppercase()}", color = palette.textMuted, fontSize = 11.sp)
+                                if (request.proposedTitle.isNotBlank()) Text("New title: ${request.proposedTitle}", color = palette.textPrimary, fontSize = 12.sp)
+                                if (request.proposedArtistName.isNotBlank()) Text("New artist: ${request.proposedArtistName}", color = palette.textPrimary, fontSize = 12.sp)
+                                if (request.proposedFeaturing.isNotBlank()) Text("Featuring: ${request.proposedFeaturing}", color = palette.textPrimary, fontSize = 12.sp)
+                                if (request.proposedProducer.isNotBlank()) Text("Producer: ${request.proposedProducer}", color = palette.textPrimary, fontSize = 12.sp)
+                                if (request.proposedAlbum.isNotBlank()) Text("Album: ${request.proposedAlbum}", color = palette.textPrimary, fontSize = 12.sp)
+                                if (request.note.isNotBlank()) Text("Artist note: ${request.note}", color = palette.textMuted, fontSize = 11.sp)
+                                Button(
+                                    onClick = {
+                                        scope.launch {
+                                            val result = vm.repository.rejectMediaRepairRequest(
+                                                request.id,
+                                                "Replacement media did not pass Admin quality review."
+                                            )
+                                            result.onSuccess {
+                                                vm.pushToast("Repair request declined.", ToastTone.SUCCESS)
+                                            }.onFailure {
+                                                vm.pushToast(it.message ?: "Could not decline repair request.", ToastTone.ERROR)
+                                            }
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = palette.danger, contentColor = Color.White),
+                                    contentPadding = PaddingValues(horizontal = 12.dp),
+                                    modifier = Modifier.height(34.dp)
+                                ) {
+                                    Text("Decline Request", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
