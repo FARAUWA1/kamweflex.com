@@ -213,6 +213,7 @@ fun ArtistStudioScreen(
     var canvasValidationError by remember { mutableStateOf<String?>(null) }
     var uploading by remember { mutableStateOf(false) }
     var uploadProgress by remember { mutableIntStateOf(0) }
+    var uploadErrorMessage by remember { mutableStateOf<String?>(null) }
 
     // Karaoke Studio State
     var selectedKaraokeTrackId by remember(myAudioReleases) {
@@ -817,6 +818,15 @@ fun ArtistStudioScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
                         Spacer(Modifier.height(12.dp))
+                        uploadErrorMessage?.let { message ->
+                            Text(
+                                text = message,
+                                color = Color(0xFFFF5252),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(Modifier.height(6.dp))
+                        }
                         if (uploading) {
                             LinearProgressIndicator(
                                 progress = { uploadProgress / 100f },
@@ -839,6 +849,7 @@ fun ArtistStudioScreen(
                                 val uri = pickedMediaUri ?: return@Button
                                 uploading = true
                                 uploadProgress = 0
+                                uploadErrorMessage = null
                                 vm.submitArtistUpload(
                                     title = title,
                                     artistName = artistName,
@@ -853,8 +864,9 @@ fun ArtistStudioScreen(
                                     canvasUri = pickedCanvasUri,
                                     autoDistribute = autoDistribute,
                                     onProgress = { progress -> uploadProgress = progress.coerceIn(0, 100) }
-                                ) { ok, _ ->
+                                ) { ok, message ->
                                     uploading = false
+                                    uploadErrorMessage = if (ok) null else message
                                     if (ok) uploadProgress = 100
                                     if (ok) {
                                         title = ""
