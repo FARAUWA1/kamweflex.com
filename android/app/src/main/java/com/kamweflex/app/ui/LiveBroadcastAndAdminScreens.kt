@@ -3044,8 +3044,32 @@ fun AdminCenterScreen(
                                     }
                                     Text("${tx.amountCoins.toInt()} KM", color = palette.secondaryAccent, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
                                 }
+                                if (tx.verifiedAccountName.isNotBlank()) {
+                                    Text("Paystack account name verified: ${tx.verifiedAccountName}", color = palette.primaryAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                                if (tx.payoutTransferStatus.isNotBlank()) {
+                                    Text(
+                                        "Paystack transfer: ${tx.payoutTransferStatus.uppercase()}${if (tx.payoutTransferReference.isNotBlank()) " · Ref ${tx.payoutTransferReference}" else ""}",
+                                        color = if (tx.payoutTransferStatus.equals("success", ignoreCase = true)) palette.primaryAccent else palette.secondaryAccent,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    if (tx.payoutTransferMessage.isNotBlank()) {
+                                        Text(tx.payoutTransferMessage, color = palette.textMuted, fontSize = 10.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                                if (tx.rejectionReason.isNotBlank()) {
+                                    Text("Review note: ${tx.rejectionReason}", color = palette.danger, fontSize = 10.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
                                 if (tx.type == "withdrawal" && tx.status == "pending") {
-                                    Text("Pending Paystack review. This request will not be paid from the app until the secure transfer service is enabled.", color = palette.textMuted, fontSize = 11.sp)
+                                    Text(
+                                        if (tx.payoutTransferStatus.isNotBlank() && !tx.payoutTransferStatus.equals("transfer_failed", true) && !tx.payoutTransferStatus.equals("recipient_creation_failed", true))
+                                            "A Paystack transfer has already been attempted. Reconcile its final status in Paystack before any retry."
+                                        else
+                                            "Pending Paystack review. Payout completion must only be recorded after Paystack confirms a successful transfer.",
+                                        color = palette.textMuted,
+                                        fontSize = 11.sp
+                                    )
                                     OutlinedButton(
                                         onClick = {
                                             scope.launch {
