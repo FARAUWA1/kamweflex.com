@@ -1019,7 +1019,8 @@ fun ArtistStudioScreen(
                                     },
                                     color = palette.textMuted,
                                     fontSize = 11.sp
-                                )                                if (existingKaraokeRec?.status == "rejected" && existingKaraokeRec.rejectionReason.isNotBlank()) {
+                                )
+                                if (existingKaraokeRec?.status == "rejected" && existingKaraokeRec.rejectionReason.isNotBlank()) {
                                     Column(
                                         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(palette.danger.copy(alpha = 0.10f)).padding(10.dp),
                                         verticalArrangement = Arrangement.spacedBy(3.dp)
