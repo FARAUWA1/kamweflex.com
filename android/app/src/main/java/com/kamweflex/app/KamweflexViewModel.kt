@@ -1400,13 +1400,14 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         isPremium: Boolean,
         mediaUri: Uri,
         coverUri: Uri?,
+        canvasUri: Uri? = null,
         autoDistribute: Boolean = true,
         onProgress: (Int) -> Unit = {},
         onDone: (Boolean, String) -> Unit
     ) {
         viewModelScope.launch {
             val res = repository.uploadArtistRelease(
-                title, artistName, featuring, album, genre, lyrics, mediaType, isPremium, mediaUri, coverUri, onProgress
+                title, artistName, featuring, album, genre, lyrics, mediaType, isPremium, mediaUri, coverUri, canvasUri, onProgress
             )
             if (res.isSuccess) {
                 val tr = res.getOrNull()!!

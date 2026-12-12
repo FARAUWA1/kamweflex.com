@@ -14,6 +14,7 @@ import {
   UploadProgressDetail,
   buildDeterministicUploadId,
   getFileSignature,
+  sanitizeKamweflexText,
   uploadFileToStorageBucket,
 } from '../firebase';
 import { MUSIC_STYLES_LIST } from '../constants/seedData';
@@ -24,6 +25,39 @@ import {
   formatNairaFromCoins,
 } from '../types';
 import { UploadProgressPanel } from './UploadProgressPanel';
+
+const MAX_CANVAS_DURATION_SECONDS = 10;
+
+function safeUploadMessage(raw: string, fallback: string): string {
+  const cleaned = sanitizeKamweflexText(raw).replace(/https?:\/\/\S+/gi, '[private link]').trim();
+  if (!cleaned || /(api[_ -]?key|secret|token|stack|trace|firebase|firestore|cloud storage|bucket|internal server|service account|authorization|bearer)/i.test(cleaned)) {
+    return fallback;
+  }
+  return cleaned.slice(0, 220);
+}
+
+function detectVideoMetadata(file: File): Promise<{ duration: number; width: number; height: number } | null> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const video = document.createElement('video');
+    video.preload = 'metadata';
+    const cleanup = () => URL.revokeObjectURL(url);
+    video.onloadedmetadata = () => {
+      const result = {
+        duration: Number(video.duration),
+        width: Number(video.videoWidth),
+        height: Number(video.videoHeight),
+      };
+      cleanup();
+      resolve(Number.isFinite(result.duration) && result.duration > 0 ? result : null);
+    };
+    video.onerror = () => {
+      cleanup();
+      resolve(null);
+    };
+    video.src = url;
+  });
+}
 
 function detectMediaDuration(file: File, kind: TrackMediaType): Promise<string | null> {
   return new Promise((resolve) => {
@@ -261,6 +295,18 @@ export const SharedUploadPanel: React.FC<SharedUploadPanelProps> = ({
       return;
     }
 
+    if (upMediaType === 'audio' && upCanvasFile) {
+      const canvasMeta = await detectVideoMetadata(upCanvasFile);
+      if (!canvasMeta) {
+        pushToast('We could not read this Canvas video. Please choose a valid MP4 or WebM video.', 'warning');
+        return;
+      }
+      if (canvasMeta.duration > MAX_CANVAS_DURATION_SECONDS + 0.15) {
+        pushToast('Canvas videos must be 10 seconds or shorter. Please trim the video and try again.', 'warning');
+        return;
+      }
+    }
+
     if (
       requiredUploadCoins > 0 &&
       !isAdmin &&
@@ -489,8 +535,7 @@ export const SharedUploadPanel: React.FC<SharedUploadPanelProps> = ({
         onSuccess?.(publishedTitle);
       } else {
         setUploadErrorMsg(
-          regError ||
-            'Release registration could not be confirmed on Kamweflex yet. Your uploaded media and form details are preserved — click Retry Now.'
+          safeUploadMessage(regError, 'Release registration could not be confirmed. Your selected files are preserved; please retry.')
         );
       }
     } catch (err) {
@@ -498,9 +543,9 @@ export const SharedUploadPanel: React.FC<SharedUploadPanelProps> = ({
         (err instanceof UploadError && err.code === 'UPLOAD_CANCELED') ||
         abortCtrl.signal.aborted;
       const errText = isCanceled
-        ? 'Upload canceled. Any already completed blocks are preserved so you can click Retry Now to resume.'
+        ? 'Upload canceled. Any completed upload parts are saved so you can retry safely.'
         : err instanceof Error
-        ? err.message
+        ? safeUploadMessage(err.message, 'Release upload failed. Please check your connection and retry.')
         : 'Release upload failed. Please check your connection and retry.';
       setUploadErrorMsg(errText);
       pushToast(errText, isCanceled ? 'warning' : 'error');
@@ -712,7 +757,7 @@ export const SharedUploadPanel: React.FC<SharedUploadPanelProps> = ({
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-extrabold uppercase text-emerald-600 dark:text-emerald-400">
-                  {isStandardUploadDisabled ? 'Free Upload Disabled' : 'Standard Release'}
+                  {isStandardUploadDisabled ? 'Free Upload Disabled' : 'Free Upload / Standard Release'}
                 </span>
                 <span className="text-xs font-mono-num font-extrabold">
                   {standardUploadFee > 0
@@ -949,18 +994,29 @@ export const SharedUploadPanel: React.FC<SharedUploadPanelProps> = ({
               <input
                 type="file"
                 accept="video/mp4,video/webm,video/quicktime,video/*,.mp4,.webm,.mov,.m4v,.mkv"
-                onChange={(e) => {
-                  setUpCanvasFile(e.target.files?.[0] || null);
+                onChange={async (e) => {
+                  const file = e.target.files?.[0] || null;
                   e.target.value = '';
                   setUploadErrorMsg(null);
                   setUploadSuccessMsg(null);
+                  if (!file) return;
+                  const meta = await detectVideoMetadata(file);
+                  if (!meta) {
+                    pushToast('We could not read this Canvas video. Please choose a valid MP4 or WebM video.', 'warning');
+                    return;
+                  }
+                  if (meta.duration > MAX_CANVAS_DURATION_SECONDS + 0.15) {
+                    pushToast('Canvas videos must be 10 seconds or shorter. Please trim the video and try again.', 'warning');
+                    return;
+                  }
+                  setUpCanvasFile(file);
                 }}
                 className="w-full text-xs file:mr-2 file:py-2 file:px-3 file:rounded-full file:border-0 file:bg-[#1DB954] file:text-[#050505] file:font-extrabold"
               />
               <p className="text-[10px] text-zinc-500 dark:text-[#B3B3B3] mt-1">
                 {upCanvasFile
                   ? `Selected Canvas video: ${upCanvasFile.name}`
-                  : 'Optional short looping MP4 / WebM video displayed muted behind the expanded music player.'}
+                  : 'Optional muted looping MP4 / WebM Canvas, maximum 10 seconds. Vertical 9:16 video is recommended for the expanded music player.'}
               </p>
             </div>
           )}
