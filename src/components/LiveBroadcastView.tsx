@@ -1658,7 +1658,11 @@ export const LiveBroadcastView: React.FC = () => {
           </span>
           <button
             type="button"
-            disabled={activeFeedIndex >= feedStreams.length - 1}
+            onClick={() => scrollToFeedIndex(activeFeedIndex - 1)}
+            disabled={activeFeedIndex <= 0}
+            aria-label="Previous live broadcast"
+            className="kfx-live-control w-11 h-11 rounded-full bg-black/60 hover:bg-black/85 disabled:opacity-30 backdrop-blur-md border border-white/15 text-white flex items-center justify-center cursor-pointer"
+          >= feedStreams.length - 1}
             onClick={() => scrollToFeedIndex(activeFeedIndex + 1)}
             aria-label="Next live broadcast"
             className="w-11 h-11 rounded-full bg-black/60 hover:bg-black/85 disabled:opacity-30 backdrop-blur-md border border-white/15 text-white flex items-center justify-center cursor-pointer"
@@ -2380,7 +2384,7 @@ export const LiveBroadcastView: React.FC = () => {
                     type="button"
                     disabled={Boolean(sendingGiftId)}
                     onClick={() => void handleSendGiftWithConfirmation(gift)}
-                    className={`relative p-2.5 rounded-2xl bg-[#242424] hover:bg-[#282828] border flex flex-col items-center text-center gap-1.5 transition-all hover:-translate-y-0.5 active:scale-95 cursor-pointer disabled:opacity-50 ${
+                    className={`kfx-live-control relative p-2.5 rounded-2xl bg-[#242424] hover:bg-[#282828] border flex flex-col items-center text-center gap-1.5 transition-all hover:-translate-y-0.5 active:scale-95 cursor-pointer disabled:opacity-50 ${
                       isMega
                         ? 'border-[#FFD000]/45 hover:border-[#FFD000]'
                         : 'border-[#282828] hover:border-[#1DB954]/60'
