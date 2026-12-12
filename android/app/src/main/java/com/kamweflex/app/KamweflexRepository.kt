@@ -2439,7 +2439,7 @@ class KamweflexRepository(
                 uploaderUid = user.uid,
                 fileNameHint = mediaInfo.first,
                 mimeTypeHint = mediaInfo.third,
-                onProgress = { progress -> onProgress((progress * if (coverUri != null) 85 else 95) / 100) }
+                onProgress = { progress -> onProgress((progress * when { canvasUri != null && coverUri != null -> 72; canvasUri != null || coverUri != null -> 82; else -> 95 }) / 100) }
             )
             val mediaDownloadUrl = uploadedMedia.url
             val resolvedStoragePath = uploadedMedia.storagePath
@@ -2463,7 +2463,7 @@ class KamweflexRepository(
                     uploaderUid = user.uid,
                     fileNameHint = coverInfo.first,
                     mimeTypeHint = coverInfo.third,
-                    onProgress = { progress -> onProgress(85 + (progress * 14 / 100)) }
+                    onProgress = { progress -> onProgress((if (canvasUri != null) 72 else 85) + (progress * (if (canvasUri != null) 17 else 14) / 100)) }
                 )
                 coverDownloadUrl = uploadedCover.url
                 coverStoragePath = uploadedCover.storagePath
