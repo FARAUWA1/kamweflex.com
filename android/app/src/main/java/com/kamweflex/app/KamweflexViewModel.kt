@@ -1003,7 +1003,16 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
                 )
                 onDone(true, "Upload completed")
             } else {
-                val msg = KamweflexFirebase.sanitizeErrorMessage(res.exceptionOrNull()?.message, "Upload failed.")
+                val uploadFailure = res.exceptionOrNull()
+                android.util.Log.e(
+                    "KamweflexUpload",
+                    "Artist release upload failed (signedInUidPresent=${KamweflexFirebase.auth.currentUser?.uid?.isNotBlank() == true}, projectId=${BuildConfig.FIREBASE_PROJECT_ID}, storageBucket=${BuildConfig.FIREBASE_STORAGE_BUCKET})",
+                    uploadFailure
+                )
+                val rawMessage = uploadFailure?.message
+                    ?: uploadFailure?.cause?.message
+                    ?: "No error message was returned by the upload pipeline."
+                val msg = KamweflexFirebase.sanitizeErrorMessage(rawMessage, "Upload failed. Check the Android upload diagnostic log.")
                 pushToast(msg, ToastTone.ERROR)
                 onDone(false, msg)
             }
