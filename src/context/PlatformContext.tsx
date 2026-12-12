@@ -12524,10 +12524,12 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           updatedAt: serverTimestamp(),
         });
         if (action === 'block') {
-          await deleteDoc(doc(db, 'liveBroadcasts', bcast.id, 'viewers', targetUid));
+          // Removing the viewer-presence record is cleanup; the persisted blockedUserIds
+          // list is the enforcement source. Do not report failure after the block itself saved.
+          await deleteDoc(doc(db, 'liveBroadcasts', bcast.id, 'viewers', targetUid)).catch(() => {});
         }
 
-        // Only reflect moderation locally after persistence succeeds.
+        // Only reflect moderation locally after the moderation list persists.
         activeLiveBroadcastRef.current = { ...bcast, ...patch };
         setActiveLiveBroadcast((prev) => (prev && prev.id === bcast.id ? { ...prev, ...patch } : prev));
         emitWs('live:broadcast-moderation', { broadcastId: bcast.id, ...patch });
