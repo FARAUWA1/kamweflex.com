@@ -21835,7 +21835,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
-    const applyDeepLink = (
+    const applyDeepLink = async (
       pageRaw?: string | null,
       trackIdRaw?: string | null,
       broadcastIdRaw?: string | null
@@ -21845,9 +21845,22 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setActivePageState(ActivePageView.LIVE_BROADCAST);
       }
       if (trackIdRaw) {
-        const found = tracks.find((t) => t.id === trackIdRaw);
-        if (found) {
-          if (found.mediaType === 'video') {
+        let found = tracks.find((t) => t.id === trackIdRaw);
+        // The public catalog is paginated. Resolve a shared item by its exact
+        // Firestore document ID when it is not in the first loaded page.
+        if (!found) {
+          try {
+            const sharedTrackSnap = await getDoc(doc(db, 'tracks', trackIdRaw));
+            if (sharedTrackSnap.exists()) {
+              const sharedTrackData = sharedTrackSnap.data() as Track;
+              found = { ...sharedTrackData, id: sharedTrackData.id || sharedTrackSnap.id };
+            }
+          } catch (error) {
+            console.warn('[KamweFlex share link] Could not resolve shared media:', error);
+          }
+        }
+        if (found && found.status === 'approved') {
+          if (found.mediaType === 'video' || Boolean(found.videoUrl && !found.audioUrl)) {
             playVideo(found);
           } else {
             playTrack(found);
@@ -21862,27 +21875,29 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
     };
 
-    if (!handledInitialDeepLinkRef.current && tracks.length > 0) {
+    if (!handledInitialDeepLinkRef.current && (tracks.length > 0 || !catalogLoading)) {
       const params = new URLSearchParams(window.location.search);
       const qPage = params.get('page');
-      const qTrack = params.get('trackId') || params.get('track');
+      const qTrack = params.get('trackId') || params.get('track') || params.get('video');
       const qBroadcast = params.get('broadcast');
       if (qTrack || qBroadcast || qPage) {
         handledInitialDeepLinkRef.current = true;
-        applyDeepLink(qPage, qTrack, qBroadcast);
-        try {
-          params.delete('trackId');
-          params.delete('track');
-          params.delete('broadcast');
-          const qs = params.toString();
-          window.history.replaceState(
-            window.history.state,
-            '',
-            `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash || ''}`
-          );
-        } catch {
-          // ignore
-        }
+        void applyDeepLink(qPage, qTrack, qBroadcast).finally(() => {
+          try {
+            params.delete('trackId');
+            params.delete('track');
+            params.delete('video');
+            params.delete('broadcast');
+            const qs = params.toString();
+            window.history.replaceState(
+              window.history.state,
+              '',
+              `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash || ''}`
+            );
+          } catch {
+            // ignore
+          }
+        });
       } else {
         handledInitialDeepLinkRef.current = true;
       }
@@ -21905,7 +21920,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       navigator.serviceWorker?.removeEventListener?.('message', onSwMessage);
       window.removeEventListener('kfx:native-deep-link', onNativeDeepLink as EventListener);
     };
-  }, [tracks, playTrack, playVideo]);
+  }, [tracks, playTrack, playVideo, catalogLoading]);
 
   const refreshPublicDocsFromServer = useCallback(async () => {
     try {

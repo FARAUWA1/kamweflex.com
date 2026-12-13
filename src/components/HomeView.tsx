@@ -304,7 +304,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   };
 
   const handleShareTrack = async (track: Track) => {
-    const shareUrl = `${window.location.origin}/?track=${encodeURIComponent(track.id)}`;
+    const shareUrl = `${window.location.origin}/?trackId=${encodeURIComponent(track.id)}`;
     const shareText =
       track.mediaType === 'video'
         ? `Watch & download "${track.title}" HD Music Video by ${track.artistName} on kamweflex.com!`
