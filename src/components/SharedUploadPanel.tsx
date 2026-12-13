@@ -303,7 +303,7 @@ export const SharedUploadPanel: React.FC<SharedUploadPanelProps> = ({
         return;
       }
       if (canvasMeta.duration > MAX_CANVAS_DURATION_SECONDS + 0.15) {
-        pushToast('Canvas videos must be 10 seconds or shorter. Please trim the video and try again.', 'warning');
+        pushToast('Videos must be 10 seconds or shorter. Please trim the video and try again.', 'warning');
         return;
       }
     }
@@ -1006,7 +1006,7 @@ export const SharedUploadPanel: React.FC<SharedUploadPanelProps> = ({
                   if (!file) return;
                   const meta = await detectVideoMetadata(file);
                   if (!meta) {
-                    pushToast('We could not read this Canvas video. Please choose a valid MP4 or WebM video.', 'warning');
+                    pushToast('We could not read this video. Please choose a valid MP4 or WebM video.', 'warning');
                     return;
                   }
                   if (meta.duration > MAX_CANVAS_DURATION_SECONDS + 0.15) {
@@ -1196,7 +1196,7 @@ export const SharedUploadPanel: React.FC<SharedUploadPanelProps> = ({
             primaryFile={upAudioFile}
             secondaryFile={upCoverFile}
           tertiaryFile={upCanvasFile}
-          tertiaryLabel="Canvas video"
+          tertiaryLabel="Music visual video"
             secondaryLabel={upMediaType === 'video' ? 'Poster' : 'Cover'}
             isUploading={uploading}
             overallPercent={uploadProgress}
