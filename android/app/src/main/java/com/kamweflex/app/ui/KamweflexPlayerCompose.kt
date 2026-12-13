@@ -291,7 +291,7 @@ fun KamweflexFullScreenPlayer(
         modifier = Modifier.fillMaxSize()
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            if (track.resolvedCanvasUrl.isNotBlank() && !showLyricsView) {
+            if (track.resolvedCanvasUrl.isNotBlank()) {
                 CanvasLoopingVideoBackdrop(
                     url = track.resolvedCanvasUrl,
                     isPlaying = snapshot.isPlaying,
@@ -524,28 +524,30 @@ fun KamweflexFullScreenPlayer(
                         }
 
                         else -> {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(310.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xFF181818)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (track.resolvedCoverUrl.isNotBlank()) {
-                                    AsyncImage(
-                                        model = track.resolvedCoverUrl,
-                                        contentDescription = track.title,
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentScale = ContentScale.Fit
-                                    )
-                                } else {
-                                    Image(
-                                        painter = painterResource(id = R.drawable.kamweflex_logo),
-                                        contentDescription = track.title,
-                                        modifier = Modifier.size(150.dp),
-                                        contentScale = ContentScale.Fit
-                                    )
+                            if (track.resolvedCanvasUrl.isBlank()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(310.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color(0xFF181818)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (track.resolvedCoverUrl.isNotBlank()) {
+                                        AsyncImage(
+                                            model = track.resolvedCoverUrl,
+                                            contentDescription = track.title,
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentScale = ContentScale.Fit
+                                        )
+                                    } else {
+                                        Image(
+                                            painter = painterResource(id = R.drawable.kamweflex_logo),
+                                            contentDescription = track.title,
+                                            modifier = Modifier.size(150.dp),
+                                            contentScale = ContentScale.Fit
+                                        )
+                                    }
                                 }
                             }
                         }
