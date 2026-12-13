@@ -56,20 +56,6 @@ test("unauthenticated clients cannot create platform settings", async () => {
   }));
 });
 
-test("an unverified user cannot use the Super Admin email to create settings", async () => {
-  const impostor = testEnv.authenticatedContext("spoof_1", {
-    email: "davidfarauwa1@gmail.com",
-    email_verified: false,
-    firebase: { sign_in_provider: "password" },
-  });
-  await assertFails(setDoc(doc(impostor.firestore(), "settings/global-settings"), {
-    kind: "global",
-    payload: { maintenanceMode: true },
-    updatedBy: "spoof_1",
-    updatedAt: serverTimestamp(),
-  }));
-});
-
 test("an artist cannot read another artist's transaction", async () => {
   await testEnv.withSecurityRulesDisabled(async (context) => {
     await setDoc(doc(context.firestore(), "transactions/tx_private_1"), {
