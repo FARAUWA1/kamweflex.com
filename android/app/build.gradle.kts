@@ -1,4 +1,5 @@
 import groovy.json.JsonSlurper
+import java.security.MessageDigest
 
 plugins {
     id("com.android.application")
@@ -91,6 +92,60 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+}
+
+val verifyLockedLauncherIcon = tasks.register("verifyLockedLauncherIcon") {
+    group = "verification"
+    description = "Verifies SHA-256 integrity of the locked Kamweflex Android launcher icon assets."
+    doLast {
+        val repoRoot = rootProject.projectDir.parentFile
+        val lockFile = File(repoRoot, "android/app/launcher-icon-lock.json")
+        if (!lockFile.exists()) {
+            throw GradleException("Missing launcher-icon-lock.json; locked Android launcher icon cannot be verified.")
+        }
+        @Suppress("UNCHECKED_CAST")
+        val lock = JsonSlurper().parseText(lockFile.readText(Charsets.UTF_8)) as Map<String, Any?>
+        @Suppress("UNCHECKED_CAST")
+        val files = lock["files"] as? Map<String, Map<String, Any?>> ?: emptyMap()
+        val digest = MessageDigest.getInstance("SHA-256")
+        val failures = mutableListOf<String>()
+
+        for ((relPath, expected) in files) {
+            val target = File(repoRoot, relPath)
+            if (!target.exists()) {
+                failures.add("Missing locked icon file: $relPath")
+                continue
+            }
+            val bytes = target.readBytes()
+            val actualHash = digest.digest(bytes).joinToString("") { "%02x".format(it) }
+            val expectedHash = expected["sha256"]?.toString().orEmpty()
+            val expectedBytes = (expected["bytes"] as? Number)?.toInt() ?: -1
+            if (actualHash != expectedHash || bytes.size != expectedBytes) {
+                failures.add("Locked icon modified: $relPath (expected $expectedHash / $expectedBytes bytes, got $actualHash / ${bytes.size} bytes)")
+            }
+        }
+
+        val manifestText = file("src/main/AndroidManifest.xml").readText(Charsets.UTF_8)
+        val requiredIcon = lock["requiredManifestIcon"]?.toString() ?: "@mipmap/ic_launcher"
+        val requiredRoundIcon = lock["requiredManifestRoundIcon"]?.toString() ?: "@mipmap/ic_launcher_round"
+        if (!manifestText.contains("android:icon=\"$requiredIcon\"") || !manifestText.contains("android:roundIcon=\"$requiredRoundIcon\"")) {
+            failures.add("AndroidManifest.xml must keep android:icon=\"$requiredIcon\" and android:roundIcon=\"$requiredRoundIcon\".")
+        }
+
+        val themesText = file("src/main/res/values/themes.xml").readText(Charsets.UTF_8)
+        val requiredBg = lock["requiredBackgroundColor"]?.toString() ?: "#000000"
+        if (!themesText.contains("<color name=\"ic_launcher_background\">$requiredBg</color>")) {
+            failures.add("themes.xml must keep <color name=\"ic_launcher_background\">$requiredBg</color>.")
+        }
+
+        if (failures.isNotEmpty()) {
+            throw GradleException("ANDROID LAUNCHER ICON LOCK FAILED:\n - " + failures.joinToString("\n - "))
+        }
+    }
+}
+
+tasks.named("preBuild") {
+    dependsOn(verifyLockedLauncherIcon)
 }
 
 dependencies {

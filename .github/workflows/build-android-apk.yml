@@ -8,6 +8,8 @@ on:
     branches: [ main, master ]
     paths:
       - "android/**"
+      - "public/assets/aistudio/kamweflex_logo_transparent_under200kb_080900_3ba1cb22.webp"
+      - "scripts/verify-android-launcher-icon.mjs"
       - "firebase-applet-config.json"
       - "src/context/PlatformContext.tsx"
       - "src/firebase.ts"
@@ -17,6 +19,8 @@ on:
   pull_request:
     paths:
       - "android/**"
+      - "public/assets/aistudio/kamweflex_logo_transparent_under200kb_080900_3ba1cb22.webp"
+      - "scripts/verify-android-launcher-icon.mjs"
       - "src/context/PlatformContext.tsx"
       - "src/firebase.ts"
       - "src/server/createApp.ts"
@@ -48,6 +52,9 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+
+      - name: Verify locked Android launcher icon integrity
+        run: node scripts/verify-android-launcher-icon.mjs
 
       - name: Run unit tests and build Android APK
         working-directory: android

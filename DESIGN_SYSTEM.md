@@ -4,6 +4,8 @@ This document is the canonical visual design specification shared between the **
 
 Any designer, AI assistant (including ChatGPT), or engineer iterating on Kamweflex UI **must** preserve these exact color tokens, typographic roles, elevation hierarchy, and component layouts so Web and Android remain in 1:1 visual parity.
 
+> **Immutable Asset Lock**: The native Android launcher icon (`android/app/ic_launcher-master.webp`, `ic_launcher_foreground.png`, `mipmap-*/ic_launcher*.png`, and `#000000` `ic_launcher_background`) is permanently locked in `android/app/launcher-icon-lock.json`. Never redesign, regenerate, or alter it.
+
 ---
 
 ## 1. Core Brand & Surface Tokens

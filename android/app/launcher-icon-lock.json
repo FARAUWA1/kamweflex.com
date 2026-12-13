@@ -1,0 +1,70 @@
+{
+  "lockVersion": 1,
+  "policy": "IMMUTABLE_LAUNCHER_ICON_DO_NOT_MODIFY_OR_REDESIGN",
+  "masterSource": "android/app/ic_launcher-master.webp",
+  "requiredBackgroundColor": "#000000",
+  "requiredManifestIcon": "@mipmap/ic_launcher",
+  "requiredManifestRoundIcon": "@mipmap/ic_launcher_round",
+  "files": {
+    "public/assets/aistudio/kamweflex_logo_transparent_under200kb_080900_3ba1cb22.webp": {
+      "sha256": "3ba1cb226cf946ea76d8f4b35d785ac67cde56a0e0ceb9bd7683c8c4ddfd21d0",
+      "bytes": 35312
+    },
+    "android/app/ic_launcher-master.webp": {
+      "sha256": "3ba1cb226cf946ea76d8f4b35d785ac67cde56a0e0ceb9bd7683c8c4ddfd21d0",
+      "bytes": 35312
+    },
+    "android/app/src/main/res/drawable/ic_launcher_foreground.png": {
+      "sha256": "470599136888a7e2348e4bff5d9912c9b2deb0acfced6b4818274dd0611ace06",
+      "bytes": 129297
+    },
+    "android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml": {
+      "sha256": "32715ff646f6b9fef7c321138e4a14556c4a1f98a87b06070b56f41643dad718",
+      "bytes": 270
+    },
+    "android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml": {
+      "sha256": "32715ff646f6b9fef7c321138e4a14556c4a1f98a87b06070b56f41643dad718",
+      "bytes": 270
+    },
+    "android/app/src/main/res/mipmap-mdpi/ic_launcher.png": {
+      "sha256": "84f09a21bce0cb363c72ddda69d148693667ac7c074c9db085be031640d006a2",
+      "bytes": 5499
+    },
+    "android/app/src/main/res/mipmap-mdpi/ic_launcher_round.png": {
+      "sha256": "544c903ce371ba1c957e29daeb7cd5d530b0b8ee849b6865ac17e29c48a96636",
+      "bytes": 3921
+    },
+    "android/app/src/main/res/mipmap-hdpi/ic_launcher.png": {
+      "sha256": "9897a431c02c6651bab399132738726cdb13061bb761839d02d10cd24e01ca15",
+      "bytes": 11557
+    },
+    "android/app/src/main/res/mipmap-hdpi/ic_launcher_round.png": {
+      "sha256": "bb533c68506c488dd5cbd569bff2233e2ece017932b7bbc46ef8827a7f70e1e3",
+      "bytes": 7786
+    },
+    "android/app/src/main/res/mipmap-xhdpi/ic_launcher.png": {
+      "sha256": "85156d49006175222496986bf59d8e563781032454cbc4432eb33d3d3979ff1a",
+      "bytes": 19654
+    },
+    "android/app/src/main/res/mipmap-xhdpi/ic_launcher_round.png": {
+      "sha256": "edc9c809d97460bcd4c1585fd2060a59cd80082d689ab407750525038ad64709",
+      "bytes": 13173
+    },
+    "android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png": {
+      "sha256": "03a4b46113bc9a1bffb6667b7cc6313f0b93302830f32085ca68c33000d02375",
+      "bytes": 41024
+    },
+    "android/app/src/main/res/mipmap-xxhdpi/ic_launcher_round.png": {
+      "sha256": "1af6515fd3c62291ad1298b00cb35c00cb09c999f11df5a4ee726337f1487306",
+      "bytes": 26787
+    },
+    "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png": {
+      "sha256": "bd20c648b04e378374631216915b5ac5b019d65532a7d89ec3b0b46235bd6228",
+      "bytes": 67543
+    },
+    "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png": {
+      "sha256": "2cb22e587223b38d88ac2d3de172c1748041f2d904037dee5117fa23d3fd9355",
+      "bytes": 43897
+    }
+  }
+}

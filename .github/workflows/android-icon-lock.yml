@@ -1,0 +1,34 @@
+name: Verify Locked Android Launcher Icon
+
+on:
+  push:
+    paths:
+      - "android/**"
+      - "public/assets/aistudio/kamweflex_logo_transparent_under200kb_080900_3ba1cb22.webp"
+      - "scripts/verify-android-launcher-icon.mjs"
+      - ".github/workflows/android-icon-lock.yml"
+      - ".github/workflows/build-android-apk.yml"
+  pull_request:
+    paths:
+      - "android/**"
+      - "public/assets/aistudio/kamweflex_logo_transparent_under200kb_080900_3ba1cb22.webp"
+      - "scripts/verify-android-launcher-icon.mjs"
+      - ".github/workflows/android-icon-lock.yml"
+      - ".github/workflows/build-android-apk.yml"
+  workflow_dispatch:
+
+jobs:
+  verify-icon-lock:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Verify locked Android launcher icon integrity
+        run: node scripts/verify-android-launcher-icon.mjs

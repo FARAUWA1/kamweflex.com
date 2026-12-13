@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Match the original Kamweflex green artwork so adaptive-icon corners never show black. -->
-    <color name="ic_launcher_background">#1DB954</color>
+    <!-- Match the pure black background of the locked Kamweflex launcher icon artwork. -->
+    <color name="ic_launcher_background">#000000</color>
     <style name="Theme.Kamweflex" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">#000000</item>
         <item name="android:windowSplashScreenBackground">#000000</item>
