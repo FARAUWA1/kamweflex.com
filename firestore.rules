@@ -32,10 +32,6 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
-    }
-
     // Supports both verified OAuth accounts AND standard Email/Password accounts.
     // Super Admin email matching strictly requires email_verified == true.
     function isAuthenticatedAccount() {
