@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   build-and-deploy-website:
-    name: Build and deploy website and Firestore rules
+    name: Build and deploy website
     runs-on: ubuntu-latest
     steps:
       - name: Check out approved main branch
@@ -68,5 +68,5 @@ jobs:
           create_credentials_file: true
           export_environment_variables: true
 
-      - name: Deploy Firebase Hosting and Firestore security rules
-        run: firebase deploy --only hosting,firestore:rules --project kamweflex-bf4ae --non-interactive --debug
+      - name: Deploy Firebase Hosting only
+        run: firebase deploy --only hosting --project kamweflex-bf4ae --non-interactive --debug
