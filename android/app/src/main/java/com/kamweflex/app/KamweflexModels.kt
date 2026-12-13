@@ -88,7 +88,7 @@ fun matchesKamweflexGenreFilter(trackGenre: String, selectedGenre: String): Bool
 
     val traditionalSubgenres = KAMWEFLEX_GENRES
         .filter { it != "Traditional Music" && it.contains("Traditional", ignoreCase = true) }
-        .map { normalizeKamweflexGenre(it).removeSuffix(" traditional").trim() }
+        .map { normalizeKamweflexGenre(it).removeSuffix(" traditional music").removeSuffix(" traditional").trim() }
         .filter { it.isNotBlank() }
     return traditionalSubgenres.any { genre == it || genre.startsWith(it + " ") }
 }
