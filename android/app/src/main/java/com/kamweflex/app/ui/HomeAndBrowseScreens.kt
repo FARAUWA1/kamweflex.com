@@ -191,8 +191,7 @@ fun HomeScreen(
     var showAllReleases by remember(selectedGenre) { mutableStateOf(false) }
 
     val filteredAudio = remember(audioTracks, selectedGenre) {
-        if (selectedGenre == "All") audioTracks
-        else audioTracks.filter { it.genre.equals(selectedGenre, ignoreCase = true) }
+        audioTracks.filter { matchesKamweflexGenreFilter(it.genre, selectedGenre) }
     }
 
     // Spotlight is reserved for tracks explicitly selected as featured or trending.
@@ -837,7 +836,7 @@ fun SearchScreen(
     val results = remember(allApproved, query, genreFilter) {
         val q = query.trim().lowercase()
         allApproved.filter { track ->
-            val genreOk = genreFilter == "All" || track.genre.equals(genreFilter, ignoreCase = true)
+            val genreOk = matchesKamweflexGenreFilter(track.genre, genreFilter)
             val queryOk = q.isEmpty() ||
                 track.title.lowercase().contains(q) ||
                 track.artistName.lowercase().contains(q) ||
