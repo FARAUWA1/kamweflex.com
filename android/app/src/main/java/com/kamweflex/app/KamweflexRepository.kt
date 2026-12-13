@@ -81,6 +81,8 @@ class KamweflexRepository(
 
     private val _liveBroadcasts = MutableStateFlow<List<LiveBroadcastSession>>(emptyList())
     val liveBroadcasts: StateFlow<List<LiveBroadcastSession>> = _liveBroadcasts.asStateFlow()
+    private val _recentLiveBroadcasts = MutableStateFlow<List<LiveBroadcastSession>>(emptyList())
+    val recentLiveBroadcasts: StateFlow<List<LiveBroadcastSession>> = _recentLiveBroadcasts.asStateFlow()
 
     private val _activeBroadcastComments = MutableStateFlow<List<LiveBroadcastComment>>(emptyList())
     val activeBroadcastComments: StateFlow<List<LiveBroadcastComment>> = _activeBroadcastComments.asStateFlow()
@@ -341,6 +343,19 @@ class KamweflexRepository(
                     .mapNotNull { parseLiveBroadcast(it) }
                     .filter { it.isLiveBroadcastActive(now) }
                     .sortedByDescending { it.viewerCount }
+            }
+
+        publicRegistrations += db.collection("liveBroadcasts")
+            .whereEqualTo("status", "ended")
+            .addSnapshotListener { snap, error ->
+                if (error != null || snap == null) {
+                    if (error != null) _recentLiveBroadcasts.value = emptyList()
+                    return@addSnapshotListener
+                }
+                _recentLiveBroadcasts.value = snap.documents
+                    .mapNotNull { parseLiveBroadcast(it) }
+                    .filter { it.endedAtMs > 0L || it.status == "ended" }
+                    .sortedByDescending { it.endedAtMs }
             }
 
         publicRegistrations += db.collection("giftCatalog")

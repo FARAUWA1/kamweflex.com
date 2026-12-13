@@ -98,6 +98,7 @@ fun KamweflexAppRoot(
     val verificationRequests by vm.verificationRequests.collectAsState()
     val repairRequests by vm.repairRequests.collectAsState()
     val liveBroadcasts by vm.liveBroadcasts.collectAsState()
+    val recentLiveBroadcasts by vm.recentLiveBroadcasts.collectAsState()
     val activeComments by vm.activeBroadcastComments.collectAsState()
     val activeBroadcastViewers by vm.activeBroadcastViewers.collectAsState()
     val activeBroadcastGuests by vm.activeBroadcastGuests.collectAsState()
@@ -403,6 +404,7 @@ fun KamweflexAppRoot(
                             KamweflexPage.LIVE_TV -> LiveTvScreen(
                                 vm = vm,
                                 broadcasts = liveBroadcasts,
+                                recentBroadcasts = recentLiveBroadcasts,
                                 selectedBroadcastId = selectedBroadcastId,
                                 comments = activeComments,
                                 viewers = activeBroadcastViewers,

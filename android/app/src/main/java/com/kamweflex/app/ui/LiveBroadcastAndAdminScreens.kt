@@ -10,7 +10,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,6 +35,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.VerticalPager
@@ -154,6 +159,7 @@ private data class GiftRecipientOption(
 fun LiveTvScreen(
     vm: KamweflexViewModel,
     broadcasts: List<LiveBroadcastSession>,
+    recentBroadcasts: List<LiveBroadcastSession>,
     selectedBroadcastId: String?,
     comments: List<LiveBroadcastComment>,
     viewers: List<LiveBroadcastViewer>,
@@ -349,7 +355,11 @@ fun LiveTvScreen(
                     .fillMaxSize()
                     .background(Color(0xFF050505))
                     .pointerInput(room.id) {
-                        detectTapGestures(onDoubleTap = { triggerHeartBurst(room) })
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                            val released = waitForUpOrCancellation(pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                            if (released != null) triggerHeartBurst(room)
+                        }
                     }
             ) {
                 // LAYER 1: Portrait 9:16 Video Camera (Host local preview) or Concert Stage Backdrop
@@ -1468,11 +1478,16 @@ fun LiveTvScreen(
                             }
                         }
 
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(4),
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            verticalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
                             items(visibleGifts, key = { it.id }) { gift ->
                                 Column(
                                     modifier = Modifier
-                                        .width(92.dp)
+                                        .fillMaxWidth()
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(palette.surfaceElevated)
                                         .clickable {
@@ -1489,11 +1504,11 @@ fun LiveTvScreen(
                                                 if (ok) showGiftDrawer = false
                                             }
                                         }
-                                        .padding(10.dp),
+                                        .padding(horizontal = 5.dp, vertical = 7.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
-                                    Text(gift.iconEmoji, fontSize = 24.sp)
-                                    Spacer(Modifier.height(4.dp))
+                                    Text(gift.iconEmoji, fontSize = 18.sp)
+                                    Spacer(Modifier.height(3.dp))
                                     Text(gift.name, color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1)
                                     Text("${gift.priceCoins.toInt()} KM", color = palette.secondaryAccent, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
                                 }
@@ -2308,8 +2323,9 @@ fun LiveTvScreen(
         return
     }
 
-    val filteredRooms = remember(visibleBroadcasts, categoryTab, followedIds) {
+    val filteredRooms = remember(visibleBroadcasts, recentBroadcasts, categoryTab, followedIds) {
         when (categoryTab) {
+            "Recent Lives" -> recentBroadcasts
             "Following" -> visibleBroadcasts.filter { followedIds.contains(it.artistId) }
             "Popular" -> visibleBroadcasts.sortedByDescending { it.viewerCount }
             "Audio" -> visibleBroadcasts.filter { it.mode == "audio" }
@@ -2375,13 +2391,22 @@ fun LiveTvScreen(
                 .padding(vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            listOf("For You", "Following", "Popular", "Video", "Audio").forEach { tab ->
+            listOf("For You", "Recent Lives", "Following", "Popular", "Video", "Audio").forEach { tab ->
                 val active = categoryTab == tab
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
                         .background(if (active) palette.primaryAccent else palette.surfaceElevated)
-                        .clickable { categoryTab = tab }
+                        .clickable {
+                            categoryTab = tab
+                            if (tab == "Recent Lives") {
+                                userExitedStage = true
+                                vm.leaveLiveBroadcastRoom()
+                            } else if (tab == "For You" || tab == "Following" || tab == "Popular" || tab == "Video" || tab == "Audio") {
+                                userExitedStage = true
+                                vm.leaveLiveBroadcastRoom()
+                            }
+                        }
                         .padding(horizontal = 14.dp, vertical = 7.dp)
                 ) {
                     Text(tab, color = if (active) Color.Black else palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
@@ -2406,10 +2431,10 @@ fun LiveTvScreen(
                     ) {
                         Icon(Icons.Default.LiveTv, null, tint = palette.primaryAccent, modifier = Modifier.size(38.dp))
                         Spacer(Modifier.height(10.dp))
-                        Text("No Artists Are Live Right Now", color = palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                        Text(if (categoryTab == "Recent Lives") "No Recent Lives Yet" else "No Artists Are Live Right Now", color = palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Active live stages appear here automatically the moment an artist starts broadcasting.",
+                            text = if (categoryTab == "Recent Lives") "Completed live sessions and their saved activity will appear here." else "Active live stages appear here automatically the moment an artist starts broadcasting.",
                             color = palette.textMuted,
                             fontSize = 12.sp
                         )
@@ -2423,8 +2448,12 @@ fun LiveTvScreen(
                             .clip(RoundedCornerShape(12.dp))
                             .background(palette.surface)
                             .clickable {
-                                userExitedStage = false
-                                vm.joinLiveBroadcast(room.id)
+                                if (categoryTab != "Recent Lives") {
+                                    userExitedStage = false
+                                    vm.joinLiveBroadcast(room.id)
+                                } else {
+                                    vm.pushToast("${room.title} by ${room.artistName} · ${room.totalLikes} likes · ${room.totalGiftsCoins.toInt()} KM gifts", ToastTone.INFO)
+                                }
                             }
                             .padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -2451,7 +2480,7 @@ fun LiveTvScreen(
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "LIVE · ${room.viewerCount} watching · ${formatCompactCount(room.totalLikes.toLong())} ❤️",
+                                text = if (categoryTab == "Recent Lives") "RECENT LIVE · ${formatCompactCount(room.totalLikes.toLong())} ❤️ · ${room.totalGiftsCoins.toInt()} KM gifts" else "LIVE · ${room.viewerCount} watching · ${formatCompactCount(room.totalLikes.toLong())} ❤️",
                                 color = palette.danger,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.ExtraBold
@@ -2459,7 +2488,7 @@ fun LiveTvScreen(
                             Text(room.title, color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
                             Text("${room.artistName} · ${room.category.ifBlank { room.genre }}", color = palette.textMuted, fontSize = 12.sp)
                         }
-                        Button(
+                        if (categoryTab != "Recent Lives") Button(
                             onClick = {
                                 userExitedStage = false
                                 vm.joinLiveBroadcast(room.id)
