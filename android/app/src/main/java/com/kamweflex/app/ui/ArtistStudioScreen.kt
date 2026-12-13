@@ -860,7 +860,7 @@ fun ArtistStudioScreen(
                         if (mediaType == "audio") {
                             Spacer(Modifier.height(8.dp))
                             OutlinedButton(
-                                onClick = { canvasPickerLauncher.launch(arrayOf("video/mp4", "video/webm", "video/quicktime")) },
+                                onClick = { canvasPickerLauncher.launch(arrayOf("video/*")) },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Icon(Icons.Default.VideoLibrary, null, tint = palette.primaryAccent, modifier = Modifier.size(18.dp))
@@ -912,7 +912,7 @@ fun ArtistStudioScreen(
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                if (uploadProgress >= 100) "Finalizing release…" else "Uploading media and cover artwork… $uploadProgress%",
+                                if (uploadProgress >= 100) "Finalizing release…" else "Uploading media${if (pickedCoverUri != null) ", cover artwork" else ""}${if (pickedCanvasUri != null) " and Canvas video" else ""}… $uploadProgress%",
                                 color = palette.primaryAccent,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -1583,7 +1583,7 @@ fun ArtistStudioScreen(
 
                                 if (!track.isVideo) {
                                     OutlinedButton(
-                                        onClick = { repairCanvasPickerLauncher.launch(arrayOf("video/mp4", "video/webm", "video/quicktime")) },
+                                        onClick = { repairCanvasPickerLauncher.launch(arrayOf("video/*")) },
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Icon(Icons.Default.VideoLibrary, null, tint = palette.primaryAccent, modifier = Modifier.size(18.dp))
