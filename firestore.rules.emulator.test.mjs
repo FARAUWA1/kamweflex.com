@@ -7,6 +7,7 @@ import {
   initializeTestEnvironment,
 } from "@firebase/rules-unit-testing";
 import {
+  Bytes,
   collection,
   deleteDoc,
   doc,
@@ -148,7 +149,7 @@ test("artists can clean up only their own partial Media Vault chunks before dele
         index,
         byteLength: 4,
         uploaderId: "artist_1",
-        data: new Uint8Array([1, 2, 3, 4]),
+        data: Bytes.fromUint8Array(Uint8Array.from([1, 2, 3, 4])),
         createdAt: new Date(),
       });
     }
@@ -195,7 +196,7 @@ test("another artist cannot list or delete someone else's partial Media Vault ch
       index: 0,
       byteLength: 4,
       uploaderId: "artist_1",
-      data: new Uint8Array([1, 2, 3, 4]),
+      data: Bytes.fromUint8Array(Uint8Array.from([1, 2, 3, 4])),
       createdAt: new Date(),
     });
   });
