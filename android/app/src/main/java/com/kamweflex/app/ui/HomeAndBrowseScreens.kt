@@ -5,12 +5,14 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -104,13 +106,18 @@ private fun CanvasMusicPreviewCard(
     isPlaying: Boolean,
     isPreviewActive: Boolean,
     onPlay: () -> Unit,
-    palette: KamweflexPalette
+    palette: KamweflexPalette,
+    cardWidthDp: Int
 ) {
     val context = LocalContext.current
     val previewUrl = track.resolvedCanvasUrl
     androidx.compose.runtime.key(track.id, previewUrl) {
         val previewPlayer = remember(previewUrl) {
+            val previewLoadControl = DefaultLoadControl.Builder()
+                .setBufferDurationsMs(10_000, 30_000, 750, 1_500)
+                .build()
             ExoPlayer.Builder(context)
+                .setLoadControl(previewLoadControl)
                 .setMediaSourceFactory(DefaultMediaSourceFactory(KamweflexMediaCache.getMediaSourceDataSourceFactory(context)))
                 .build().apply {
                 setMediaItem(MediaItem.fromUri(previewUrl))
@@ -128,7 +135,7 @@ private fun CanvasMusicPreviewCard(
         }
         Column(
             modifier = Modifier
-                .width(156.dp)
+                .width(cardWidthDp.dp)
                 .clip(RoundedCornerShape(14.dp))
                 .background(palette.surface)
         ) {
@@ -310,6 +317,7 @@ fun HomeScreen(
     onToggleSoundstageViewAll: (Boolean) -> Unit = {}
 ) {
     val palette = LocalKamweflexColors.current
+    val canvasCardWidthDp = (LocalConfiguration.current.screenWidthDp - 28).coerceAtLeast(280)
     var selectedGenre by remember { mutableStateOf("All") }
     var useGrid by remember { mutableStateOf(true) }
     var showAllReleases by remember(selectedGenre) { mutableStateOf(false) }
@@ -660,9 +668,7 @@ fun HomeScreen(
                             val nearest = layout.visibleItemsInfo.minByOrNull { item ->
                                 abs((item.offset + item.size / 2) - viewportCenter)
                             }
-                            nearest?.takeIf {
-                                abs((it.offset + it.size / 2) - viewportCenter) <= viewportWidth * 0.20f
-                            }?.key?.toString()
+                            nearest?.key?.toString()
                         }
                     }
                     LazyRow(
@@ -677,7 +683,8 @@ fun HomeScreen(
                                 isPlaying = playerSnapshot.isPlaying,
                                 isPreviewActive = centeredCanvasKey == "canvas_music_${track.id}",
                                 onPlay = { vm.playTrack(track, expandPlayer = true) },
-                                palette = palette
+                                palette = palette,
+                                cardWidthDp = canvasCardWidthDp
                             )
                         }
                     }
