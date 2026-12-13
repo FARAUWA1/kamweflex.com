@@ -2172,7 +2172,7 @@ export const ArtistDashboard: React.FC = () => {
                               const file = e.target.files?.[0] || null; e.target.value = ''; if (!file) return;
                               if (!/\.(mp4|webm)$/i.test(file.name) || (file.type && !['video/mp4','video/webm'].includes(file.type))) { setRepairErrorMsg('Canvas must be an MP4 or WebM video.'); return; }
                               const duration = await readCanvasVideoDuration(file);
-                              if (duration === null || duration > 10.15) { setRepairErrorMsg('Canvas video must be readable and no longer than 10 seconds.'); return; }
+                              if (duration === null || duration > 10) { setRepairErrorMsg('Canvas video must be readable and no longer than 10 seconds.'); return; }
                               setRepairErrorMsg(null); setRepairCanvasFile(file);
                             }} className="w-full text-xs file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-violet-600 file:text-white file:font-bold cursor-pointer" />
                             {repairCanvasPreview && <div className="max-w-xs"><div className="text-[10px] font-bold text-emerald-500 mb-1">New Canvas Preview</div><video src={repairCanvasPreview} muted loop playsInline controls preload="metadata" className="w-full max-h-36 rounded-lg bg-black" /></div>}
