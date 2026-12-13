@@ -1061,6 +1061,7 @@ export const AdvancedMusicPlayer: React.FC = () => {
                 ref={canvasVideoRef}
                 key={`player-canvas-bg-${activeTrack.id}-${resolvedCanvasUrl}`}
                 src={resolvedCanvasUrl}
+                poster={activeCoverSrc}
                 muted
                 loop
                 playsInline
