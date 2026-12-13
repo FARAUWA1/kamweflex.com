@@ -298,7 +298,7 @@ export const AdvancedMusicPlayer: React.FC = () => {
     showInlineKaraoke && currentTrack && currentTrackHasAnyLyrics
   );
   const shouldLoadCanvasVideo = Boolean(
-    playerExpanded && !canvasLyricsBackdropActive && rawCanvasVideoUrl
+    playerExpanded && rawCanvasVideoUrl
   );
 
   useEffect(() => {
@@ -343,7 +343,6 @@ export const AdvancedMusicPlayer: React.FC = () => {
 
     const shouldPlay = Boolean(
       playerExpanded &&
-        !canvasLyricsBackdropActive &&
         resolvedCanvasUrl &&
         !canvasVideoFailed &&
         isPlaying
@@ -365,7 +364,6 @@ export const AdvancedMusicPlayer: React.FC = () => {
     };
   }, [
     playerExpanded,
-    canvasLyricsBackdropActive,
     resolvedCanvasUrl,
     canvasVideoFailed,
     isPlaying,
@@ -1059,7 +1057,7 @@ export const AdvancedMusicPlayer: React.FC = () => {
           } text-white flex flex-col overflow-hidden ${expandedMotionClass}`}
         >
           {/* Optional Muted Looping Canvas Background Video (Expanded Player Artwork View Only) */}
-          {!isLyricsBackdropActive && resolvedCanvasUrl && !canvasVideoFailed && (
+          {resolvedCanvasUrl && !canvasVideoFailed && (
             <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden bg-[#121212]" aria-hidden="true">
               <video
                 ref={canvasVideoRef}
@@ -1098,7 +1096,7 @@ export const AdvancedMusicPlayer: React.FC = () => {
           )}
 
           {/* Full-Bleed Actual Song Cover Art Behind Lyrics (Clear, Original Colors, Neutral Dark Scrim) */}
-          {isLyricsBackdropActive && (
+          {isLyricsBackdropActive && !rawCanvasVideoUrl && (
             <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden bg-[#121212]" aria-hidden="true">
               <ResilientImage
                 key={`player-lyrics-bg-${activeTrack.id}-${activeCoverSrc}`}
