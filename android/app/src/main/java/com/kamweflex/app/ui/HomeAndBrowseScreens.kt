@@ -1,5 +1,10 @@
 package com.kamweflex.app.ui
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -78,9 +83,67 @@ import kotlinx.coroutines.launch
 
 private val HOME_GENRE_FILTERS = listOf("All") + KAMWEFLEX_GENRES
 
+@Composable
+private fun HomeCatalogLoadingFlash(palette: KamweflexPalette) {
+    val transition = rememberInfiniteTransition(label = "home-catalog-shimmer")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(animation = tween(950), repeatMode = RepeatMode.Reverse),
+        label = "home-catalog-shimmer-phase"
+    )
+    val flash = Brush.horizontalGradient(
+        colors = listOf(
+            palette.surface,
+            palette.surfaceElevated.copy(alpha = 0.55f + phase * 0.4f),
+            palette.surface
+        )
+    )
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
+        Text(
+            text = "Loading music...",
+            color = palette.textMuted,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(bottom = 10.dp)
+        )
+        repeat(3) { row ->
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                repeat(2) { column ->
+                    Column(
+                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                            .background(palette.surface).padding(9.dp)
+                    ) {
+                        Box(modifier = Modifier.fillMaxWidth().height(104.dp).clip(RoundedCornerShape(9.dp)).background(flash))
+                        Spacer(Modifier.height(9.dp))
+                        Box(modifier = Modifier.fillMaxWidth(if (column == 0) 0.82f else 0.68f).height(11.dp).clip(CircleShape).background(flash))
+                        Spacer(Modifier.height(7.dp))
+                        Box(modifier = Modifier.fillMaxWidth(0.48f + (row * 0.06f)).height(8.dp).clip(CircleShape).background(flash))
+                    }
+                }
+            }
+        }
+    }
+}
+
+
 private val BROWSE_CATEGORY_CARDS = listOf(
     "Afrobeats" to Color(0xFF1E8E3E),
     "Traditional Music" to Color(0xFFB45309),
+    "Michika Traditional Music" to Color(0xFF92400E),
+    "Hausa Traditional" to Color(0xFF854D0E),
+    "Igbo Traditional" to Color(0xFF9A3412),
+    "Yoruba Traditional" to Color(0xFFB45309),
+    "Kanuri Traditional" to Color(0xFF78350F),
+    "Tiv Traditional" to Color(0xFF92400E),
+    "Nupe Traditional" to Color(0xFF7C2D12),
+    "Idoma Traditional" to Color(0xFF854D0E),
+    "Efik/Ibibio Traditional" to Color(0xFF9A3412),
+    "Gbagyi Traditional" to Color(0xFF78350F),
+    "Fulani Traditional" to Color(0xFF92400E),
     "Afro-Pop" to Color(0xFF047857),
     "Afro-Soul" to Color(0xFF0E7490),
     "Amapiano" to Color(0xFF0369A1),
@@ -132,9 +195,13 @@ fun HomeScreen(
         else audioTracks.filter { it.genre.equals(selectedGenre, ignoreCase = true) }
     }
 
+    // Spotlight is reserved for tracks explicitly selected as featured or trending.
+    // Latest Releases remains the full approved catalog below, so the sections stay distinct.
     val soundstageTracks = remember(audioTracks) {
-        val curated = audioTracks.filter { it.isFeatured || it.isTrending }
-        (curated + audioTracks).distinctBy { it.id }.take(14)
+        audioTracks
+            .filter { it.isFeatured || it.isTrending }
+            .distinctBy { it.id }
+            .take(14)
     }
 
     val quickShortcuts = remember(audioTracks) {
@@ -521,14 +588,7 @@ fun HomeScreen(
 
         if (loadingCatalog && filteredAudio.isEmpty()) {
             item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(32.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(color = palette.primaryAccent)
-                }
+                HomeCatalogLoadingFlash(palette = palette)
             }
         } else if (filteredAudio.isEmpty()) {
             item {

@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -95,6 +96,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -120,10 +122,13 @@ import com.kamweflex.app.LiveBroadcastSession
 import com.kamweflex.app.LiveBroadcastViewer
 import com.kamweflex.app.LiveMusicChallenge
 import com.kamweflex.app.LiveSongRequest
+import com.kamweflex.app.MediaRepairRequestItem
+import com.kamweflex.app.ArtistVerificationRequestItem
 import com.kamweflex.app.LiveStageGuest
 import com.kamweflex.app.OnlinePresenceUser
 import com.kamweflex.app.PlayerSnapshot
 import com.kamweflex.app.R
+import com.kamweflex.app.SongLyricsRecord
 import com.kamweflex.app.ThemeSettings
 import com.kamweflex.app.ToastTone
 import com.kamweflex.app.Track
@@ -318,6 +323,20 @@ fun LiveTvScreen(
             }
             val latestGiftOrWin = remember(comments, room.id) {
                 if (room.id == activeRoom.id) comments.lastOrNull { it.type == "gift" } else null
+            }
+            var visibleGiftCelebration by remember(room.id) { mutableStateOf<LiveBroadcastComment?>(null) }
+            var giftCelebrationCompact by remember(room.id) { mutableStateOf(false) }
+            LaunchedEffect(room.id, latestGiftOrWin?.id) {
+                val incomingGift = latestGiftOrWin ?: return@LaunchedEffect
+                visibleGiftCelebration = incomingGift
+                giftCelebrationCompact = false
+                delay(850L)
+                giftCelebrationCompact = true
+                delay(1850L)
+                if (visibleGiftCelebration?.id == incomingGift.id) {
+                    visibleGiftCelebration = null
+                    giftCelebrationCompact = false
+                }
             }
             val displayLikes = room.totalLikes.toLong() + if (room.id == activeRoom.id) localHeartTapCount.toLong() else 0L
             val displayViewers = maxOf(room.viewerCount, if (room.id == activeRoom.id) viewers.size else 0)
@@ -894,7 +913,7 @@ fun LiveTvScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "$votes votes · Tap",
+                                            text = "✋ Raise hand · $votes",
                                             color = palette.primaryAccent,
                                             fontSize = 8.sp,
                                             fontWeight = FontWeight.SemiBold
@@ -950,34 +969,58 @@ fun LiveTvScreen(
                         }
                     }
 
-                    // Compact Celebration Pill (Latest Gift / Challenge Award)
+                    // Gift celebration: briefly prominent, then compact and self-dismisses.
                     AnimatedVisibility(
-                        visible = latestGiftOrWin != null,
-                        enter = fadeIn(),
-                        exit = fadeOut()
+                        visible = visibleGiftCelebration != null,
+                        enter = fadeIn(tween(180)),
+                        exit = fadeOut(tween(320))
                     ) {
-                        if (latestGiftOrWin != null) {
+                        val celebration = visibleGiftCelebration
+                        if (celebration != null) {
+                            val giftScale by animateFloatAsState(
+                                targetValue = if (giftCelebrationCompact) 0.72f else 1.35f,
+                                animationSpec = tween(durationMillis = 520),
+                                label = "giftCelebrationScale"
+                            )
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
+                                    .scale(giftScale)
+                                    .clip(RoundedCornerShape(if (giftCelebrationCompact) 50 else 22))
                                     .background(
                                         Brush.horizontalGradient(
-                                            listOf(palette.secondaryAccent.copy(alpha = 0.94f), Color(0xFFF59E0B))
+                                            listOf(palette.secondaryAccent.copy(alpha = 0.96f), Color(0xFFF59E0B))
                                         )
                                     )
-                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(if (giftCelebrationCompact) 50 else 22))
+                                    .padding(
+                                        horizontal = if (giftCelebrationCompact) 10.dp else 18.dp,
+                                        vertical = if (giftCelebrationCompact) 4.dp else 12.dp
+                                    )
                             ) {
-                                Text(latestGiftOrWin.giftIcon.ifBlank { "🎁" }, fontSize = 14.sp)
-                                Spacer(Modifier.width(5.dp))
                                 Text(
-                                    text = "${latestGiftOrWin.userName} · ${latestGiftOrWin.text}",
-                                    color = Color.Black,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 10.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    celebration.giftIcon.ifBlank { "🎁" },
+                                    fontSize = if (giftCelebrationCompact) 14.sp else 42.sp
                                 )
+                                Spacer(Modifier.width(if (giftCelebrationCompact) 5.dp else 10.dp))
+                                Column {
+                                    if (!giftCelebrationCompact) {
+                                        Text(
+                                            "GIFT RECEIVED",
+                                            color = Color(0xFF422006),
+                                            fontWeight = FontWeight.Black,
+                                            fontSize = 9.sp
+                                        )
+                                    }
+                                    Text(
+                                        text = "${celebration.userName} · ${celebration.text}",
+                                        color = Color.Black,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = if (giftCelebrationCompact) 10.sp else 12.sp,
+                                        maxLines = if (giftCelebrationCompact) 1 else 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
@@ -1057,30 +1100,38 @@ fun LiveTvScreen(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    StageQuickControlPill(
+                                    StageQuickControlIconButton(
                                         icon = if (micOn) Icons.Default.Mic else Icons.Default.MicOff,
-                                        label = if (micOn) "Mic On" else "Muted",
+                                        label = if (micOn) "Microphone on" else "Microphone muted",
                                         active = micOn,
                                         activeColor = palette.primaryAccent
                                     ) {
-                                        if (!mediaPermissions.hasAudio) mediaPermissions.requestPermissions()
-                                        if (isHost) vm.toggleHostMicMute(room)
-                                        else vm.toggleGuestCamOrMic(room.id, currentUid, micMuted = micOn)
+                                        if (!mediaPermissions.hasAudio) {
+                                            mediaPermissions.requestPermissions()
+                                        } else if (isHost) {
+                                            vm.toggleHostMicMute(room)
+                                        } else {
+                                            vm.toggleGuestCamOrMic(room.id, currentUid, micMuted = micOn)
+                                        }
                                     }
-                                    StageQuickControlPill(
+                                    StageQuickControlIconButton(
                                         icon = if (camOn) Icons.Default.Videocam else Icons.Default.VideocamOff,
-                                        label = if (camOn) "Cam On" else "Cam Off",
+                                        label = if (camOn) "Camera on" else "Camera off",
                                         active = camOn,
                                         activeColor = palette.primaryAccent
                                     ) {
-                                        if (!mediaPermissions.hasCamera) mediaPermissions.requestPermissions()
-                                        if (isHost) vm.toggleHostVideoCamera(room)
-                                        else vm.toggleGuestCamOrMic(room.id, currentUid, cameraEnabled = !camOn)
+                                        if (!mediaPermissions.hasCamera) {
+                                            mediaPermissions.requestPermissions()
+                                        } else if (isHost) {
+                                            vm.toggleHostVideoCamera(room)
+                                        } else {
+                                            vm.toggleGuestCamOrMic(room.id, currentUid, cameraEnabled = !camOn)
+                                        }
                                     }
                                     if (isHost && camOn) {
-                                        StageQuickControlPill(
+                                        StageQuickControlIconButton(
                                             icon = Icons.Default.Cameraswitch,
-                                            label = "Flip",
+                                            label = "Flip camera",
                                             active = true,
                                             activeColor = Color.White
                                         ) {
@@ -1235,7 +1286,7 @@ fun LiveTvScreen(
                                 focusedBorderColor = Color.Transparent,
                                 unfocusedBorderColor = Color.Transparent
                             ),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).widthIn(min = 112.dp).heightIn(min = 56.dp)
                         )
                         if (!isHost && myGuest == null) {
                             IconButton(
@@ -1715,14 +1766,14 @@ fun LiveTvScreen(
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(cName, color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                            Text("$votes audience votes", color = palette.primaryAccent, fontSize = 11.sp)
+                                            Text("$votes hands raised", color = palette.primaryAccent, fontSize = 11.sp)
                                         }
                                         OutlinedButton(
                                             onClick = { vm.voteInLiveChallenge(activeRoom.id, currentChallenge.id, cUid) },
                                             contentPadding = PaddingValues(horizontal = 8.dp),
                                             modifier = Modifier.height(30.dp)
                                         ) {
-                                            Text("Vote", color = palette.primaryAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                            Text("Raise Hand", color = palette.primaryAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                         }
                                         if (isHostOrAdmin) {
                                             Spacer(Modifier.width(4.dp))
@@ -1859,7 +1910,7 @@ fun LiveTvScreen(
                             }
                         } else {
                             Text(
-                                text = "When the artist launches a music battle between stage guests, you can vote here and watch the winner claim the gift prize!",
+                                text = "When the artist launches a music battle between stage guests, you can raise your hand for your favourite contestant and watch the audience vote count live!",
                                 color = palette.textMuted,
                                 fontSize = 12.sp
                             )
@@ -2561,6 +2612,32 @@ private fun LiveRailActionButton(
 }
 
 @Composable
+private fun StageQuickControlIconButton(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    activeColor: Color,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(38.dp)
+            .clip(CircleShape)
+            .background(if (active) activeColor.copy(alpha = 0.22f) else Color(0xAA261212))
+            .border(1.dp, if (active) activeColor.copy(alpha = 0.8f) else Color(0xFFEF4444), CircleShape)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (active) activeColor else Color(0xFFFCA5A5),
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+@Composable
 private fun StageQuickControlPill(
     icon: ImageVector,
     label: String,
@@ -2613,6 +2690,9 @@ fun AdminCenterScreen(
     allTracks: List<Track>,
     allUsers: List<UserPublicProfile>,
     transactions: List<TransactionRecord>,
+    verificationRequests: List<ArtistVerificationRequestItem>,
+    repairRequests: List<MediaRepairRequestItem>,
+    songLyricsMap: Map<String, SongLyricsRecord> = emptyMap(),
     onlineUsers: List<OnlinePresenceUser>,
     themeSettings: ThemeSettings = ThemeSettings()
 ) {
@@ -2624,6 +2704,8 @@ fun AdminCenterScreen(
     var annSpeed by remember(themeSettings.announcementSpeed) { mutableStateOf(themeSettings.announcementSpeed) }
     var annTheme by remember(themeSettings.announcementTheme) { mutableStateOf(themeSettings.announcementTheme) }
     var annSaving by remember { mutableStateOf(false) }
+    var lyricsReviewReason by remember { mutableStateOf("Please correct the lyrics timing and resubmit.") }
+    var reviewingLyricsId by remember { mutableStateOf("") }
 
     if (profile?.isPrivilegedAdmin != true) {
         Column(
@@ -2666,7 +2748,10 @@ fun AdminCenterScreen(
                 "tracks" to "Tracks (${pendingTracks.count { it.status == "pending" }} pending)",
                 "banner" to "Banner",
                 "artists" to "Artists (${allUsers.size})",
+                "verification" to "Artist Requests (${verificationRequests.size})",
                 "payouts" to "Transactions (${transactions.size})",
+                "repairs" to "Media Repairs (${repairRequests.count { it.status == "pending" }})",
+                "lyrics" to "Lyrics (${songLyricsMap.values.count { it.status == "pending_review" }} pending)",
                 "live" to "Online (${onlineUsers.size})"
             ).forEach { (id, label) ->
                 val active = tab == id
@@ -2889,21 +2974,261 @@ fun AdminCenterScreen(
                     }
                 }
 
-                "payouts" -> {
-                    items(transactions.take(60), key = { it.id }) { tx ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(palette.surface)
-                                .padding(12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("${tx.userName} · ${tx.type.uppercase()}", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                Text("${tx.status} · ${tx.description}", color = palette.textMuted, fontSize = 11.sp)
+                "verification" -> {
+                    if (verificationRequests.isEmpty()) {
+                        item {
+                            Text("No pending artist activation or verification requests.", color = palette.textMuted, modifier = Modifier.padding(16.dp))
+                        }
+                    } else {
+                        items(verificationRequests, key = { it.id }) { request ->
+                            Column(
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                    .background(palette.surface).padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text(request.stageName, color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Text("Applicant: ${request.legalName}", color = palette.textPrimary, fontSize = 12.sp)
+                                Text(request.email, color = palette.textMuted, fontSize = 11.sp)
+                                if (request.phone.isNotBlank()) Text("Phone: ${request.phone}", color = palette.textMuted, fontSize = 11.sp)
+                                Text("${request.country} · ${request.genre}", color = palette.primaryAccent, fontSize = 11.sp)
+                                if (request.note.isNotBlank()) Text("Applicant note: ${request.note}", color = palette.textMuted, fontSize = 11.sp)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = {
+                                            scope.launch {
+                                                vm.repository.reviewArtistVerificationRequest(request, "approved")
+                                                    .onSuccess { vm.pushToast("${request.stageName} approved as an artist.", ToastTone.SUCCESS) }
+                                                    .onFailure { vm.pushToast(it.message ?: "Could not approve artist request.", ToastTone.ERROR) }
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(50),
+                                        colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
+                                        contentPadding = PaddingValues(horizontal = 12.dp),
+                                        modifier = Modifier.height(34.dp)
+                                    ) {
+                                        Icon(Icons.Default.CheckCircle, null, modifier = Modifier.size(14.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Approve", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            scope.launch {
+                                                vm.repository.reviewArtistVerificationRequest(request, "rejected")
+                                                    .onSuccess { vm.pushToast("${request.stageName} request rejected.", ToastTone.INFO) }
+                                                    .onFailure { vm.pushToast(it.message ?: "Could not reject artist request.", ToastTone.ERROR) }
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(50),
+                                        contentPadding = PaddingValues(horizontal = 12.dp),
+                                        modifier = Modifier.height(34.dp)
+                                    ) {
+                                        Icon(Icons.Default.Block, null, tint = palette.danger, modifier = Modifier.size(14.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Reject", color = palette.danger, fontSize = 11.sp)
+                                    }
+                                }
                             }
-                            Text("${tx.amountCoins.toInt()} KM", color = palette.secondaryAccent, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                        }
+                    }
+                }
+
+                "repairs" -> {
+                    val pendingRepairs = repairRequests.filter { it.status == "pending" }
+                    if (pendingRepairs.isEmpty()) {
+                        item {
+                            Text("No pending media repair requests.", color = palette.textMuted, modifier = Modifier.padding(16.dp))
+                        }
+                    } else {
+                        items(pendingRepairs, key = { it.id }) { request ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(palette.surface)
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(request.trackTitle, color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Text("${request.artistName} · ${request.mediaType.uppercase()} · ${request.status.uppercase()}", color = palette.textMuted, fontSize = 11.sp)
+                                if (request.proposedMediaUrl.isNotBlank()) Text("Replacement ${request.mediaType} file attached", color = palette.primaryAccent, fontSize = 11.sp)
+                                if (request.proposedCoverUrl.isNotBlank()) Text("Replacement cover artwork attached", color = palette.primaryAccent, fontSize = 11.sp)
+                                if (request.proposedCanvasUrl.isNotBlank()) Text("Replacement 10-second Canvas video attached", color = palette.primaryAccent, fontSize = 11.sp)
+                                if (request.proposedTitle.isNotBlank()) Text("New title: ${request.proposedTitle}", color = palette.textPrimary, fontSize = 12.sp)
+                                if (request.proposedArtistName.isNotBlank()) Text("New artist: ${request.proposedArtistName}", color = palette.textPrimary, fontSize = 12.sp)
+                                if (request.proposedFeaturing.isNotBlank()) Text("Featuring: ${request.proposedFeaturing}", color = palette.textPrimary, fontSize = 12.sp)
+                                if (request.proposedProducer.isNotBlank()) Text("Producer: ${request.proposedProducer}", color = palette.textPrimary, fontSize = 12.sp)
+                                if (request.proposedAlbum.isNotBlank()) Text("Album: ${request.proposedAlbum}", color = palette.textPrimary, fontSize = 12.sp)
+                                if (request.note.isNotBlank()) Text("Artist note: ${request.note}", color = palette.textMuted, fontSize = 11.sp)
+                                Button(
+                                    onClick = {
+                                        scope.launch {
+                                            val result = vm.repository.approveMediaRepairRequestFree(request.id)
+                                            result.onSuccess {
+                                                vm.pushToast("Repair approved and the release was updated. No coins charged.", ToastTone.SUCCESS)
+                                            }.onFailure {
+                                                vm.pushToast(it.message ?: "Could not approve repair request.", ToastTone.ERROR)
+                                            }
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
+                                    contentPadding = PaddingValues(horizontal = 12.dp),
+                                    modifier = Modifier.height(34.dp)
+                                ) {
+                                    Text("Approve Free & Apply", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Button(
+                                    onClick = {
+                                        scope.launch {
+                                            val result = vm.repository.rejectMediaRepairRequest(
+                                                request.id,
+                                                "Replacement media did not pass Admin quality review."
+                                            )
+                                            result.onSuccess {
+                                                vm.pushToast("Repair request declined.", ToastTone.SUCCESS)
+                                            }.onFailure {
+                                                vm.pushToast(it.message ?: "Could not decline repair request.", ToastTone.ERROR)
+                                            }
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = palette.danger, contentColor = Color.White),
+                                    contentPadding = PaddingValues(horizontal = 12.dp),
+                                    modifier = Modifier.height(34.dp)
+                                ) {
+                                    Text("Decline Request", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                "lyrics" -> {
+                    val pendingLyrics = songLyricsMap.values.filter { it.status == "pending_review" }.sortedByDescending { it.updatedAtMs }
+                    if (pendingLyrics.isEmpty()) {
+                        item { Text("No karaoke lyrics are waiting for review.", color = palette.textMuted, modifier = Modifier.padding(16.dp)) }
+                    } else {
+                        items(pendingLyrics, key = { it.songId }) { lyrics ->
+                            Column(
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(palette.surface).padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(lyrics.songTitle.ifBlank { "Untitled release" }, color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Text("${lyrics.artistName} · PENDING REVIEW · ${lyrics.syncedLyrics.size} synced lines", color = palette.textMuted, fontSize = 11.sp)
+                                if (lyrics.lyricsText.isNotBlank()) {
+                                    Text(lyrics.lyricsText.take(360), color = palette.textPrimary, fontSize = 12.sp, maxLines = 5, overflow = TextOverflow.Ellipsis)
+                                }
+                                OutlinedTextField(
+                                    value = lyricsReviewReason,
+                                    onValueChange = { lyricsReviewReason = it.take(600) },
+                                    label = { Text("Correction reason (for rejection)") },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    minLines = 2
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Button(
+                                        enabled = reviewingLyricsId.isBlank(),
+                                        onClick = {
+                                            reviewingLyricsId = lyrics.songId
+                                            scope.launch {
+                                                vm.repository.reviewSongLyrics(lyrics.songId, "published")
+                                                    .onSuccess { vm.pushToast("Karaoke lyrics approved and published.", ToastTone.SUCCESS) }
+                                                    .onFailure { vm.pushToast(it.message ?: "Could not approve lyrics.", ToastTone.ERROR) }
+                                                reviewingLyricsId = ""
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text(if (reviewingLyricsId == lyrics.songId) "Reviewing…" else "Approve & Publish", fontWeight = FontWeight.Bold, fontSize = 11.sp) }
+                                    OutlinedButton(
+                                        enabled = reviewingLyricsId.isBlank() && lyricsReviewReason.trim().length >= 3,
+                                        onClick = {
+                                            reviewingLyricsId = lyrics.songId
+                                            scope.launch {
+                                                vm.repository.reviewSongLyrics(lyrics.songId, "rejected", lyricsReviewReason)
+                                                    .onSuccess { vm.pushToast("Lyrics returned to the artist with your correction note.", ToastTone.SUCCESS) }
+                                                    .onFailure { vm.pushToast(it.message ?: "Could not reject lyrics.", ToastTone.ERROR) }
+                                                reviewingLyricsId = ""
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("Request Correction", color = palette.danger, fontWeight = FontWeight.Bold, fontSize = 11.sp) }
+                                }
+                            }
+                        }
+                    }
+                }
+                "payouts" -> {
+                    val visibleTransactions = transactions.sortedByDescending { it.createdAtMs }.take(60)
+                    if (visibleTransactions.isEmpty()) {
+                        item { Text("No transactions are available to review.", color = palette.textMuted, modifier = Modifier.padding(16.dp)) }
+                    } else {
+                        items(visibleTransactions, key = { it.id }) { tx ->
+                            Column(
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(palette.surface).padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("${tx.userName} · ${tx.type.uppercase()}", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                        Text("${tx.status.uppercase()} · ${tx.description}", color = palette.textMuted, fontSize = 11.sp)
+                                    }
+                                    Text("${tx.amountCoins.toInt()} KM", color = palette.secondaryAccent, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                                }
+                                if (tx.type == "withdrawal") {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(palette.surfaceElevated).padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text("BANK PAYOUT DETAILS", color = palette.secondaryAccent, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                                        Text("Bank: ${tx.bankName.ifBlank { "Not supplied" }}", color = palette.textPrimary, fontSize = 11.sp)
+                                        Text("Account number: ${tx.accountNumber.ifBlank { "Not supplied" }}", color = palette.textPrimary, fontSize = 11.sp)
+                                        Text("Account name: ${tx.accountName.ifBlank { "Not supplied" }}", color = palette.textPrimary, fontSize = 11.sp)
+                                        Text("Payout amount: ₦${tx.amountNaira.toLong()}", color = palette.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                if (tx.verifiedAccountName.isNotBlank()) {
+                                    Text("Paystack account name verified: ${tx.verifiedAccountName}", color = palette.primaryAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                                if (tx.payoutTransferStatus.isNotBlank()) {
+                                    Text(
+                                        "Paystack transfer: ${tx.payoutTransferStatus.uppercase()}${if (tx.payoutTransferReference.isNotBlank()) " · Ref ${tx.payoutTransferReference}" else ""}",
+                                        color = if (tx.payoutTransferStatus.equals("success", ignoreCase = true)) palette.primaryAccent else palette.secondaryAccent,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    if (tx.payoutTransferMessage.isNotBlank()) {
+                                        Text(tx.payoutTransferMessage, color = palette.textMuted, fontSize = 10.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                                if (tx.rejectionReason.isNotBlank()) {
+                                    Text("Review note: ${tx.rejectionReason}", color = palette.danger, fontSize = 10.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
+                                if (tx.type == "withdrawal" && tx.status == "pending") {
+                                    Text(
+                                        if (tx.payoutTransferStatus.isNotBlank() && !tx.payoutTransferStatus.equals("transfer_failed", true) && !tx.payoutTransferStatus.equals("recipient_creation_failed", true))
+                                            "A Paystack transfer has already been attempted. Reconcile its final status in Paystack before any retry."
+                                        else
+                                            "Pending Paystack review. Payout completion must only be recorded after Paystack confirms a successful transfer.",
+                                        color = palette.textMuted,
+                                        fontSize = 11.sp
+                                    )
+                                    OutlinedButton(
+                                        onClick = {
+                                            scope.launch {
+                                                vm.repository.rejectPendingWithdrawal(tx.id, "Withdrawal request declined after Admin review.")
+                                                    .onSuccess { vm.pushToast("Withdrawal request declined.", ToastTone.SUCCESS) }
+                                                    .onFailure { vm.pushToast(it.message ?: "Could not decline withdrawal.", ToastTone.ERROR) }
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(50),
+                                        contentPadding = PaddingValues(horizontal = 12.dp),
+                                        modifier = Modifier.height(34.dp)
+                                    ) {
+                                        Icon(Icons.Default.Block, null, tint = palette.danger, modifier = Modifier.size(14.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("Decline Withdrawal", color = palette.danger, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
                         }
                     }
                 }

@@ -76,6 +76,9 @@ class KamweflexRepository(
     private val _transactions = MutableStateFlow<List<TransactionRecord>>(emptyList())
     val transactions: StateFlow<List<TransactionRecord>> = _transactions.asStateFlow()
 
+    private val _verificationRequests = MutableStateFlow<List<ArtistVerificationRequestItem>>(emptyList())
+    val verificationRequests: StateFlow<List<ArtistVerificationRequestItem>> = _verificationRequests.asStateFlow()
+
     private val _liveBroadcasts = MutableStateFlow<List<LiveBroadcastSession>>(emptyList())
     val liveBroadcasts: StateFlow<List<LiveBroadcastSession>> = _liveBroadcasts.asStateFlow()
 
@@ -129,6 +132,7 @@ class KamweflexRepository(
     private val adminTracksCache = mutableMapOf<String, Track>()
     private val publishedLyricsCache = mutableMapOf<String, SongLyricsRecord>()
     private val ownLyricsCache = mutableMapOf<String, SongLyricsRecord>()
+    private val adminLyricsCache = mutableMapOf<String, SongLyricsRecord>()
     private val broadcastNotifCache = mutableListOf<UserNotificationItem>()
     private val personalNotifCache = mutableListOf<UserNotificationItem>()
     private val notificationReadStateCache = mutableSetOf<String>()
@@ -152,6 +156,7 @@ class KamweflexRepository(
             _playlists.value = emptyList()
             _streamCharges.value = emptyMap()
             _transactions.value = emptyList()
+            _verificationRequests.value = emptyList()
             _repairRequests.value = emptyList()
             ownLyricsCache.clear()
             rebuildMergedLyrics()
@@ -357,7 +362,13 @@ class KamweflexRepository(
                         sortOrder = safeLong(d, "sortOrder", 99L).toInt()
                     )
                 }.sortedWith(compareBy({ it.sortOrder }, { it.priceCoins }))
-                if (list.isNotEmpty()) _giftCatalog.value = list
+                // Keep the built-in catalog available even when Firestore contains a
+                // smaller admin-managed list. Remote entries override matching IDs, while
+                // additional remote gifts are preserved; no Firestore data is written here.
+                val mergedCatalog = defaultGiftCatalog().associateBy { it.id }.toMutableMap()
+                list.forEach { remoteGift -> mergedCatalog[remoteGift.id] = remoteGift }
+                _giftCatalog.value = mergedCatalog.values
+                    .sortedWith(compareBy({ it.sortOrder }, { it.priceCoins }))
             }
 
         publicRegistrations += db.collection("socialPosts")
@@ -436,6 +447,8 @@ class KamweflexRepository(
         liveUserBroadcastsReg = null
         ownTracksCache.clear()
         adminTracksCache.clear()
+        adminLyricsCache.clear()
+        rebuildMergedLyrics()
         notificationReadStateCache.clear()
         activeBoundUid = null
         activeAdminUid = null
@@ -620,6 +633,15 @@ class KamweflexRepository(
                         proposedFeaturing = d.getString("proposedFeaturing") ?: "",
                         proposedProducer = d.getString("proposedProducer") ?: "",
                         proposedAlbum = d.getString("proposedAlbum") ?: "",
+
+                        proposedMediaUrl = d.getString("proposedMediaUrl") ?: "",
+
+                        proposedStoragePath = d.getString("proposedStoragePath") ?: "",
+
+                        proposedCoverUrl = d.getString("proposedCoverUrl") ?: "",
+
+                        proposedCoverStoragePath = d.getString("proposedCoverStoragePath") ?: "",
+                        proposedCanvasUrl = d.getString("proposedCanvasUrl") ?: "",
                         note = d.getString("note") ?: "",
                         chargedCoins = safeDouble(d, "chargedCoins", 0.0),
                         rejectionReason = d.getString("rejectionReason") ?: "",
@@ -642,6 +664,20 @@ class KamweflexRepository(
         } else {
             db.collection("tracks").whereArrayContains("adminAclUids", uid).limit(120)
         }
+        val lyricsQuery = db.collection("songLyrics")
+            .whereEqualTo("status", "pending_review")
+            .limit(120)
+        adminRegistrations += lyricsQuery.addSnapshotListener { snap, _ ->
+            if (snap == null) return@addSnapshotListener
+            adminLyricsCache.clear()
+            snap.documents.forEach { doc ->
+                parseSongLyrics(doc)?.let { record ->
+                    if (record.songId.isNotBlank()) adminLyricsCache[record.songId] = record
+                }
+            }
+            rebuildMergedLyrics()
+        }
+
         adminRegistrations += tracksQuery
             .addSnapshotListener { snap, _ ->
                 if (snap == null) return@addSnapshotListener
@@ -663,6 +699,74 @@ class KamweflexRepository(
                 if (snap == null) return@addSnapshotListener
                 _allUsers.value = snap.documents.map { parseUserPublicProfile(it, null) }
             }
+
+        val verificationQuery = if (isSuperAdmin) {
+            db.collection("verificationRequests").whereEqualTo("status", "pending").limit(120)
+        } else {
+            db.collection("verificationRequests").whereArrayContains("adminAclUids", uid).limit(120)
+        }
+        adminRegistrations += verificationQuery.addSnapshotListener { snap, _ ->
+            if (snap == null) return@addSnapshotListener
+            _verificationRequests.value = snap.documents.mapNotNull { d ->
+                val userId = d.getString("userId") ?: return@mapNotNull null
+                ArtistVerificationRequestItem(
+                    id = d.getString("id") ?: d.id,
+                    userId = userId,
+                    stageName = d.getString("stageName") ?: "",
+                    legalName = d.getString("legalName") ?: "",
+                    email = d.getString("email") ?: "",
+                    phone = d.getString("phone") ?: "",
+                    country = d.getString("country") ?: "",
+                    genre = d.getString("genre") ?: "",
+                    note = d.getString("note") ?: "",
+                    status = d.getString("status") ?: "pending",
+                    createdAtMs = safeTimestampMs(d, "createdAt", System.currentTimeMillis())
+                )
+            }.filter { it.status == "pending" }.sortedByDescending { it.createdAtMs }
+        }
+
+        val repairQuery = if (isSuperAdmin) {
+            db.collection("mediaRepairRequests").limit(120)
+        } else {
+            db.collection("mediaRepairRequests").whereArrayContains("adminAclUids", uid).limit(120)
+        }
+        adminRegistrations += repairQuery.addSnapshotListener { snap, _ ->
+            if (snap == null) return@addSnapshotListener
+            val adminItems = snap.documents.mapNotNull { d ->
+                val trackId = d.getString("trackId") ?: return@mapNotNull null
+                MediaRepairRequestItem(
+                    id = d.id,
+                    trackId = trackId,
+                    trackTitle = d.getString("trackTitle") ?: "",
+                    artistId = d.getString("artistId") ?: "",
+                    artistName = d.getString("artistName") ?: "",
+                    mediaType = d.getString("mediaType") ?: "audio",
+                    status = d.getString("status") ?: "pending",
+                    proposedTitle = d.getString("proposedTitle") ?: "",
+                    proposedArtistName = d.getString("proposedArtistName") ?: "",
+                    proposedFeaturing = d.getString("proposedFeaturing") ?: "",
+                    proposedProducer = d.getString("proposedProducer") ?: "",
+                    proposedAlbum = d.getString("proposedAlbum") ?: "",
+
+                    proposedMediaUrl = d.getString("proposedMediaUrl") ?: "",
+
+                    proposedStoragePath = d.getString("proposedStoragePath") ?: "",
+
+                    proposedCoverUrl = d.getString("proposedCoverUrl") ?: "",
+
+                    proposedCoverStoragePath = d.getString("proposedCoverStoragePath") ?: "",
+                        proposedCanvasUrl = d.getString("proposedCanvasUrl") ?: "",
+                    note = d.getString("note") ?: "",
+                    chargedCoins = safeDouble(d, "chargedCoins", 0.0),
+                    rejectionReason = d.getString("rejectionReason") ?: "",
+                    createdAtMs = safeTimestampMs(d, "createdAt", System.currentTimeMillis())
+                )
+            }
+            val merged = LinkedHashMap<String, MediaRepairRequestItem>()
+            _repairRequests.value.forEach { merged[it.id] = it }
+            adminItems.forEach { merged[it.id] = it }
+            _repairRequests.value = merged.values.sortedByDescending { it.createdAtMs }
+        }
 
         val txQuery = if (isSuperAdmin) {
             db.collection("transactions").limit(120)
@@ -803,6 +907,192 @@ class KamweflexRepository(
                         )
                 }
             }
+        }
+    }
+
+    suspend fun createCommunityPost(caption: String, track: Track?, postType: String): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in to share an update."))
+        val cleanCaption = caption.trim().take(600)
+        if (cleanCaption.isBlank()) {
+            return Result.failure(IllegalArgumentException("Write a short update before publishing."))
+        }
+        val cleanType = postType.takeIf { it in listOf("artist_update", "release_story", "community_post") }
+            ?: return Result.failure(IllegalArgumentException("Choose a valid community post type."))
+        if (cleanType == "release_story" && (track == null || track.id.isBlank() || track.status != "approved")) {
+            return Result.failure(IllegalArgumentException("Choose an approved release for your release story."))
+        }
+        if (track != null && track.status != "approved") {
+            return Result.failure(IllegalArgumentException("Only approved releases can be shared."))
+        }
+        return try {
+            val profile = ensureAndGetProfile(user)
+                ?: return Result.failure(IllegalStateException("Your profile is still loading. Try again."))
+            if (profile.status != "active") {
+                return Result.failure(IllegalStateException("Your account cannot publish community updates."))
+            }
+            val postRef = db.collection("socialPosts").document()
+            val post = hashMapOf<String, Any>(
+                "id" to postRef.id,
+                "authorId" to user.uid,
+                "authorName" to profile.effectiveName.take(120),
+                "authorRole" to (profile.role.takeIf { it in listOf("listener", "artist", "admin") } ?: "listener"),
+                "authorVerified" to profile.artistVerified,
+                "postType" to cleanType,
+                "caption" to cleanCaption,
+                "likesCount" to 0L,
+                "commentsCount" to 0L,
+                "status" to "active",
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            profile.resolvedAvatarUrl.takeIf { it.isNotBlank() }?.let { post["authorAvatarUrl"] = it.take(5000) }
+            track?.let { selected ->
+                post["trackId"] = selected.id
+                post["trackTitle"] = selected.title.take(240)
+                post["trackArtist"] = selected.artistDisplay.take(180)
+                post["trackGenre"] = selected.genre.take(80)
+                post["trackMediaType"] = if (selected.isVideo) "video" else "audio"
+                selected.resolvedCoverUrl.takeIf { it.isNotBlank() }?.let { post["trackCoverUrl"] = it.take(5000) }
+            }
+            postRef.set(post).await()
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun toggleCommunityPostLike(postId: String): Result<Boolean> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in to react to community posts."))
+        return try {
+            val profile = ensureAndGetProfile(user)
+                ?: return Result.failure(IllegalStateException("Your profile is still loading."))
+            if (profile.status != "active") {
+                return Result.failure(IllegalStateException("Your account cannot react to community posts."))
+            }
+            val postRef = db.collection("socialPosts").document(postId)
+            val likeRef = postRef.collection("likes").document(user.uid)
+            val liked = db.runTransaction { transaction ->
+                val postSnap = transaction.get(postRef)
+                val likeSnap = transaction.get(likeRef)
+                if (!postSnap.exists() || postSnap.getString("status") != "active") {
+                    throw IllegalStateException("This community post is no longer available.")
+                }
+                val currentCount = (postSnap.getLong("likesCount") ?: 0L).coerceAtLeast(0L)
+                if (likeSnap.exists()) {
+                    transaction.delete(likeRef)
+                    transaction.update(
+                        postRef,
+                        mapOf(
+                            "likesCount" to (currentCount - 1L).coerceAtLeast(0L),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    false
+                } else {
+                    transaction.set(
+                        likeRef,
+                        mapOf(
+                            "postId" to postId,
+                            "userId" to user.uid,
+                            "userName" to profile.effectiveName.take(120).ifBlank { "Kamweflex Listener" },
+                            "reaction" to "heart",
+                            "status" to "active",
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    transaction.update(
+                        postRef,
+                        mapOf(
+                            "likesCount" to (currentCount + 1L),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    true
+                }
+            }.await()
+            Result.success(liked)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun hasLikedCommunityPost(postId: String): Result<Boolean> {
+        val user = auth.currentUser ?: return Result.success(false)
+        if (postId.isBlank()) return Result.success(false)
+        return try {
+            val likeSnap = db.collection("socialPosts").document(postId)
+                .collection("likes").document(user.uid).get().await()
+            Result.success(likeSnap.exists() && likeSnap.getString("status") == "active")
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun fetchCommunityPostComments(postId: String): Result<List<SocialPostCommentItem>> {
+        if (postId.isBlank()) return Result.failure(IllegalArgumentException("Community post is unavailable."))
+        return try {
+            val snapshot = db.collection("socialPosts").document(postId)
+                .collection("comments")
+                .whereEqualTo("status", "active")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(30)
+                .get().await()
+            val comments = snapshot.documents.mapNotNull { doc ->
+                if (doc.getString("status")?.let { it != "active" } == true) return@mapNotNull null
+                val body = doc.getString("body")?.trim().orEmpty()
+                if (body.isBlank()) return@mapNotNull null
+                SocialPostCommentItem(
+                    id = doc.id,
+                    authorId = doc.getString("authorId") ?: "",
+                    authorName = doc.getString("authorName") ?: "Kamweflex Listener",
+                    authorRole = doc.getString("authorRole") ?: "listener",
+                    body = body,
+                    createdAtMs = safeTimestampMs(doc, "createdAt", 0L)
+                )
+            }
+            Result.success(comments)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun addCommunityPostComment(postId: String, body: String): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in to comment."))
+        val cleanBody = body.trim().take(500)
+        if (cleanBody.isBlank()) return Result.failure(IllegalArgumentException("Write a comment first."))
+        return try {
+            val profile = ensureAndGetProfile(user)
+                ?: return Result.failure(IllegalStateException("Your profile is still loading."))
+            if (profile.status != "active") {
+                return Result.failure(IllegalStateException("Your account cannot comment on community posts."))
+            }
+            val postRef = db.collection("socialPosts").document(postId)
+            val commentRef = postRef.collection("comments").document()
+            val comment = mutableMapOf<String, Any>(
+                "id" to commentRef.id,
+                "postId" to postId,
+                "authorId" to user.uid,
+                "authorName" to profile.effectiveName.take(120).ifBlank { "Kamweflex Listener" },
+                "authorRole" to (profile.role.takeIf { it in listOf("listener", "artist", "admin") } ?: "listener"),
+                "body" to cleanBody,
+                "status" to "active",
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            profile.resolvedAvatarUrl.takeIf { it.isNotBlank() }?.let { comment["authorAvatarUrl"] = it.take(5000) }
+            db.runBatch { batch ->
+                batch.set(commentRef, comment)
+                batch.update(
+                    postRef,
+                    mapOf(
+                        "commentsCount" to FieldValue.increment(1L),
+                        "lastCommentId" to commentRef.id,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
         }
     }
 
@@ -1149,8 +1439,18 @@ class KamweflexRepository(
 
         val txId = "tx_wd_${System.currentTimeMillis()}"
         val amountNaira = maxOf(1.0, coins * econ.nairaPerCoin)
+        val activeAdminAclUids = runCatching {
+            db.collection("users").whereEqualTo("status", "active").limit(500).get().await().documents.mapNotNull { adminDoc ->
+                val role = adminDoc.getString("role").orEmpty()
+                val scopes = adminDoc.get("assignedAdminScopes") as? List<*>
+                val adminUid = adminDoc.getString("uid") ?: adminDoc.id
+                if ((role == "admin" || !scopes.isNullOrEmpty()) && adminUid.matches(Regex("^[A-Za-z0-9_-]{1,128}$"))) adminUid else null
+            }
+        }.getOrDefault(emptyList()).let { found ->
+            (found + if (prof.isPrivilegedAdmin) listOf(user.uid) else emptyList()).distinct().take(20)
+        }
         return try {
-            // Create ONLY pending withdrawal doc; Admin review deducts kmCoins atomically upon payout approval
+            // Create ONLY pending withdrawal doc; Admin review deducts kmCoins after confirmed payout.
             db.collection("transactions").document(txId).set(
                 mapOf(
                     "id" to txId,
@@ -1166,7 +1466,7 @@ class KamweflexRepository(
                     "accountNumber" to accountNumber.take(20),
                     "accountName" to accountName.take(140),
                     "payoutDestination" to "$bankName • $accountNumber • $accountName".take(230),
-                    "adminAclUids" to emptyList<String>(),
+                    "adminAclUids" to activeAdminAclUids,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -1181,6 +1481,40 @@ class KamweflexRepository(
         }
     }
 
+    suspend fun rejectPendingWithdrawal(txId: String, reason: String): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
+        val profile = ensureAndGetProfile(user) ?: return Result.failure(IllegalStateException("Admin profile is still loading."))
+        if (!profile.isPrivilegedAdmin) return Result.failure(IllegalStateException("Administrator access is required."))
+        val cleanReason = reason.trim().ifBlank { "Withdrawal request declined by KamweFlex Admin." }.take(580)
+        return try {
+            val ref = db.collection("transactions").document(txId)
+            var withdrawalUserId = ""
+            db.runTransaction { transaction ->
+                val snap = transaction.get(ref)
+                if (!snap.exists() || snap.getString("type") != "withdrawal" || snap.getString("status") != "pending") {
+                    throw IllegalStateException("This withdrawal is no longer pending.")
+                }
+                withdrawalUserId = snap.getString("userId").orEmpty()
+                transaction.update(
+                    ref,
+                    mapOf(
+                        "status" to "rejected",
+                        "rejectionReason" to cleanReason,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            realtimeSync.emitPlatformEvent("withdrawal_reviewed") {
+                put("txId", txId)
+                put("userId", withdrawalUserId)
+                put("status", "rejected")
+                put("rejectionReason", cleanReason)
+            }
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
     suspend fun processPremiumMilestone(track: Track, milestonePct: Int): Boolean {
         val user = auth.currentUser ?: return false
         val prof = _currentProfile.value ?: return false
@@ -2077,6 +2411,7 @@ class KamweflexRepository(
                     "contestantUids" to uids,
                     "contestantNames" to names,
                     "contestantVotes" to initialVotes,
+                    "voterSelections" to emptyMap<String, String>(),
                     "createdAtMs" to nowMs,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -2136,7 +2471,7 @@ class KamweflexRepository(
         challengeId: String,
         contestantUid: String
     ): Result<Unit> {
-        auth.currentUser ?: return Result.failure(IllegalStateException("Sign in to vote."))
+        val voter = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in to raise your hand."))
         return try {
             val chalRef = db.collection("liveBroadcasts").document(broadcastId)
                 .collection("challenges").document(challengeId)
@@ -2150,11 +2485,26 @@ class KamweflexRepository(
                         val ks = k?.toString() ?: return@mapNotNull null
                         ks to ((v as? Number)?.toInt() ?: 0)
                     }?.toMap() ?: emptyMap()).toMutableMap()
+                @Suppress("UNCHECKED_CAST")
+                val voterSelections = ((snap.get("voterSelections") as? Map<*, *>)
+                    ?.mapNotNull { (k, v) ->
+                        val uid = k?.toString() ?: return@mapNotNull null
+                        val selectedUid = v?.toString() ?: return@mapNotNull null
+                        uid to selectedUid
+                    }?.toMap() ?: emptyMap()).toMutableMap()
+                if (voterSelections.containsKey(voter.uid)) {
+                    throw IllegalStateException("You have already raised your hand for this challenge.")
+                }
+                if (!currentVotes.containsKey(contestantUid)) {
+                    throw IllegalArgumentException("This person is not a contestant in this challenge.")
+                }
+                voterSelections[voter.uid] = contestantUid
                 currentVotes[contestantUid] = (currentVotes[contestantUid] ?: 0) + 1
                 tx.update(
                     chalRef,
                     mapOf(
                         "contestantVotes" to currentVotes,
+                        "voterSelections" to voterSelections,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -2785,6 +3135,7 @@ class KamweflexRepository(
         note: String,
         mediaUri: Uri?,
         coverUri: Uri?,
+        canvasUri: Uri? = null,
         onProgress: (Int) -> Unit = {}
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val user = auth.currentUser ?: return@withContext Result.failure(IllegalStateException("Sign in required."))
@@ -2806,11 +3157,29 @@ class KamweflexRepository(
         val prodChanged = cleanProd != track.producer
         val albumChanged = cleanAlbum != track.album
 
-        if (mediaUri == null && coverUri == null && !titleChanged && !artistChanged && !featChanged && !prodChanged && !albumChanged) {
-            return@withContext Result.failure(IllegalArgumentException("Edit at least one field or pick replacement audio/video or cover artwork."))
+        if (mediaUri == null && coverUri == null && canvasUri == null && !titleChanged && !artistChanged && !featChanged && !prodChanged && !albumChanged) {
+            return@withContext Result.failure(IllegalArgumentException("Edit a detail or select replacement media, cover artwork, or Canvas video."))
         }
 
         val isVideo = track.isVideo
+        if (canvasUri != null) {
+            if (isVideo) return@withContext Result.failure(IllegalArgumentException("Canvas videos can only be added to audio releases."))
+            val durationMs = runCatching {
+                val retriever = android.media.MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(context, canvasUri)
+                    retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+                } finally {
+                    retriever.release()
+                }
+            }.getOrNull()
+            if (durationMs == null || durationMs <= 0L) {
+                return@withContext Result.failure(IllegalArgumentException("We could not read this Canvas video. Choose a valid video file."))
+            }
+            if (durationMs > 10_150L) {
+                return@withContext Result.failure(IllegalArgumentException("Canvas videos must be 10 seconds or shorter."))
+            }
+        }
         val safeTrackPrefix = track.id.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(20).ifBlank { "track" }
         val reqId = "mrep_${safeTrackPrefix}_${System.currentTimeMillis()}"
 
@@ -2885,6 +3254,25 @@ class KamweflexRepository(
                 proposedCoverContentType = uploadedCover.mimeType.take(115)
                 proposedCoverSizeBytes = uploadedCover.sizeBytes
             }
+            
+            var proposedCanvasUrl = ""
+            if (canvasUri != null) {
+                val ext = fileExt(canvasUri, "mp4")
+                val mime = context.contentResolver.getType(canvasUri).orEmpty().ifBlank { "video/mp4" }
+                val uploadedCanvas = uploadUriWithVaultFallback(
+                    uri = canvasUri,
+                    bucketPath = "media/video/${user.uid}/repair_${reqId}_canvas.$ext",
+                    vaultFolder = "videos",
+                    uploaderUid = user.uid,
+                    fileNameHint = "repair_${reqId}_canvas.$ext",
+                    mimeTypeHint = mime,
+                    onProgress = { progress ->
+                        val base = if (mediaUri != null || coverUri != null) 85 else 0
+                        onProgress(base + progress * (if (base > 0) 13 else 95) / 100)
+                    }
+                )
+                proposedCanvasUrl = uploadedCanvas.url.take(4800)
+            }
             onProgress(98)
 
             if (prof.isPrivilegedAdmin && track.uploaderId != user.uid) {
@@ -2916,6 +3304,7 @@ class KamweflexRepository(
                     if (proposedCoverContentType.isNotBlank()) directUpdates["coverContentType"] = proposedCoverContentType
                     if (proposedCoverSizeBytes > 0L) directUpdates["coverSizeBytes"] = proposedCoverSizeBytes
                 }
+                if (proposedCanvasUrl.isNotBlank()) directUpdates["canvasVideoUrl"] = proposedCanvasUrl
                 db.collection("tracks").document(track.id).update(directUpdates).await()
                 realtimeSync.emitPlatformEvent("track_moderated") {
                     put("trackId", track.id)
@@ -2925,7 +3314,29 @@ class KamweflexRepository(
             }
 
             val curMedia = (if (isVideo) track.videoUrl.ifBlank { track.audioUrl } else track.audioUrl).take(4800)
-            val payload = mutableMapOf<String, Any>(
+            val activeAdminAclUids = runCatching {
+                db.collection("users")
+                    .whereEqualTo("status", "active")
+                    .limit(500)
+                    .get()
+                    .await()
+                    .documents
+                    .mapNotNull { adminDoc ->
+                        val role = adminDoc.getString("role").orEmpty()
+                        val adminUid = adminDoc.getString("uid") ?: adminDoc.id
+                        if (
+                            role in listOf("admin", "auditor") &&
+                            adminUid.matches(Regex("^[A-Za-z0-9_-]{1,128}$"))
+                        ) adminUid else null
+                    }
+            }.getOrDefault(emptyList())
+                .let { found ->
+                    (found + if (prof.isPrivilegedAdmin) listOf(user.uid) else emptyList())
+                        .distinct()
+                        .take(20)
+                }
+
+        val payload = mutableMapOf<String, Any>(
                 "id" to reqId,
                 "trackId" to track.id,
                 "trackTitle" to track.title.ifBlank { "Untitled Track" }.take(175),
@@ -2935,7 +3346,7 @@ class KamweflexRepository(
                 "currentMediaUrl" to curMedia,
                 "status" to "pending",
                 "chargedCoins" to 0,
-                "adminAclUids" to emptyList<String>(),
+                "adminAclUids" to activeAdminAclUids,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -2944,6 +3355,7 @@ class KamweflexRepository(
             if (proposedStoragePath.isNotBlank()) payload["proposedStoragePath"] = proposedStoragePath.take(490)
             if (proposedCoverUrl.isNotBlank()) payload["proposedCoverUrl"] = proposedCoverUrl
             if (proposedCoverStoragePath.isNotBlank()) payload["proposedCoverStoragePath"] = proposedCoverStoragePath.take(490)
+            if (proposedCanvasUrl.isNotBlank()) payload["proposedCanvasUrl"] = proposedCanvasUrl
             if (titleChanged) payload["proposedTitle"] = cleanTitle.take(180)
             if (artistChanged) payload["proposedArtistName"] = cleanArtist.take(140)
             if (featChanged) payload["proposedFeaturing"] = cleanFeat.take(140)
@@ -2957,6 +3369,161 @@ class KamweflexRepository(
                 put("reqId", reqId)
             }
             onProgress(100)
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun rejectMediaRepairRequest(reqId: String, reason: String): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
+        val profile = ensureAndGetProfile(user)
+            ?: return Result.failure(IllegalStateException("Admin profile is still loading."))
+        if (!profile.isPrivilegedAdmin) {
+            return Result.failure(IllegalStateException("Administrator access is required."))
+        }
+        val cleanReason = reason.trim().ifBlank { "Replacement media did not pass Admin quality review." }.take(580)
+        return try {
+            val ref = db.collection("mediaRepairRequests").document(reqId)
+            var repairedTrackId = ""
+            db.runTransaction { transaction ->
+                val snap = transaction.get(ref)
+                if (!snap.exists() || snap.getString("status") != "pending") {
+                    throw IllegalStateException("This repair request is no longer pending.")
+                }
+                repairedTrackId = snap.getString("trackId").orEmpty()
+                transaction.update(
+                    ref,
+                    mapOf(
+                        "status" to "rejected",
+                        "chargedCoins" to 0,
+                        "rejectionReason" to cleanReason,
+                        "reviewedBy" to user.uid,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            realtimeSync.emitPlatformEvent("media_repair_reviewed") {
+                put("reqId", reqId)
+                put("trackId", repairedTrackId)
+                put("status", "rejected")
+                put("rejectionReason", cleanReason)
+            }
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun approveMediaRepairRequestFree(reqId: String): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
+        val profile = ensureAndGetProfile(user)
+            ?: return Result.failure(IllegalStateException("Admin profile is still loading."))
+        if (!profile.isPrivilegedAdmin) {
+            return Result.failure(IllegalStateException("Administrator access is required."))
+        }
+        return try {
+            val requestRef = db.collection("mediaRepairRequests").document(reqId)
+            var trackId = ""
+            db.runTransaction { transaction ->
+                val requestSnap = transaction.get(requestRef)
+                if (!requestSnap.exists() || requestSnap.getString("status") != "pending") {
+                    throw IllegalStateException("This repair request is no longer pending.")
+                }
+                trackId = requestSnap.getString("trackId").orEmpty()
+                if (trackId.isBlank()) throw IllegalStateException("The repair request has no valid release ID.")
+                val trackRef = db.collection("tracks").document(trackId)
+                val trackSnap = transaction.get(trackRef)
+                if (!trackSnap.exists()) throw IllegalStateException("The original release could not be found.")
+
+                val patch = mutableMapOf<String, Any>("updatedAt" to FieldValue.serverTimestamp())
+                requestSnap.getString("proposedMediaUrl")?.takeIf { it.isNotBlank() }?.let { mediaUrl ->
+                    patch["audioUrl"] = mediaUrl.take(1450)
+                    if (requestSnap.getString("mediaType") == "video") patch["videoUrl"] = mediaUrl.take(1450)
+                }
+                requestSnap.getString("proposedStoragePath")?.takeIf { it.isNotBlank() }?.let { patch["storagePath"] = it.take(1450) }
+                requestSnap.getString("proposedCoverUrl")?.takeIf { it.isNotBlank() }?.let { patch["coverUrl"] = it.take(4800) }
+                requestSnap.getString("proposedCoverStoragePath")?.takeIf { it.isNotBlank() }?.let { patch["coverStoragePath"] = it.take(1450) }
+                requestSnap.getString("proposedCanvasUrl")?.takeIf { it.isNotBlank() }?.let { patch["canvasVideoUrl"] = it.take(4800) }
+                requestSnap.getString("proposedTitle")?.takeIf { it.isNotBlank() }?.let { patch["title"] = it.take(180) }
+                requestSnap.getString("proposedArtistName")?.takeIf { it.isNotBlank() }?.let { patch["artistName"] = it.take(140) }
+                if (requestSnap.contains("proposedFeaturing")) patch["featuring"] = requestSnap.getString("proposedFeaturing").orEmpty().take(140)
+                if (requestSnap.contains("proposedProducer")) patch["producer"] = requestSnap.getString("proposedProducer").orEmpty().take(140)
+                if (requestSnap.contains("proposedAlbum")) patch["album"] = requestSnap.getString("proposedAlbum").orEmpty().take(140)
+                if (patch.size == 1) throw IllegalStateException("This request contains no changes to apply.")
+
+                transaction.update(trackRef, patch)
+                transaction.update(
+                    requestRef,
+                    mapOf(
+                        "status" to "approved",
+                        "chargedCoins" to 0,
+                        "reviewedBy" to user.uid,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            realtimeSync.emitPlatformEvent("media_repair_reviewed") {
+                put("reqId", reqId)
+                put("trackId", trackId)
+                put("status", "approved")
+                put("chargedCoins", 0)
+            }
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun reviewSongLyrics(songId: String, decision: String, rejectionReason: String = ""): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
+        val profile = ensureAndGetProfile(user) ?: return Result.failure(IllegalStateException("Admin profile is still loading."))
+        if (!profile.isPrivilegedAdmin) return Result.failure(IllegalStateException("Administrator access is required."))
+        if (decision !in listOf("published", "rejected")) return Result.failure(IllegalArgumentException("Choose a valid lyrics review decision."))
+        val cleanReason = rejectionReason.trim().take(600)
+        if (decision == "rejected" && cleanReason.length < 3) {
+            return Result.failure(IllegalArgumentException("Enter a clear correction reason of at least 3 characters."))
+        }
+        return try {
+            val lyricsRef = db.collection("songLyrics").document(songId)
+            val trackRef = db.collection("tracks").document(songId)
+            val nowIso = java.time.Instant.now().toString()
+            db.runTransaction { transaction ->
+                val lyricsSnap = transaction.get(lyricsRef)
+                if (!lyricsSnap.exists() || lyricsSnap.getString("status") != "pending_review") {
+                    throw IllegalStateException("This lyrics submission is no longer pending review.")
+                }
+                val trackSnap = if (decision == "published") transaction.get(trackRef) else null
+                if (decision == "published" && trackSnap?.exists() != true) {
+                    throw IllegalStateException("The linked release could not be found.")
+                }
+                val updates = mutableMapOf<String, Any>(
+                    "status" to decision,
+                    "approvalState" to if (decision == "published") "approved" else "rejected",
+                    "reviewedBy" to user.uid,
+                    "reviewedByName" to profile.effectiveName.take(120),
+                    "rejectionReason" to if (decision == "rejected") cleanReason else "",
+                    "updatedAtIso" to nowIso,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (decision == "published") {
+                    updates["visibility"] = lyricsSnap.getString("visibility")?.ifBlank { "public" } ?: "public"
+                    updates["approvedAtIso"] = nowIso
+                    val plainLyrics = lyricsSnap.getString("lyricsText").orEmpty().take(5000)
+                    if (plainLyrics.isNotBlank()) {
+                        transaction.update(trackRef, mapOf(
+                            "lyrics" to plainLyrics,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        ))
+                    }
+                }
+                transaction.update(lyricsRef, updates)
+            }.await()
+            realtimeSync.emitPlatformEvent("song_lyrics_reviewed") {
+                put("songId", songId)
+                put("status", decision)
+                put("reviewedBy", user.uid)
+            }
             Result.success(Unit)
         } catch (t: Throwable) {
             Result.failure(t)
@@ -2998,12 +3565,22 @@ class KamweflexRepository(
         }
         val validMethod = syncMethod.takeIf { it in listOf("ai", "tap", "manual", "word") } ?: "manual"
         val nowIso = java.time.Instant.now().toString()
+        val activeAdminAclUids = runCatching {
+            db.collection("users").whereEqualTo("status", "active").limit(500).get().await().documents.mapNotNull { adminDoc ->
+                val role = adminDoc.getString("role").orEmpty()
+                val scopes = adminDoc.get("assignedAdminScopes") as? List<*>
+                val adminUid = adminDoc.getString("uid") ?: adminDoc.id
+                if ((role == "admin" || !scopes.isNullOrEmpty()) && adminUid.matches(Regex("^[A-Za-z0-9_-]{1,128}$"))) adminUid else null
+            }
+        }.getOrDefault(emptyList()).let { found ->
+            (found + if (isAdmin) listOf(user.uid) else emptyList()).distinct().take(20)
+        }
 
         return try {
             val lyricsRef = db.collection("songLyrics").document(track.id)
             val existingSnap = runCatching { lyricsRef.get().await() }.getOrNull()
             val batch = db.batch()
-            if (clean.isNotBlank() && (targetStatus == "published" || isAdmin || track.uploaderId == user.uid)) {
+            if (clean.isNotBlank() && (targetStatus == "published" || isAdmin)) {
                 batch.update(
                     db.collection("tracks").document(track.id),
                     mapOf(
@@ -3050,6 +3627,7 @@ class KamweflexRepository(
                     "lastEditedByUid" to user.uid,
                     "lastEditedByName" to (prof?.effectiveName ?: "Kamweflex Artist").take(120),
                     "lastEditedByRole" to if (isAdmin) "admin" else "artist",
+                    "adminAclUids" to activeAdminAclUids,
                     "version" to 1,
                     "updatedAtIso" to nowIso,
                     "createdAt" to FieldValue.serverTimestamp(),
@@ -3082,6 +3660,72 @@ class KamweflexRepository(
                 put("trackId", trackId)
                 put("status", newStatus)
             }
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun reviewArtistVerificationRequest(request: ArtistVerificationRequestItem, decision: String): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
+        val profile = ensureAndGetProfile(user) ?: return Result.failure(IllegalStateException("Admin profile is still loading."))
+        if (!profile.isPrivilegedAdmin) return Result.failure(IllegalStateException("Administrator access is required."))
+        if (decision != "approved" && decision != "rejected") return Result.failure(IllegalArgumentException("Invalid review decision."))
+        if (request.id.isBlank() || request.userId.isBlank()) return Result.failure(IllegalArgumentException("Invalid verification request."))
+        return try {
+            val requestRef = db.collection("verificationRequests").document(request.id)
+            val userRef = db.collection("users").document(request.userId)
+            db.runTransaction { transaction ->
+                val requestSnap = transaction.get(requestRef)
+                val userSnap = transaction.get(userRef)
+                if (!requestSnap.exists() || requestSnap.getString("status") != "pending") {
+                    throw IllegalStateException("This artist request is no longer pending.")
+                }
+                if (!userSnap.exists()) throw IllegalStateException("The applicant account could not be found.")
+                val applicantRole = userSnap.getString("role").orEmpty()
+                val applicantScopes = userSnap.get("assignedAdminScopes") as? List<*>
+                if (applicantRole == "admin" || !applicantScopes.isNullOrEmpty()) {
+                    throw IllegalStateException("Admin accounts cannot be processed as artist applicants.")
+                }
+                transaction.update(requestRef, mapOf("status" to decision, "updatedAt" to FieldValue.serverTimestamp()))
+                val userUpdates = mutableMapOf<String, Any>(
+                    "artistActivationStatus" to decision,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (decision == "approved") {
+                    userUpdates["role"] = "artist"
+                    userUpdates["artistVerified"] = true
+                    userUpdates["stageName"] = request.stageName.take(115)
+                }
+                transaction.update(userRef, userUpdates)
+            }.await()
+            val noticeId = "msg_ver_${System.currentTimeMillis()}_${request.userId.takeLast(6)}"
+            val noticeBody = if (decision == "approved") {
+                "Congratulations \"${request.stageName}\"! Your KamweFlex account has been approved as an Artist / Creator. You can now access artist features."
+            } else {
+                "Your Artist / Creator request for \"${request.stageName}\" was not approved yet. Please review your details and submit a new request when ready."
+            }
+            runCatching {
+                db.collection("messages").document(noticeId).set(
+                    mapOf(
+                        "id" to noticeId,
+                        "artistId" to request.userId,
+                        "artistName" to request.stageName.take(115),
+                        "senderId" to user.uid,
+                        "senderName" to profile.effectiveName.take(115),
+                        "senderRole" to "admin",
+                        "body" to noticeBody.take(1450),
+                        "read" to false,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            realtimeSync.emitPlatformEvent("user_role_updated") {
+                put("userId", request.userId)
+                put("role", if (decision == "approved") "artist" else "unchanged")
+                put("artistActivationStatus", decision)
+            }
+            _verificationRequests.value = _verificationRequests.value.filterNot { it.id == request.id }
             Result.success(Unit)
         } catch (t: Throwable) {
             Result.failure(t)
@@ -3266,6 +3910,7 @@ class KamweflexRepository(
         val merged = LinkedHashMap<String, SongLyricsRecord>()
         publishedLyricsCache.values.forEach { merged[it.songId] = it }
         ownLyricsCache.values.forEach { merged[it.songId] = it }
+        adminLyricsCache.values.forEach { merged[it.songId] = it }
         _songLyricsMap.value = merged
     }
 
@@ -3372,6 +4017,8 @@ class KamweflexRepository(
             lyricsText = doc.getString("lyricsText") ?: "",
             syncedLyrics = lines,
             status = doc.getString("status") ?: "published",
+            approvalState = doc.getString("approvalState") ?: "approved",
+            rejectionReason = doc.getString("rejectionReason") ?: "",
             syncStatus = doc.getString("lastAiSyncStatus") ?: doc.getString("syncStatus") ?: "synced",
             syncMode = doc.getString("synchronizationMethod") ?: doc.getString("syncMode") ?: "ai",
             language = doc.getString("language") ?: "English",
@@ -3423,6 +4070,9 @@ class KamweflexRepository(
             accountName = doc.getString("accountName") ?: "",
             verifiedAccountName = doc.getString("verifiedAccountName") ?: "",
             rejectionReason = doc.getString("rejectionReason") ?: "",
+            payoutTransferStatus = doc.getString("payoutTransferStatus") ?: "",
+            payoutTransferReference = doc.getString("payoutTransferReference") ?: "",
+            payoutTransferMessage = doc.getString("payoutTransferMessage") ?: "",
             createdAtMs = safeTimestampMs(doc, "createdAt", System.currentTimeMillis())
         )
     }
@@ -3598,7 +4248,51 @@ class KamweflexRepository(
         GiftCatalogItem("gift_music_note", "Music Note", "🎵", "Music", 50.0, "sparkle", true, "Hype the beat", 4),
         GiftCatalogItem("gift_microphone", "Microphone", "🎤", "Music", 75.0, "confetti", true, "Studio mic salute", 5),
         GiftCatalogItem("gift_crown", "Crown", "👑", "Royal", 150.0, "confetti", true, "Crown the artist", 6),
-        GiftCatalogItem("gift_diamond", "Diamond", "💎", "Luxury", 250.0, "fireworks", true, "Spotlight burst", 7)
+        GiftCatalogItem("gift_diamond", "Diamond", "💎", "Luxury", 250.0, "fireworks", true, "Spotlight burst", 7),
+        GiftCatalogItem("gift_tulip", "Tulip", "🌷", "Popular", 15.0, "floating_hearts", true, "Send tulip to the room", 8),
+        GiftCatalogItem("gift_sunflower", "Sunflower", "🌻", "Popular", 25.0, "sparkle", true, "Send sunflower to the room", 9),
+        GiftCatalogItem("gift_kiss", "Kiss", "💋", "Popular", 30.0, "floating_hearts", true, "Send kiss to the room", 10),
+        GiftCatalogItem("gift_star", "Star", "⭐", "Popular", 35.0, "sparkle", true, "Send star to the room", 11),
+        GiftCatalogItem("gift_clap", "Clap", "👏", "Popular", 15.0, "confetti", true, "Send clap to the room", 12),
+        GiftCatalogItem("gift_fire", "Fire", "🔥", "Popular", 40.0, "fireworks", true, "Send fire to the room", 13),
+        GiftCatalogItem("gift_party_popper", "Party Popper", "🎉", "Popular", 45.0, "confetti", true, "Send party popper to the room", 14),
+        GiftCatalogItem("gift_balloon", "Balloon", "🎈", "Popular", 25.0, "floating_hearts", true, "Send balloon to the room", 15),
+        GiftCatalogItem("gift_butterfly", "Butterfly", "🦋", "Popular", 55.0, "sparkle", true, "Send butterfly to the room", 16),
+        GiftCatalogItem("gift_rainbow", "Rainbow", "🌈", "Popular", 60.0, "fireworks", true, "Send rainbow to the room", 17),
+        GiftCatalogItem("gift_drum", "Drum", "🥁", "Music", 65.0, "confetti", true, "Send drum to the room", 18),
+        GiftCatalogItem("gift_guitar", "Guitar", "🎸", "Music", 90.0, "sparkle", true, "Send guitar to the room", 19),
+        GiftCatalogItem("gift_headphones", "Headphones", "🎧", "Music", 80.0, "floating_hearts", true, "Send headphones to the room", 20),
+        GiftCatalogItem("gift_piano", "Piano", "🎹", "Music", 100.0, "confetti", true, "Send piano to the room", 21),
+        GiftCatalogItem("gift_saxophone", "Saxophone", "🎷", "Music", 110.0, "sparkle", true, "Send saxophone to the room", 22),
+        GiftCatalogItem("gift_violin", "Violin", "🎻", "Music", 115.0, "sparkle", true, "Send violin to the room", 23),
+        GiftCatalogItem("gift_trumpet", "Trumpet", "🎺", "Music", 95.0, "confetti", true, "Send trumpet to the room", 24),
+        GiftCatalogItem("gift_speaker", "Speaker", "🔊", "Music", 70.0, "fireworks", true, "Send speaker to the room", 25),
+        GiftCatalogItem("gift_cassette", "Cassette", "📼", "Music", 85.0, "sparkle", true, "Send cassette to the room", 26),
+        GiftCatalogItem("gift_vinyl", "Vinyl", "💿", "Music", 120.0, "fireworks", true, "Send vinyl to the room", 27),
+        GiftCatalogItem("gift_silver_crown", "Silver Crown", "🤴", "Royal", 180.0, "confetti", true, "Send silver crown to the room", 28),
+        GiftCatalogItem("gift_queen_crown", "Queen Crown", "👸", "Royal", 190.0, "confetti", true, "Send queen crown to the room", 29),
+        GiftCatalogItem("gift_throne", "Throne", "🪑", "Royal", 220.0, "fireworks", true, "Send throne to the room", 30),
+        GiftCatalogItem("gift_castle", "Castle", "🏰", "Royal", 300.0, "fireworks", true, "Send castle to the room", 31),
+        GiftCatalogItem("gift_royal_orb", "Royal Orb", "🔮", "Royal", 260.0, "sparkle", true, "Send royal orb to the room", 32),
+        GiftCatalogItem("gift_sceptre", "Sceptre", "🪄", "Royal", 240.0, "sparkle", true, "Send sceptre to the room", 33),
+        GiftCatalogItem("gift_royal_lion", "Royal Lion", "🦁", "Royal", 280.0, "fireworks", true, "Send royal lion to the room", 34),
+        GiftCatalogItem("gift_royal_phoenix", "Royal Phoenix", "🦚", "Royal", 320.0, "fireworks", true, "Send royal phoenix to the room", 35),
+        GiftCatalogItem("gift_golden_trophy", "Golden Trophy", "🏆", "Royal", 350.0, "confetti", true, "Send golden trophy to the room", 36),
+        GiftCatalogItem("gift_medal", "Medal", "🏅", "Royal", 200.0, "sparkle", true, "Send medal to the room", 37),
+        GiftCatalogItem("gift_gold_bar", "Gold Bar", "🥇", "Luxury", 400.0, "fireworks", true, "Send gold bar to the room", 38),
+        GiftCatalogItem("gift_sports_car", "Sports Car", "🏎️", "Luxury", 500.0, "fireworks", true, "Send sports car to the room", 39),
+        GiftCatalogItem("gift_yacht", "Yacht", "🛥️", "Luxury", 650.0, "fireworks", true, "Send yacht to the room", 40),
+        GiftCatalogItem("gift_private_jet", "Private Jet", "✈️", "Luxury", 800.0, "fireworks", true, "Send private jet to the room", 41),
+        GiftCatalogItem("gift_rocket", "Rocket", "🚀", "Luxury", 450.0, "fireworks", true, "Send rocket to the room", 42),
+        GiftCatalogItem("gift_money_bag", "Money Bag", "💰", "Luxury", 380.0, "confetti", true, "Send money bag to the room", 43),
+        GiftCatalogItem("gift_gem", "Gem", "💠", "Luxury", 420.0, "sparkle", true, "Send gem to the room", 44),
+        GiftCatalogItem("gift_watch", "Watch", "⌚", "Luxury", 360.0, "sparkle", true, "Send watch to the room", 45),
+        GiftCatalogItem("gift_champagne", "Champagne", "🍾", "Luxury", 390.0, "confetti", true, "Send champagne to the room", 46),
+        GiftCatalogItem("gift_planet", "Planet", "🪐", "Luxury", 700.0, "fireworks", true, "Send planet to the room", 47),
+        GiftCatalogItem("gift_unicorn", "Unicorn", "🦄", "Popular", 130.0, "sparkle", true, "Send unicorn to the room", 48),
+        GiftCatalogItem("gift_panda", "Panda", "🐼", "Popular", 75.0, "floating_hearts", true, "Send panda to the room", 49),
+        GiftCatalogItem("gift_lion", "Lion", "🦁", "Popular", 160.0, "fireworks", true, "Send lion to the room", 50),
+        GiftCatalogItem("gift_eagle", "Eagle", "🦅", "Popular", 140.0, "sparkle", true, "Send eagle to the room", 51),
     )
 
     companion object {

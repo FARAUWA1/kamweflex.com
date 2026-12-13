@@ -30,10 +30,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.FastForward
@@ -266,6 +268,7 @@ fun ArtistStudioScreen(
     var karaokeLyricsDraft by remember(selectedKaraokeTrack?.id, existingKaraokeRec?.lyricsText) {
         mutableStateOf(existingKaraokeRec?.lyricsText?.takeIf { it.isNotBlank() } ?: selectedKaraokeTrack?.lyrics.orEmpty())
     }
+    var lyricsPasteInput by remember(selectedKaraokeTrack?.id) { mutableStateOf("") }
     var syncedLinesDraft by remember(selectedKaraokeTrack?.id, existingKaraokeRec?.syncedLyrics) {
         mutableStateOf(existingKaraokeRec?.syncedLyrics.orEmpty())
     }
@@ -291,6 +294,7 @@ fun ArtistStudioScreen(
     var repairNote by remember(selectedRepairTrack?.id) { mutableStateOf("") }
     var repairMediaUri by remember(selectedRepairTrack?.id) { mutableStateOf<Uri?>(null) }
     var repairCoverUri by remember(selectedRepairTrack?.id) { mutableStateOf<Uri?>(null) }
+    var repairCanvasUri by remember(selectedRepairTrack?.id) { mutableStateOf<Uri?>(null) }
     var repairSubmitting by remember { mutableStateOf(false) }
     var repairProgress by remember { mutableIntStateOf(0) }
 
@@ -354,6 +358,15 @@ fun ArtistStudioScreen(
         if (uri != null) {
             retainReadableUri(uri)
             repairCoverUri = uri
+        }
+    }
+
+    val repairCanvasPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            retainReadableUri(uri)
+            repairCanvasUri = uri
         }
     }
 
@@ -1009,6 +1022,16 @@ fun ArtistStudioScreen(
                                     color = palette.textMuted,
                                     fontSize = 11.sp
                                 )
+                                if (existingKaraokeRec?.status == "rejected" && existingKaraokeRec.rejectionReason.isNotBlank()) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(palette.danger.copy(alpha = 0.10f)).padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Text("Admin correction requested", color = palette.danger, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                        Text(existingKaraokeRec.rejectionReason, color = palette.textPrimary, fontSize = 12.sp)
+                                        Text("Make the requested changes below, then submit the lyrics again.", color = palette.textMuted, fontSize = 10.sp)
+                                    }
+                                }
 
                                 Box {
                                     OutlinedButton(onClick = { karaokeTrackMenuOpen = true }, modifier = Modifier.fillMaxWidth()) {
@@ -1173,13 +1196,99 @@ fun ArtistStudioScreen(
                                 }
 
                                 OutlinedTextField(
-                                    value = karaokeLyricsDraft,
-                                    onValueChange = { karaokeLyricsDraft = it },
-                                    label = { Text("Song Lyrics (one line per bar)") },
-                                    minLines = 6,
-                                    maxLines = 12,
+                                    value = lyricsPasteInput,
+                                    onValueChange = { lyricsPasteInput = it },
+                                    label = { Text("Paste lyrics here") },
+                                    placeholder = { Text("Paste the complete lyrics. Each new line becomes an editable lyric line.") },
+                                    minLines = 4,
+                                    maxLines = 8,
                                     modifier = Modifier.fillMaxWidth()
                                 )
+                                OutlinedButton(
+                                    enabled = lyricsPasteInput.isNotBlank(),
+                                    onClick = {
+                                        val split = lyricsPasteInput
+                                            .replace("\r\n", "\n")
+                                            .replace('\r', '\n')
+                                            .lines()
+                                            .map { it.trim() }
+                                            .filter { it.isNotEmpty() }
+                                            .take(400)
+                                        karaokeLyricsDraft = split.joinToString("\n")
+                                        syncedLinesDraft = emptyList()
+                                        syncCursorIndex = 0
+                                        lyricsPasteInput = ""
+                                        vm.pushToast("Split ${split.size} lyric lines. You can now edit and sync each line.", ToastTone.SUCCESS)
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Default.Lyrics, null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Split into Editable Lines")
+                                }
+                                Text(
+                                    text = "Editable Lyric Lines (${parsedLines.size})",
+                                    color = palette.textPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                                    parsedLines.forEachIndexed { idx, lyric ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(text = "${idx + 1}.", color = palette.secondaryAccent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                            Spacer(Modifier.width(6.dp))
+                                            OutlinedTextField(
+                                                value = lyric,
+                                                onValueChange = { edited ->
+                                                    val updated = parsedLines.toMutableList()
+                                                    updated[idx] = edited
+                                                    karaokeLyricsDraft = updated.joinToString("\n")
+                                                    if (idx < syncedLinesDraft.size) {
+                                                        val synced = syncedLinesDraft.toMutableList()
+                                                        synced[idx] = synced[idx].copy(text = edited)
+                                                        syncedLinesDraft = synced
+                                                    }
+                                                },
+                                                minLines = 1,
+                                                maxLines = 3,
+                                                modifier = Modifier.weight(1f),
+                                                placeholder = { Text("Lyric line ${idx + 1}") }
+                                            )
+                                            IconButton(onClick = { syncCursorIndex = idx }) {
+                                                Icon(Icons.Default.TouchApp, contentDescription = "Select line ${idx + 1} for timing", tint = if (syncCursorIndex == idx) palette.primaryAccent else palette.textMuted)
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    val updated = parsedLines.toMutableList().also { it.removeAt(idx) }
+                                                    karaokeLyricsDraft = updated.joinToString("\n")
+                                                    if (idx < syncedLinesDraft.size) {
+                                                        syncedLinesDraft = syncedLinesDraft.toMutableList().also { it.removeAt(idx) }
+                                                    }
+                                                    syncCursorIndex = if (updated.isEmpty()) 0 else syncCursorIndex.coerceAtMost(updated.lastIndex)
+                                                },
+                                                enabled = parsedLines.isNotEmpty()
+                                            ) {
+                                                Icon(Icons.Default.Close, contentDescription = "Remove lyric line ${idx + 1}", tint = palette.danger)
+                                            }
+                                        }
+                                    }
+                                }
+                                OutlinedButton(
+                                    enabled = parsedLines.size < 400,
+                                    onClick = {
+                                        val updated = parsedLines + "New lyric line"
+                                        karaokeLyricsDraft = updated.joinToString("\n")
+                                        syncCursorIndex = updated.lastIndex
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Default.Add, null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("Add Lyric Line")
+                                }
 
                                 if (syncedLinesDraft.isNotEmpty()) {
                                     Text(
@@ -1212,7 +1321,39 @@ fun ArtistStudioScreen(
                                                     fontWeight = FontWeight.Bold,
                                                     fontSize = 11.sp
                                                 )
-                                                Spacer(Modifier.width(8.dp))
+                                                TextButton(
+                                                    onClick = {
+                                                        val shiftedStart = (line.startMs - 100L).coerceAtLeast(0L)
+                                                        val delta = shiftedStart - line.startMs
+                                                        syncedLinesDraft = syncedLinesDraft.mapIndexed { lineIndex, item ->
+                                                            if (lineIndex == idx) item.copy(
+                                                                startMs = shiftedStart,
+                                                                endMs = maxOf(shiftedStart + 400L, item.endMs + delta)
+                                                            ) else item
+                                                        }
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 3.dp, vertical = 0.dp),
+                                                    modifier = Modifier.height(28.dp)
+                                                ) {
+                                                    Text("-0.1", color = palette.textMuted, fontSize = 9.sp)
+                                                }
+                                                TextButton(
+                                                    onClick = {
+                                                        val shiftedStart = line.startMs + 100L
+                                                        val delta = shiftedStart - line.startMs
+                                                        syncedLinesDraft = syncedLinesDraft.mapIndexed { lineIndex, item ->
+                                                            if (lineIndex == idx) item.copy(
+                                                                startMs = shiftedStart,
+                                                                endMs = maxOf(shiftedStart + 400L, item.endMs + delta)
+                                                            ) else item
+                                                        }
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 3.dp, vertical = 0.dp),
+                                                    modifier = Modifier.height(28.dp)
+                                                ) {
+                                                    Text("+0.1", color = palette.textMuted, fontSize = 9.sp)
+                                                }
+                                                Spacer(Modifier.width(4.dp))
                                                 Text(
                                                     text = line.text,
                                                     color = palette.textPrimary,
@@ -1417,6 +1558,23 @@ fun ArtistStudioScreen(
                                         color = if (repairCoverUri != null) palette.secondaryAccent else palette.textPrimary
                                     )
                                 }
+
+                                if (!track.isVideo) {
+                                    OutlinedButton(
+                                        onClick = { repairCanvasPickerLauncher.launch(arrayOf("video/mp4", "video/webm", "video/quicktime")) },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Icon(Icons.Default.VideoLibrary, null, tint = palette.primaryAccent, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = if (repairCanvasUri != null) "Replacement Canvas Selected ✓" else "Add / Replace 10-Second Canvas (optional)",
+                                            color = if (repairCanvasUri != null) palette.primaryAccent else palette.textPrimary
+                                        )
+                                    }
+                                    if (repairCanvasUri != null) {
+                                        Text("Canvas selected · muted looping background · maximum 10 seconds", color = palette.primaryAccent, fontSize = 11.sp)
+                                    }
+                                }
                                 OutlinedTextField(
                                     value = repairNote,
                                     onValueChange = { repairNote = it },
@@ -1441,7 +1599,7 @@ fun ArtistStudioScreen(
                                 }
                                 Button(
                                     enabled = !repairSubmitting &&
-                                        (repairMediaUri != null || repairCoverUri != null ||
+                                        (repairMediaUri != null || repairCoverUri != null || repairCanvasUri != null ||
                                             repairTitle.trim() != track.title ||
                                             repairArtist.trim() != track.artistName ||
                                             repairFeaturing.trim() != track.featuring ||
@@ -1463,6 +1621,7 @@ fun ArtistStudioScreen(
                                             note = repairNote,
                                             mediaUri = repairMediaUri,
                                             coverUri = repairCoverUri,
+                                            canvasUri = repairCanvasUri,
                                             onProgress = { pct -> repairProgress = pct.coerceIn(0, 100) }
                                         ) { ok ->
                                             repairSubmitting = false
@@ -1470,6 +1629,7 @@ fun ArtistStudioScreen(
                                                 repairNote = ""
                                                 repairMediaUri = null
                                                 repairCoverUri = null
+                                                repairCanvasUri = null
                                             }
                                             repairProgress = 0
                                         }

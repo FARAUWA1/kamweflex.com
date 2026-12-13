@@ -47,6 +47,16 @@ val KAMWEFLEX_GENRES: List<String> = listOf(
     "Highlife",
     "Traditional Music",
     "Michika Traditional Music",
+    "Hausa Traditional",
+    "Igbo Traditional",
+    "Yoruba Traditional",
+    "Kanuri Traditional",
+    "Tiv Traditional",
+    "Nupe Traditional",
+    "Idoma Traditional",
+    "Efik/Ibibio Traditional",
+    "Gbagyi Traditional",
+    "Fulani Traditional",
     "Gospel",
     "Fuji",
     "Juju",
@@ -87,6 +97,8 @@ data class SongLyricsRecord(
     val lyricsText: String = "",
     val syncedLyrics: List<KaraokeLyricLine> = emptyList(),
     val status: String = "published",
+    val approvalState: String = "approved",
+    val rejectionReason: String = "",
     val syncStatus: String = "idle",
     val syncMode: String = "ai",
     val language: String = "English",
@@ -231,6 +243,23 @@ data class TransactionRecord(
     val accountName: String = "",
     val verifiedAccountName: String = "",
     val rejectionReason: String = "",
+    val payoutTransferStatus: String = "",
+    val payoutTransferReference: String = "",
+    val payoutTransferMessage: String = "",
+    val createdAtMs: Long = 0L
+)
+
+data class ArtistVerificationRequestItem(
+    val id: String = "",
+    val userId: String = "",
+    val stageName: String = "",
+    val legalName: String = "",
+    val email: String = "",
+    val phone: String = "",
+    val country: String = "",
+    val genre: String = "",
+    val note: String = "",
+    val status: String = "pending",
     val createdAtMs: Long = 0L
 )
 
@@ -363,6 +392,11 @@ data class MediaRepairRequestItem(
     val proposedFeaturing: String = "",
     val proposedProducer: String = "",
     val proposedAlbum: String = "",
+    val proposedMediaUrl: String = "",
+    val proposedStoragePath: String = "",
+    val proposedCoverUrl: String = "",
+    val proposedCoverStoragePath: String = "",
+    val proposedCanvasUrl: String = "",
     val note: String = "",
     val chargedCoins: Double = 0.0,
     val rejectionReason: String = "",
@@ -426,6 +460,15 @@ data class DirectMessageItem(
     val senderId: String = "",
     val senderName: String = "",
     val senderRole: String = "listener",
+    val body: String = "",
+    val createdAtMs: Long = 0L
+)
+
+data class SocialPostCommentItem(
+    val id: String = "",
+    val authorId: String = "",
+    val authorName: String = "Kamweflex Listener",
+    val authorRole: String = "listener",
     val body: String = "",
     val createdAtMs: Long = 0L
 )

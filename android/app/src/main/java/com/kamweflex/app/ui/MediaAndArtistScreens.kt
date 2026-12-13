@@ -1,5 +1,7 @@
 package com.kamweflex.app.ui
 
+import android.content.Intent
+
 import androidx.annotation.OptIn
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -39,10 +41,12 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,12 +74,14 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import com.kamweflex.app.BuildConfig
 import com.kamweflex.app.KAMWEFLEX_GENRES
 import com.kamweflex.app.KamweflexMediaCache
 import com.kamweflex.app.KamweflexPlaybackBus
 import com.kamweflex.app.KamweflexViewModel
 import com.kamweflex.app.PlayerSnapshot
 import com.kamweflex.app.R
+import com.kamweflex.app.SocialPostCommentItem
 import com.kamweflex.app.SocialPostItem
 import com.kamweflex.app.Track
 import com.kamweflex.app.UserPublicProfile
@@ -463,6 +469,12 @@ fun SocialFeedScreen(
     allTracks: List<Track>
 ) {
     val palette = LocalKamweflexColors.current
+    val context = LocalContext.current
+    var postCaption by remember { mutableStateOf("") }
+    var postKind by remember { mutableStateOf("artist_update") }
+    var selectedTrackId by remember(allTracks) { mutableStateOf(allTracks.firstOrNull { it.status == "approved" }?.id.orEmpty()) }
+    val shareableTracks = remember(allTracks) { allTracks.filter { it.status == "approved" }.take(12) }
+    val selectedTrack = shareableTracks.firstOrNull { it.id == selectedTrackId }
     LazyColumn(
         contentPadding = PaddingValues(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -478,6 +490,84 @@ fun SocialFeedScreen(
                 fontSize = 22.sp
             )
         }
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(palette.surface)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Share with the community", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf("artist_update" to "Artist Update", "release_story" to "Release Story", "community_post" to "Community Post").forEach { (kind, label) ->
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (postKind == kind) palette.surfaceElevated else palette.background)
+                                .clickable { postKind = kind }
+                                .padding(horizontal = 5.dp, vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(label, color = if (postKind == kind) palette.primaryAccent else palette.textMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = postCaption,
+                    onValueChange = { postCaption = it.take(600) },
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text(if (postKind == "release_story") "Tell everyone about this release…" else "Write an update for the community…") },
+                    minLines = 2,
+                    maxLines = 4
+                )
+                if (postKind == "release_story") {
+                    Text("Choose an approved release", color = palette.textMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    if (shareableTracks.isEmpty()) {
+                        Text("An approved release is needed for a release story.", color = palette.textMuted, fontSize = 12.sp)
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            shareableTracks.take(6).forEach { track ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (selectedTrackId == track.id) palette.surfaceElevated else palette.background)
+                                        .clickable { selectedTrackId = track.id }
+                                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (selectedTrackId == track.id) "✓" else "○",
+                                        color = palette.primaryAccent,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(track.title, color = palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(track.artistDisplay, color = palette.textMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Button(
+                    onClick = {
+                        vm.createCommunityPost(postCaption, if (postKind == "release_story") selectedTrack else null, postKind) {
+                            postCaption = ""
+                        }
+                    },
+                    enabled = postCaption.isNotBlank() && (postKind != "release_story" || selectedTrack != null),
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black)
+                ) {
+                    Text("Publish Update", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
         if (posts.isEmpty()) {
             item {
                 Text(
@@ -488,6 +578,16 @@ fun SocialFeedScreen(
             }
         } else {
             items(posts, key = { it.id }) { post ->
+                var liked by remember(post.id) { mutableStateOf(false) }
+                val currentUid = vm.currentUser.value?.uid.orEmpty()
+                LaunchedEffect(post.id, currentUid) {
+                    liked = vm.repository.hasLikedCommunityPost(post.id).getOrDefault(false)
+                }
+                var commentDraft by remember(post.id) { mutableStateOf("") }
+                var commentSending by remember(post.id) { mutableStateOf(false) }
+                var commentsExpanded by remember(post.id) { mutableStateOf(false) }
+                var commentsLoading by remember(post.id) { mutableStateOf(false) }
+                var postComments by remember(post.id) { mutableStateOf<List<SocialPostCommentItem>>(emptyList()) }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -532,6 +632,115 @@ fun SocialFeedScreen(
                                 Spacer(Modifier.width(8.dp))
                                 Text(linked.title, color = palette.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                             }
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier.clickable { vm.toggleCommunityPostLike(post.id) { liked = it } },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                if (liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                contentDescription = "Like post",
+                                tint = if (liked) palette.danger else palette.textMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(formatCompactCount(post.likesCount), color = palette.textMuted, fontSize = 12.sp)
+                        }
+                        Text(
+                            "💬 " + formatCompactCount(post.commentsCount) + " comments" + if (commentsExpanded) "  −" else "  +",
+                            color = palette.textMuted,
+                            fontSize = 12.sp,
+                            modifier = Modifier.clickable {
+                                commentsExpanded = !commentsExpanded
+                                if (commentsExpanded && postComments.isEmpty()) {
+                                    commentsLoading = true
+                                    vm.loadCommunityPostComments(post.id) { loaded ->
+                                        postComments = loaded
+                                        commentsLoading = false
+                                    }
+                                }
+                            }
+                        )
+                        Row(
+                            modifier = Modifier.clickable {
+                                val shareUrl = "${BuildConfig.KAMWEFLEX_MEDIA_BASE_URL.trimEnd('/')}/?post=${post.id}"
+                                val shareText = "${post.title.ifBlank { post.authorName + " on Kamweflex" }}\n${post.body}\n$shareUrl"
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, "Kamweflex community post")
+                                    putExtra(Intent.EXTRA_TEXT, shareText)
+                                }
+                                context.startActivity(Intent.createChooser(sendIntent, "Share community post"))
+                            },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = "Share post", tint = palette.textMuted, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Share", color = palette.textMuted, fontSize = 12.sp)
+                        }
+                    }
+                    if (commentsExpanded) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            when {
+                                commentsLoading -> Text("Loading comments…", color = palette.textMuted, fontSize = 11.sp)
+                                postComments.isEmpty() -> Text("No comments yet. Be the first to comment.", color = palette.textMuted, fontSize = 11.sp)
+                                else -> postComments.forEach { comment ->
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(palette.surfaceElevated).padding(9.dp)
+                                    ) {
+                                        Text(comment.authorName, color = palette.primaryAccent, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                        Spacer(Modifier.height(3.dp))
+                                        Text(comment.body, color = palette.textPrimary, fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = commentDraft,
+                            onValueChange = { commentDraft = it.take(500) },
+                            modifier = Modifier.weight(1f),
+                            placeholder = { Text("Write a comment…") },
+                            singleLine = true
+                        )
+                        Button(
+                            enabled = commentDraft.isNotBlank() && !commentSending,
+                            onClick = {
+                                commentSending = true
+                                vm.addCommunityPostComment(post.id, commentDraft) { success ->
+                                    if (success) {
+                                        commentDraft = ""
+                                        if (commentsExpanded) {
+                                            commentsLoading = true
+                                            vm.loadCommunityPostComments(post.id) { loaded ->
+                                                postComments = loaded
+                                                commentsLoading = false
+                                            }
+                                        }
+                                    }
+                                    commentSending = false
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Text(if (commentSending) "Sending…" else "Send", fontWeight = FontWeight.Bold, fontSize = 11.sp)
                         }
                     }
                 }

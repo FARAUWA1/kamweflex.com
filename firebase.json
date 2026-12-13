@@ -1,7 +1,8 @@
 {
   "firestore": {
     "database": "ai-studio-kamweflex-3a1b0c5d-6a53-4e4c-9e4b-8a971949c167",
-    "rules": "firestore.rules"
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
   },
   "storage": {
     "rules": "storage.rules"

@@ -1609,14 +1609,14 @@ export const AdminDashboard: React.FC = () => {
                     for (const defGift of KAMWEFLEX_DEFAULT_GIFTS) {
                       await adminSaveGiftCatalogItem(defGift);
                     }
-                    pushToast('Restored all 12 Kamweflex default virtual gifts.', 'success');
+                    pushToast('Restored all 50 Kamweflex default virtual gifts.', 'success');
                   } finally {
                     setRestoringDefaultGifts(false);
                   }
                 }}
                 className="px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-600 dark:text-cyan-300 text-xs font-extrabold cursor-pointer disabled:opacity-50"
               >
-                {restoringDefaultGifts ? 'Restoring...' : 'Restore 12 Kamweflex Default Gifts'}
+                {restoringDefaultGifts ? 'Restoring...' : 'Restore 50 Kamweflex Default Gifts'}
               </button>
               {editingGiftId && (
                 <button
@@ -2414,6 +2414,14 @@ export const AdminDashboard: React.FC = () => {
                               ) : (
                                 <audio controls preload="metadata" src={proposedMediaSrc} className="w-full h-9" />
                               ))}
+                        {req.proposedCanvasUrl && (
+                          <div className="mt-3 space-y-1">
+                            <div className="text-[10px] font-extrabold uppercase tracking-wider text-violet-600 dark:text-violet-400">
+                              Proposed Canvas Background Video
+                            </div>
+                            <video controls muted loop playsInline preload="metadata" src={req.proposedCanvasUrl} className="w-full max-h-40 rounded-lg bg-black" />
+                          </div>
+                        )}
                           </div>
                         </div>
 

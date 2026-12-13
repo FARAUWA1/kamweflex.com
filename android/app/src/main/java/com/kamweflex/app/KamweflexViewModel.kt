@@ -47,6 +47,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     val playlists = repository.playlists
     val streamCharges = repository.streamCharges
     val transactions = repository.transactions
+    val verificationRequests = repository.verificationRequests
     val liveBroadcasts = repository.liveBroadcasts
     val activeBroadcastComments = repository.activeBroadcastComments
     val activeBroadcastViewers = repository.activeBroadcastViewers
@@ -813,6 +814,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         note: String,
         mediaUri: Uri?,
         coverUri: Uri?,
+        canvasUri: Uri? = null,
         onProgress: (Int) -> Unit = {},
         onDone: (Boolean) -> Unit
     ) {
@@ -827,6 +829,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
                 note = note,
                 mediaUri = mediaUri,
                 coverUri = coverUri,
+                canvasUri = canvasUri,
                 onProgress = onProgress
             )
             if (res.isSuccess) {
@@ -1120,6 +1123,76 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
             } else {
                 pushToast("Could not start system download manager.", ToastTone.ERROR)
             }
+        }
+    }
+
+    fun createCommunityPost(caption: String, track: Track?, postType: String, onPublished: () -> Unit = {}) {
+        if (currentUser.value == null) {
+            _showAuthModal.value = true
+            pushToast("Sign in to publish a community update.", ToastTone.WARNING)
+            return
+        }
+        viewModelScope.launch {
+            val result = repository.createCommunityPost(caption, track, postType)
+            result.onSuccess {
+                pushToast("Your update has been published to the Community Feed.", ToastTone.SUCCESS)
+                onPublished()
+            }.onFailure { error ->
+                pushToast(
+                    KamweflexFirebase.sanitizeErrorMessage(error.message, "Could not publish your update."),
+                    ToastTone.ERROR
+                )
+            }
+        }
+    }
+
+    fun toggleCommunityPostLike(postId: String, onResult: (Boolean) -> Unit = {}) {
+        if (currentUser.value == null) {
+            _showAuthModal.value = true
+            pushToast("Sign in to react to community posts.", ToastTone.WARNING)
+            return
+        }
+        viewModelScope.launch {
+            repository.toggleCommunityPostLike(postId)
+                .onSuccess { liked ->
+                    onResult(liked)
+                    pushToast(if (liked) "You liked this update." else "Like removed.", ToastTone.SUCCESS)
+                }
+                .onFailure { error ->
+                    pushToast(KamweflexFirebase.sanitizeErrorMessage(error.message, "Could not update your reaction."), ToastTone.ERROR)
+                }
+        }
+    }
+
+    fun loadCommunityPostComments(postId: String, onResult: (List<SocialPostCommentItem>) -> Unit) {
+        viewModelScope.launch {
+            repository.fetchCommunityPostComments(postId)
+                .onSuccess(onResult)
+                .onFailure { error ->
+                    KamweflexFirebase.sanitizeErrorMessage(error.message, "Could not load comments.").let {
+                        pushToast(it, ToastTone.ERROR)
+                    }
+                }
+        }
+    }
+
+    fun addCommunityPostComment(postId: String, body: String, onComplete: (Boolean) -> Unit = {}) {
+        if (currentUser.value == null) {
+            _showAuthModal.value = true
+            pushToast("Sign in to comment on community posts.", ToastTone.WARNING)
+            onComplete(false)
+            return
+        }
+        viewModelScope.launch {
+            repository.addCommunityPostComment(postId, body)
+                .onSuccess {
+                    pushToast("Comment posted.", ToastTone.SUCCESS)
+                    onComplete(true)
+                }
+                .onFailure { error ->
+                    pushToast(KamweflexFirebase.sanitizeErrorMessage(error.message, "Could not post your comment."), ToastTone.ERROR)
+                    onComplete(false)
+                }
         }
     }
 
