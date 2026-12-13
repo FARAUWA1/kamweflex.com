@@ -15,6 +15,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -378,26 +379,29 @@ object KamweflexMediaVault {
             )
         } catch (t: Throwable) {
             if (manifestCreated) {
-                // Firestore does not cascade-delete subcollections. Remove this uploader's
-                // partial chunks before deleting the uploading manifest, otherwise failed
-                // uploads leave orphaned binary documents behind permanently.
-                runCatching {
-                    val partialChunks = manifestRef.collection("chunks")
-                        .whereEqualTo("uploaderId", uploaderUid)
-                        .get()
-                        .await()
-                    if (partialChunks.documents.isNotEmpty()) {
-                        val cleanupBatch = db.batch()
-                        partialChunks.documents.forEach { cleanupBatch.delete(it.reference) }
-                        cleanupBatch.commit().await()
+                // Cleanup must outlive upload cancellation; otherwise the cancelled coroutine
+                // would cancel the Firestore query/batch and leave orphaned binary chunks.
+                withContext(NonCancellable) {
+                    // Firestore does not cascade-delete subcollections. Remove this uploader's
+                    // partial chunks before deleting the uploading manifest.
+                    runCatching {
+                        val partialChunks = manifestRef.collection("chunks")
+                            .whereEqualTo("uploaderId", uploaderUid)
+                            .get()
+                            .await()
+                        if (partialChunks.documents.isNotEmpty()) {
+                            val cleanupBatch = db.batch()
+                            partialChunks.documents.forEach { cleanupBatch.delete(it.reference) }
+                            cleanupBatch.commit().await()
+                        }
+                        manifestRef.delete().await()
+                    }.onFailure { cleanupError ->
+                        android.util.Log.w(
+                            "KamweflexVault",
+                            "Could not fully clean partial upload $mediaId after failure.",
+                            cleanupError
+                        )
                     }
-                    manifestRef.delete().await()
-                }.onFailure { cleanupError ->
-                    android.util.Log.w(
-                        "KamweflexVault",
-                        "Could not fully clean partial upload $mediaId after failure.",
-                        cleanupError
-                    )
                 }
             }
             Result.failure(t)
