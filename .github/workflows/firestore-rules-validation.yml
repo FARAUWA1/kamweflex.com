@@ -7,6 +7,8 @@ on:
     paths:
       - 'firestore.rules'
       - 'firebase.json'
+      - 'firestore.rules.emulator.test.mjs'
+      - 'firebase.rules-test.json'
       - '.github/workflows/firestore-rules-validation.yml'
   push:
     branches:
@@ -14,6 +16,8 @@ on:
     paths:
       - 'firestore.rules'
       - 'firebase.json'
+      - 'firestore.rules.emulator.test.mjs'
+      - 'firebase.rules-test.json'
       - '.github/workflows/firestore-rules-validation.yml'
   workflow_dispatch:
 
@@ -21,9 +25,9 @@ permissions:
   contents: read
 
 jobs:
-  compile-firestore-rules:
+  firestore-rules-tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -31,11 +35,13 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Compile rules in the Firestore Emulator
+      - name: Install isolated rules-test dependency
+        run: npm install --no-save --no-package-lock @firebase/rules-unit-testing
+      - name: Run Firestore Rules Emulator security tests
         run: |
           npx --yes firebase-tools@14 emulators:exec \
             --only firestore \
             --project demo-kamweflex-rules \
-            --config firebase.json \
+            --config firebase.rules-test.json \
             --non-interactive \
-            "echo Firestore rules compiled successfully in the emulator."
+            "node --test firestore.rules.emulator.test.mjs"
