@@ -3045,13 +3045,16 @@ service cloud.firestore {
               incoming().diff(existing()).affectedKeys().hasOnly(['contestantVotes', 'voterSelections', 'updatedAt']) &&
               incoming().voterSelections is map &&
               incoming().voterSelections.diff(('voterSelections' in existing()) ? existing().voterSelections : {}).addedKeys().hasOnly([request.auth.uid]) &&
+              incoming().voterSelections.diff(('voterSelections' in existing()) ? existing().voterSelections : {}).addedKeys().hasAll([request.auth.uid]) &&
               incoming().voterSelections.diff(('voterSelections' in existing()) ? existing().voterSelections : {}).removedKeys().size() == 0 &&
               request.auth.uid in incoming().voterSelections &&
               incoming().voterSelections[request.auth.uid] in existing().contestantUids &&
               incoming().contestantVotes is map &&
-              incoming().contestantVotes.diff(existing().contestantVotes).affectedKeys().hasOnly([incoming().voterSelections[request.auth.uid]]) &&
+              incoming().contestantVotes.diff(('contestantVotes' in existing()) ? existing().contestantVotes : {}).affectedKeys().hasOnly([incoming().voterSelections[request.auth.uid]]) &&
               incoming().contestantVotes[incoming().voterSelections[request.auth.uid]] ==
-                existing().contestantVotes[incoming().voterSelections[request.auth.uid]] + 1
+                ((('contestantVotes' in existing()) && (incoming().voterSelections[request.auth.uid] in existing().contestantVotes))
+                  ? existing().contestantVotes[incoming().voterSelections[request.auth.uid]]
+                  : 0) + 1
             )
           );
 
