@@ -14735,7 +14735,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           video.onerror = () => { URL.revokeObjectURL(url); resolve(null); };
           video.src = url;
         });
-        if (duration === null || duration <= 0 || duration > 10.15) {
+        if (duration === null || duration <= 0 || duration > 10) {
           pushToast('Canvas video must be a readable MP4/WebM video no longer than 10 seconds.', 'warning');
           return false;
         }
@@ -15089,7 +15089,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           video.onerror = () => { URL.revokeObjectURL(url); resolve(null); };
           video.src = url;
         });
-        if (duration === null || duration <= 0 || duration > 10.15) {
+        if (duration === null || duration <= 0 || duration > 10) {
           pushToast('Canvas video must be a readable MP4/WebM video no longer than 10 seconds.', 'warning');
           return false;
         }
