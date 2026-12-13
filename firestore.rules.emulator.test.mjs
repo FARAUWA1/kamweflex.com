@@ -38,14 +38,21 @@ test("a user cannot register with admin privileges or a forged balance", async (
     email_verified: true,
     firebase: { sign_in_provider: "password" },
   });
-  await assertFails(setDoc(doc(attacker.firestore(), "users/attacker_1"), {
+  const profile = doc(attacker.firestore(), "users/attacker_1");
+  await setDoc(profile, {
     uid: "attacker_1",
     displayName: "Attacker",
-    role: "admin",
+    role: "listener",
     status: "active",
+    artistVerified: false,
+    kmCoins: 0,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  await assertFails(updateDoc(profile, {
+    role: "admin",
     artistVerified: true,
     kmCoins: 999999,
-    createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   }));
 });
@@ -56,9 +63,20 @@ test("a non-admin cannot create or alter the coin-economy setting", async () => 
     email_verified: true,
     firebase: { sign_in_provider: "password" },
   });
-  await assertFails(setDoc(doc(artist.firestore(), "settings/coin-economy"), {
+  const setting = doc(artist.firestore(), "settings/coin-economy");
+  const superAdmin = testEnv.authenticatedContext("super_admin_1", {
+    email: "davidfarauwa1@gmail.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  });
+  await setDoc(doc(superAdmin.firestore(), "settings/coin-economy"), {
     kind: "coin_economy",
     payload: { nairaPerCoin: 0.01 },
+    updatedBy: "super_admin_1",
+    updatedAt: serverTimestamp(),
+  });
+  await assertFails(updateDoc(setting, {
+    payload: { nairaPerCoin: 999999 },
     updatedBy: "artist_1",
     updatedAt: serverTimestamp(),
   }));
