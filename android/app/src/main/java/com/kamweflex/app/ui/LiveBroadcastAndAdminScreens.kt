@@ -2431,10 +2431,10 @@ fun LiveTvScreen(
                     ) {
                         Icon(Icons.Default.LiveTv, null, tint = palette.primaryAccent, modifier = Modifier.size(38.dp))
                         Spacer(Modifier.height(10.dp))
-                        Text("No Artists Are Live Right Now", color = palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                        Text(if (categoryTab == "Recent Lives") "No Recent Lives Yet" else "No Artists Are Live Right Now", color = palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Active live stages appear here automatically the moment an artist starts broadcasting.",
+                            text = if (categoryTab == "Recent Lives") "Completed live sessions and their saved activity will appear here." else "Active live stages appear here automatically the moment an artist starts broadcasting.",
                             color = palette.textMuted,
                             fontSize = 12.sp
                         )
