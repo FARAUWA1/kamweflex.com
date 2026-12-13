@@ -115,6 +115,10 @@ object KamweflexMediaVault {
         }
     }
 
+    internal fun isAssembledMediaSizeValid(actualSizeBytes: Long, expectedSizeBytes: Long): Boolean {
+        return actualSizeBytes > 0L && (expectedSizeBytes <= 0L || actualSizeBytes == expectedSizeBytes)
+    }
+
     internal fun computeChunkGeometry(totalBytes: Long): Pair<Int, Int> {
         val safeTotal = totalBytes.coerceAtLeast(1L)
         val preferredSize = if (safeTotal > 80L * 1024L * 1024L) {
@@ -611,7 +615,11 @@ object KamweflexMediaVault {
                 fos.flush()
             }
 
-            if (totalWritten <= 0L) {
+            if (!isAssembledMediaSizeValid(totalWritten, expectedSizeBytes)) {
+                android.util.Log.w(
+                    "KamweflexVault",
+                    "Vault media $mediaId size mismatch: expected=$expectedSizeBytes actual=$totalWritten"
+                )
                 return null
             }
             if (destFile.exists()) {

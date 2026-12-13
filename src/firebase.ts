@@ -1780,6 +1780,7 @@ async function reconstructVaultBlobUrl(
         chunkCount?: number;
         mimeType?: string;
         fileName?: string;
+        sizeBytes?: number;
         status?: string;
       };
       const chunkCount = Math.max(1, Number(manifest.chunkCount || 1));
@@ -1807,7 +1808,13 @@ async function reconstructVaultBlobUrl(
 
       const blobMime = inferPlayableBlobMimeType(manifest.mimeType, manifest.fileName);
       const blob = new Blob(parts, { type: blobMime });
-      if (blob.size <= 0) return '';
+      const expectedSizeBytes = Number(manifest.sizeBytes || 0);
+      if (
+        blob.size <= 0 ||
+        (expectedSizeBytes > 0 && blob.size !== expectedSizeBytes)
+      ) {
+        return '';
+      }
       const objUrl = URL.createObjectURL(blob);
       resolvedMediaBlobUrlCache.set(vaultMediaId, objUrl);
       return objUrl;

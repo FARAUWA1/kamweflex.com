@@ -241,6 +241,16 @@ class KamweflexCoreUnitTest {
     }
 
     @Test
+    fun vaultAssemblySizeValidation_rejectsTruncatedAndOversizedMedia() {
+        assertTrue(KamweflexMediaVault.isAssembledMediaSizeValid(1_500_000L, 1_500_000L))
+        assertFalse(KamweflexMediaVault.isAssembledMediaSizeValid(1_499_999L, 1_500_000L))
+        assertFalse(KamweflexMediaVault.isAssembledMediaSizeValid(1_500_001L, 1_500_000L))
+        assertFalse(KamweflexMediaVault.isAssembledMediaSizeValid(0L, 1_500_000L))
+        // Legacy manifests without sizeBytes retain the previous non-empty-file behavior.
+        assertTrue(KamweflexMediaVault.isAssembledMediaSizeValid(1_500_000L, 0L))
+    }
+
+    @Test
     fun vaultChunkGeometry_respectsFirestoreRulesLimits() {
         val (smallChunk, smallCount) = KamweflexMediaVault.computeChunkGeometry(1_500_000L)
         assertTrue(smallChunk <= 800_000)
