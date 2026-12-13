@@ -171,6 +171,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   isStylePage = false,
   onOpenQuickModal,
 }) => {
+  const scrollRevealRootRef = useRef<HTMLDivElement>(null);
+
   const {
     tracks,
     users,
@@ -856,6 +858,28 @@ export const HomeView: React.FC<HomeViewProps> = ({
     return () => clearInterval(timer);
   }, [heroTracks.length, heroAutoplayTick]);
 
+  // Reveal homepage sections as they enter the viewport while scrolling.
+  useEffect(() => {
+    const root = scrollRevealRootRef.current;
+    if (!root || typeof IntersectionObserver === 'undefined') return;
+    const sections = Array.from(root.querySelectorAll<HTMLElement>('section'));
+    if (sections.length === 0) return;
+
+    sections.forEach((section) => section.classList.add('kfx-scroll-reveal'));
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (!entry.isIntersecting) return;
+          entry.target.classList.add('kfx-scroll-reveal-visible');
+          observer.unobserve(entry.target);
+        });
+      },
+      { rootMargin: '0px 0px 140px 0px', threshold: 0.04 }
+    );
+    sections.forEach((section) => observer.observe(section));
+    return () => observer.disconnect();
+  }, [isStylePage, tracks.length, selectedStyle, debouncedQuery]);
+
   // Smoothly auto-expand long vertical music grids on Dedicated Genre / View All pages as user scrolls down
   useEffect(() => {
     if (!isStylePage || typeof IntersectionObserver === 'undefined') return;
@@ -1366,7 +1390,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   );
 
   return (
-    <div className="min-w-0">
+    <div ref={scrollRevealRootRef} className="min-w-0">
       {/* 1. HORIZONTAL MUSIC GENRE FILTER BAR (Above Latest New Releases — Sticky on md+ desktop, natural scroll on mobile) */}
       {homeGenreBadges.length > 1 && (
         <div
