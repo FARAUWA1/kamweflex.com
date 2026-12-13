@@ -291,7 +291,7 @@ fun KamweflexFullScreenPlayer(
         modifier = Modifier.fillMaxSize()
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            if (track.resolvedCanvasUrl.isNotBlank() && !showLyricsView) {
+            if (track.resolvedCanvasUrl.isNotBlank()) {
                 CanvasLoopingVideoBackdrop(
                     url = track.resolvedCanvasUrl,
                     isPlaying = snapshot.isPlaying,
