@@ -122,6 +122,7 @@ class KamweflexCoreUnitTest {
     fun traditionalMusicGenreFilter_aggregatesEveryConfiguredSubgenre() {
         assertTrue(matchesKamweflexGenreFilter("Traditional Music", "Traditional Music"))
         assertTrue(matchesKamweflexGenreFilter("Michika Traditional Music", "Traditional Music"))
+        assertTrue(matchesKamweflexGenreFilter("Michika", "Traditional Music"))
         assertTrue(matchesKamweflexGenreFilter("Hausa Traditional", "Traditional Music"))
         assertTrue(matchesKamweflexGenreFilter("Igbo", "Traditional Music"))
         assertTrue(matchesKamweflexGenreFilter("Yoruba Traditional", "Traditional Music"))
