@@ -5,6 +5,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalContext
@@ -104,7 +105,9 @@ private fun CanvasMusicPreviewCard(
     val previewUrl = track.resolvedCanvasUrl
     androidx.compose.runtime.key(track.id, previewUrl) {
         val previewPlayer = remember(previewUrl) {
-            ExoPlayer.Builder(context).build().apply {
+            ExoPlayer.Builder(context)
+                .setMediaSourceFactory(DefaultMediaSourceFactory(KamweflexMediaCache.getMediaSourceDataSourceFactory(context)))
+                .build().apply {
                 setMediaItem(MediaItem.fromUri(previewUrl))
                 repeatMode = Player.REPEAT_MODE_ONE
                 volume = 0f
@@ -127,10 +130,27 @@ private fun CanvasMusicPreviewCard(
                     .height(142.dp)
                     .background(palette.surfaceElevated)
             ) {
+                if (track.resolvedCoverUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = track.resolvedCoverUrl,
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                } else {
+                    Image(
+                        painter = painterResource(id = R.drawable.kamweflex_logo),
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize().padding(34.dp),
+                        contentScale = ContentScale.Fit
+                    )
+                }
                 AndroidView(
                     factory = { viewContext ->
                         PlayerView(viewContext).apply {
                             player = previewPlayer
+                            setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                            setKeepContentOnPlayerReset(true)
                             useController = false
                             resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                             layoutParams = ViewGroup.LayoutParams(
@@ -604,20 +624,20 @@ fun HomeScreen(
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(horizontal = 14.dp)) {
                         Text(
-                            text = "KAMWEFLEX VISUALS",
+                            text = "MUSIC VISUALS",
                             color = palette.primaryAccent,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = 0.8.sp
                         )
                         Text(
-                            text = "Canvas Music",
+                            text = "Visual Music",
                             color = palette.textPrimary,
                             fontWeight = FontWeight.ExtraBold,
                             fontSize = 18.sp
                         )
                         Text(
-                            text = "Music with looping visuals",
+                            text = "Music paired with looping visuals",
                             color = palette.textMuted,
                             fontSize = 11.sp
                         )

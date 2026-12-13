@@ -7,6 +7,10 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
@@ -67,6 +71,8 @@ object KamweflexPlaybackBus {
     private var sleepJob: Job? = null
     private var activeJumpLabel: String = ""
     private var activeJumpAtMs: Long = 0L
+    private var canvasWarmupPlayer: ExoPlayer? = null
+    private var canvasWarmupJob: Job? = null
 
     private var appContext: Context? = null
 
@@ -142,10 +148,74 @@ object KamweflexPlaybackBus {
     private fun setMediaItemsAndPlay(ctrl: MediaController, tracks: List<Track>, startIndex: Int) {
         val mediaItems = tracks.mapNotNull { toMediaItem(it) }
         if (mediaItems.isEmpty()) return
+        val selectedTrack = tracks.getOrNull(startIndex.coerceIn(0, tracks.lastIndex))
         ctrl.setMediaItems(mediaItems, startIndex.coerceIn(0, mediaItems.lastIndex), 0L)
         ctrl.prepare()
-        ctrl.playWhenReady = true
+        ctrl.playWhenReady = false
         syncSnapshotFromController(ctrl)
+        if (selectedTrack?.canvasVideoUrl.isNullOrBlank()) {
+            ctrl.playWhenReady = true
+        } else {
+            prepareCanvasBeforeAudio(ctrl, selectedTrack!!)
+        }
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun prepareCanvasBeforeAudio(ctrl: MediaController, track: Track) {
+        val context = appContext
+        val visualUrl = track.resolvedCanvasUrl
+        if (context == null || visualUrl.isBlank()) {
+            ctrl.playWhenReady = true
+            return
+        }
+
+        canvasWarmupJob?.cancel()
+        canvasWarmupPlayer?.release()
+        canvasWarmupPlayer = null
+
+        val requestSession = currentSessionId
+        val warmup = runCatching {
+            ExoPlayer.Builder(context)
+                .setMediaSourceFactory(
+                    DefaultMediaSourceFactory(KamweflexMediaCache.getMediaSourceDataSourceFactory(context))
+                )
+                .build()
+        }.getOrElse {
+            ctrl.playWhenReady = true
+            return
+        }
+        canvasWarmupPlayer = warmup
+
+        var completed = false
+        lateinit var listener: Player.Listener
+        val finishWarmup = {
+            if (!completed) {
+                completed = true
+                warmup.removeListener(listener)
+                if (canvasWarmupPlayer === warmup) canvasWarmupPlayer = null
+                warmup.release()
+                if (currentSessionId == requestSession && controller === ctrl) {
+                    ctrl.playWhenReady = true
+                    syncSnapshotFromController(ctrl)
+                }
+            }
+        }
+        listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) finishWarmup()
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                finishWarmup()
+            }
+        }
+        warmup.addListener(listener)
+        warmup.setMediaItem(MediaItem.fromUri(visualUrl))
+        warmup.prepare()
+        canvasWarmupJob = scope.launch {
+            delay(3500L)
+            finishWarmup()
+        }
     }
 
     fun togglePlayPause() {

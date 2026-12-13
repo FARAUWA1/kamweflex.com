@@ -171,6 +171,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   isStylePage = false,
   onOpenQuickModal,
 }) => {
+  const scrollRevealRootRef = useRef<HTMLDivElement>(null);
+
   const {
     tracks,
     users,
@@ -856,6 +858,28 @@ export const HomeView: React.FC<HomeViewProps> = ({
     return () => clearInterval(timer);
   }, [heroTracks.length, heroAutoplayTick]);
 
+  // Reveal homepage sections as they enter the viewport while scrolling.
+  useEffect(() => {
+    const root = scrollRevealRootRef.current;
+    if (!root || typeof IntersectionObserver === 'undefined') return;
+    const sections = Array.from(root.querySelectorAll<HTMLElement>('section'));
+    if (sections.length === 0) return;
+
+    sections.forEach((section) => section.classList.add('kfx-scroll-reveal'));
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (!entry.isIntersecting) return;
+          entry.target.classList.add('kfx-scroll-reveal-visible');
+          observer.unobserve(entry.target);
+        });
+      },
+      { rootMargin: '0px 0px 140px 0px', threshold: 0.04 }
+    );
+    sections.forEach((section) => observer.observe(section));
+    return () => observer.disconnect();
+  }, [isStylePage, tracks.length, selectedStyle, debouncedQuery]);
+
   // Smoothly auto-expand long vertical music grids on Dedicated Genre / View All pages as user scrolls down
   useEffect(() => {
     if (!isStylePage || typeof IntersectionObserver === 'undefined') return;
@@ -1366,7 +1390,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   );
 
   return (
-    <div className="min-w-0">
+    <div ref={scrollRevealRootRef} className="min-w-0">
       {/* 1. HORIZONTAL MUSIC GENRE FILTER BAR (Above Latest New Releases — Sticky on md+ desktop, natural scroll on mobile) */}
       {homeGenreBadges.length > 1 && (
         <div
@@ -2009,16 +2033,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </section>
       )}
 
-      {/* CANVAS MUSIC: looping muted previews for releases uploaded with Canvas video */}
+      {/* Visual music: looping muted previews for releases with an accompanying video. */}
       {!isStylePage && canvasMusicTracks.length > 0 && (
         <section id="kfx-canvas-music-section" className="space-y-3">
           <div className="flex items-end justify-between gap-3">
             <div className="min-w-0">
-              <p className="text-[10px] sm:text-xs font-extrabold tracking-[0.18em] uppercase text-[#1DB954]">Kamweflex Visuals</p>
-              <h2 className="font-display text-lg sm:text-2xl font-extrabold text-zinc-900 dark:text-white tracking-tight">Canvas Music</h2>
-              <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400">Music with looping visual moments. Previews play silently; tap a song to hear it.</p>
+              <h2 className="font-display text-lg sm:text-2xl font-extrabold text-zinc-900 dark:text-white tracking-tight">Visual Music</h2>
+              <p className="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400">Music paired with looping visuals. Tap a song to listen.</p>
             </div>
-            <span className="shrink-0 rounded-full border border-[#1DB954]/30 bg-[#1DB954]/10 px-2.5 py-1 text-[10px] font-bold text-[#15803D] dark:text-[#1DB954]">AUTOPLAY CANVAS</span>
           </div>
           <div className="flex gap-3 sm:gap-4 overflow-x-auto pb-2 snap-x snap-mandatory scrollbar-hide">
             {canvasMusicTracks.map((tr) => {
@@ -2028,9 +2050,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <article key={'canvas_music_' + tr.id} className="group relative w-[72%] min-[430px]:w-[58%] sm:w-[38%] lg:w-[30%] shrink-0 snap-start overflow-hidden rounded-2xl border border-zinc-200 dark:border-[#303030] bg-white dark:bg-[#151515] shadow-lg">
                   <div className="relative aspect-[9/12] overflow-hidden bg-zinc-950">
                     {tr.coverUrl && <img src={tr.coverUrl} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover opacity-45 blur-xl scale-110" />}
-                    <video src={tr.canvasVideoUrl} autoPlay muted loop playsInline preload="metadata" aria-label={'Muted looping Canvas preview for ' + tr.title} className="absolute inset-0 h-full w-full object-cover" />
+                    <video src={tr.canvasVideoUrl} autoPlay muted loop playsInline preload="auto" poster={tr.coverUrl || undefined} aria-label={'Muted looping visual preview for ' + tr.title} className="absolute inset-0 h-full w-full object-cover" />
                     <div className="absolute inset-0 bg-gradient-to-t from-black via-black/15 to-black/5" />
-                    <div className="absolute left-3 top-3 rounded-full border border-white/20 bg-black/45 px-2.5 py-1 text-[9px] font-extrabold tracking-wider text-white backdrop-blur"><Video className="mr-1 inline h-3 w-3" /> CANVAS</div>
                     <button type="button" onClick={() => isActiveCanvasPlaying ? togglePlayPause() : playTrack(tr)} aria-label={(isActiveCanvasPlaying ? 'Pause ' : 'Play ') + tr.title} className="absolute bottom-3 right-3 flex h-11 w-11 items-center justify-center rounded-full bg-[#1DB954] text-black shadow-xl transition-transform hover:scale-105 active:scale-95">
                       {isActiveCanvasPlaying ? <Pause className="h-5 w-5 fill-current" /> : <Play className="ml-0.5 h-5 w-5 fill-current" />}
                     </button>

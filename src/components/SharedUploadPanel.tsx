@@ -299,11 +299,11 @@ export const SharedUploadPanel: React.FC<SharedUploadPanelProps> = ({
     if (upMediaType === 'audio' && upCanvasFile) {
       const canvasMeta = await detectVideoMetadata(upCanvasFile);
       if (!canvasMeta) {
-        pushToast('We could not read this Canvas video. Please choose a valid MP4 or WebM video.', 'warning');
+        pushToast('We could not read this video. Please choose a valid MP4 or WebM video.', 'warning');
         return;
       }
       if (canvasMeta.duration > MAX_CANVAS_DURATION_SECONDS + 0.15) {
-        pushToast('Canvas videos must be 10 seconds or shorter. Please trim the video and try again.', 'warning');
+        pushToast('Videos must be 10 seconds or shorter. Please trim the video and try again.', 'warning');
         return;
       }
     }
@@ -979,7 +979,7 @@ export const SharedUploadPanel: React.FC<SharedUploadPanelProps> = ({
             <div>
               <div className="flex items-center justify-between gap-2 mb-1">
                 <label className="block text-xs font-bold">
-                  Canvas Background Video (Optional · Muted Loop)
+                  Music Visual Video (Optional · Muted Loop)
                 </label>
                 {upCanvasFile && (
                   <button
@@ -1006,7 +1006,7 @@ export const SharedUploadPanel: React.FC<SharedUploadPanelProps> = ({
                   if (!file) return;
                   const meta = await detectVideoMetadata(file);
                   if (!meta) {
-                    pushToast('We could not read this Canvas video. Please choose a valid MP4 or WebM video.', 'warning');
+                    pushToast('We could not read this video. Please choose a valid MP4 or WebM video.', 'warning');
                     return;
                   }
                   if (meta.duration > MAX_CANVAS_DURATION_SECONDS + 0.15) {
@@ -1019,8 +1019,8 @@ export const SharedUploadPanel: React.FC<SharedUploadPanelProps> = ({
               />
               <p className="text-[10px] text-zinc-500 dark:text-[#B3B3B3] mt-1">
                 {upCanvasFile
-                  ? `Selected Canvas video: ${upCanvasFile.name}`
-                  : 'Optional muted looping MP4 / WebM Canvas, maximum 10 seconds. Vertical 9:16 video is recommended for the expanded music player.'}
+                  ? 'Video selected'
+                  : 'Optional muted looping MP4 / WebM video, maximum 10 seconds. Vertical 9:16 video is recommended for the expanded music player.'}
               </p>
             </div>
           )}
@@ -1058,8 +1058,8 @@ export const SharedUploadPanel: React.FC<SharedUploadPanelProps> = ({
               )}
               {upCanvasFile && previewUrls.canvas && (
                 <div className="space-y-1.5">
-                  <p className="text-xs font-bold">Canvas background video · {upCanvasFile.name}</p>
-                  <video key={previewUrls.canvas} src={previewUrls.canvas} controls playsInline muted loop preload="metadata" className="w-full max-h-48 rounded-xl bg-black" />
+                  <p className="text-xs font-bold">Video preview</p>
+                  <video key={previewUrls.canvas} src={previewUrls.canvas} controls playsInline muted loop preload="auto" poster={previewUrls.cover || undefined} className="w-full max-h-48 rounded-xl bg-black" />
                 </div>
               )}
             </section>
@@ -1196,7 +1196,7 @@ export const SharedUploadPanel: React.FC<SharedUploadPanelProps> = ({
             primaryFile={upAudioFile}
             secondaryFile={upCoverFile}
           tertiaryFile={upCanvasFile}
-          tertiaryLabel="Canvas video"
+          tertiaryLabel="Music visual video"
             secondaryLabel={upMediaType === 'video' ? 'Poster' : 'Cover'}
             isUploading={uploading}
             overallPercent={uploadProgress}

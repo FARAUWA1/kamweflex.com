@@ -291,13 +291,7 @@ fun KamweflexFullScreenPlayer(
         modifier = Modifier.fillMaxSize()
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            if (track.resolvedCanvasUrl.isNotBlank()) {
-                CanvasLoopingVideoBackdrop(
-                    url = track.resolvedCanvasUrl,
-                    isPlaying = snapshot.isPlaying,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else if (track.resolvedCoverUrl.isNotBlank()) {
+            if (track.resolvedCoverUrl.isNotBlank()) {
                 AsyncImage(
                     model = track.resolvedCoverUrl,
                     contentDescription = null,
@@ -305,20 +299,13 @@ fun KamweflexFullScreenPlayer(
                     contentScale = ContentScale.Crop
                 )
             }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color(0xE0121212),
-                                Color(0xD6121212),
-                                Color(0xFA000000)
-                            )
-                        )
-                    )
-            )
-
+            if (track.resolvedCanvasUrl.isNotBlank()) {
+                CanvasLoopingVideoBackdrop(
+                    url = track.resolvedCanvasUrl,
+                    isPlaying = snapshot.isPlaying,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -883,6 +870,8 @@ private fun CanvasLoopingVideoBackdrop(
         factory = { ctx ->
             PlayerView(ctx).apply {
                 player = canvasPlayer
+                setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                setKeepContentOnPlayerReset(true)
                 useController = false
                 resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
             }
