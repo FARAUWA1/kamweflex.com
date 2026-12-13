@@ -74,6 +74,25 @@ val KAMWEFLEX_GENRES: List<String> = listOf(
     "Spoken Word"
 )
 
+private fun normalizeKamweflexGenre(value: String): String =
+    value.lowercase(java.util.Locale.ROOT).replace(Regex("[^a-z0-9]+"), " ").trim()
+
+/** Main Traditional Music includes each named traditional subgenre as well as custom folk/cultural labels. */
+fun matchesKamweflexGenreFilter(trackGenre: String, selectedGenre: String): Boolean {
+    val genre = normalizeKamweflexGenre(trackGenre)
+    val selected = normalizeKamweflexGenre(selectedGenre)
+    if (selected.isBlank() || selected == "all") return true
+    if (genre == selected) return true
+    if (selected != "traditional music") return false
+    if (genre.contains("traditional") || genre.contains("cultural") || genre.contains("folk")) return true
+
+    val traditionalSubgenres = KAMWEFLEX_GENRES
+        .filter { it != "Traditional Music" && it.contains("Traditional", ignoreCase = true) }
+        .map { normalizeKamweflexGenre(it).removeSuffix(" traditional").trim() }
+        .filter { it.isNotBlank() }
+    return traditionalSubgenres.any { genre == it || genre.startsWith(it + " ") }
+}
+
 data class KaraokeWordTiming(
     val text: String,
     val startMs: Long,
