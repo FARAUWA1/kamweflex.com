@@ -13716,7 +13716,37 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           if (existingServerTrack && existingServerTrack.exists()) {
             const existingData = existingServerTrack.data() as Track;
             if (existingData.uploaderId === authUid) {
-              const recoveredTrack = { ...existingData, id } as Track;
+              // A previous interrupted attempt may have saved the audio release before its
+              // optional Canvas upload finished. Never report a retry as complete until the
+              // newly uploaded Canvas URL is attached to the existing release and verified.
+              let recoveredData = existingData;
+              if (
+                resolvedCanvasVideoUrl &&
+                String(existingData.canvasVideoUrl || '').trim() !== resolvedCanvasVideoUrl
+              ) {
+                try {
+                  await updateDoc(doc(db, 'tracks', id), {
+                    canvasVideoUrl: resolvedCanvasVideoUrl,
+                    updatedAt: serverTimestamp(),
+                  });
+                  const verifiedCanvasTrack = await getDocFromServer(doc(db, 'tracks', id));
+                  if (
+                    !verifiedCanvasTrack.exists() ||
+                    String(verifiedCanvasTrack.data().canvasVideoUrl || '').trim() !== resolvedCanvasVideoUrl
+                  ) {
+                    return failWith(
+                      'The Canvas video uploaded, but Kamweflex could not confirm its attachment to this release. Your files are preserved; please retry.'
+                    );
+                  }
+                  recoveredData = verifiedCanvasTrack.data() as Track;
+                } catch {
+                  return failWith(
+                    'The music release is saved, but its Canvas video could not be attached yet. Your uploaded files are preserved; please retry.'
+                  );
+                }
+              }
+
+              const recoveredTrack = { ...recoveredData, id } as Track;
               setCloudTracks((prev) => {
                 const updated = [recoveredTrack, ...prev.filter((t) => t.id !== id)];
                 persistCachedApprovedTracks(updated.filter((t) => t.status === 'approved'));
@@ -13724,7 +13754,9 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               });
               setShowUploadModal(false);
               pushToast(
-                `"${recoveredTrack.title}" was already saved on Kamweflex cloud! Catalog synced safely without duplicate charges.`,
+                resolvedCanvasVideoUrl
+                  ? `"${recoveredTrack.title}" and its Canvas video are saved on Kamweflex cloud without duplicate charges.`
+                  : `"${recoveredTrack.title}" was already saved on Kamweflex cloud! Catalog synced safely without duplicate charges.`,
                 'success'
               );
               return true;
