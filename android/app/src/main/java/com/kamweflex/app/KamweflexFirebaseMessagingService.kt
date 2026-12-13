@@ -15,26 +15,32 @@ class KamweflexFirebaseMessagingService : FirebaseMessagingService() {
 
     override fun onNewToken(token: String) {
         super.onNewToken(token)
-        val uid = KamweflexFirebase.auth.currentUser?.uid ?: return
-        if (token.isBlank()) return
-        val deviceId = "android_${android.os.Build.MODEL.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(36)}"
-        KamweflexFirebase.db.collection("users").document(uid)
-            .collection("devices").document(deviceId)
-            .set(
-                mapOf(
-                    "deviceId" to deviceId,
-                    "uid" to uid,
-                    "fcmToken" to token,
-                    "platform" to "android",
-                    "enabled" to true,
-                    "newReleases" to true,
-                    "announcements" to true,
-                    "messages" to true,
-                    "accountUpdates" to true,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                ),
-                com.google.firebase.firestore.SetOptions.merge()
-            )
+        persistToken(token)
+    }
+
+    companion object {
+        fun persistToken(token: String) {
+            val uid = KamweflexFirebase.auth.currentUser?.uid ?: return
+            if (token.isBlank()) return
+            val deviceId = "android_${android.os.Build.MODEL.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(36)}"
+            KamweflexFirebase.db.collection("users").document(uid)
+                .collection("devices").document(deviceId)
+                .set(
+                    mapOf(
+                        "deviceId" to deviceId,
+                        "uid" to uid,
+                        "fcmToken" to token,
+                        "platform" to "android",
+                        "enabled" to true,
+                        "newReleases" to true,
+                        "announcements" to true,
+                        "messages" to true,
+                        "accountUpdates" to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ),
+                    com.google.firebase.firestore.SetOptions.merge()
+                )
+        }
     }
 
     override fun onMessageReceived(message: RemoteMessage) {

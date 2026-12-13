@@ -13,6 +13,7 @@ import com.google.android.gms.auth.api.signin.GoogleSignIn
 import com.google.android.gms.auth.api.signin.GoogleSignInClient
 import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.android.gms.common.api.ApiException
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.messaging.FirebaseMessaging
 import com.kamweflex.app.ui.KamweflexAppRoot
 
@@ -25,6 +26,9 @@ import com.kamweflex.app.ui.KamweflexAppRoot
 class MainActivity : ComponentActivity() {
 
     private val viewModel: KamweflexViewModel by viewModels()
+    private val authStateListener = FirebaseAuth.AuthStateListener { auth ->
+        if (auth.currentUser != null) refreshFcmToken()
+    }
     private var googleSignInClient: GoogleSignInClient? = null
 
     private val notificationPermissionLauncher =
@@ -72,6 +76,7 @@ class MainActivity : ComponentActivity() {
         )
 
         KamweflexFirebase.ensureInitialized(applicationContext)
+        KamweflexFirebase.auth.addAuthStateListener(authStateListener)
         KamweflexMediaCache.ensureInitialized(applicationContext)
         KamweflexPlaybackBus.connect(applicationContext)
 
@@ -102,6 +107,11 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIntentNavigation(intent)
+    }
+
+    override fun onDestroy() {
+        KamweflexFirebase.auth.removeAuthStateListener(authStateListener)
+        super.onDestroy()
     }
 
     override fun onResume() {
@@ -171,6 +181,9 @@ class MainActivity : ComponentActivity() {
     private fun refreshFcmToken() {
         runCatching {
             FirebaseMessaging.getInstance().token
+                .addOnSuccessListener { token ->
+                    KamweflexFirebaseMessagingService.persistToken(token)
+                }
         }
     }
 }
