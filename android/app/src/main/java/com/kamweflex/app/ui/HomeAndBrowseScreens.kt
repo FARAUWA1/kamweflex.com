@@ -664,7 +664,6 @@ fun HomeScreen(
                         derivedStateOf {
                             val layout = canvasListState.layoutInfo
                             val viewportCenter = (layout.viewportStartOffset + layout.viewportEndOffset) / 2
-                            val viewportWidth = layout.viewportEndOffset - layout.viewportStartOffset
                             val nearest = layout.visibleItemsInfo.minByOrNull { item ->
                                 abs((item.offset + item.size / 2) - viewportCenter)
                             }
