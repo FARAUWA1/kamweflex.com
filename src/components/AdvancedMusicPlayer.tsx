@@ -298,7 +298,7 @@ export const AdvancedMusicPlayer: React.FC = () => {
     showInlineKaraoke && currentTrack && currentTrackHasAnyLyrics
   );
   const shouldLoadCanvasVideo = Boolean(
-    playerExpanded && !canvasLyricsBackdropActive && rawCanvasVideoUrl
+    playerExpanded && rawCanvasVideoUrl
   );
 
   useEffect(() => {
@@ -343,7 +343,6 @@ export const AdvancedMusicPlayer: React.FC = () => {
 
     const shouldPlay = Boolean(
       playerExpanded &&
-        !canvasLyricsBackdropActive &&
         resolvedCanvasUrl &&
         !canvasVideoFailed &&
         isPlaying
@@ -365,7 +364,6 @@ export const AdvancedMusicPlayer: React.FC = () => {
     };
   }, [
     playerExpanded,
-    canvasLyricsBackdropActive,
     resolvedCanvasUrl,
     canvasVideoFailed,
     isPlaying,
@@ -1059,7 +1057,7 @@ export const AdvancedMusicPlayer: React.FC = () => {
           } text-white flex flex-col overflow-hidden ${expandedMotionClass}`}
         >
           {/* Optional Muted Looping Canvas Background Video (Expanded Player Artwork View Only) */}
-          {!isLyricsBackdropActive && resolvedCanvasUrl && !canvasVideoFailed && (
+          {resolvedCanvasUrl && !canvasVideoFailed && (
             <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden bg-[#121212]" aria-hidden="true">
               <video
                 ref={canvasVideoRef}
@@ -1098,7 +1096,7 @@ export const AdvancedMusicPlayer: React.FC = () => {
           )}
 
           {/* Full-Bleed Actual Song Cover Art Behind Lyrics (Clear, Original Colors, Neutral Dark Scrim) */}
-          {isLyricsBackdropActive && (
+          {isLyricsBackdropActive && !rawCanvasVideoUrl && (
             <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden bg-[#121212]" aria-hidden="true">
               <ResilientImage
                 key={`player-lyrics-bg-${activeTrack.id}-${activeCoverSrc}`}
@@ -1319,7 +1317,7 @@ export const AdvancedMusicPlayer: React.FC = () => {
             <div className="min-h-full max-w-xl w-full mx-auto px-5 sm:px-8 py-2 pb-[max(1rem,env(safe-area-inset-bottom))] flex flex-col justify-between gap-3">
               {/* Centered Large Square Artwork (Or Full-Bleed Cover-Backed Lyrics Stage when toggled) */}
               <div className="flex-1 flex flex-col items-center justify-center my-auto gap-3 min-h-0 w-full">
-                {!isLyricsBackdropActive ? (
+                {!isLyricsBackdropActive && !rawCanvasVideoUrl ? (
                   <div className="relative shrink-0">
                     <div className="absolute -inset-3 rounded-3xl bg-gradient-to-tr from-[#1DB954]/25 via-[#1ED760]/15 to-[#FFD000]/25 blur-2xl opacity-75" />
                     <ResilientImage
@@ -1332,7 +1330,7 @@ export const AdvancedMusicPlayer: React.FC = () => {
                       className="relative w-[min(72vw,290px)] h-[min(72vw,290px)] sm:w-64 sm:h-64 md:w-72 md:h-72 max-h-[38dvh] aspect-square rounded-2xl object-cover shadow-2xl border border-[#282828]"
                     />
                   </div>
-                ) : (
+                ) : isLyricsBackdropActive ? (
                   <div className="relative w-full flex-1 flex flex-col justify-center min-h-[220px] max-h-[44dvh] my-1 overflow-hidden">
                     <div className="relative z-10 flex items-center justify-between px-1 pb-2 text-xs font-bold shrink-0">
                       <span className="text-[#1DB954] drop-shadow-[0_1px_6px_rgba(0,0,0,0.95)]">
@@ -1425,7 +1423,7 @@ export const AdvancedMusicPlayer: React.FC = () => {
                       );
                     })()}
                   </div>
-                )}
+                ) : null}
               </div>
 
               {/* Left-Aligned Title + Clickable Artist + Right Spotify Green Save Button */}
