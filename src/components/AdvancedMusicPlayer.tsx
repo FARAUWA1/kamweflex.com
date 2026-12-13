@@ -1423,7 +1423,7 @@ export const AdvancedMusicPlayer: React.FC = () => {
                       );
                     })()}
                   </div>
-                )}
+                ) : null}
               </div>
 
               {/* Left-Aligned Title + Clickable Artist + Right Spotify Green Save Button */}
