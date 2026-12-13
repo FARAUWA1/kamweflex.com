@@ -319,7 +319,7 @@ fun KamweflexFullScreenPlayer(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    IconButton(onClick = onCollapse) {
+                    IconButton(onClick = onCollapse, modifier = Modifier.clip(CircleShape).background(Color(0xB8000000))) {
                         Icon(
                             Icons.Default.KeyboardArrowDown,
                             contentDescription = "Minimize Player",
@@ -354,7 +354,7 @@ fun KamweflexFullScreenPlayer(
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (hasAnyLyrics) {
-                            IconButton(onClick = { showLyricsView = !showLyricsView }) {
+                            IconButton(onClick = { showLyricsView = !showLyricsView }, modifier = Modifier.clip(CircleShape).background(Color(0xB8000000))) {
                                 Icon(
                                     Icons.Default.Lyrics,
                                     contentDescription = "Toggle Lyrics",
@@ -362,7 +362,7 @@ fun KamweflexFullScreenPlayer(
                                 )
                             }
                         }
-                        IconButton(onClick = { showQueueSheet = !showQueueSheet }) {
+                        IconButton(onClick = { showQueueSheet = !showQueueSheet }, modifier = Modifier.clip(CircleShape).background(Color(0xB8000000))) {
                             Icon(
                                 Icons.Default.QueueMusic,
                                 contentDescription = "Up Next Queue",
@@ -711,18 +711,22 @@ fun KamweflexFullScreenPlayer(
 
                 // Spotify-exact transport controls: White circular center Play/Pause button
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color(0xB8000000))
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    IconButton(onClick = { KamweflexPlaybackBus.toggleShuffle() }) {
+                    IconButton(onClick = { KamweflexPlaybackBus.toggleShuffle() }, modifier = Modifier.clip(CircleShape).background(Color(0xFF292929))) {
                         Icon(
                             Icons.Default.Shuffle,
                             contentDescription = "Shuffle",
                             tint = if (snapshot.shuffleEnabled) palette.primaryAccent else Color(0xFFB3B3B3)
                         )
                     }
-                    IconButton(onClick = { KamweflexPlaybackBus.skipPrev() }) {
+                    IconButton(onClick = { KamweflexPlaybackBus.skipPrev() }, modifier = Modifier.clip(CircleShape).background(Color(0xFF292929))) {
                         Icon(
                             Icons.Default.SkipPrevious,
                             contentDescription = "Previous",
@@ -753,7 +757,7 @@ fun KamweflexFullScreenPlayer(
                             )
                         }
                     }
-                    IconButton(onClick = { KamweflexPlaybackBus.skipNext() }) {
+                    IconButton(onClick = { KamweflexPlaybackBus.skipNext() }, modifier = Modifier.clip(CircleShape).background(Color(0xFF292929))) {
                         Icon(
                             Icons.Default.SkipNext,
                             contentDescription = "Next",
@@ -761,7 +765,7 @@ fun KamweflexFullScreenPlayer(
                             modifier = Modifier.size(36.dp)
                         )
                     }
-                    IconButton(onClick = { KamweflexPlaybackBus.cycleRepeatMode() }) {
+                    IconButton(onClick = { KamweflexPlaybackBus.cycleRepeatMode() }, modifier = Modifier.clip(CircleShape).background(Color(0xFF292929))) {
                         Icon(
                             if (snapshot.repeatMode == RepeatMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
                             contentDescription = "Repeat",
@@ -773,7 +777,11 @@ fun KamweflexFullScreenPlayer(
                 Spacer(Modifier.height(6.dp))
 
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0xB8000000))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
