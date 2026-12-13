@@ -36,7 +36,7 @@ jobs:
         with:
           node-version: 22
       - name: Install isolated rules-test dependency
-        run: npm install --no-save --no-package-lock @firebase/rules-unit-testing
+        run: npm install --no-save --no-package-lock --legacy-peer-deps @firebase/rules-unit-testing
       - name: Run Firestore Rules Emulator security tests
         run: |
           npx --yes firebase-tools@14 emulators:exec \
