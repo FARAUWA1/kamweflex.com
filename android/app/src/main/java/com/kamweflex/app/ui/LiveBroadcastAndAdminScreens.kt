@@ -13,7 +13,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -356,8 +355,8 @@ fun LiveTvScreen(
                     .background(Color(0xFF050505))
                     .pointerInput(room.id) {
                         awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
-                            val released = waitForUpOrCancellation(requireUnconsumed = false)
+                            awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                            val released = waitForUpOrCancellation(pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
                             if (released != null) triggerHeartBurst(room)
                         }
                     }
