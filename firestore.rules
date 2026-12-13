@@ -135,33 +135,8 @@ service cloud.firestore {
       );
     }
 
-    function canUploaderCreateTrack(u, uAfter) {
-      return u.status == 'active' && (
-        u.role == 'artist' ||
-        ('freeUploadAllowed' in u && u.freeUploadAllowed == true) ||
-        ('freePremiumUpload' in u && u.freePremiumUpload == true) ||
-        (
-          'freePremiumUploadSlots' in u &&
-          u.freePremiumUploadSlots is number &&
-          u.freePremiumUploadSlots > 0 &&
-          uAfter.freePremiumUploadSlots == u.freePremiumUploadSlots - 1
-        )
-      );
-    }
 
-    function matchesUserTxAfter(txData, userId, txType, uIn, uEx) {
-      return txData.userId == userId &&
-        txData.type == txType &&
-        txData.status == 'completed' &&
-        asFloat(uIn.kmCoins) == asFloat(uEx.kmCoins) + asFloat(txData.amountCoins);
-    }
 
-    function matchesRelatedSyncTx(txData, uid, amountCoins) {
-      return txData.userId == uid &&
-        txData.type == 'ai_lyrics_sync' &&
-        txData.status == 'completed' &&
-        asFloat(amountCoins) == asFloat(txData.amountCoins);
-    }
 
     function existingOrZero(d, k) {
       return k in d ? asFloat(d[k]) : 0.0;
@@ -951,6 +926,12 @@ service cloud.firestore {
 
     // 2. /users/{userId} (Public Profile - Zero PII)
     match /users/{userId} {
+      function matchesUserTxAfter(txData, userId, txType, uIn, uEx) {
+        return txData.userId == userId &&
+          txData.type == txType &&
+          txData.status == 'completed' &&
+          asFloat(uIn.kmCoins) == asFloat(uEx.kmCoins) + asFloat(txData.amountCoins);
+      }
   function isValidUserFavorite(data) {
   return data.keys().hasAll(['uid', 'trackId', 'createdAt']) &&
   data.keys().hasOnly(['uid', 'trackId', 'createdAt']) &&
@@ -1273,6 +1254,19 @@ service cloud.firestore {
 
     // 3. /tracks/{trackId} (Audio Songs & Music Videos)
     match /tracks/{trackId} {
+      function canUploaderCreateTrack(u, uAfter) {
+        return u.status == 'active' && (
+          u.role == 'artist' ||
+          ('freeUploadAllowed' in u && u.freeUploadAllowed == true) ||
+          ('freePremiumUpload' in u && u.freePremiumUpload == true) ||
+          (
+            'freePremiumUploadSlots' in u &&
+            u.freePremiumUploadSlots is number &&
+            u.freePremiumUploadSlots > 0 &&
+            uAfter.freePremiumUploadSlots == u.freePremiumUploadSlots - 1
+          )
+        );
+      }
   function isValidTrack(data) {
   return data.keys().hasAll([
   'id', 'title', 'artistName', 'genre',
@@ -1437,6 +1431,12 @@ service cloud.firestore {
 
     // 4. /transactions/{txId}
     match /transactions/{txId} {
+      function matchesRelatedSyncTx(txData, uid, amountCoins) {
+        return txData.userId == uid &&
+          txData.type == 'ai_lyrics_sync' &&
+          txData.status == 'completed' &&
+          asFloat(amountCoins) == asFloat(txData.amountCoins);
+      }
       allow get: if isSignedIn() && isValidId(txId) && (resource == null || existing().userId == request.auth.uid || ('recipientId' in existing() && existing().recipientId == request.auth.uid) || isAdmin());
       allow list: if isSignedIn() && (existing().userId == request.auth.uid || ('recipientId' in existing() && existing().recipientId == request.auth.uid) || isSuperAdminEmail() || isInAdminAcl(existing()));
 
