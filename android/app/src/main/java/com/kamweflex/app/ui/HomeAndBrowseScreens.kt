@@ -8,6 +8,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -32,6 +34,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -89,6 +92,7 @@ import com.kamweflex.app.UserPlaylist
 import com.kamweflex.app.formatCompactCount
 import com.kamweflex.app.matchesKamweflexGenreFilter
 import java.util.Calendar
+import kotlin.math.abs
 import kotlinx.coroutines.launch
 
 private val HOME_GENRE_FILTERS = listOf("All") + KAMWEFLEX_GENRES
@@ -98,6 +102,7 @@ private fun CanvasMusicPreviewCard(
     track: Track,
     isActive: Boolean,
     isPlaying: Boolean,
+    isPreviewActive: Boolean,
     onPlay: () -> Unit,
     palette: KamweflexPalette
 ) {
@@ -111,23 +116,26 @@ private fun CanvasMusicPreviewCard(
                 setMediaItem(MediaItem.fromUri(previewUrl))
                 repeatMode = Player.REPEAT_MODE_ONE
                 volume = 0f
-                playWhenReady = true
+                playWhenReady = false
                 prepare()
             }
+        }
+        LaunchedEffect(isPreviewActive, previewPlayer) {
+            previewPlayer.playWhenReady = isPreviewActive
         }
         DisposableEffect(previewPlayer) {
             onDispose { previewPlayer.release() }
         }
         Column(
             modifier = Modifier
-                .width(232.dp)
+                .width(156.dp)
                 .clip(RoundedCornerShape(14.dp))
                 .background(palette.surface)
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(142.dp)
+                    .height(278.dp)
                     .background(palette.surfaceElevated)
             ) {
                 if (track.resolvedCoverUrl.isNotBlank()) {
@@ -152,7 +160,7 @@ private fun CanvasMusicPreviewCard(
                             setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
                             setKeepContentOnPlayerReset(true)
                             useController = false
-                            resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                            resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
                             layoutParams = ViewGroup.LayoutParams(
                                 ViewGroup.LayoutParams.MATCH_PARENT,
                                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -643,7 +651,18 @@ fun HomeScreen(
                         )
                     }
                     Spacer(Modifier.height(8.dp))
+                    val canvasListState = rememberLazyListState()
+                    val centeredCanvasKey by remember(canvasListState) {
+                        derivedStateOf {
+                            val layout = canvasListState.layoutInfo
+                            val viewportCenter = (layout.viewportStartOffset + layout.viewportEndOffset) / 2
+                            layout.visibleItemsInfo.minByOrNull { item ->
+                                abs((item.offset + item.size / 2) - viewportCenter)
+                            }?.key?.toString()
+                        }
+                    }
                     LazyRow(
+                        state = canvasListState,
                         contentPadding = PaddingValues(horizontal = 14.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -652,6 +671,7 @@ fun HomeScreen(
                                 track = track,
                                 isActive = playerSnapshot.currentTrack?.id == track.id,
                                 isPlaying = playerSnapshot.isPlaying,
+                                isPreviewActive = centeredCanvasKey == "canvas_music_${track.id}",
                                 onPlay = { vm.playTrack(track, expandPlayer = true) },
                                 palette = palette
                             )
