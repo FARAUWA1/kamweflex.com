@@ -374,7 +374,27 @@ object KamweflexMediaVault {
             )
         } catch (t: Throwable) {
             if (manifestCreated) {
-                runCatching { manifestRef.delete().await() }
+                // Firestore does not cascade-delete subcollections. Remove this uploader's
+                // partial chunks before deleting the uploading manifest, otherwise failed
+                // uploads leave orphaned binary documents behind permanently.
+                runCatching {
+                    val partialChunks = manifestRef.collection("chunks")
+                        .whereEqualTo("uploaderId", uploaderUid)
+                        .get()
+                        .await()
+                    if (partialChunks.documents.isNotEmpty()) {
+                        val cleanupBatch = db.batch()
+                        partialChunks.documents.forEach { cleanupBatch.delete(it.reference) }
+                        cleanupBatch.commit().await()
+                    }
+                    manifestRef.delete().await()
+                }.onFailure { cleanupError ->
+                    android.util.Log.w(
+                        "KamweflexVault",
+                        "Could not fully clean partial upload $mediaId after failure.",
+                        cleanupError
+                    )
+                }
             }
             Result.failure(t)
         } finally {

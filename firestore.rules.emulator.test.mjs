@@ -3,15 +3,22 @@ import test, { after, before, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import {
   assertFails,
+  assertSucceeds,
   initializeTestEnvironment,
 } from "@firebase/rules-unit-testing";
 import {
+  Bytes,
+  collection,
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
+  query,
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
+  writeBatch,
 } from "firebase/firestore";
 
 const PROJECT_ID = "demo-kamweflex-rules";
@@ -117,4 +124,93 @@ test("unauthenticated clients cannot alter track counters or coin earnings", asy
     kmCoinsEarned: 50000,
     updatedAt: serverTimestamp(),
   }));
+});
+
+
+test("artists can clean up only their own partial Media Vault chunks before deleting an uploading manifest", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "mediaFiles/med_tracks_partial_1"), {
+      id: "med_tracks_partial_1",
+      folder: "tracks",
+      fileName: "partial.mp3",
+      mimeType: "audio/mpeg",
+      sizeBytes: 1024,
+      chunkCount: 2,
+      status: "uploading",
+      uploaderId: "artist_1",
+      storagePath: "firestore://mediaFiles/med_tracks_partial_1",
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    for (let index = 0; index < 2; index += 1) {
+      await setDoc(doc(db, `mediaFiles/med_tracks_partial_1/chunks/chunk_${index}`), {
+        mediaId: "med_tracks_partial_1",
+        index,
+        byteLength: 4,
+        uploaderId: "artist_1",
+        data: Bytes.fromUint8Array(Uint8Array.from([1, 2, 3, 4])),
+        createdAt: new Date(),
+      });
+    }
+  });
+
+  const artist = testEnv.authenticatedContext("artist_1", {
+    email: "artist1@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  });
+  const db = artist.firestore();
+  const manifestRef = doc(db, "mediaFiles/med_tracks_partial_1");
+  const chunksQuery = query(
+    collection(db, "mediaFiles/med_tracks_partial_1/chunks"),
+    where("uploaderId", "==", "artist_1")
+  );
+  const chunksSnapshot = await assertSucceeds(getDocs(chunksQuery));
+  assert.equal(chunksSnapshot.size, 2);
+
+  const batch = writeBatch(db);
+  chunksSnapshot.docs.forEach((chunk) => batch.delete(chunk.ref));
+  await assertSucceeds(batch.commit());
+  await assertSucceeds(deleteDoc(manifestRef));
+});
+
+test("another artist cannot list or delete someone else's partial Media Vault chunks", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "mediaFiles/med_tracks_partial_2"), {
+      id: "med_tracks_partial_2",
+      folder: "tracks",
+      fileName: "partial.mp3",
+      mimeType: "audio/mpeg",
+      sizeBytes: 1024,
+      chunkCount: 1,
+      status: "uploading",
+      uploaderId: "artist_1",
+      storagePath: "firestore://mediaFiles/med_tracks_partial_2",
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    await setDoc(doc(db, "mediaFiles/med_tracks_partial_2/chunks/chunk_0"), {
+      mediaId: "med_tracks_partial_2",
+      index: 0,
+      byteLength: 4,
+      uploaderId: "artist_1",
+      data: Bytes.fromUint8Array(Uint8Array.from([1, 2, 3, 4])),
+      createdAt: new Date(),
+    });
+  });
+
+  const otherArtist = testEnv.authenticatedContext("artist_2", {
+    email: "artist2@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  });
+  const db = otherArtist.firestore();
+  const chunksQuery = query(
+    collection(db, "mediaFiles/med_tracks_partial_2/chunks"),
+    where("uploaderId", "==", "artist_1")
+  );
+  await assertFails(getDocs(chunksQuery));
+  await assertFails(deleteDoc(doc(db, "mediaFiles/med_tracks_partial_2/chunks/chunk_0")));
 });
