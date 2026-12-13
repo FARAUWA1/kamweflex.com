@@ -1,0 +1,47 @@
+name: Validate KamweFlex Firestore Rules
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'firestore.rules'
+      - 'firebase.json'
+      - 'firestore.rules.emulator.test.mjs'
+      - 'firebase.rules-test.json'
+      - '.github/workflows/firestore-rules-validation.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'firestore.rules'
+      - 'firebase.json'
+      - 'firestore.rules.emulator.test.mjs'
+      - 'firebase.rules-test.json'
+      - '.github/workflows/firestore-rules-validation.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  firestore-rules-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install isolated rules-test dependency
+        run: npm install --no-save --no-package-lock --legacy-peer-deps @firebase/rules-unit-testing
+      - name: Run Firestore Rules Emulator security tests
+        run: |
+          npx --yes firebase-tools@14 emulators:exec \
+            --only firestore \
+            --project demo-kamweflex-rules \
+            --config firebase.rules-test.json \
+            --non-interactive \
+            "node --test firestore.rules.emulator.test.mjs"
