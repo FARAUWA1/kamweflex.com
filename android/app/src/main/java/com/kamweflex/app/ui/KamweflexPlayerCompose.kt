@@ -305,20 +305,6 @@ fun KamweflexFullScreenPlayer(
                     contentScale = ContentScale.Crop
                 )
             }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color(0xE0121212),
-                                Color(0xD6121212),
-                                Color(0xFA000000)
-                            )
-                        )
-                    )
-            )
-
             Column(
                 modifier = Modifier
                     .fillMaxSize()
