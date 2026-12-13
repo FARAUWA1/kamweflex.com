@@ -252,6 +252,8 @@ fun ArtistStudioScreen(
     var pickedCanvasUri by remember { mutableStateOf<Uri?>(null) }
     var uploading by remember { mutableStateOf(false) }
     var uploadProgress by remember { mutableIntStateOf(0) }
+    var uploadErrorMessage by remember { mutableStateOf("") }
+    val uploadAttemptGuard = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
 
     // Karaoke Studio State
     var selectedKaraokeTrackId by remember(myAudioReleases) {
@@ -892,6 +894,15 @@ fun ArtistStudioScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
                         Spacer(Modifier.height(12.dp))
+                        if (uploadErrorMessage.isNotBlank()) {
+                            Text(
+                                text = uploadErrorMessage,
+                                color = Color(0xFFDC2626),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(Modifier.height(8.dp))
+                        }
                         if (uploading) {
                             LinearProgressIndicator(
                                 progress = { uploadProgress / 100f },
@@ -908,10 +919,15 @@ fun ArtistStudioScreen(
                             )
                         }
                         Button(
-                            enabled = canSubmitUpload && !uploading && title.isNotBlank() && pickedMediaUri != null,
+                            enabled = canSubmitUpload && !uploading && !uploadAttemptGuard.get() && title.isNotBlank() && pickedMediaUri != null,
                             shape = RoundedCornerShape(50),
                             onClick = {
-                                val uri = pickedMediaUri ?: return@Button
+                                if (!uploadAttemptGuard.compareAndSet(false, true)) return@Button
+                                val uri = pickedMediaUri ?: run {
+                                    uploadAttemptGuard.set(false)
+                                    return@Button
+                                }
+                                uploadErrorMessage = ""
                                 uploading = true
                                 uploadProgress = 0
                                 vm.submitArtistUpload(
@@ -928,9 +944,15 @@ fun ArtistStudioScreen(
                                     canvasUri = pickedCanvasUri,
                                     autoDistribute = autoDistribute,
                                     onProgress = { progress -> uploadProgress = progress.coerceIn(0, 100) }
-                                ) { ok, _ ->
+                                ) { ok, message ->
+                                    uploadAttemptGuard.set(false)
                                     uploading = false
-                                    if (ok) uploadProgress = 100
+                                    if (ok) {
+                                        uploadErrorMessage = ""
+                                        uploadProgress = 100
+                                    } else {
+                                        uploadErrorMessage = message.ifBlank { "Upload failed. Your selected files are still available. Tap Retry Upload to try again." }
+                                    }
                                     if (ok) {
                                         title = ""
                                         featuring = ""
@@ -954,7 +976,7 @@ fun ArtistStudioScreen(
                             } else {
                                 Icon(Icons.Default.CloudUpload, null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text("Publish Release", fontWeight = FontWeight.ExtraBold)
+                                Text(if (uploadErrorMessage.isNotBlank()) "Retry Upload" else "Publish Release", fontWeight = FontWeight.ExtraBold)
                             }
                         }
                     }
