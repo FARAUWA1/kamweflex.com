@@ -347,15 +347,21 @@ class KamweflexRepository(
 
         publicRegistrations += db.collection("liveBroadcasts")
             .whereEqualTo("status", "ended")
+            .orderBy("endedAtMs", Query.Direction.DESCENDING)
+            .limit(250)
             .addSnapshotListener { snap, error ->
                 if (error != null || snap == null) {
                     if (error != null) _recentLiveBroadcasts.value = emptyList()
                     return@addSnapshotListener
                 }
+                // Keep the most recently completed session for each artist.
+                // Older sessions remain stored with their saved activity; they are
+                // simply not repeated in the Recent Lives feed.
                 _recentLiveBroadcasts.value = snap.documents
                     .mapNotNull { parseLiveBroadcast(it) }
                     .filter { it.endedAtMs > 0L || it.status == "ended" }
                     .sortedByDescending { it.endedAtMs }
+                    .distinctBy { it.artistId.ifBlank { it.id } }
             }
 
         publicRegistrations += db.collection("giftCatalog")
