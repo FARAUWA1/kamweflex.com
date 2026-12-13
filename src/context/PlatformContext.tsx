@@ -10024,6 +10024,41 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           return;
         }
 
+        // For browser playback, warm the paired visual stream before starting the song.
+        // The short fallback prevents a broken/slow visual file from blocking audio indefinitely.
+        if (!hasNativeBridge && track.canvasVideoUrl?.trim() && typeof document !== 'undefined') {
+          const visualSrc = await resolvePlayableMediaUrl(track.canvasVideoUrl).catch(() => '');
+          if (activePlayRequestIdRef.current !== playRequestId || playerDismissedRef.current) return;
+          if (visualSrc) {
+            const visualPreloader = document.createElement('video');
+            visualPreloader.muted = true;
+            visualPreloader.defaultMuted = true;
+            visualPreloader.playsInline = true;
+            visualPreloader.preload = 'auto';
+            visualPreloader.src = visualSrc;
+            await new Promise<void>((resolve) => {
+              let settled = false;
+              const finish = () => {
+                if (settled) return;
+                settled = true;
+                window.clearTimeout(timeoutId);
+                visualPreloader.removeEventListener('canplay', finish);
+                visualPreloader.removeEventListener('error', finish);
+                resolve();
+              };
+              const timeoutId = window.setTimeout(finish, 3500);
+              visualPreloader.addEventListener('canplay', finish, { once: true });
+              visualPreloader.addEventListener('error', finish, { once: true });
+              visualPreloader.load();
+              if (visualPreloader.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) finish();
+            });
+            visualPreloader.pause();
+            visualPreloader.removeAttribute('src');
+            visualPreloader.load();
+          }
+        }
+        if (activePlayRequestIdRef.current !== playRequestId || playerDismissedRef.current) return;
+
         let finalPlayableSrc = resolvedSrc;
         let lastPlayError: unknown = null;
         let playedOk = false;
