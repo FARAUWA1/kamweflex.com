@@ -426,7 +426,7 @@ export const VideosView: React.FC = () => {
   };
 
   const handleShareVideo = async (video: Track) => {
-    const shareUrl = `${window.location.origin}/?video=${encodeURIComponent(video.id)}`;
+    const shareUrl = `${window.location.origin}/?trackId=${encodeURIComponent(video.id)}`;
     const shareText = `Watch & download "${video.title}" HD Music Video by ${video.artistName} on kamweflex.com!`;
     if (navigator.share) {
       try {
