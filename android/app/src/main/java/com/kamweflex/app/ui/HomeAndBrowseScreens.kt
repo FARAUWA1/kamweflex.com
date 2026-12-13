@@ -1,5 +1,13 @@
 package com.kamweflex.app.ui
 
+import android.view.ViewGroup
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -83,6 +91,93 @@ import java.util.Calendar
 import kotlinx.coroutines.launch
 
 private val HOME_GENRE_FILTERS = listOf("All") + KAMWEFLEX_GENRES
+
+@Composable
+private fun CanvasMusicPreviewCard(
+    track: Track,
+    isActive: Boolean,
+    isPlaying: Boolean,
+    onPlay: () -> Unit,
+    palette: KamweflexPalette
+) {
+    val context = LocalContext.current
+    val previewUrl = track.resolvedCanvasUrl
+    androidx.compose.runtime.key(track.id, previewUrl) {
+        val previewPlayer = remember(previewUrl) {
+            ExoPlayer.Builder(context).build().apply {
+                setMediaItem(MediaItem.fromUri(previewUrl))
+                repeatMode = Player.REPEAT_MODE_ONE
+                volume = 0f
+                playWhenReady = true
+                prepare()
+            }
+        }
+        DisposableEffect(previewPlayer) {
+            onDispose { previewPlayer.release() }
+        }
+        Column(
+            modifier = Modifier
+                .width(232.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(palette.surface)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(142.dp)
+                    .background(palette.surfaceElevated)
+            ) {
+                AndroidView(
+                    factory = { viewContext ->
+                        PlayerView(viewContext).apply {
+                            player = previewPlayer
+                            useController = false
+                            resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                        }
+                    },
+                    update = { it.player = previewPlayer },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            Column(modifier = Modifier.padding(11.dp)) {
+                Text(
+                    text = track.title,
+                    color = palette.textPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = track.artistDisplay,
+                    color = palette.textMuted,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = onPlay,
+                    modifier = Modifier.fillMaxWidth().height(34.dp),
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isActive && isPlaying) palette.surfaceElevated else palette.primaryAccent,
+                        contentColor = if (isActive && isPlaying) palette.primaryAccent else Color.Black
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                ) {
+                    Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (isActive && isPlaying) "Playing" else "Listen now", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun HomeCatalogLoadingFlash(palette: KamweflexPalette) {
@@ -197,6 +292,13 @@ fun HomeScreen(
 
     // Spotlight is reserved for tracks explicitly selected as featured or trending.
     // Latest Releases remains the full approved catalog below, so the sections stay distinct.
+    val canvasMusicTracks = remember(audioTracks) {
+        audioTracks
+            .filter { it.resolvedCanvasUrl.isNotBlank() && !it.isVideo }
+            .distinctBy { it.id }
+            .take(8)
+    }
+
     val soundstageTracks = remember(audioTracks) {
         audioTracks
             .filter { it.isFeatured || it.isTrending }
@@ -490,6 +592,49 @@ fun HomeScreen(
                                 Spacer(Modifier.width(4.dp))
                                 Text("Play", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Canvas Music: muted looping visual previews paired with native ExoPlayer music playback.
+        if (canvasMusicTracks.isNotEmpty()) {
+            item {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(horizontal = 14.dp)) {
+                        Text(
+                            text = "KAMWEFLEX VISUALS",
+                            color = palette.primaryAccent,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 0.8.sp
+                        )
+                        Text(
+                            text = "Canvas Music",
+                            color = palette.textPrimary,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 18.sp
+                        )
+                        Text(
+                            text = "Music with looping visuals",
+                            color = palette.textMuted,
+                            fontSize = 11.sp
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(canvasMusicTracks, key = { "canvas_music_${it.id}" }) { track ->
+                            CanvasMusicPreviewCard(
+                                track = track,
+                                isActive = playerSnapshot.currentTrack?.id == track.id,
+                                isPlaying = playerSnapshot.isPlaying,
+                                onPlay = { vm.playTrack(track, expandPlayer = true) },
+                                palette = palette
+                            )
                         }
                     }
                 }
