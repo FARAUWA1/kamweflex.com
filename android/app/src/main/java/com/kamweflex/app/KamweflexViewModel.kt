@@ -1479,9 +1479,14 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         onDone: (Boolean, String) -> Unit
     ) {
         viewModelScope.launch {
-            val res = repository.uploadArtistRelease(
-                title, artistName, featuring, album, genre, lyrics, mediaType, isPremium, mediaUri, coverUri, canvasUri, onProgress
-            )
+            val res = try {
+                repository.uploadArtistRelease(
+                    title, artistName, featuring, album, genre, lyrics, mediaType, isPremium, mediaUri, coverUri, canvasUri, onProgress
+                )
+            } catch (t: Throwable) {
+                if (t is kotlinx.coroutines.CancellationException) throw t
+                Result.failure(t)
+            }
             if (res.isSuccess) {
                 val tr = res.getOrNull()!!
                 if (autoDistribute) {

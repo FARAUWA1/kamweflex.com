@@ -175,6 +175,7 @@ export const SharedUploadPanel: React.FC<SharedUploadPanelProps> = ({
   const [uploadSuccessMsg, setUploadSuccessMsg] = useState<string | null>(null);
 
   const uploadAbortRef = useRef<AbortController | null>(null);
+  const uploadInFlightRef = useRef(false);
   const uploadDraftRef = useRef<{
     trackId: string;
     mediaSig: string;
@@ -366,6 +367,8 @@ export const SharedUploadPanel: React.FC<SharedUploadPanelProps> = ({
     }
 
     const draft = uploadDraftRef.current;
+    if (uploadInFlightRef.current) return;
+    uploadInFlightRef.current = true;
     const abortCtrl = new AbortController();
     uploadAbortRef.current = abortCtrl;
     const mediaWeight = upCoverFile && activeCanvasFile ? 68 : upCoverFile || activeCanvasFile ? 82 : 96;
@@ -551,6 +554,7 @@ export const SharedUploadPanel: React.FC<SharedUploadPanelProps> = ({
       pushToast(errText, isCanceled ? 'warning' : 'error');
     } finally {
       uploadAbortRef.current = null;
+      uploadInFlightRef.current = false;
       setUploading(false);
     }
   };

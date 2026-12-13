@@ -163,7 +163,12 @@ export function matchesMusicStyleSection(item: Track, styleId: string, styleLabe
   if (g === sId || g === sLabel) return true;
   if (sId.includes('michika')) return g.includes('michika');
   if (sId === 'traditional music' || sLabel === 'traditional music') {
-    return g.includes('traditional') || g.includes('cultural') || g.includes('folk');
+    if (g.includes('traditional') || g.includes('cultural') || g.includes('folk')) return true;
+    const traditionalSubgenres = MUSIC_STYLES_LIST
+      .filter((style) => style.id.toLowerCase().includes('traditional') && style.id.toLowerCase() !== 'traditional music')
+      .map((style) => style.id.toLowerCase().replace(/\s+traditional(?:\s+music)?$/, '').trim())
+      .filter(Boolean);
+    return traditionalSubgenres.some((subgenre) => g === subgenre || g.startsWith(subgenre + ' '));
   }
   if (sId.includes('hit music') || sId.includes('naija')) {
     return g.includes('hit music') || g.includes('naija') || g === 'hits';

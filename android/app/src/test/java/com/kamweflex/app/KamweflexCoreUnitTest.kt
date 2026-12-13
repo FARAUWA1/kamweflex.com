@@ -119,6 +119,22 @@ class KamweflexCoreUnitTest {
     }
 
     @Test
+    fun traditionalMusicGenreFilter_aggregatesEveryConfiguredSubgenre() {
+        assertTrue(matchesKamweflexGenreFilter("Traditional Music", "Traditional Music"))
+        assertTrue(matchesKamweflexGenreFilter("Michika Traditional Music", "Traditional Music"))
+        assertTrue(matchesKamweflexGenreFilter("Michika", "Traditional Music"))
+        assertTrue(matchesKamweflexGenreFilter("Hausa Traditional", "Traditional Music"))
+        assertTrue(matchesKamweflexGenreFilter("Igbo", "Traditional Music"))
+        assertTrue(matchesKamweflexGenreFilter("Yoruba Traditional", "Traditional Music"))
+        assertTrue(matchesKamweflexGenreFilter("Efik/Ibibio Traditional", "Traditional Music"))
+        assertTrue(matchesKamweflexGenreFilter("Folk Music", "Traditional Music"))
+        assertFalse(matchesKamweflexGenreFilter("Afrobeats", "Traditional Music"))
+        assertFalse(matchesKamweflexGenreFilter("Gospel", "Traditional Music"))
+        assertTrue(matchesKamweflexGenreFilter("Hausa Traditional", "Hausa Traditional"))
+        assertTrue(matchesKamweflexGenreFilter("Afrobeats", "All"))
+    }
+
+    @Test
     fun genresAndLiveAndJumpModels_includeTraditionalAndNewFields() {
         assertTrue(KAMWEFLEX_GENRES.contains("Traditional Music"))
         assertTrue(KAMWEFLEX_GENRES.contains("Michika Traditional Music"))
