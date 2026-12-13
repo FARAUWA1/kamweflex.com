@@ -291,18 +291,19 @@ fun KamweflexFullScreenPlayer(
         modifier = Modifier.fillMaxSize()
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            if (track.resolvedCanvasUrl.isNotBlank()) {
-                CanvasLoopingVideoBackdrop(
-                    url = track.resolvedCanvasUrl,
-                    isPlaying = snapshot.isPlaying,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else if (track.resolvedCoverUrl.isNotBlank()) {
+            if (track.resolvedCoverUrl.isNotBlank()) {
                 AsyncImage(
                     model = track.resolvedCoverUrl,
                     contentDescription = null,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop
+                )
+            }
+            if (track.resolvedCanvasUrl.isNotBlank()) {
+                CanvasLoopingVideoBackdrop(
+                    url = track.resolvedCanvasUrl,
+                    isPlaying = snapshot.isPlaying,
+                    modifier = Modifier.fillMaxSize()
                 )
             }
             Column(
@@ -869,6 +870,8 @@ private fun CanvasLoopingVideoBackdrop(
         factory = { ctx ->
             PlayerView(ctx).apply {
                 player = canvasPlayer
+                setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                setKeepContentOnPlayerReset(true)
                 useController = false
                 resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
             }
