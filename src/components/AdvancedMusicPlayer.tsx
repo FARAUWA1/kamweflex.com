@@ -291,15 +291,13 @@ export const AdvancedMusicPlayer: React.FC = () => {
     }
   }, [currentTrack?.id, currentTrackHasAnyLyrics]);
 
-  // Lazy-load Canvas video only for the currently active expanded song (never in lyrics view or mini-player)
+  // Resolve the current track's visual media early so the player can begin loading it before expansion.
   const canvasTrack = currentTrack ?? renderedTrack;
   const rawCanvasVideoUrl = (canvasTrack?.canvasVideoUrl || '').trim();
   const canvasLyricsBackdropActive = Boolean(
     showInlineKaraoke && currentTrack && currentTrackHasAnyLyrics
   );
-  const shouldLoadCanvasVideo = Boolean(
-    playerExpanded && rawCanvasVideoUrl
-  );
+  const shouldLoadCanvasVideo = Boolean(rawCanvasVideoUrl);
 
   useEffect(() => {
     setCanvasVideoReady(false);
@@ -1083,14 +1081,7 @@ export const AdvancedMusicPlayer: React.FC = () => {
                   setCanvasVideoReady(false);
                   setCanvasVideoFailed(true);
                 }}
-                className={`w-full h-full object-cover object-center transition-opacity duration-500 ${
-                  canvasVideoReady ? 'opacity-100' : 'opacity-0'
-                }`}
-              />
-              <div
-                className={`absolute inset-0 bg-gradient-to-b from-black/60 via-black/40 to-black/80 transition-opacity duration-500 ${
-                  canvasVideoReady ? 'opacity-100' : 'opacity-0'
-                }`}
+                className="w-full h-full object-cover object-center opacity-100"
               />
             </div>
           )}
@@ -1113,7 +1104,7 @@ export const AdvancedMusicPlayer: React.FC = () => {
           )}
 
           {/* Subtle Beat-Synced Ambient Glow (Only in Artwork mode so lyric cover colors stay untouched) */}
-          {!isLyricsBackdropActive && (
+          {!isLyricsBackdropActive && !rawCanvasVideoUrl && (
             <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
               <div
                 ref={primaryGlowRef}
