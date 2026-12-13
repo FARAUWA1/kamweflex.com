@@ -168,7 +168,6 @@ export const AdvancedMusicPlayer: React.FC = () => {
   // Additive Spotify Canvas-style background video state (expanded player only, strictly muted & non-blocking)
   const canvasVideoRef = useRef<HTMLVideoElement | null>(null);
   const [resolvedCanvasUrl, setResolvedCanvasUrl] = useState<string>('');
-  const [canvasVideoReady, setCanvasVideoReady] = useState(false);
   const [canvasVideoFailed, setCanvasVideoFailed] = useState(false);
 
   const clearPendingCollapse = () => {
@@ -294,13 +293,9 @@ export const AdvancedMusicPlayer: React.FC = () => {
   // Resolve the current track's visual media early so the player can begin loading it before expansion.
   const canvasTrack = currentTrack ?? renderedTrack;
   const rawCanvasVideoUrl = (canvasTrack?.canvasVideoUrl || '').trim();
-  const canvasLyricsBackdropActive = Boolean(
-    showInlineKaraoke && currentTrack && currentTrackHasAnyLyrics
-  );
   const shouldLoadCanvasVideo = Boolean(rawCanvasVideoUrl);
 
   useEffect(() => {
-    setCanvasVideoReady(false);
     setCanvasVideoFailed(false);
     if (!shouldLoadCanvasVideo || !rawCanvasVideoUrl) {
       setResolvedCanvasUrl('');
@@ -1073,13 +1068,11 @@ export const AdvancedMusicPlayer: React.FC = () => {
                   el.muted = true;
                   el.defaultMuted = true;
                   el.volume = 0;
-                  setCanvasVideoReady(true);
                   if (isPlaying && el.paused) {
                     el.play()?.catch(() => {});
                   }
                 }}
                 onError={() => {
-                  setCanvasVideoReady(false);
                   setCanvasVideoFailed(true);
                 }}
                 className="w-full h-full object-cover object-center opacity-100"
