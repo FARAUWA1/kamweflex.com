@@ -26,7 +26,7 @@ jobs:
           node-version: 22
 
       - name: Install Firebase Admin SDK
-        run: npm install --no-save --no-package-lock firebase-admin
+        run: npm install --no-save --no-package-lock --legacy-peer-deps firebase-admin
 
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v3
