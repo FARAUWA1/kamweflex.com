@@ -166,7 +166,7 @@ export function matchesMusicStyleSection(item: Track, styleId: string, styleLabe
     if (g.includes('traditional') || g.includes('cultural') || g.includes('folk')) return true;
     const traditionalSubgenres = MUSIC_STYLES_LIST
       .filter((style) => style.id.toLowerCase().includes('traditional') && style.id.toLowerCase() !== 'traditional music')
-      .map((style) => style.id.toLowerCase().replace(/\\s+traditional(?:\\s+music)?$/, '').trim())
+      .map((style) => style.id.toLowerCase().replace(/\s+traditional(?:\s+music)?$/, '').trim())
       .filter(Boolean);
     return traditionalSubgenres.some((subgenre) => g === subgenre || g.startsWith(subgenre + ' '));
   }
