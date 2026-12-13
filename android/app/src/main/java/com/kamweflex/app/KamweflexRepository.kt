@@ -347,7 +347,6 @@ class KamweflexRepository(
 
         publicRegistrations += db.collection("liveBroadcasts")
             .whereEqualTo("status", "ended")
-            .limit(60)
             .addSnapshotListener { snap, error ->
                 if (error != null || snap == null) {
                     if (error != null) _recentLiveBroadcasts.value = emptyList()
