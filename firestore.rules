@@ -2698,8 +2698,9 @@ service cloud.firestore {
       // Subcollection: Short-lived live screen tap activity for host notifications
       match /tapEvents/{tapId} {
         allow get, list: if canReadBroadcastParent(broadcastId);
-        allow create: if isAuthenticatedAccount() &&
+        allow create, update: if isAuthenticatedAccount() &&
           isValidId(broadcastId) && isValidId(tapId) &&
+          tapId == request.auth.uid &&
           incoming().keys().hasAll(['uid', 'displayName', 'createdAtMs', 'createdAt']) &&
           incoming().keys().hasOnly(['uid', 'displayName', 'createdAtMs', 'createdAt']) &&
           incoming().uid == request.auth.uid &&
@@ -2713,7 +2714,7 @@ service cloud.firestore {
           get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.status == 'live' &&
           (!('blockedUserIds' in get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data) ||
             !(request.auth.uid in get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.blockedUserIds));
-        allow update, delete: if false;
+        allow delete: if false;
       }
 
       // Subcollection: Live Broadcast Comments & Pinned Chat Feed
