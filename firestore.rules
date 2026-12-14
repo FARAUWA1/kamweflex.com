@@ -130,7 +130,7 @@ service cloud.firestore {
     function canTapLiveBroadcast(broadcastId) {
       let broadcast = get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data;
       return broadcast.status == 'live' &&
-        !('blockedUserIds' in broadcast && request.auth.uid in broadcast.blockedUserIds);
+        !(request.auth.uid in broadcast.get('blockedUserIds', []));
     }
 
     function isFreeSyncRoomMode() {
@@ -2704,9 +2704,7 @@ service cloud.firestore {
       // Subcollection: One live tap record per authenticated viewer
       match /tapEvents/{tapId} {
         allow read: if isBroadcastArtist(broadcastId);
-        allow create, update: if isAuthenticatedAccount() &&
-          tapId == request.auth.uid &&
-          canTapLiveBroadcast(broadcastId);
+        allow create, update: if isOwner(tapId) && canTapLiveBroadcast(broadcastId);
       }
 
       // Subcollection: Live Broadcast Comments & Pinned Chat Feed
