@@ -2671,6 +2671,43 @@ class KamweflexRepository(
         }
     }
 
+    suspend fun resumeNativeLiveBroadcast(broadcast: LiveBroadcastSession): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in to resume your live."))
+        if (broadcast.id.isBlank() || broadcast.artistId != user.uid) {
+            return Result.failure(IllegalStateException("Only the original host can resume this live."))
+        }
+        val nowMs = System.currentTimeMillis()
+        return try {
+            db.collection("liveBroadcasts").document(broadcast.id).update(
+                mapOf(
+                    "status" to "live",
+                    "endedAtMs" to FieldValue.delete(),
+                    "endedAt" to FieldValue.delete(),
+                    "endedReason" to FieldValue.delete(),
+                    "durationSec" to FieldValue.delete(),
+                    "viewerCount" to 0,
+                    "lastHeartbeatMs" to nowMs,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            val resumed = broadcast.copy(
+                status = "live",
+                endedAtMs = 0L,
+                endedReason = "",
+                durationSec = 0L,
+                viewerCount = 0,
+                isLiveNow = true
+            )
+            _recentLiveBroadcasts.value = _recentLiveBroadcasts.value.filterNot { it.id == broadcast.id }
+            _liveBroadcasts.value = (listOf(resumed) + _liveBroadcasts.value.filterNot { it.id == broadcast.id })
+                .sortedByDescending { it.startedAtMs }
+            scheduleBootstrapCacheSave()
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
     suspend fun reportLiveBroadcast(
         broadcast: LiveBroadcastSession,
         reason: String,
