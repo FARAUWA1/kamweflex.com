@@ -4093,31 +4093,34 @@ class KamweflexRepository(
         )
     }
 
-    suspend fun sendLiveHeartTap(broadcastId: String, count: Long = 1L): Boolean {
+    suspend fun sendLiveHeartTap(
+        broadcastId: String,
+        count: Long = 1L,
+        notifyHost: Boolean = true
+    ): Boolean {
         val incrementBy = count.coerceIn(1L, 500L)
         val user = auth.currentUser ?: return false
         if (broadcastId.isBlank()) return false
         return try {
             val profile = _currentProfile.value
-            db.collection("liveBroadcasts").document(broadcastId)
-                .update(
-                    mapOf(
-                        "totalLikes" to FieldValue.increment(incrementBy),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
+            val broadcastRef = db.collection("liveBroadcasts").document(broadcastId)
+            broadcastRef.update(
+                mapOf(
+                    "totalLikes" to FieldValue.increment(incrementBy),
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
-                .await()
-            db.collection("liveBroadcasts").document(broadcastId)
-                .collection("tapEvents")
-                .add(
+            ).await()
+            if (notifyHost) {
+                broadcastRef.collection("tapEvents").document(user.uid).set(
                     mapOf(
                         "uid" to user.uid,
                         "displayName" to (profile?.effectiveName?.takeIf { it.isNotBlank() } ?: user.displayName ?: "Listener").take(120),
                         "createdAtMs" to System.currentTimeMillis(),
                         "createdAt" to FieldValue.serverTimestamp()
-                    )
-                )
-                .await()
+                    ),
+                    SetOptions.merge()
+                ).await()
+            }
             true
         } catch (_: Throwable) {
             false
