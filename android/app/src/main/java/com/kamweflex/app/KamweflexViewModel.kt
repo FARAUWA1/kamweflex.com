@@ -319,6 +319,20 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun refreshForPull(onComplete: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val ok = runCatching { repository.retryCatalogSync() }.getOrDefault(false)
+            if (!ok) {
+                val err = repository.catalogError.value
+                    ?: "Refresh could not reach Kamweflex Cloud. Check your connection and try again."
+                pushToast(err, ToastTone.WARNING)
+            } else {
+                pushToast("Kamweflex content refreshed.", ToastTone.SUCCESS)
+            }
+            onComplete(ok)
+        }
+    }
+
     fun navigateTo(page: KamweflexPage, pushHistory: Boolean = true) {
         val currentPage = _activePage.value
         if (pushHistory && page != currentPage) {
