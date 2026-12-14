@@ -162,6 +162,7 @@ class KamweflexRepository(
     private var bootstrapSaveJob: Job? = null
     private var catalogFallbackJob: Job? = null
     private var catalogWatchdogJob: Job? = null
+    private var recentLiveExpiryJob: Job? = null
     private val bootstrapCacheFile: File
         get() = File(context.filesDir, "kamweflex_bootstrap_cache_v1.json")
     @Volatile private var storageBucketUnavailable = false
@@ -197,6 +198,22 @@ class KamweflexRepository(
     }
 
     fun start() {
+        recentLiveExpiryJob?.cancel()
+        recentLiveExpiryJob = scope.launch {
+            while (true) {
+                delay(15_000L)
+                val nowMs = System.currentTimeMillis()
+                val current = _recentLiveBroadcasts.value
+                val valid = current.filter { live ->
+                    val endedAtMs = live.endedAtMs.takeIf { it > 0L } ?: live.startedAtMs
+                    endedAtMs > 0L && nowMs - endedAtMs in 0L..(24L * 60L * 60L * 1000L)
+                }
+                if (valid.size != current.size) {
+                    _recentLiveBroadcasts.value = valid
+                    scheduleBootstrapCacheSave()
+                }
+            }
+        }
         scope.launch {
             loadBootstrapCacheSync()
             // Always perform immediate stale-while-revalidate via edge-cached Worker
@@ -512,6 +529,8 @@ class KamweflexRepository(
         catalogFallbackJob = null
         catalogWatchdogJob?.cancel()
         catalogWatchdogJob = null
+        recentLiveExpiryJob?.cancel()
+        recentLiveExpiryJob = null
         liveRoomCommentsReg?.remove()
         liveRoomCommentsReg = null
         liveRoomViewersReg?.remove()
