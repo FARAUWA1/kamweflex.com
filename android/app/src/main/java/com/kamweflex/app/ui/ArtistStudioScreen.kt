@@ -471,6 +471,19 @@ fun ArtistStudioScreen(
                         }
                     }
 
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        OutlinedButton(
+                            onClick = { vm.signOut() },
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.danger)
+                        ) {
+                            Text("Log Out", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                    }
+
                     Spacer(Modifier.height(12.dp))
 
                     // Colored 2x2 Action Grid:
