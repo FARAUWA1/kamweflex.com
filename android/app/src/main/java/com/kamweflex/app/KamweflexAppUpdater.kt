@@ -611,7 +611,7 @@ class KamweflexAppUpdater(
         } else {
             PackageManager.GET_SIGNATURES
         }
-        val info: PackageInfo? = if (installed) {
+        val info = (if (installed) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 context.packageManager.getPackageInfo(
                     context.packageName,
@@ -630,7 +630,7 @@ class KamweflexAppUpdater(
             } else {
                 context.packageManager.getPackageArchiveInfo(path, flags)
             }
-        } ?: return emptySet()
+        }) ?: return emptySet()
 
         val rawSignatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             info.signingInfo?.let { si ->
