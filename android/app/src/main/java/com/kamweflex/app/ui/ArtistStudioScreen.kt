@@ -1289,7 +1289,7 @@ fun ArtistStudioScreen(
                                                 }
                                                 vm.pushToast("Previewing karaoke timing from ${formatTimestampTag(previewStartMs)}.", ToastTone.INFO)
                                             },
-                                            enabled = syncedLinesDraft.isNotEmpty(),
+                                            enabled = syncedLinesDraft.any { it.timestampSet && it.endMs > it.startMs },
                                             modifier = Modifier.fillMaxWidth(),
                                             shape = RoundedCornerShape(50)
                                         ) {
