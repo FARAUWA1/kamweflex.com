@@ -10,6 +10,7 @@ on:
       - "android/**"
       - "public/assets/aistudio/kamweflex_logo_transparent_under200kb_080900_3ba1cb22.webp"
       - "scripts/verify-android-launcher-icon.mjs"
+      - "scripts/verify-visual-music-player-lock.mjs"
       - "firebase-applet-config.json"
       - "src/context/PlatformContext.tsx"
       - "src/firebase.ts"
@@ -24,6 +25,7 @@ on:
       - "android/**"
       - "public/assets/aistudio/kamweflex_logo_transparent_under200kb_080900_3ba1cb22.webp"
       - "scripts/verify-android-launcher-icon.mjs"
+      - "scripts/verify-visual-music-player-lock.mjs"
       - "src/context/PlatformContext.tsx"
       - "src/firebase.ts"
       - "src/server/createApp.ts"
@@ -61,6 +63,9 @@ jobs:
 
       - name: Verify locked Android launcher icon integrity
         run: node scripts/verify-android-launcher-icon.mjs
+
+      - name: Verify locked Visual Music portrait pager & Showcase Player integrity
+        run: node scripts/verify-visual-music-player-lock.mjs
 
       - name: Cache Android debug keystore for consistent in-place OTA updates
         uses: actions/cache@v4

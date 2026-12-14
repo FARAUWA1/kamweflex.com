@@ -22513,6 +22513,9 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             playVideo(found);
           } else {
             playTrack(found);
+            if (!pageRaw || pageRaw === ActivePageView.HOME) {
+              setPlayerExpanded(true);
+            }
           }
         }
       }

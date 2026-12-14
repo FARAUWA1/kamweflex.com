@@ -26,7 +26,8 @@ const cors = (origin: string, env: Env) => {
   return {
     "access-control-allow-origin": allowed.includes(origin) ? origin : allowed[0],
     "access-control-allow-methods": "GET,POST,HEAD,OPTIONS",
-    "access-control-allow-headers": "Authorization,Content-Type",
+    "access-control-allow-headers": "Authorization,Content-Type,Range",
+    "access-control-expose-headers": "Accept-Ranges,Content-Range,Content-Length,Content-Type",
     "access-control-max-age": "86400",
     "vary": "Origin",
   };
@@ -86,6 +87,7 @@ function readFirestoreValue(value: any): any {
   if ("doubleValue" in value) return Number(value.doubleValue);
   if ("booleanValue" in value) return value.booleanValue;
   if ("timestampValue" in value) return value.timestampValue;
+  if ("bytesValue" in value) return value.bytesValue;
   if ("mapValue" in value) return Object.fromEntries(Object.entries(value.mapValue.fields || {}).map(([k, v]) => [k, readFirestoreValue(v)]));
   if ("arrayValue" in value) return (value.arrayValue.values || []).map(readFirestoreValue);
   return undefined;
@@ -697,6 +699,197 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
         },
         quotaExceeded ? 429 : 503
       );
+    }
+  }
+  const mediaMatch = path.match(/^\/api\/media\/([^/]+)$/);
+  if ((request.method === "GET" || request.method === "HEAD") && mediaMatch) {
+    const mediaId = decodeURIComponent(mediaMatch[1] || "").trim();
+    if (!/^[a-zA-Z0-9._-]{3,160}$/.test(mediaId)) {
+      return json({ ok: false, code: "INVALID_MEDIA_ID", error: "Invalid media ID." }, 400);
+    }
+
+    const serveBytesWithRange = (
+      bytes: Uint8Array<ArrayBuffer>,
+      contentType: string,
+      cacheHeader: string
+    ): Response => {
+      const total = bytes.byteLength;
+      const rangeHeader = (request.headers.get("range") || "").trim();
+      const isHead = request.method === "HEAD";
+      const baseHeaders: Record<string, string> = {
+        "content-type": contentType,
+        "accept-ranges": "bytes",
+        "cache-control": "public, max-age=86400, immutable",
+        "x-kamweflex-cache": cacheHeader,
+      };
+      if (rangeHeader.toLowerCase().startsWith("bytes=") && total > 0) {
+        const spec = rangeHeader.slice("bytes=".length).split(",")[0].trim();
+        const [startRaw, endRaw] = spec.split("-", 2);
+        let start = 0;
+        let end = total - 1;
+        if (startRaw === "" && endRaw !== "") {
+          const suffix = Number(endRaw);
+          if (Number.isFinite(suffix) && suffix > 0) {
+            start = Math.max(0, total - Math.floor(suffix));
+          }
+        } else {
+          const parsedStart = Number(startRaw);
+          start = Number.isFinite(parsedStart) && parsedStart >= 0 ? Math.floor(parsedStart) : 0;
+          if (endRaw !== undefined && endRaw !== "") {
+            const parsedEnd = Number(endRaw);
+            if (Number.isFinite(parsedEnd)) {
+              end = Math.min(total - 1, Math.floor(parsedEnd));
+            }
+          }
+        }
+        if (start < 0 || start >= total || end < start) {
+          return new Response(null, {
+            status: 416,
+            headers: {
+              ...baseHeaders,
+              "content-range": `bytes */${total}`,
+            },
+          });
+        }
+        const slice = bytes.slice(start, end + 1);
+        return new Response(isHead ? null : slice, {
+          status: 206,
+          headers: {
+            ...baseHeaders,
+            "content-range": `bytes ${start}-${end}/${total}`,
+            "content-length": String(slice.byteLength),
+          },
+        });
+      }
+      return new Response(isHead ? null : bytes, {
+        status: 200,
+        headers: {
+          ...baseHeaders,
+          "content-length": String(total),
+        },
+      });
+    };
+
+    const cache = getEdgeDefaultCache();
+    const mediaCacheKey = `https://kamweflex-cache.internal/api/media/${encodeURIComponent(mediaId)}`;
+    if (cache) {
+      const edgeHit = await cache.match(mediaCacheKey).catch(() => null);
+      if (edgeHit) {
+        const cachedContentType = edgeHit.headers.get("content-type") || "application/octet-stream";
+        const cachedBytes = new Uint8Array(await edgeHit.arrayBuffer());
+        return serveBytesWithRange(cachedBytes, cachedContentType, "HIT");
+      }
+    }
+
+    try {
+      const { token } = await getGoogleAccessToken(env);
+      const base = firestoreBase(env);
+      const docPrefix = `projects/${env.FIREBASE_PROJECT_ID}/databases/${env.FIREBASE_DATABASE_ID}/documents`;
+      const manifestDoc = await firestoreRequest(`${base}/mediaFiles/${encodeURIComponent(mediaId)}`, token).catch((err: any) => {
+        if (err?.status === 404) return null;
+        throw err;
+      });
+      if (!manifestDoc?.fields) {
+        return json({ ok: false, code: "MEDIA_NOT_FOUND", error: "Media file not found." }, 404);
+      }
+      const fields = readFirestoreDocFields(manifestDoc.fields);
+      const mimeType = String(fields.mimeType || "application/octet-stream").trim() || "application/octet-stream";
+      const migratedUrl = String(fields.migratedDownloadUrl || "").trim();
+      if (migratedUrl.startsWith("https://") || migratedUrl.startsWith("http://")) {
+        return new Response(null, {
+          status: 302,
+          headers: { location: migratedUrl, "cache-control": "public, max-age=3600" },
+        });
+      }
+
+      const chunkCount = Math.min(200, Math.max(1, Number(fields.chunkCount || 1)));
+      const sizeBytes = Math.max(0, Number(fields.sizeBytes || 0));
+      const MAX_WORKER_MEDIA_BYTES = 24 * 1024 * 1024;
+      if (sizeBytes > MAX_WORKER_MEDIA_BYTES) {
+        return json({ ok: false, code: "MEDIA_TOO_LARGE_FOR_WORKER", error: "Media exceeds worker edge buffer limit." }, 413);
+      }
+      if (request.method === "HEAD" && sizeBytes > 0) {
+        return new Response(null, {
+          status: 200,
+          headers: {
+            "content-type": mimeType,
+            "accept-ranges": "bytes",
+            "content-length": String(sizeBytes),
+            "cache-control": "public, max-age=86400",
+          },
+        });
+      }
+
+      const batches: string[][] = [];
+      for (let start = 0; start < chunkCount; start += 15) {
+        const docs: string[] = [];
+        for (let idx = start; idx < Math.min(chunkCount, start + 15); idx++) {
+          docs.push(`${docPrefix}/mediaFiles/${mediaId}/chunks/chunk_${idx}`);
+        }
+        batches.push(docs);
+      }
+
+      const batchResults = await Promise.all(
+        batches.map((documents) =>
+          firestoreRequest(`${base}:batchGet`, token, {
+            method: "POST",
+            body: JSON.stringify({ documents }),
+          })
+        )
+      );
+
+      const chunksByIdx = new Map<number, Uint8Array>();
+      let totalLen = 0;
+      for (const rows of batchResults) {
+        if (!Array.isArray(rows)) continue;
+        for (const row of rows) {
+          const found = row?.found;
+          if (!found?.name || !found?.fields?.data?.bytesValue) continue;
+          const idxStr = String(found.name).split("chunk_").pop() || "";
+          const idx = Number(idxStr);
+          if (!Number.isInteger(idx)) continue;
+          const rawB64 = String(found.fields.data.bytesValue).replace(/\s+/g, "");
+          const bin = atob(rawB64);
+          const arr = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+          chunksByIdx.set(idx, arr);
+          totalLen += arr.byteLength;
+        }
+      }
+
+      if (chunksByIdx.size !== chunkCount || totalLen <= 0 || totalLen > MAX_WORKER_MEDIA_BYTES) {
+        return json({ ok: false, code: "MEDIA_ASSEMBLY_INCOMPLETE", error: "Could not assemble media chunks." }, 404);
+      }
+
+      const assembled = new Uint8Array(totalLen);
+      let offset = 0;
+      for (let idx = 0; idx < chunkCount; idx++) {
+        const part = chunksByIdx.get(idx);
+        if (!part) return json({ ok: false, code: "MEDIA_CHUNK_MISSING", error: "Media chunk missing." }, 404);
+        assembled.set(part, offset);
+        offset += part.byteLength;
+      }
+
+      if (cache) {
+        const saveEdge = cache.put(
+          mediaCacheKey,
+          new Response(assembled, {
+            headers: {
+              "content-type": mimeType,
+              "cache-control": "public, max-age=86400",
+            },
+          })
+        );
+        if (ctx?.waitUntil) ctx.waitUntil(saveEdge);
+        else await saveEdge;
+      }
+
+      return serveBytesWithRange(assembled, mimeType, "MISS");
+    } catch (error: any) {
+      if (isQuotaStatusOrError(error)) {
+        return json({ ok: false, code: "FIRESTORE_QUOTA_EXCEEDED", error: "Media quota busy." }, 429);
+      }
+      return json({ ok: false, code: "MEDIA_FETCH_FAILED", error: "Could not fetch media." }, 502);
     }
   }
   if (request.method === "GET" && path === "/api/app-version") {

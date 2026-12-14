@@ -16,6 +16,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -160,6 +163,8 @@ class KamweflexRepository(
     @Volatile private var adminTracksGeneration = 0L
     @Volatile private var lastCatalogFallbackAttemptMs = 0L
     @Volatile private var quotaCooldownUntilMs = 0L
+    @Volatile private var workerConfigHydratedAtMs = 0L
+    @Volatile private var hasLiveServerTracksSnapshot = false
 
     private val authStateListener = FirebaseAuthStateListenerAdapter { user ->
         _currentUser.value = user
@@ -185,9 +190,11 @@ class KamweflexRepository(
     }
 
     fun start() {
-        loadBootstrapCacheSync()
-        if (_tracks.value.isEmpty()) {
-            triggerCatalogFallbackAsync(forceRefresh = false, reason = "cold_start")
+        scope.launch {
+            loadBootstrapCacheSync()
+            // Always perform immediate stale-while-revalidate via edge-cached Worker
+            // so fresh tracks & settings arrive fast even on cold Firestore handshake.
+            syncPublicCatalogFallback(forceRefresh = false, reason = "startup_swr")
         }
         attachPublicListeners()
         startCatalogWatchdog()
@@ -273,7 +280,7 @@ class KamweflexRepository(
                         }
                     }
                 }
-                if (restored.isNotEmpty()) {
+                if (restored.isNotEmpty() && _tracks.value.isEmpty() && !hasLiveServerTracksSnapshot) {
                     _tracks.value = restored.sortedByDescending { it.createdAtMs }
                     _loadingCatalog.value = false
                 }
@@ -554,13 +561,15 @@ class KamweflexRepository(
         val res = apiClient.fetchPublicCatalogSnapshot(allowFirestoreRestFallback = allowRest)
         val snap = res.getOrNull()
         if (snap != null && snap.tracks.isNotEmpty()) {
-            val gen = ++approvedTracksGeneration
-            approvedTracksCache.clear()
-            snap.tracks.forEach { tr ->
-                cacheTrackWithBucketMedia(tr, approvedTracksCache) { approvedTracksGeneration == gen }
+            if (!hasLiveServerTracksSnapshot || forceRefresh || approvedTracksCache.isEmpty()) {
+                val gen = ++approvedTracksGeneration
+                approvedTracksCache.clear()
+                snap.tracks.forEach { tr ->
+                    cacheTrackWithBucketMedia(tr, approvedTracksCache) { approvedTracksGeneration == gen }
+                }
+                rebuildMergedTracks()
             }
-            rebuildMergedTracks()
-            if (snap.liveBroadcasts.isNotEmpty() && _liveBroadcasts.value.isEmpty()) {
+            if (snap.liveBroadcasts.isNotEmpty() && (_liveBroadcasts.value.isEmpty() || forceRefresh)) {
                 _liveBroadcasts.value = snap.liveBroadcasts
             }
             if (snap.recentLiveBroadcasts.isNotEmpty() && _recentLiveBroadcasts.value.isEmpty()) {
@@ -569,7 +578,7 @@ class KamweflexRepository(
             if (snap.socialPosts.isNotEmpty() && _socialPosts.value.isEmpty()) {
                 _socialPosts.value = snap.socialPosts
             }
-            if (snap.artists.isNotEmpty() && _allUsers.value.isEmpty() && activeAdminUid == null) {
+            if (snap.artists.isNotEmpty() && (_allUsers.value.isEmpty() || forceRefresh) && activeAdminUid == null) {
                 _allUsers.value = snap.artists
             }
             if (snap.songLyrics.isNotEmpty()) {
@@ -580,6 +589,9 @@ class KamweflexRepository(
             snap.masterControls?.let { _masterControls.value = it }
             snap.coinEconomy?.let { _coinEconomy.value = it }
             snap.karaokeRequireApproval?.let { _karaokeRequireApproval.value = it }
+            if (snap.theme != null || snap.masterControls != null || snap.coinEconomy != null) {
+                workerConfigHydratedAtMs = System.currentTimeMillis()
+            }
             _catalogError.value = null
             _loadingCatalog.value = false
             android.util.Log.i(
@@ -678,9 +690,14 @@ class KamweflexRepository(
                     }
                     return@addSnapshotListener
                 }
-                if (snap.isEmpty && snap.metadata.isFromCache && approvedTracksCache.isEmpty() && _tracks.value.isEmpty()) {
-                    triggerCatalogFallbackAsync(forceRefresh = false, reason = "empty_cache_snap")
+                if (snap.isEmpty && snap.metadata.isFromCache) {
+                    if (approvedTracksCache.isEmpty() && _tracks.value.isEmpty()) {
+                        triggerCatalogFallbackAsync(forceRefresh = false, reason = "empty_cache_snap")
+                    }
                     return@addSnapshotListener
+                }
+                if (!snap.metadata.isFromCache) {
+                    hasLiveServerTracksSnapshot = true
                 }
                 _loadingCatalog.value = false
                 if (!snap.isEmpty) {
@@ -814,101 +831,121 @@ class KamweflexRepository(
         }
     }
 
-    private suspend fun fetchStaticPublicConfigOneShot() {
-        runCatching {
-            val doc = db.collection("settings").document("karaoke-ai-config").get().await()
-            if (doc.exists()) {
-                val map = unwrapSettingsMap(doc)
-                if (map != null) _karaokeRequireApproval.value = (map["requireApproval"] as? Boolean) ?: true
+    private suspend fun fetchStaticPublicConfigOneShot() = coroutineScope {
+        val recentlyHydratedByWorker = (System.currentTimeMillis() - workerConfigHydratedAtMs) < 30_000L
+
+        if (!recentlyHydratedByWorker) {
+            launch {
+                runCatching {
+                    val doc = db.collection("settings").document("karaoke-ai-config").get().await()
+                    if (doc.exists()) {
+                        val map = unwrapSettingsMap(doc)
+                        if (map != null) _karaokeRequireApproval.value = (map["requireApproval"] as? Boolean) ?: true
+                    }
+                }
+            }
+            launch {
+                runCatching {
+                    val doc = db.collection("settings").document("theme").get().await()
+                    applyThemeDocumentSnapshot(doc)
+                }
+            }
+            launch {
+                runCatching {
+                    val doc = db.collection("settings").document("global-settings").get().await()
+                    applyThemeDocumentSnapshot(doc)
+                }
+            }
+            launch {
+                runCatching {
+                    val doc = db.collection("settings").document("master-controls").get().await()
+                    if (doc.exists()) {
+                        val map = unwrapSettingsMap(doc)
+                        if (map != null) {
+                            val customApiBase = (map["apiBaseUrl"] as? String)
+                                ?: (map["backendUrl"] as? String)
+                            val customMediaBase = (map["firebaseHostingUrl"] as? String)
+                                ?: (map["webAppUrl"] as? String)
+                            KamweflexRuntimeConfig.updateApiBaseUrl(customApiBase)
+                            KamweflexRuntimeConfig.updateMediaBaseUrl(customMediaBase)
+                            _masterControls.value = MasterControls(
+                                maintenanceMode = (map["maintenanceMode"] as? Boolean) ?: false,
+                                allowUploads = (map["allowUploads"] as? Boolean)
+                                    ?: (map["allowArtistMusicUpload"] as? Boolean)
+                                    ?: true,
+                                allowRegistrations = (map["allowRegistrations"] as? Boolean) ?: true,
+                                allowDownloads = (map["allowDownloads"] as? Boolean)
+                                    ?: (map["allowFreeGuestDownload"] as? Boolean)
+                                    ?: true,
+                                requireTrackApproval = (map["requireTrackApproval"] as? Boolean) ?: true,
+                                announcementText = (map["announcementText"] as? String)?.takeIf { it.isNotBlank() }
+                                    ?: _themeSettings.value.announcementText,
+                                featuredBannerTitle = (map["featuredBannerTitle"] as? String)?.takeIf { it.isNotBlank() }
+                                    ?: "KAMWEFLEX OFFICIAL SOUNDSTAGE"
+                            )
+                            scheduleBootstrapCacheSave()
+                        }
+                    }
+                }
+            }
+            launch {
+                runCatching {
+                    val doc = db.collection("settings").document("coin-economy").get().await()
+                    if (doc.exists()) {
+                        val map = unwrapSettingsMap(doc)
+                        if (map != null) {
+                            _coinEconomy.value = CoinEconomySettings(
+                                nairaPerCoin = (map["nairaPerCoin"] as? Number)?.toDouble() ?: 1.0,
+                                minimumWithdrawalCoins = (map["minWithdrawalCoins"] as? Number)?.toDouble()
+                                    ?: (map["minimumWithdrawalCoins"] as? Number)?.toDouble()
+                                    ?: 100.0,
+                                artistSharePercent = (map["artistSharePercent"] as? Number)?.toDouble() ?: 65.0,
+                                adminSharePercent = (map["adminSharePercent"] as? Number)?.toDouble() ?: 35.0,
+                                freeStreamArtistEarnCoins = (map["freeStreamArtistEarnCoins"] as? Number)?.toDouble() ?: 1.0,
+                                premiumStreamTotalCoins = (map["premiumStreamTotalCoins"] as? Number)?.toDouble() ?: 50.0,
+                                freeVideoStreamArtistEarnCoins = (map["freeVideoStreamArtistEarnCoins"] as? Number)?.toDouble() ?: 2.0,
+                                premiumVideoStreamTotalCoins = (map["premiumVideoStreamTotalCoins"] as? Number)?.toDouble() ?: 60.0,
+                                minDepositCoins = (map["minDepositCoins"] as? Number)?.toDouble() ?: 100.0,
+                                artistActivationFeeCoins = (map["artistActivationFeeCoins"] as? Number)?.toDouble() ?: 500.0,
+                                paystackConfigured = (map["paystackConfigured"] as? Boolean) ?: true
+                            )
+                        }
+                    }
+                }
             }
         }
-        runCatching {
-            val doc = db.collection("settings").document("theme").get().await()
-            applyThemeDocumentSnapshot(doc)
-        }
-        runCatching {
-            val doc = db.collection("settings").document("global-settings").get().await()
-            applyThemeDocumentSnapshot(doc)
-        }
-        runCatching {
-            val doc = db.collection("settings").document("master-controls").get().await()
-            if (doc.exists()) {
-                val map = unwrapSettingsMap(doc)
-                if (map != null) {
-                    val customApiBase = (map["apiBaseUrl"] as? String)
-                        ?: (map["backendUrl"] as? String)
-                    val customMediaBase = (map["firebaseHostingUrl"] as? String)
-                        ?: (map["webAppUrl"] as? String)
-                    KamweflexRuntimeConfig.updateApiBaseUrl(customApiBase)
-                    KamweflexRuntimeConfig.updateMediaBaseUrl(customMediaBase)
-                    _masterControls.value = MasterControls(
-                        maintenanceMode = (map["maintenanceMode"] as? Boolean) ?: false,
-                        allowUploads = (map["allowUploads"] as? Boolean)
-                            ?: (map["allowArtistMusicUpload"] as? Boolean)
-                            ?: true,
-                        allowRegistrations = (map["allowRegistrations"] as? Boolean) ?: true,
-                        allowDownloads = (map["allowDownloads"] as? Boolean)
-                            ?: (map["allowFreeGuestDownload"] as? Boolean)
-                            ?: true,
-                        requireTrackApproval = (map["requireTrackApproval"] as? Boolean) ?: true,
-                        announcementText = (map["announcementText"] as? String)?.takeIf { it.isNotBlank() }
-                            ?: _themeSettings.value.announcementText,
-                        featuredBannerTitle = (map["featuredBannerTitle"] as? String)?.takeIf { it.isNotBlank() }
-                            ?: "KAMWEFLEX OFFICIAL SOUNDSTAGE"
+        launch {
+            runCatching {
+                val snap = db.collection("distributionReleases")
+                    .whereIn(
+                        "overallStatus",
+                        listOf("queued_ddex", "submitted_to_aggregator", "api_submitted", "live_verified")
                     )
-                    scheduleBootstrapCacheSave()
-                }
-            }
-        }
-        runCatching {
-            val doc = db.collection("settings").document("coin-economy").get().await()
-            if (doc.exists()) {
-                val map = unwrapSettingsMap(doc)
-                if (map != null) {
-                    _coinEconomy.value = CoinEconomySettings(
-                        nairaPerCoin = (map["nairaPerCoin"] as? Number)?.toDouble() ?: 1.0,
-                        minimumWithdrawalCoins = (map["minWithdrawalCoins"] as? Number)?.toDouble()
-                            ?: (map["minimumWithdrawalCoins"] as? Number)?.toDouble()
-                            ?: 100.0,
-                        artistSharePercent = (map["artistSharePercent"] as? Number)?.toDouble() ?: 65.0,
-                        adminSharePercent = (map["adminSharePercent"] as? Number)?.toDouble() ?: 35.0,
-                        freeStreamArtistEarnCoins = (map["freeStreamArtistEarnCoins"] as? Number)?.toDouble() ?: 1.0,
-                        premiumStreamTotalCoins = (map["premiumStreamTotalCoins"] as? Number)?.toDouble() ?: 50.0,
-                        freeVideoStreamArtistEarnCoins = (map["freeVideoStreamArtistEarnCoins"] as? Number)?.toDouble() ?: 2.0,
-                        premiumVideoStreamTotalCoins = (map["premiumVideoStreamTotalCoins"] as? Number)?.toDouble() ?: 60.0,
-                        minDepositCoins = (map["minDepositCoins"] as? Number)?.toDouble() ?: 100.0,
-                        artistActivationFeeCoins = (map["artistActivationFeeCoins"] as? Number)?.toDouble() ?: 500.0,
-                        paystackConfigured = (map["paystackConfigured"] as? Boolean) ?: true
-                    )
-                }
-            }
-        }
-        runCatching {
-            val snap = db.collection("distributionReleases")
-                .whereIn(
-                    "overallStatus",
-                    listOf("queued_ddex", "submitted_to_aggregator", "api_submitted", "live_verified")
-                )
-                .limit(100)
-                .get()
-                .await()
-            val next = mutableMapOf<String, TrackDistributionRecord>()
-            snap.documents.forEach { d ->
-                parseDistributionDoc(d)?.let { rec ->
-                    if (rec.trackId.isNotBlank()) next[rec.trackId] = rec
-                }
-            }
-            if (next.isNotEmpty()) _distributionReleases.value = next
-        }
-        runCatching {
-            if (activeAdminUid == null) {
-                val snap = db.collection("users")
-                    .whereEqualTo("status", "active")
-                    .limit(80)
+                    .limit(100)
                     .get()
                     .await()
-                if (!snap.isEmpty && activeAdminUid == null) {
-                    _allUsers.value = snap.documents.map { parseUserPublicProfile(it, null) }
+                val next = mutableMapOf<String, TrackDistributionRecord>()
+                snap.documents.forEach { d ->
+                    parseDistributionDoc(d)?.let { rec ->
+                        if (rec.trackId.isNotBlank()) next[rec.trackId] = rec
+                    }
+                }
+                if (next.isNotEmpty()) _distributionReleases.value = next
+            }
+        }
+        if (!recentlyHydratedByWorker || _allUsers.value.isEmpty()) {
+            launch {
+                runCatching {
+                    if (activeAdminUid == null) {
+                        val snap = db.collection("users")
+                            .whereEqualTo("status", "active")
+                            .limit(80)
+                            .get()
+                            .await()
+                        if (!snap.isEmpty && activeAdminUid == null) {
+                            _allUsers.value = snap.documents.map { parseUserPublicProfile(it, null) }
+                        }
+                    }
                 }
             }
         }

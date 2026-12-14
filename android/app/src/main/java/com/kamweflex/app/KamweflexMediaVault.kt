@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
+import android.util.Base64
 import com.google.firebase.firestore.Blob
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
@@ -22,12 +23,17 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.Interceptor
 import okhttp3.MediaType
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
@@ -36,6 +42,8 @@ import okio.BufferedSource
 import okio.Source
 import okio.Timeout
 import okio.buffer
+import org.json.JSONArray
+import org.json.JSONObject
 
 sealed class VaultResolvedMedia {
     data class LocalFile(
@@ -82,7 +90,10 @@ object KamweflexMediaVault {
 
     private const val VAULT_CACHE_FOLDER = "kamweflex_vault_cache"
     private const val MAX_VAULT_CACHE_BYTES = 320L * 1024L * 1024L
-    private const val CHUNK_BATCH_SIZE = 6
+    private const val CHUNK_BATCH_SIZE = 8
+    private const val REST_BATCH_GET_SIZE = 10
+    private const val SDK_MANIFEST_TIMEOUT_MS = 3_500L
+    private const val MISSING_COOLDOWN_MS = 12_000L
     private const val MAX_VAULT_FILE_BYTES = 115L * 1024L * 1024L
     private const val MAX_VAULT_CHUNKS = 200
     private const val DEFAULT_UPLOAD_CHUNK_BYTES = 524_288
@@ -90,9 +101,64 @@ object KamweflexMediaVault {
 
     private val inFlight = ConcurrentHashMap<String, CompletableDeferred<VaultResolvedMedia?>>()
     private val metaMemoryCache = ConcurrentHashMap<String, VaultFileMeta>()
+    private val remoteUrlMemoryCache = ConcurrentHashMap<String, VaultResolvedMedia.RemoteUrl>()
+    private val missingMediaCooldownUntil = ConcurrentHashMap<String, Long>()
 
     @Volatile
     private var sharedOkHttpClient: OkHttpClient? = null
+
+    @Volatile
+    private var sharedImageOkHttpClient: OkHttpClient? = null
+
+    @Volatile
+    private var sharedRawHttpClient: OkHttpClient? = null
+
+    private fun getRawHttpClient(): OkHttpClient {
+        sharedRawHttpClient?.let { return it }
+        synchronized(this) {
+            sharedRawHttpClient?.let { return it }
+            val dispatcher = Dispatcher().apply {
+                maxRequests = 48
+                maxRequestsPerHost = 24
+            }
+            return OkHttpClient.Builder()
+                .dispatcher(dispatcher)
+                .connectionPool(ConnectionPool(20, 5, TimeUnit.MINUTES))
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(25, TimeUnit.SECONDS)
+                .writeTimeout(15, TimeUnit.SECONDS)
+                .followRedirects(true)
+                .build()
+                .also { sharedRawHttpClient = it }
+        }
+    }
+
+    /**
+     * Dedicated high-priority HTTP client for cover artwork & avatars so small image downloads
+     * never stall behind large audio/video ExoPlayer buffer streams.
+     */
+    fun getImageOkHttpClient(context: Context): OkHttpClient {
+        sharedImageOkHttpClient?.let { return it }
+        synchronized(this) {
+            sharedImageOkHttpClient?.let { return it }
+            val appCtx = context.applicationContext
+            val dispatcher = Dispatcher().apply {
+                maxRequests = 72
+                maxRequestsPerHost = 28
+            }
+            val client = OkHttpClient.Builder()
+                .dispatcher(dispatcher)
+                .connectionPool(ConnectionPool(24, 5, TimeUnit.MINUTES))
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(20, TimeUnit.SECONDS)
+                .writeTimeout(15, TimeUnit.SECONDS)
+                .followRedirects(true)
+                .addInterceptor(VaultMediaInterceptor(appCtx))
+                .build()
+            sharedImageOkHttpClient = client
+            return client
+        }
+    }
 
     fun getOkHttpClient(context: Context): OkHttpClient {
         sharedOkHttpClient?.let { return it }
@@ -100,19 +166,58 @@ object KamweflexMediaVault {
             sharedOkHttpClient?.let { return it }
             val appCtx = context.applicationContext
             val dispatcher = Dispatcher().apply {
-                maxRequests = 64
+                maxRequests = 56
                 maxRequestsPerHost = 20
             }
             val client = OkHttpClient.Builder()
                 .dispatcher(dispatcher)
-                .connectTimeout(20, TimeUnit.SECONDS)
-                .readTimeout(120, TimeUnit.SECONDS)
+                .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(90, TimeUnit.SECONDS)
                 .writeTimeout(30, TimeUnit.SECONDS)
                 .followRedirects(true)
                 .addInterceptor(VaultMediaInterceptor(appCtx))
                 .build()
             sharedOkHttpClient = client
             return client
+        }
+    }
+
+    internal fun selectStartupCoverPrefetchUrls(tracks: List<Track>, limit: Int = 12): List<String> {
+        if (tracks.isEmpty() || limit <= 0) return emptyList()
+        val ordered = LinkedHashSet<String>()
+        val featured = tracks.firstOrNull { it.isFeatured } ?: tracks.maxByOrNull { it.streams }
+        featured?.resolvedCoverUrl?.takeIf { it.isNotBlank() }?.let { ordered.add(it) }
+        tracks.take(6).forEach { tr ->
+            tr.resolvedCoverUrl.takeIf { it.isNotBlank() }?.let { ordered.add(it) }
+        }
+        tracks.filter { it.isFeatured || it.isTrending }.take(8).forEach { tr ->
+            tr.resolvedCoverUrl.takeIf { it.isNotBlank() }?.let { ordered.add(it) }
+        }
+        tracks.forEach { tr ->
+            if (ordered.size >= limit) return@forEach
+            tr.resolvedCoverUrl.takeIf { it.isNotBlank() }?.let { ordered.add(it) }
+        }
+        return ordered.take(limit)
+    }
+
+    suspend fun prewarmVaultCovers(context: Context, tracks: List<Track>, limit: Int = 8) = withContext(Dispatchers.IO) {
+        val vaultIds = LinkedHashSet<String>()
+        for (url in selectStartupCoverPrefetchUrls(tracks, limit = limit * 2)) {
+            val id = extractVaultMediaId(url, null) ?: continue
+            vaultIds.add(id)
+            if (vaultIds.size >= limit) break
+        }
+        if (vaultIds.isEmpty()) return@withContext
+        val appCtx = context.applicationContext
+        vaultIds.chunked(4).forEach { batch ->
+            coroutineScope {
+                batch.map { mediaId ->
+                    async(Dispatchers.IO) {
+                        runCatching { resolveVaultMedia(appCtx, mediaId) }
+                    }
+                }.awaitAll()
+            }
         }
     }
 
@@ -459,6 +564,12 @@ object KamweflexMediaVault {
         KamweflexFirebase.ensureInitialized(appCtx)
 
         getCachedVaultFileIfReady(appCtx, mediaId)?.let { return it }
+        remoteUrlMemoryCache[mediaId]?.let { return it }
+
+        val cooldownUntil = missingMediaCooldownUntil[mediaId] ?: 0L
+        if (cooldownUntil > System.currentTimeMillis()) {
+            return null
+        }
 
         val existingFlight = inFlight[mediaId]
         if (existingFlight != null) {
@@ -475,10 +586,19 @@ object KamweflexMediaVault {
             val resolved = withContext(Dispatchers.IO) {
                 fetchAndAssembleVaultMedia(appCtx, mediaId)
             }
+            if (resolved == null) {
+                missingMediaCooldownUntil[mediaId] = System.currentTimeMillis() + MISSING_COOLDOWN_MS
+            } else {
+                missingMediaCooldownUntil.remove(mediaId)
+                if (resolved is VaultResolvedMedia.RemoteUrl) {
+                    remoteUrlMemoryCache[mediaId] = resolved
+                }
+            }
             deferred.complete(resolved)
             resolved
         } catch (t: Throwable) {
             android.util.Log.w("KamweflexVault", "Failed resolving vault media $mediaId", t)
+            missingMediaCooldownUntil[mediaId] = System.currentTimeMillis() + MISSING_COOLDOWN_MS
             deferred.complete(null)
             null
         } finally {
@@ -543,12 +663,17 @@ object KamweflexMediaVault {
         mediaId: String
     ): VaultResolvedMedia? {
         val db = KamweflexFirebase.db
-        val manifestDoc = runCatching {
-            db.collection("mediaFiles").document(mediaId).get().await()
-        }.getOrNull()
+        val manifestDoc = withTimeoutOrNull(SDK_MANIFEST_TIMEOUT_MS) {
+            runCatching {
+                db.collection("mediaFiles").document(mediaId).get().await()
+            }.getOrNull()
+        }
 
-        if (manifestDoc == null || !manifestDoc.exists()) {
-            return null
+        if (manifestDoc == null) {
+            return fetchVaultViaFirestoreRest(context, mediaId)
+        }
+        if (!manifestDoc.exists()) {
+            return fetchVaultViaFirestoreRest(context, mediaId)
         }
 
         val fileName = manifestDoc.getString("fileName")?.trim().orEmpty().ifBlank { "$mediaId.bin" }
@@ -566,9 +691,11 @@ object KamweflexMediaVault {
             .removePrefix("gs://${BuildConfig.FIREBASE_STORAGE_BUCKET}/")
             .trimStart('/')
         if (migratedStoragePath.isNotBlank() && !migratedStoragePath.startsWith("firestore://", ignoreCase = true)) {
-            val resolvedStorageUrl = runCatching {
-                KamweflexFirebase.storage.reference.child(migratedStoragePath).downloadUrl.await().toString()
-            }.getOrNull()
+            val resolvedStorageUrl = withTimeoutOrNull(4_000L) {
+                runCatching {
+                    KamweflexFirebase.storage.reference.child(migratedStoragePath).downloadUrl.await().toString()
+                }.getOrNull()
+            }
             if (!resolvedStorageUrl.isNullOrBlank()) {
                 return VaultResolvedMedia.RemoteUrl(resolvedStorageUrl, mimeType, fileName)
             }
@@ -589,18 +716,27 @@ object KamweflexMediaVault {
 
         var totalWritten = 0L
         var completed = false
+        var fallbackToRest = false
         try {
             FileOutputStream(tmpFile).use { fos ->
                 val mediaDocRef = db.collection("mediaFiles").document(mediaId)
                 var batchStart = 0
                 while (batchStart < chunkCount) {
                     val batchEnd = minOf(chunkCount, batchStart + CHUNK_BATCH_SIZE)
-                    val chunkSnaps: List<DocumentSnapshot> = coroutineScope {
-                        (batchStart until batchEnd).map { idx ->
-                            async(Dispatchers.IO) {
-                                mediaDocRef.collection("chunks").document("chunk_$idx").get().await()
+                    val chunkSnaps: List<DocumentSnapshot>? = withTimeoutOrNull(8_000L) {
+                        runCatching {
+                            coroutineScope {
+                                (batchStart until batchEnd).map { idx ->
+                                    async(Dispatchers.IO) {
+                                        mediaDocRef.collection("chunks").document("chunk_$idx").get().await()
+                                    }
+                                }.awaitAll()
                             }
-                        }.awaitAll()
+                        }.getOrNull()
+                    }
+                    if (chunkSnaps == null) {
+                        fallbackToRest = true
+                        break
                     }
 
                     for (snap in chunkSnaps) {
@@ -617,6 +753,11 @@ object KamweflexMediaVault {
                     batchStart = batchEnd
                 }
                 fos.flush()
+            }
+
+            if (fallbackToRest) {
+                runCatching { tmpFile.delete() }
+                return fetchVaultViaFirestoreRest(context, mediaId)
             }
 
             if (!isAssembledMediaSizeValid(totalWritten, expectedSizeBytes)) {
@@ -644,6 +785,154 @@ object KamweflexMediaVault {
             )
             pruneVaultCacheIfNeeded(dir, keepKey = key)
             return VaultResolvedMedia.LocalFile(destFile, mimeType, fileName)
+        } finally {
+            if (!completed || tmpFile.exists()) {
+                runCatching { tmpFile.delete() }
+            }
+        }
+    }
+
+    private suspend fun fetchVaultViaFirestoreRest(
+        context: Context,
+        mediaId: String
+    ): VaultResolvedMedia? {
+        val projectId = BuildConfig.FIREBASE_PROJECT_ID.trim()
+        val dbId = BuildConfig.FIREBASE_DB_ID.trim().ifBlank { "(default)" }
+        val apiKey = BuildConfig.FIREBASE_API_KEY.trim()
+        if (projectId.isBlank() || apiKey.isBlank()) return null
+
+        val encodedKey = Uri.encode(apiKey)
+        val rawDocPrefix = "projects/$projectId/databases/$dbId/documents"
+        val baseDocsUrl =
+            "https://firestore.googleapis.com/v1/projects/${Uri.encode(projectId)}/databases/${Uri.encode(dbId)}/documents"
+        val idToken = runCatching {
+            withTimeoutOrNull(1_500L) { KamweflexFirebase.auth.currentUser?.getIdToken(false)?.await()?.token }
+        }.getOrNull()
+        val rawHttp = getRawHttpClient()
+
+        val manifestReq = Request.Builder()
+            .url("$baseDocsUrl/mediaFiles/${Uri.encode(mediaId)}?key=$encodedKey")
+            .apply { if (!idToken.isNullOrBlank()) header("Authorization", "Bearer $idToken") }
+            .get()
+            .build()
+
+        val manifestJson = runCatching {
+            rawHttp.newCall(manifestReq).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                JSONObject(resp.body?.string().orEmpty())
+            }
+        }.getOrNull() ?: return null
+
+        val fields = manifestJson.optJSONObject("fields") ?: return null
+        fun strField(name: String): String =
+            fields.optJSONObject(name)?.optString("stringValue", "").orEmpty().trim()
+
+        fun longField(name: String, defaultVal: Long): Long {
+            val f = fields.optJSONObject(name) ?: return defaultVal
+            return f.optString("integerValue").toLongOrNull()
+                ?: if (f.has("doubleValue")) f.optDouble("doubleValue", defaultVal.toDouble()).toLong() else defaultVal
+        }
+
+        val fileName = strField("fileName").ifBlank { "$mediaId.bin" }
+        val mimeType = inferPlayableMimeType(strField("mimeType"), fileName)
+        val migratedUrl = strField("migratedDownloadUrl")
+        if (migratedUrl.startsWith("https://", ignoreCase = true) ||
+            migratedUrl.startsWith("http://", ignoreCase = true)
+        ) {
+            return VaultResolvedMedia.RemoteUrl(migratedUrl, mimeType, fileName)
+        }
+
+        val migratedStoragePath = strField("migratedToStoragePath")
+            .removePrefix("gs://${BuildConfig.FIREBASE_STORAGE_BUCKET}/")
+            .trimStart('/')
+        if (migratedStoragePath.isNotBlank() && !migratedStoragePath.startsWith("firestore://", ignoreCase = true)) {
+            val resolvedStorageUrl = withTimeoutOrNull(4_000L) {
+                runCatching {
+                    KamweflexFirebase.storage.reference.child(migratedStoragePath).downloadUrl.await().toString()
+                }.getOrNull()
+            }
+            if (!resolvedStorageUrl.isNullOrBlank()) {
+                return VaultResolvedMedia.RemoteUrl(resolvedStorageUrl, mimeType, fileName)
+            }
+        }
+
+        val chunkCount = longField("chunkCount", 1L).toInt().coerceIn(1, MAX_VAULT_CHUNKS)
+        val expectedSizeBytes = longField("sizeBytes", 0L).coerceAtLeast(0L)
+
+        val dir = vaultDir(context)
+        val key = safeCacheFileKey(mediaId)
+        val destFile = File(dir, "$key.bin")
+        val tmpFile = File(dir, "$key.bin.tmp.rest.${System.nanoTime()}")
+
+        var totalWritten = 0L
+        var completed = false
+        val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+        try {
+            FileOutputStream(tmpFile).use { fos ->
+                var batchStart = 0
+                while (batchStart < chunkCount) {
+                    val batchEnd = minOf(chunkCount, batchStart + REST_BATCH_GET_SIZE)
+                    val docNames = JSONArray()
+                    for (idx in batchStart until batchEnd) {
+                        docNames.put("$rawDocPrefix/mediaFiles/$mediaId/chunks/chunk_$idx")
+                    }
+                    val bodyJson = JSONObject().put("documents", docNames)
+                    val batchReq = Request.Builder()
+                        .url("$baseDocsUrl:batchGet?key=$encodedKey")
+                        .apply { if (!idToken.isNullOrBlank()) header("Authorization", "Bearer $idToken") }
+                        .post(bodyJson.toString().toRequestBody(jsonMediaType))
+                        .build()
+
+                    val rowsRaw = rawHttp.newCall(batchReq).execute().use { resp ->
+                        if (!resp.isSuccessful) return null
+                        resp.body?.string().orEmpty()
+                    }
+                    val rowsArr = runCatching { JSONArray(rowsRaw) }.getOrNull() ?: return null
+                    val bytesByIdx = HashMap<Int, ByteArray>()
+                    for (r in 0 until rowsArr.length()) {
+                        val row = rowsArr.optJSONObject(r) ?: continue
+                        val found = row.optJSONObject("found") ?: continue
+                        val docName = found.optString("name", "")
+                        val chunkIdx = docName.substringAfterLast("chunk_", "").toIntOrNull() ?: continue
+                        val b64 = found.optJSONObject("fields")
+                            ?.optJSONObject("data")
+                            ?.optString("bytesValue", "")
+                            .orEmpty()
+                        if (b64.isEmpty()) continue
+                        val decoded = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull() ?: continue
+                        bytesByIdx[chunkIdx] = decoded
+                    }
+                    for (idx in batchStart until batchEnd) {
+                        val bytes = bytesByIdx[idx] ?: return null
+                        if (bytes.isNotEmpty()) {
+                            fos.write(bytes)
+                            totalWritten += bytes.size.toLong()
+                        }
+                    }
+                    batchStart = batchEnd
+                }
+                fos.flush()
+            }
+
+            if (!isAssembledMediaSizeValid(totalWritten, expectedSizeBytes)) {
+                return null
+            }
+            if (destFile.exists()) destFile.delete()
+            if (!tmpFile.renameTo(destFile)) tmpFile.copyTo(destFile, overwrite = true)
+            completed = true
+            writeDiskMeta(
+                dir,
+                key,
+                VaultFileMeta(
+                    mimeType = mimeType,
+                    fileName = fileName,
+                    expectedSizeBytes = if (expectedSizeBytes > 0L) expectedSizeBytes else totalWritten
+                )
+            )
+            pruneVaultCacheIfNeeded(dir, keepKey = key)
+            return VaultResolvedMedia.LocalFile(destFile, mimeType, fileName)
+        } catch (_: Throwable) {
+            return null
         } finally {
             if (!completed || tmpFile.exists()) {
                 runCatching { tmpFile.delete() }
@@ -792,7 +1081,7 @@ object KamweflexMediaVault {
                 null -> {
                     val response = chain.proceed(request)
                     val contentType = response.header("Content-Type")?.lowercase(Locale.US).orEmpty()
-                    if (contentType.contains("text/html")) {
+                    if (!response.isSuccessful || contentType.contains("text/html") || contentType.contains("application/json")) {
                         response.close()
                         return Response.Builder()
                             .request(request)

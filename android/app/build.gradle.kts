@@ -42,8 +42,8 @@ android {
         applicationId = "com.kamweflex.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 255
-        versionName = "2.5.5"
+        versionCode = 256
+        versionName = "2.5.6"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
@@ -144,8 +144,65 @@ val verifyLockedLauncherIcon = tasks.register("verifyLockedLauncherIcon") {
     }
 }
 
+val verifyLockedVisualMusicAndPlayer = tasks.register("verifyLockedVisualMusicAndPlayer") {
+    group = "verification"
+    description = "Verifies SHA-256 integrity of the locked Kamweflex Portrait Visual Music pager and Full-Screen Showcase Player."
+    doLast {
+        val repoRoot = rootProject.projectDir.parentFile
+        val lockFile = File(repoRoot, "android/app/visual-music-player-lock.json")
+        if (!lockFile.exists()) {
+            throw GradleException("Missing visual-music-player-lock.json; locked Visual Music and Showcase Player cannot be verified.")
+        }
+        @Suppress("UNCHECKED_CAST")
+        val lock = JsonSlurper().parseText(lockFile.readText(Charsets.UTF_8)) as Map<String, Any?>
+        @Suppress("UNCHECKED_CAST")
+        val files = lock["files"] as? Map<String, Map<String, Any?>> ?: emptyMap()
+        val digest = MessageDigest.getInstance("SHA-256")
+        val failures = mutableListOf<String>()
+
+        for ((relPath, expected) in files) {
+            val target = File(repoRoot, relPath)
+            if (!target.exists()) {
+                failures.add("Missing locked feature file: $relPath")
+                continue
+            }
+            val bytes = target.readBytes()
+            val actualHash = digest.digest(bytes).joinToString("") { "%02x".format(it) }
+            val expectedHash = expected["sha256"]?.toString().orEmpty()
+            val expectedBytes = (expected["bytes"] as? Number)?.toInt() ?: -1
+            if (actualHash != expectedHash || bytes.size != expectedBytes) {
+                failures.add("Locked feature modified: $relPath (expected $expectedHash / $expectedBytes bytes, got $actualHash / ${bytes.size} bytes)")
+            }
+        }
+
+        @Suppress("UNCHECKED_CAST")
+        val callSites = lock["requiredCallSites"] as? List<Map<String, Any?>> ?: emptyList()
+        for (site in callSites) {
+            val relFile = site["file"]?.toString().orEmpty()
+            val target = File(repoRoot, relFile)
+            if (!target.exists()) {
+                failures.add("Missing required caller file: $relFile")
+                continue
+            }
+            val content = target.readText(Charsets.UTF_8)
+            @Suppress("UNCHECKED_CAST")
+            val mustContain = site["mustContain"] as? List<String> ?: emptyList()
+            for (snippet in mustContain) {
+                if (!content.contains(snippet)) {
+                    failures.add("$relFile must keep \"$snippet\"")
+                }
+            }
+        }
+
+        if (failures.isNotEmpty()) {
+            throw GradleException("VISUAL MUSIC & FULL PLAYER LOCK FAILED:\n - " + failures.joinToString("\n - "))
+        }
+    }
+}
+
 tasks.named("preBuild") {
     dependsOn(verifyLockedLauncherIcon)
+    dependsOn(verifyLockedVisualMusicAndPlayer)
 }
 
 dependencies {

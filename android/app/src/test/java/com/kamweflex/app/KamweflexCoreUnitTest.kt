@@ -561,4 +561,53 @@ class KamweflexCoreUnitTest {
         assertFalse(shouldTriggerSilentBackgroundInstall(updateInfo, true, false))
         assertFalse(shouldTriggerSilentBackgroundInstall(updateInfo.copy(isUpdateAvailable = false), true, true))
     }
+
+    @Test
+    fun mediaVault_selectStartupCoverPrefetchUrlsPrioritizesFeaturedAndDeduplicates() {
+        val apiBase = BuildConfig.KAMWEFLEX_API_URL.trimEnd('/')
+        val tracks = listOf(
+            Track(id = "t1", title = "One", coverUrl = "https://cdn.example.com/1.jpg", streams = 5),
+            Track(id = "t2", title = "Two", coverUrl = "", streams = 20),
+            Track(id = "t3", title = "Three", coverUrl = "https://cdn.example.com/1.jpg", streams = 12),
+            Track(id = "t4", title = "Four", coverUrl = "/api/media/med_cov_4", isFeatured = true, streams = 1),
+            Track(id = "t5", title = "Five", coverUrl = "https://cdn.example.com/5.jpg", isTrending = true, streams = 50),
+            Track(id = "t6", title = "Six", coverUrl = "/api/media/med_cov_6", streams = 3)
+        )
+        val urls = KamweflexMediaVault.selectStartupCoverPrefetchUrls(tracks, limit = 4)
+        assertEquals(
+            listOf(
+                "$apiBase/api/media/med_cov_4",
+                "https://cdn.example.com/1.jpg",
+                "https://cdn.example.com/5.jpg",
+                "$apiBase/api/media/med_cov_6"
+            ),
+            urls
+        )
+        assertTrue(KamweflexMediaVault.selectStartupCoverPrefetchUrls(emptyList(), limit = 4).isEmpty())
+    }
+
+    @Test
+    fun webShowcaseUrl_targetsDeployedWebsiteWithTrackOrVideoQuery() {
+        val originalMedia = KamweflexRuntimeConfig.mediaBaseUrl
+        try {
+            KamweflexRuntimeConfig.updateMediaBaseUrl("https://kamweflex-bf4ae.web.app/")
+            val song = Track(id = "song_123", title = "Woman", mediaType = "audio")
+            val video = Track(id = "vid 99", title = "Visual Clip", mediaType = "video")
+
+            assertEquals(
+                "https://kamweflex-bf4ae.web.app/?track=song_123",
+                buildKamweflexWebShowcaseUrl(song)
+            )
+            assertEquals(
+                "https://kamweflex-bf4ae.web.app/?video=vid+99",
+                buildKamweflexWebShowcaseUrl(video)
+            )
+            assertEquals(
+                "https://custom.kamweflex.com/?track=song_123",
+                buildKamweflexWebShowcaseUrl(song, "https://custom.kamweflex.com/")
+            )
+        } finally {
+            KamweflexRuntimeConfig.updateMediaBaseUrl(originalMedia)
+        }
+    }
 }

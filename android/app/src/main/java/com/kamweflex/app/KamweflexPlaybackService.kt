@@ -9,6 +9,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.CommandButton
@@ -34,8 +35,13 @@ class KamweflexPlaybackService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
+        val fastStartLoadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(6_000, 25_000, 500, 1_200)
+            .build()
+
         val cacheDataSourceFactory = KamweflexMediaCache.getMediaSourceDataSourceFactory(this)
         val exoPlayer = ExoPlayer.Builder(this)
+            .setLoadControl(fastStartLoadControl)
             .setMediaSourceFactory(DefaultMediaSourceFactory(cacheDataSourceFactory))
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)

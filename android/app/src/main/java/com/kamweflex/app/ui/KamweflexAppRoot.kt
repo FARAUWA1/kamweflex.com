@@ -473,7 +473,8 @@ fun KamweflexAppRoot(
                                 loadingCatalog = loadingCatalog,
                                 catalogError = catalogError,
                                 soundstageViewAllOpen = soundstageViewAllOpen,
-                                onToggleSoundstageViewAll = { vm.setSoundstageViewAllOpen(it) }
+                                onToggleSoundstageViewAll = { vm.setSoundstageViewAllOpen(it) },
+                                isVisualMusicHostActive = !playerExpanded && selectedVideo == null
                             )
                             KamweflexPage.SEARCH -> SearchScreen(
                                 vm = vm,
@@ -574,11 +575,17 @@ fun KamweflexAppRoot(
                 // Expanded Native Player Overlay
                 if (playerExpanded && playerSnapshot.currentTrack != null) {
                     val curTrack = playerSnapshot.currentTrack!!
+                    val matchedArtist = allUsers.firstOrNull { u ->
+                        (curTrack.uploaderId.isNotBlank() && u.uid == curTrack.uploaderId) ||
+                            u.effectiveName.equals(curTrack.artistName.trim(), ignoreCase = true) ||
+                            u.displayName.equals(curTrack.artistName.trim(), ignoreCase = true)
+                    }
                     KamweflexFullScreenPlayer(
                         snapshot = playerSnapshot,
                         lyricsRecord = songLyricsMap[curTrack.id],
                         distributionRecord = distributionReleases[curTrack.id],
                         isFavorite = favoriteIds.contains(curTrack.id),
+                        isVerifiedArtist = matchedArtist?.artistVerified == true,
                         paidMilestonePct = streamCharges[curTrack.id]?.highestMilestonePaid ?: 0,
                         sleepTimerMinutes = sleepMinutes,
                         onCollapse = { vm.setPlayerExpanded(false) },

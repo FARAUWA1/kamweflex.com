@@ -6,8 +6,12 @@ import android.net.Uri
 import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import coil.Coil
+import coil.request.CachePolicy
+import coil.request.ImageRequest
 import com.google.firebase.auth.UserProfileChangeRequest
 import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -168,11 +172,49 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     private var pendingHeartCount: Long = 0L
     private var updateDownloadJob: Job? = null
     private var awaitingInstallPermissionApk: Pair<AppUpdateInfo, File>? = null
+    private var lastPrefetchedCoverSignature: String = ""
 
     init {
         KamweflexPlaybackBus.connect(application)
         repository.start()
         realtimeSync.start()
+        viewModelScope.launch(Dispatchers.IO) {
+            approvedAudioTracks.collectLatest { list ->
+                if (list.isEmpty()) return@collectLatest
+                val urls = KamweflexMediaVault.selectStartupCoverPrefetchUrls(list, limit = 12)
+                val sig = urls.joinToString("|")
+                if (sig.isNotBlank() && sig != lastPrefetchedCoverSignature) {
+                    lastPrefetchedCoverSignature = sig
+                    val appCtx = getApplication<Application>()
+                    val loader = Coil.imageLoader(appCtx)
+                    val nonVaultUrls = urls.filter { extractVaultMediaId(it, null) == null }
+                    val vaultUrls = urls.filter { extractVaultMediaId(it, null) != null }
+                    nonVaultUrls.forEach { coverUrl ->
+                        loader.enqueue(
+                            ImageRequest.Builder(appCtx)
+                                .data(coverUrl)
+                                .size(384)
+                                .memoryCachePolicy(CachePolicy.ENABLED)
+                                .diskCachePolicy(CachePolicy.ENABLED)
+                                .build()
+                        )
+                    }
+                    if (vaultUrls.isNotEmpty()) {
+                        KamweflexMediaVault.prewarmVaultCovers(appCtx, list, limit = 8)
+                        vaultUrls.forEach { coverUrl ->
+                            loader.enqueue(
+                                ImageRequest.Builder(appCtx)
+                                    .data(coverUrl)
+                                    .size(384)
+                                    .memoryCachePolicy(CachePolicy.ENABLED)
+                                    .diskCachePolicy(CachePolicy.ENABLED)
+                                    .build()
+                            )
+                        }
+                    }
+                }
+            }
+        }
         viewModelScope.launch {
             delay(2600L)
             checkForAppUpdate(silent = true)
@@ -1073,9 +1115,24 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         }
         val coverVaultId = extractVaultMediaId(track.resolvedCoverUrl, track.coverStoragePath)
         if (coverVaultId != null) {
-            viewModelScope.launch {
+            viewModelScope.launch(Dispatchers.IO) {
                 KamweflexMediaVault.resolveVaultMedia(getApplication(), coverVaultId)
             }
+        }
+        val audioQueue = approvedAudioTracks.value
+        val curIdx = audioQueue.indexOfFirst { it.id == track.id }
+        val nextTrack = if (curIdx >= 0 && curIdx + 1 < audioQueue.size) audioQueue[curIdx + 1] else null
+        val nextCoverUrl = nextTrack?.resolvedCoverUrl.orEmpty()
+        if (nextCoverUrl.isNotBlank()) {
+            val appCtx = getApplication<Application>()
+            Coil.imageLoader(appCtx).enqueue(
+                ImageRequest.Builder(appCtx)
+                    .data(nextCoverUrl)
+                    .size(384)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .diskCachePolicy(CachePolicy.ENABLED)
+                    .build()
+            )
         }
     }
 
@@ -1266,7 +1323,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun shareTrack(track: Track) {
-        val url = "${KamweflexRuntimeConfig.apiBaseUrl.trimEnd('/')}/?${if (track.isVideo) "video" else "track"}=${track.id}"
+        val url = buildKamweflexWebShowcaseUrl(track)
         val text = "Stream \"${track.title}\" by ${track.artistDisplay} on Kamweflex!\n$url"
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"

@@ -1,18 +1,6 @@
 package com.kamweflex.app.ui
 
-import android.view.ViewGroup
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.media3.common.MediaItem
-import androidx.media3.common.Player
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.DefaultLoadControl
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.ui.PlayerView
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -79,9 +67,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.kamweflex.app.KAMWEFLEX_GENRES
-import com.kamweflex.app.KamweflexMediaCache
 import com.kamweflex.app.KamweflexPage
 import com.kamweflex.app.KamweflexPlaybackBus
 import com.kamweflex.app.KamweflexViewModel
@@ -95,125 +81,9 @@ import com.kamweflex.app.UserPlaylist
 import com.kamweflex.app.formatCompactCount
 import com.kamweflex.app.matchesKamweflexGenreFilter
 import java.util.Calendar
-import kotlin.math.abs
 import kotlinx.coroutines.launch
 
 private val HOME_GENRE_FILTERS = listOf("All") + KAMWEFLEX_GENRES
-
-@Composable
-private fun CanvasMusicPreviewCard(
-    track: Track,
-    isActive: Boolean,
-    isPlaying: Boolean,
-    isPreviewActive: Boolean,
-    onPlay: () -> Unit,
-    palette: KamweflexPalette,
-    cardWidthDp: Int
-) {
-    val context = LocalContext.current
-    val previewUrl = track.resolvedCanvasUrl
-    androidx.compose.runtime.key(track.id, previewUrl) {
-        val previewPlayer = remember(previewUrl) {
-            val previewLoadControl = DefaultLoadControl.Builder()
-                .setBufferDurationsMs(10_000, 30_000, 750, 1_500)
-                .build()
-            ExoPlayer.Builder(context)
-                .setLoadControl(previewLoadControl)
-                .setMediaSourceFactory(DefaultMediaSourceFactory(KamweflexMediaCache.getMediaSourceDataSourceFactory(context)))
-                .build().apply {
-                setMediaItem(MediaItem.fromUri(previewUrl))
-                repeatMode = Player.REPEAT_MODE_ONE
-                volume = 0f
-                playWhenReady = false
-                prepare()
-            }
-        }
-        LaunchedEffect(isPreviewActive, previewPlayer) {
-            previewPlayer.playWhenReady = isPreviewActive
-        }
-        DisposableEffect(previewPlayer) {
-            onDispose { previewPlayer.release() }
-        }
-        Column(
-            modifier = Modifier
-                .width(cardWidthDp.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(palette.surface)
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(278.dp)
-                    .background(palette.surfaceElevated)
-            ) {
-                if (track.resolvedCoverUrl.isNotBlank()) {
-                    AsyncImage(
-                        model = track.resolvedCoverUrl,
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop
-                    )
-                } else {
-                    Image(
-                        painter = painterResource(id = R.drawable.kamweflex_logo),
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxSize().padding(34.dp),
-                        contentScale = ContentScale.Fit
-                    )
-                }
-                AndroidView(
-                    factory = { viewContext ->
-                        PlayerView(viewContext).apply {
-                            player = previewPlayer
-                            setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
-                            setKeepContentOnPlayerReset(true)
-                            useController = false
-                            resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                            layoutParams = ViewGroup.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT
-                            )
-                        }
-                    },
-                    update = { it.player = previewPlayer },
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-            Column(modifier = Modifier.padding(11.dp)) {
-                Text(
-                    text = track.title,
-                    color = palette.textPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = track.artistDisplay,
-                    color = palette.textMuted,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(8.dp))
-                Button(
-                    onClick = onPlay,
-                    modifier = Modifier.fillMaxWidth().height(34.dp),
-                    shape = RoundedCornerShape(50),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isActive && isPlaying) palette.surfaceElevated else palette.primaryAccent,
-                        contentColor = if (isActive && isPlaying) palette.primaryAccent else Color.Black
-                    ),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
-                ) {
-                    Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(if (isActive && isPlaying) "Playing" else "Listen now", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
-                }
-            }
-        }
-    }
-}
 
 @Composable
 private fun HomeCatalogLoadingFlash(palette: KamweflexPalette) {
@@ -316,10 +186,10 @@ fun HomeScreen(
     loadingCatalog: Boolean,
     catalogError: String? = null,
     soundstageViewAllOpen: Boolean = false,
-    onToggleSoundstageViewAll: (Boolean) -> Unit = {}
+    onToggleSoundstageViewAll: (Boolean) -> Unit = {},
+    isVisualMusicHostActive: Boolean = true
 ) {
     val palette = LocalKamweflexColors.current
-    val canvasCardWidthDp = (LocalConfiguration.current.screenWidthDp - 28).coerceAtLeast(280)
     var selectedGenre by remember { mutableStateOf("All") }
     var useGrid by remember { mutableStateOf(true) }
     var showAllReleases by remember(selectedGenre) { mutableStateOf(false) }
@@ -415,7 +285,15 @@ fun HomeScreen(
         return
     }
 
+    val homeListState = rememberLazyListState()
+    val isVisualMusicOnScreen by remember(homeListState) {
+        derivedStateOf {
+            homeListState.layoutInfo.visibleItemsInfo.any { it.key == "visual_music_section" }
+        }
+    }
+
     LazyColumn(
+        state = homeListState,
         contentPadding = PaddingValues(bottom = 110.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
         modifier = Modifier
@@ -499,27 +377,14 @@ fun HomeScreen(
                                         .clickable { vm.playTrack(shortcut) },
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(54.dp)
-                                            .background(palette.surface),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (shortcut.resolvedCoverUrl.isNotBlank()) {
-                                            AsyncImage(
-                                                model = shortcut.resolvedCoverUrl,
-                                                contentDescription = shortcut.title,
-                                                modifier = Modifier.fillMaxSize(),
-                                                contentScale = ContentScale.Crop
-                                            )
-                                        } else {
-                                            Image(
-                                                painter = painterResource(id = R.drawable.kamweflex_logo),
-                                                contentDescription = shortcut.title,
-                                                modifier = Modifier.size(30.dp)
-                                            )
-                                        }
-                                    }
+                                    KamweflexCoverArt(
+                                        url = shortcut.resolvedCoverUrl,
+                                        contentDescription = shortcut.title,
+                                        modifier = Modifier.size(54.dp),
+                                        targetSizePx = 160,
+                                        contentScale = ContentScale.Crop,
+                                        fallbackIconSize = 30.dp
+                                    )
                                     Spacer(Modifier.width(8.dp))
                                     Text(
                                         text = shortcut.title,
@@ -565,29 +430,16 @@ fun HomeScreen(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
+                        KamweflexCoverArt(
+                            url = featuredTrack.resolvedCoverUrl,
+                            contentDescription = featuredTrack.title,
                             modifier = Modifier
                                 .size(112.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(palette.surfaceElevated),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (featuredTrack.resolvedCoverUrl.isNotBlank()) {
-                                AsyncImage(
-                                    model = featuredTrack.resolvedCoverUrl,
-                                    contentDescription = featuredTrack.title,
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentScale = ContentScale.Fit
-                                )
-                            } else {
-                                Image(
-                                    painter = painterResource(id = R.drawable.kamweflex_logo),
-                                    contentDescription = featuredTrack.title,
-                                    modifier = Modifier.size(62.dp),
-                                    contentScale = ContentScale.Fit
-                                )
-                            }
-                        }
+                                .clip(RoundedCornerShape(8.dp)),
+                            targetSizePx = 384,
+                            contentScale = ContentScale.Crop,
+                            fallbackIconSize = 62.dp
+                        )
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -636,60 +488,17 @@ fun HomeScreen(
             }
         }
 
-        // Canvas Music: muted looping visual previews paired with native ExoPlayer music playback.
+        // Locked Portrait Visual Music Canvas Pager (strictly 1 portrait item per screen, auto-plays when visible).
         if (canvasMusicTracks.isNotEmpty()) {
-            item {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(horizontal = 14.dp)) {
-                        Text(
-                            text = "MUSIC VISUALS",
-                            color = palette.primaryAccent,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 0.8.sp
-                        )
-                        Text(
-                            text = "Visual Music",
-                            color = palette.textPrimary,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 18.sp
-                        )
-                        Text(
-                            text = "Music paired with looping visuals",
-                            color = palette.textMuted,
-                            fontSize = 11.sp
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    val canvasListState = rememberLazyListState()
-                    val centeredCanvasKey by remember(canvasListState) {
-                        derivedStateOf {
-                            val layout = canvasListState.layoutInfo
-                            val viewportCenter = (layout.viewportStartOffset + layout.viewportEndOffset) / 2
-                            val nearest = layout.visibleItemsInfo.minByOrNull { item ->
-                                abs((item.offset + item.size / 2) - viewportCenter)
-                            }
-                            nearest?.key?.toString()
-                        }
-                    }
-                    LazyRow(
-                        state = canvasListState,
-                        contentPadding = PaddingValues(horizontal = 14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        items(canvasMusicTracks, key = { "canvas_music_${it.id}" }) { track ->
-                            CanvasMusicPreviewCard(
-                                track = track,
-                                isActive = playerSnapshot.currentTrack?.id == track.id,
-                                isPlaying = playerSnapshot.isPlaying,
-                                isPreviewActive = centeredCanvasKey == "canvas_music_${track.id}",
-                                onPlay = { vm.playTrack(track, expandPlayer = true) },
-                                palette = palette,
-                                cardWidthDp = canvasCardWidthDp
-                            )
-                        }
-                    }
-                }
+            item(key = "visual_music_section") {
+                KamweflexLockedVisualMusicPager(
+                    tracks = canvasMusicTracks,
+                    playerSnapshot = playerSnapshot,
+                    isSectionVisibleOnScreen = isVisualMusicOnScreen,
+                    isHostActive = isVisualMusicHostActive,
+                    palette = palette,
+                    onPlayTrack = { track -> vm.playTrack(track, expandPlayer = true) }
+                )
             }
         }
 
@@ -1516,24 +1325,16 @@ fun AlbumsScreen(
                         .padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
+                    KamweflexCoverArt(
+                        url = lead.resolvedCoverUrl,
+                        contentDescription = albumTitle,
                         modifier = Modifier
                             .size(56.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(palette.surfaceElevated),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (lead.resolvedCoverUrl.isNotBlank()) {
-                            AsyncImage(
-                                model = lead.resolvedCoverUrl,
-                                contentDescription = albumTitle,
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Crop
-                            )
-                        } else {
-                            Icon(Icons.Default.Album, null, tint = palette.primaryAccent)
-                        }
-                    }
+                            .clip(RoundedCornerShape(6.dp)),
+                        targetSizePx = 180,
+                        contentScale = ContentScale.Crop,
+                        fallbackIconSize = 32.dp
+                    )
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(albumTitle, color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)

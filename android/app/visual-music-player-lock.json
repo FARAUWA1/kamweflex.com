@@ -1,0 +1,28 @@
+{
+  "lockVersion": 1,
+  "policy": "IMMUTABLE_PORTRAIT_VISUAL_MUSIC_AND_SHOWCASE_PLAYER",
+  "files": {
+    "android/app/src/main/java/com/kamweflex/app/ui/KamweflexVisualMusicCanvasLock.kt": {
+      "sha256": "92ee5a96d9345077fb02a9d6261c1aebd6ee43f151b80072678a10e5d10e561e",
+      "bytes": 16134
+    },
+    "android/app/src/main/java/com/kamweflex/app/ui/KamweflexFullPlayerShowcase.kt": {
+      "sha256": "9840f53fe950c77ac1ab8f85d92718bf3aa8269978ca859d8bf0beeb9dabf4f5",
+      "bytes": 50566
+    }
+  },
+  "requiredCallSites": [
+    {
+      "file": "android/app/src/main/java/com/kamweflex/app/ui/HomeAndBrowseScreens.kt",
+      "mustContain": [
+        "KamweflexLockedVisualMusicPager("
+      ]
+    },
+    {
+      "file": "android/app/src/main/java/com/kamweflex/app/ui/KamweflexPlayerCompose.kt",
+      "mustContain": [
+        "KamweflexLockedFullPlayerShowcase("
+      ]
+    }
+  ]
+}

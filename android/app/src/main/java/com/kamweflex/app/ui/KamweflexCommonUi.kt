@@ -79,19 +79,109 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import coil.compose.AsyncImage
+import coil.compose.AsyncImagePainter
+import coil.compose.rememberAsyncImagePainter
+import coil.request.CachePolicy
+import coil.request.ImageRequest
 import com.kamweflex.app.AppToastMessage
 import com.kamweflex.app.R
 import com.kamweflex.app.ToastTone
 import com.kamweflex.app.Track
 import com.kamweflex.app.formatCompactCount
+
+@Composable
+fun KamweflexCoverArt(
+    url: String,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    targetSizePx: Int = 384,
+    contentScale: ContentScale = ContentScale.Crop,
+    fallbackIconSize: Dp = 36.dp
+) {
+    val palette = LocalKamweflexColors.current
+    val context = LocalContext.current
+    val cleanUrl = url.trim()
+
+    if (cleanUrl.isBlank()) {
+        Box(
+            modifier = modifier.background(palette.surfaceElevated),
+            contentAlignment = Alignment.Center
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.kamweflex_logo),
+                contentDescription = contentDescription,
+                modifier = Modifier.size(fallbackIconSize),
+                contentScale = ContentScale.Fit
+            )
+        }
+        return
+    }
+
+    val request = remember(cleanUrl, targetSizePx) {
+        ImageRequest.Builder(context)
+            .data(cleanUrl)
+            .size(targetSizePx.coerceIn(96, 1024))
+            .crossfade(120)
+            .memoryCachePolicy(CachePolicy.ENABLED)
+            .diskCachePolicy(CachePolicy.ENABLED)
+            .build()
+    }
+    val painter = rememberAsyncImagePainter(model = request)
+    val state = painter.state
+
+    Box(
+        modifier = modifier.background(palette.surfaceElevated),
+        contentAlignment = Alignment.Center
+    ) {
+        Image(
+            painter = painter,
+            contentDescription = contentDescription,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = contentScale
+        )
+        if (state is AsyncImagePainter.State.Loading) {
+            val shimmerTransition = rememberInfiniteTransition(label = "coverShimmer")
+            val phase by shimmerTransition.animateFloat(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 850, easing = LinearEasing),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "coverShimmerPhase"
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(
+                                palette.surfaceElevated,
+                                palette.surface.copy(alpha = 0.55f + phase * 0.35f),
+                                palette.surfaceElevated
+                            )
+                        )
+                    )
+            )
+        } else if (state is AsyncImagePainter.State.Error) {
+            Image(
+                painter = painterResource(id = R.drawable.kamweflex_logo),
+                contentDescription = contentDescription,
+                modifier = Modifier.size(fallbackIconSize),
+                contentScale = ContentScale.Fit
+            )
+        }
+    }
+}
 
 @Composable
 fun KamweflexTopHeader(
@@ -543,23 +633,14 @@ fun KamweflexSongGridCard(
                 .clip(RoundedCornerShape(8.dp))
                 .background(palette.surfaceElevated)
         ) {
-            if (track.resolvedCoverUrl.isNotBlank()) {
-                AsyncImage(
-                    model = track.resolvedCoverUrl,
-                    contentDescription = track.title,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
-                )
-            } else {
-                Image(
-                    painter = painterResource(id = R.drawable.kamweflex_logo),
-                    contentDescription = track.title,
-                    modifier = Modifier
-                        .size(72.dp)
-                        .align(Alignment.Center),
-                    contentScale = ContentScale.Fit
-                )
-            }
+            KamweflexCoverArt(
+                url = track.resolvedCoverUrl,
+                contentDescription = track.title,
+                modifier = Modifier.fillMaxSize(),
+                targetSizePx = 384,
+                contentScale = ContentScale.Crop,
+                fallbackIconSize = 68.dp
+            )
 
             // Minimal badge only for Premium or Video (no visual clutter)
             if (track.isPremium || track.isVideo) {
@@ -714,29 +795,16 @@ fun KamweflexSongListRow(
                 modifier = Modifier.width(26.dp)
             )
         }
-        Box(
+        KamweflexCoverArt(
+            url = track.resolvedCoverUrl,
+            contentDescription = track.title,
             modifier = Modifier
                 .size(48.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(palette.surfaceElevated),
-            contentAlignment = Alignment.Center
-        ) {
-            if (track.resolvedCoverUrl.isNotBlank()) {
-                AsyncImage(
-                    model = track.resolvedCoverUrl,
-                    contentDescription = track.title,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
-                )
-            } else {
-                Image(
-                    painter = painterResource(id = R.drawable.kamweflex_logo),
-                    contentDescription = track.title,
-                    modifier = Modifier.size(30.dp),
-                    contentScale = ContentScale.Fit
-                )
-            }
-        }
+                .clip(RoundedCornerShape(6.dp)),
+            targetSizePx = 160,
+            contentScale = ContentScale.Crop,
+            fallbackIconSize = 30.dp
+        )
         Spacer(Modifier.width(11.dp))
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
