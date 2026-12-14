@@ -1283,7 +1283,11 @@ class KamweflexRepository(
                         mapOf(
                             "visitorId" to visitorId,
                             "userName" to (activeProfile.effectiveName.takeIf { it.isNotBlank() } ?: user.displayName ?: "Kamweflex User").take(120),
-                            "userRole" to activeProfile.role.let { if (it in listOf("listener", "artist", "admin")) it else "listener" },
+                            "userRole" to when (activeProfile.role) {
+                                "artist" -> "artist"
+                                "admin", "auditor" -> "admin"
+                                else -> "listener"
+                            },
                             "avatarUrl" to activeProfile.resolvedAvatarUrl,
                             "activePage" to activePage.take(64),
                             "listeningTrackTitle" to track?.title.orEmpty().take(180),
@@ -1298,9 +1302,13 @@ class KamweflexRepository(
                             "clientId" to clientId,
                             "visitorId" to visitorId,
                             "userId" to user.uid,
-                            "userName" to (profile?.effectiveName ?: user.displayName ?: "Kamweflex User").take(120),
-                            "userRole" to (profile?.role ?: "listener").let { if (it in listOf("listener", "artist", "admin")) it else "listener" },
-                            "avatarUrl" to (profile?.resolvedAvatarUrl ?: ""),
+                            "userName" to (activeProfile.effectiveName.takeIf { it.isNotBlank() } ?: user.displayName ?: "Kamweflex User").take(120),
+                            "userRole" to when (activeProfile.role) {
+                                "artist" -> "artist"
+                                "admin", "auditor" -> "admin"
+                                else -> "listener"
+                            },
+                            "avatarUrl" to activeProfile.resolvedAvatarUrl,
                             "activePage" to activePage.take(64).ifBlank { "home" },
                             "inSync" to false,
                             "syncRoomId" to "",
