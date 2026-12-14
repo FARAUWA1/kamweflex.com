@@ -6,7 +6,10 @@ permissions:
 on:
   push:
     branches: [ main, master ]
-    paths:
+    paths-ignore:
+      - "public/kamweflex.apk"
+      - "public/apk-info.json"
+      - "android/release/**"
       - "android/**"
       - "public/assets/aistudio/kamweflex_logo_transparent_under200kb_080900_3ba1cb22.webp"
       - "scripts/verify-android-launcher-icon.mjs"
