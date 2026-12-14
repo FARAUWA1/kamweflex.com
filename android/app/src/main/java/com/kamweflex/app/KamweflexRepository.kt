@@ -4189,8 +4189,7 @@ class KamweflexRepository(
                     mapOf(
                         "uid" to user.uid,
                         "displayName" to (profile?.effectiveName?.takeIf { it.isNotBlank() } ?: user.displayName ?: "Listener").take(120),
-                        "createdAtMs" to System.currentTimeMillis(),
-                        "createdAt" to FieldValue.serverTimestamp()
+                        "createdAtMs" to System.currentTimeMillis()
                     ),
                     SetOptions.merge()
                 ).await()
