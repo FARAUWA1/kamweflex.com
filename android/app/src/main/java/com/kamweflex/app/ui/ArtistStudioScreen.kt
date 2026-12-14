@@ -1438,10 +1438,12 @@ fun ArtistStudioScreen(
                                                     .background(if (isCursor) palette.primaryAccent.copy(alpha = 0.16f) else palette.surfaceElevated)
                                                     .clickable {
                                                         syncCursorIndex = idx
-                                                        if (playerSnapshot.currentTrack?.id != track.id) {
-                                                            vm.playTrack(track, expandPlayer = false)
+                                                        if (line.timestampSet) {
+                                                            if (playerSnapshot.currentTrack?.id != track.id) {
+                                                                vm.playTrack(track, expandPlayer = false)
+                                                            }
+                                                            KamweflexPlaybackBus.seekToMs(line.startMs)
                                                         }
-                                                        KamweflexPlaybackBus.seekToMs(line.startMs)
                                                     }
                                                     .padding(horizontal = 10.dp, vertical = 7.dp),
                                                 verticalAlignment = Alignment.CenterVertically
@@ -1453,6 +1455,7 @@ fun ArtistStudioScreen(
                                                     fontSize = 11.sp
                                                 )
                                                 TextButton(
+                                                    enabled = line.timestampSet,
                                                     onClick = {
                                                         val shiftedStart = (line.startMs - 100L).coerceAtLeast(0L)
                                                         val delta = shiftedStart - line.startMs
@@ -1469,6 +1472,7 @@ fun ArtistStudioScreen(
                                                     Text("-0.1", color = palette.textMuted, fontSize = 9.sp)
                                                 }
                                                 TextButton(
+                                                    enabled = line.timestampSet,
                                                     onClick = {
                                                         val shiftedStart = line.startMs + 100L
                                                         val delta = shiftedStart - line.startMs
