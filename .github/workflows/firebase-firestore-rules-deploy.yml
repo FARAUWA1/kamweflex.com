@@ -25,21 +25,74 @@ jobs:
       - name: Check out approved main branch
         uses: actions/checkout@v7
 
-      - name: Set up Node.js for Firebase CLI
-        uses: actions/setup-node@v7
-        with:
-          node-version: "24.18.0"
-
-      - name: Install Firebase CLI
-        run: npm install --global firebase-tools@15.39.0
-
       - name: Authenticate to Google Cloud and Firebase
+        id: auth
         uses: google-github-actions/auth@v3
         with:
           credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_KAMWEFLEX_BF4AE }}
           project_id: kamweflex-bf4ae
-          create_credentials_file: true
-          export_environment_variables: true
+          token_format: access_token
+          access_token_lifetime: 3600s
 
-      - name: Deploy Firestore security rules only
-        run: firebase deploy --only firestore:rules --project kamweflex-bf4ae --non-interactive
+      - name: Create and publish the validated Firestore ruleset
+        shell: bash
+        env:
+          FIREBASE_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+          FIREBASE_PROJECT_ID: kamweflex-bf4ae
+        run: |
+          set -euo pipefail
+
+          DATABASE_ID="$(jq -r '.firestore.database // "(default)"' firebase.json)"
+          RELEASE_NAME="projects/${FIREBASE_PROJECT_ID}/releases/cloud.firestore/${DATABASE_ID}"
+          API_ROOT="https://firebaserules.googleapis.com/v1"
+
+          RULESET_PAYLOAD="$(jq -n \
+            --arg content "$(cat firestore.rules)" \
+            --arg attachment "firestore.googleapis.com/databases/${DATABASE_ID}" \
+            '{source:{files:[{name:"firestore.rules",content:$content}],attachment_point:$attachment}}')"
+
+          RULESET_RESPONSE="$(curl --fail-with-body --silent --show-error \
+            -X POST "${API_ROOT}/projects/${FIREBASE_PROJECT_ID}/rulesets" \
+            -H "Authorization: Bearer ${FIREBASE_ACCESS_TOKEN}" \
+            -H "Content-Type: application/json" \
+            --data "${RULESET_PAYLOAD}")"
+
+          RULESET_NAME="$(jq -r '.name // empty' <<<"${RULESET_RESPONSE}")"
+          if [[ -z "${RULESET_NAME}" ]]; then
+            echo "Firebase did not return a ruleset name."
+            exit 1
+          fi
+
+          HTTP_CODE="$(curl --silent --show-error \
+            -o "${RUNNER_TEMP}/firestore-release.json" \
+            -w "%{http_code}" \
+            -H "Authorization: Bearer ${FIREBASE_ACCESS_TOKEN}" \
+            "${API_ROOT}/${RELEASE_NAME}")"
+
+          if [[ "${HTTP_CODE}" == "200" ]]; then
+            RELEASE_PAYLOAD="$(jq -n \
+              --arg name "${RELEASE_NAME}" \
+              --arg ruleset "${RULESET_NAME}" \
+              '{release:{name:$name,rulesetName:$ruleset},updateMask:"rulesetName"}')"
+            curl --fail-with-body --silent --show-error \
+              -X PATCH "${API_ROOT}/${RELEASE_NAME}" \
+              -H "Authorization: Bearer ${FIREBASE_ACCESS_TOKEN}" \
+              -H "Content-Type: application/json" \
+              --data "${RELEASE_PAYLOAD}"
+          elif [[ "${HTTP_CODE}" == "404" ]]; then
+            RELEASE_PAYLOAD="$(jq -n \
+              --arg name "${RELEASE_NAME}" \
+              --arg ruleset "${RULESET_NAME}" \
+              '{name:$name,rulesetName:$ruleset}')"
+            curl --fail-with-body --silent --show-error \
+              -X POST "${API_ROOT}/projects/${FIREBASE_PROJECT_ID}/releases" \
+              -H "Authorization: Bearer ${FIREBASE_ACCESS_TOKEN}" \
+              -H "Content-Type: application/json" \
+              --data "${RELEASE_PAYLOAD}"
+          else
+            cat "${RUNNER_TEMP}/firestore-release.json"
+            echo "Could not inspect the existing Firestore rules release (HTTP ${HTTP_CODE})."
+            exit 1
+          fi
+
+          echo "Published Firestore ruleset ${RULESET_NAME} to ${RELEASE_NAME}."
