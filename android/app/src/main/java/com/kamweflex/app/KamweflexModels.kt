@@ -104,7 +104,8 @@ data class KaraokeLyricLine(
     val text: String,
     val startMs: Long,
     val endMs: Long,
-    val words: List<KaraokeWordTiming> = emptyList()
+    val words: List<KaraokeWordTiming> = emptyList(),
+    val timestampSet: Boolean = true
 )
 
 data class SongLyricsRecord(
@@ -817,7 +818,7 @@ fun parseSyncedLyricsJson(raw: JSONArray?): List<KaraokeLyricLine> {
     for (i in 0 until raw.length()) {
         val obj = raw.optJSONObject(i) ?: continue
         val text = obj.optString("text", "").trim()
-        if (text.isEmpty()) continue
+        if (text.isEmpty() || !obj.optBoolean("timestampSet", true)) continue
         val startMs = obj.optLong("startMs", -1L).let {
             if (it >= 0L) it else (obj.optDouble("startTimeSec", 0.0) * 1000.0).toLong()
         }
