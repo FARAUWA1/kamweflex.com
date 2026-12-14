@@ -33,7 +33,7 @@
     "compiledVersionName": "2.5.6",
     "compiledVersionCode": 256,
     "sizeBytes": 29781658,
-    "sha256": "b88cc5031f990b5c781f6d786318640c55cb4d42c66332734ae8f3570a68bd20",
+    "sha256": "3dc2f6c543afdcd68fdcbb9b4ea7f0e979e1f6173d6d1f8773db4b146f575bcb",
     "zipAligned": true,
     "r8Minified": true,
     "resourceShrinking": true,
@@ -88,5 +88,5 @@
       "android/app/src/test/java/com/kamweflex/app/KamweflexCoreUnitTest.kt"
     ]
   },
-  "builtAtUtc": "2026-12-14T11:43:00.100Z"
+  "builtAtUtc": "2026-12-14T11:44:05.665Z"
 }
