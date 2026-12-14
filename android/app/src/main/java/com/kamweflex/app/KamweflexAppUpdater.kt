@@ -81,6 +81,10 @@ object KamweflexAppUpdaterConfig {
         "https://kamweflex-bf4ae.web.app/apk-info.json"
     const val HOSTING_APK_DOWNLOAD_URL =
         "https://kamweflex-bf4ae.web.app/kamweflex.apk"
+    val WORKER_UPDATE_INFO_URL: String
+        get() = "${BuildConfig.KAMWEFLEX_API_URL.trimEnd('/')}/api/android-apk/info"
+    val WORKER_UPDATE_DOWNLOAD_URL: String
+        get() = "${BuildConfig.KAMWEFLEX_API_URL.trimEnd('/')}/api/android-apk/download"
 }
 
 fun extractVersionCodeFromLabel(rawLabel: String?): Int {
@@ -279,20 +283,32 @@ class KamweflexAppUpdater(
             val installedName = installedVersionName()
             val installedSha = computeInstalledApkSha256()
 
-            val githubManifest = fetchJson("${KamweflexAppUpdaterConfig.GITHUB_RAW_MANIFEST_URL}?ts=${System.currentTimeMillis()}")
-                ?.let { parseApkInfoManifestJson(it, "GitHub Repository") }
-            val githubRelease = fetchJson(
-                KamweflexAppUpdaterConfig.GITHUB_LATEST_RELEASE_API_URL,
-                headers = mapOf("Accept" to "application/vnd.github+json")
-            )?.let { parseGitHubLatestReleaseJson(it) }
-            val hostingManifest = if (githubManifest == null && githubRelease == null) {
+            // The repository is private. Ask the Cloudflare Worker for authenticated release
+            // metadata and always download through that same proxy, never with a client-side token.
+            val updateServer = fetchJson(
+                "${KamweflexAppUpdaterConfig.WORKER_UPDATE_INFO_URL}?ts=${System.currentTimeMillis()}"
+            )?.let { parseApkInfoManifestJson(it, "Kamweflex Update Server") }
+                ?.copy(
+                    downloadUrl = KamweflexAppUpdaterConfig.WORKER_UPDATE_DOWNLOAD_URL,
+                    fallbackUrl = KamweflexAppUpdaterConfig.WORKER_UPDATE_DOWNLOAD_URL,
+                    sourceLabel = "Kamweflex Update Server"
+                )
+            val githubManifest = if (updateServer == null) {
+                fetchJson("${KamweflexAppUpdaterConfig.GITHUB_RAW_MANIFEST_URL}?ts=${System.currentTimeMillis()}")
+                    ?.let { parseApkInfoManifestJson(it, "GitHub Repository") }
+            } else null
+            val githubRelease = if (updateServer == null && githubManifest == null) {
+                fetchJson(
+                    KamweflexAppUpdaterConfig.GITHUB_LATEST_RELEASE_API_URL,
+                    headers = mapOf("Accept" to "application/vnd.github+json")
+                )?.let { parseGitHubLatestReleaseJson(it) }
+            } else null
+            val hostingManifest = if (updateServer == null && githubManifest == null && githubRelease == null) {
                 fetchJson("${KamweflexAppUpdaterConfig.HOSTING_APK_INFO_URL}?ts=${System.currentTimeMillis()}")
                     ?.let { parseApkInfoManifestJson(it, "Kamweflex Server") }
-            } else {
-                null
-            }
+            } else null
 
-            val best = selectBestRemoteCandidate(githubManifest, githubRelease, hostingManifest)
+            val best = selectBestRemoteCandidate(updateServer ?: githubManifest, githubRelease, hostingManifest)
                 ?: return@withContext Result.failure(
                     IllegalStateException("Could not reach GitHub repository update feed right now.")
                 )
