@@ -334,7 +334,11 @@ class KamweflexRepository(
                     )
                 }
                 if (list.isNotEmpty()) {
-                    _recentLiveBroadcasts.value = list
+                    val nowMs = System.currentTimeMillis()
+                    _recentLiveBroadcasts.value = list.filter { live ->
+                        val endedAtMs = live.endedAtMs.takeIf { it > 0L } ?: live.startedAtMs
+                        endedAtMs > 0L && nowMs - endedAtMs in 0L..(24L * 60L * 60L * 1000L)
+                    }
                 }
             }
             root.optJSONArray("socialPosts")?.let { arr ->
@@ -587,7 +591,11 @@ class KamweflexRepository(
                 _liveBroadcasts.value = snap.liveBroadcasts
             }
             if (snap.recentLiveBroadcasts.isNotEmpty() && _recentLiveBroadcasts.value.isEmpty()) {
-                _recentLiveBroadcasts.value = snap.recentLiveBroadcasts
+                val nowMs = System.currentTimeMillis()
+                _recentLiveBroadcasts.value = snap.recentLiveBroadcasts.filter { live ->
+                    val endedAtMs = live.endedAtMs.takeIf { it > 0L } ?: live.startedAtMs
+                    endedAtMs > 0L && nowMs - endedAtMs in 0L..(24L * 60L * 60L * 1000L)
+                }
             }
             if (snap.socialPosts.isNotEmpty() && _socialPosts.value.isEmpty()) {
                 _socialPosts.value = snap.socialPosts
