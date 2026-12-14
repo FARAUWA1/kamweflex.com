@@ -745,6 +745,28 @@ fun buildKamweflexWebShowcaseUrl(
     return "$cleanBase/?$param=$encodedId"
 }
 
+fun buildKamweflexWebBroadcastUrl(
+    broadcastId: String,
+    baseUrl: String = KamweflexRuntimeConfig.mediaBaseUrl
+): String {
+    val cleanBase = baseUrl.trim().trimEnd('/').ifBlank { "https://kamweflex-bf4ae.web.app" }
+    val cleanId = broadcastId.trim()
+    if (cleanId.isEmpty()) return cleanBase
+    val encodedId = java.net.URLEncoder.encode(cleanId, "UTF-8")
+    return "$cleanBase/?page=live_broadcast&broadcast=$encodedId"
+}
+
+fun buildKamweflexWebPostUrl(
+    postId: String,
+    baseUrl: String = KamweflexRuntimeConfig.mediaBaseUrl
+): String {
+    val cleanBase = baseUrl.trim().trimEnd('/').ifBlank { "https://kamweflex-bf4ae.web.app" }
+    val cleanId = postId.trim()
+    if (cleanId.isEmpty()) return cleanBase
+    val encodedId = java.net.URLEncoder.encode(cleanId, "UTF-8")
+    return "$cleanBase/?page=social_feed&post=$encodedId"
+}
+
 fun formatDurationMs(ms: Long): String {
     if (ms <= 0L) return "0:00"
     val totalSec = ms / 1000L
