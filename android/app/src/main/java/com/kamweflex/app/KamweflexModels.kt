@@ -602,6 +602,15 @@ data class OnlinePresenceUser(
     val listeningArtistName: String = ""
 )
 
+data class AdminPresenceCommand(
+    val id: String = "",
+    val actionType: String = "notify",
+    val title: String = "",
+    val message: String = "",
+    val byName: String = "Kamweflex Admin",
+    val issuedAtMs: Long = 0L
+)
+
 data class PaystackBankItem(
     val name: String,
     val code: String
