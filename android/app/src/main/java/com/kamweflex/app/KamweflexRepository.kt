@@ -1318,7 +1318,10 @@ class KamweflexRepository(
                             "listeningArtistName" to track?.artistName.orEmpty().take(140),
                             "connectedAtMs" to nowMs,
                             "lastSeenMs" to nowMs,
-                            "adminAclUids" to activeProfile.adminAclUids.filter { it.isNotBlank() }.distinct().take(40),
+                            "adminAclUids" to activeProfile.adminAclUids
+                                .filter { it.matches(Regex("^[A-Za-z0-9_-]{1,128}$")) }
+                                .distinct()
+                                .take(40),
                             "createdAt" to FieldValue.serverTimestamp(),
                             "updatedAt" to FieldValue.serverTimestamp()
                         ),
