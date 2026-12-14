@@ -1324,7 +1324,11 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun shareTrack(track: Track) {
         val url = buildKamweflexWebShowcaseUrl(track)
-        val text = "Stream \"${track.title}\" by ${track.artistDisplay} on Kamweflex!\n$url"
+        val text = if (track.isVideo) {
+            "Watch \"${track.title}\" HD Music Video by ${track.artistDisplay} on Kamweflex!\n$url"
+        } else {
+            "Stream \"${track.title}\" by ${track.artistDisplay} on Kamweflex!\n$url"
+        }
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, "${track.title} — Kamweflex")
