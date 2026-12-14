@@ -320,7 +320,7 @@ fun LiveTvScreen(
             if (heartBursts.size > 48) {
                 heartBursts.removeAt(0)
             }
-            vm.sendLiveHeartTap(room.id)
+            vm.sendLiveHeartTap(room.id, notifyHost = room.artistId != currentUid)
             scope.launch {
                 delay(1050L)
                 heartBursts.removeAll { it.id == burstId }
