@@ -43,6 +43,7 @@ class KamweflexRepository(
     private val publicRegistrations = mutableListOf<ListenerRegistration>()
     private val userRegistrations = mutableListOf<ListenerRegistration>()
     private val adminRegistrations = mutableListOf<ListenerRegistration>()
+    private var adminPresenceExpiryJob: Job? = null
     private var liveRoomCommentsReg: ListenerRegistration? = null
     private var liveRoomViewersReg: ListenerRegistration? = null
     private var liveRoomTapEventsReg: ListenerRegistration? = null
@@ -1025,6 +1026,8 @@ class KamweflexRepository(
         userRegistrations.clear()
         adminRegistrations.forEach { it.remove() }
         adminRegistrations.clear()
+        adminPresenceExpiryJob?.cancel()
+        adminPresenceExpiryJob = null
         liveUserBroadcastsReg?.remove()
         liveUserBroadcastsReg = null
         onlinePresenceReg?.remove()
@@ -1357,6 +1360,13 @@ class KamweflexRepository(
     private fun bindAdminListeners(uid: String, isSuperAdmin: Boolean) {
         if (activeAdminUid == uid) return
         activeAdminUid = uid
+        adminPresenceExpiryJob?.cancel()
+        adminPresenceExpiryJob = scope.launch {
+            while (true) {
+                delay(15_000L)
+                realtimeSync.pruneStaleOnlineUsers()
+            }
+        }
 
         val onlinePresenceQuery = if (isSuperAdmin) {
             db.collection("onlinePresence").limit(200)
@@ -1375,10 +1385,12 @@ class KamweflexRepository(
                     role = doc.getString("userRole") ?: "listener",
                     activePage = doc.getString("activePage") ?: "home",
                     listeningTrackTitle = doc.getString("listeningTrackTitle") ?: "",
-                    listeningArtistName = doc.getString("listeningArtistName") ?: ""
+                    listeningArtistName = doc.getString("listeningArtistName") ?: "",
+                    lastSeenAtMs = doc.getLong("lastSeenMs") ?: 0L
                 )
             }
             realtimeSync.updateOnlineUsersFromFirestore(users)
+            realtimeSync.pruneStaleOnlineUsers()
         }
 
         val tracksQuery = if (isSuperAdmin) {
