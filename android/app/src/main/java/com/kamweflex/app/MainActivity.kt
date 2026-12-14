@@ -72,7 +72,12 @@ class MainActivity : ComponentActivity() {
             pendingFileChooser = null
             if (callback != null) {
                 val selected = if (result.resultCode == RESULT_OK) {
-                    result.data?.data?.let { arrayOf(it) }
+                    val data = result.data
+                    when {
+                        data?.clipData != null -> Array(data.clipData!!.itemCount) { index -> data.clipData!!.getItemAt(index).uri }
+                        data?.data != null -> arrayOf(data.data!!)
+                        else -> null
+                    }
                 } else null
                 callback.onReceiveValue(selected)
             }
