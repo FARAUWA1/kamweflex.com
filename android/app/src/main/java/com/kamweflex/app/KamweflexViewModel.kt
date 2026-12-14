@@ -439,7 +439,10 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         _selectedBroadcastId.value = broadcastId
         repository.observeBroadcastComments(broadcastId)
         repository.observeBroadcastViewers(broadcastId)
-        repository.observeBroadcastTapEvents(broadcastId)
+        val joinedRoom = liveBroadcasts.value.firstOrNull { it.id == broadcastId }
+        repository.observeBroadcastTapEvents(
+            if (joinedRoom?.artistId == currentUser.value?.uid) broadcastId else ""
+        )
         repository.observeBroadcastGuests(broadcastId)
         repository.observeBroadcastChallenges(broadcastId)
         repository.observeBroadcastSongRequests(broadcastId)
