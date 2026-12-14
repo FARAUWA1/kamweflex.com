@@ -207,9 +207,83 @@ val verifyLockedVisualMusicAndPlayer = tasks.register("verifyLockedVisualMusicAn
     }
 }
 
+val verifyLockedNativeAppView = tasks.register("verifyLockedNativeAppView") {
+    group = "verification"
+    description = "Verifies SHA-256 integrity of the pure native Android app view, GitHub repo connection, and zero WebView usage."
+    doLast {
+        val repoRoot = rootProject.projectDir.parentFile
+        val lockFile = File(repoRoot, "android/app/native-app-view-lock.json")
+        if (!lockFile.exists()) {
+            throw GradleException("Missing native-app-view-lock.json; locked native Android app view cannot be verified.")
+        }
+        @Suppress("UNCHECKED_CAST")
+        val lock = JsonSlurper().parseText(lockFile.readText(Charsets.UTF_8)) as Map<String, Any?>
+        @Suppress("UNCHECKED_CAST")
+        val files = lock["files"] as? Map<String, Map<String, Any?>> ?: emptyMap()
+        val digest = MessageDigest.getInstance("SHA-256")
+        val failures = mutableListOf<String>()
+
+        for ((relPath, expected) in files) {
+            val target = File(repoRoot, relPath)
+            if (!target.exists()) {
+                failures.add("Missing locked native view file: $relPath")
+                continue
+            }
+            val bytes = target.readBytes()
+            val actualHash = digest.digest(bytes).joinToString("") { "%02x".format(it) }
+            val expectedHash = expected["sha256"]?.toString().orEmpty()
+            val expectedBytes = (expected["bytes"] as? Number)?.toInt() ?: -1
+            if (actualHash != expectedHash || bytes.size != expectedBytes) {
+                failures.add("Locked native view modified: $relPath (expected $expectedHash / $expectedBytes bytes, got $actualHash / ${bytes.size} bytes)")
+            }
+        }
+
+        @Suppress("UNCHECKED_CAST")
+        val forbidden = lock["forbiddenWebViewPatterns"] as? List<String> ?: emptyList()
+        val srcRoot = file("src")
+        if (srcRoot.exists() && forbidden.isNotEmpty()) {
+            srcRoot.walkTopDown()
+                .filter { it.isFile && (it.extension == "kt" || it.extension == "java" || it.extension == "xml") }
+                .forEach { srcFile ->
+                    val content = srcFile.readText(Charsets.UTF_8)
+                    val rel = srcFile.relativeTo(repoRoot).invariantSeparatorsPath
+                    for (pattern in forbidden) {
+                        if (content.contains(pattern)) {
+                            failures.add("Forbidden WebView pattern \"$pattern\" found in $rel")
+                        }
+                    }
+                }
+        }
+
+        @Suppress("UNCHECKED_CAST")
+        val contracts = lock["requiredContracts"] as? List<Map<String, Any?>> ?: emptyList()
+        for (contract in contracts) {
+            val relFile = contract["file"]?.toString().orEmpty()
+            val target = File(repoRoot, relFile)
+            if (!target.exists()) {
+                failures.add("Missing required contract file: $relFile")
+                continue
+            }
+            val content = target.readText(Charsets.UTF_8)
+            @Suppress("UNCHECKED_CAST")
+            val mustContain = contract["mustContain"] as? List<String> ?: emptyList()
+            for (snippet in mustContain) {
+                if (!content.contains(snippet)) {
+                    failures.add("$relFile must keep \"$snippet\"")
+                }
+            }
+        }
+
+        if (failures.isNotEmpty()) {
+            throw GradleException("NATIVE ANDROID APP VIEW LOCK FAILED:\n - " + failures.joinToString("\n - "))
+        }
+    }
+}
+
 tasks.named("preBuild") {
     dependsOn(verifyLockedLauncherIcon)
     dependsOn(verifyLockedVisualMusicAndPlayer)
+    dependsOn(verifyLockedNativeAppView)
 }
 
 dependencies {

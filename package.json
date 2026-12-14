@@ -12,7 +12,8 @@
     "lint": "tsc --noEmit",
     "test:live": "tsx --test src/utils/liveBroadcastFilter.test.ts",
     "verify:android-icon": "node scripts/verify-android-launcher-icon.mjs",
-    "verify:player-lock": "node scripts/verify-visual-music-player-lock.mjs"
+    "verify:player-lock": "node scripts/verify-visual-music-player-lock.mjs",
+    "verify:native-view": "node scripts/verify-native-app-view-lock.mjs"
   },
   "dependencies": {
     "@google-cloud/storage": "^9.0.0",

@@ -18,3 +18,17 @@ The Kamweflex native Android Portrait Visual Music Canvas pager and Full-Screen 
 - **NEVER** modify `KamweflexVisualMusicCanvasLock.kt`, `KamweflexFullPlayerShowcase.kt`, or `android/app/visual-music-player-lock.json`, and **NEVER** remove `KamweflexLockedVisualMusicPager` from `HomeAndBrowseScreens.kt` or `KamweflexLockedFullPlayerShowcase` from `KamweflexPlayerCompose.kt` unless explicitly instructed by the project owner.
 - Every Android Gradle build (`verifyLockedVisualMusicAndPlayer`) and GitHub Actions run (`npm run verify:player-lock`) verifies SHA-256 checksums and call sites and fails the build on any unauthorized change.
 
+## Immutable Native Android App View & GitHub Repository Lock
+
+The Kamweflex Android APK (`com.kamweflex.app`) uses a **100% pure native Jetpack Compose + Media3 ExoPlayer** UI connected directly to `FARAUWA1/kamweflex.com` and is **permanently locked** unless the project owner explicitly instructs changing it:
+
+- `android/app/src/main/java/com/kamweflex/app/MainActivity.kt` — Pure native Compose entry activity (`setContent { KamweflexAppRoot(...) }`).
+- `android/app/src/main/java/com/kamweflex/app/KamweflexApp.kt` — Native application class initializing Firebase, MediaCache, notification channels, and GitHub background update scheduling.
+- `android/app/src/main/java/com/kamweflex/app/ui/KamweflexAppRoot.kt` — Pure Compose root navigation drawer, bottom bar, mini-player, full-screen player, HD video player, and GitHub OTA update dialog.
+- `android/app/src/main/java/com/kamweflex/app/ui/KamweflexTheme.kt` — Native Material 3 Obsidian/Light color theme.
+- `android/app/src/main/java/com/kamweflex/app/KamweflexAppUpdater.kt` — GitHub repository (`FARAUWA1/kamweflex.com`) OTA release checker, SHA-256 verifier, and in-place PackageInstaller updater.
+- `android/app/src/main/java/com/kamweflex/app/KamweflexUpdateWorker.kt` — WorkManager background GitHub update worker and install status receiver.
+- `android/app/src/main/AndroidManifest.xml` — Native Android manifest, deep links, playback service, and install receiver.
+- **NEVER** modify any of the 7 locked files above or `android/app/native-app-view-lock.json`, **NEVER** replace pure native Jetpack Compose views with a `WebView`, and **NEVER** disconnect `FARAUWA1/kamweflex.com` from `KamweflexAppUpdater.kt`, `src/worker/index.ts`, or `.github/workflows/build-android-apk.yml`.
+- Every Android Gradle build (`verifyLockedNativeAppView`) and GitHub Actions run (`npm run verify:native-view`) verifies exact SHA-256 checksums, zero `WebView` patterns across `android/app/src/`, and required GitHub contracts, failing the build on any unauthorized edit.
+

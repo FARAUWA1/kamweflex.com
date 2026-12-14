@@ -1,0 +1,83 @@
+{
+  "lockVersion": 1,
+  "policy": "IMMUTABLE_NATIVE_ANDROID_APP_VIEW_AND_GITHUB_CONNECTION",
+  "githubRepo": "FARAUWA1/kamweflex.com",
+  "packageName": "com.kamweflex.app",
+  "files": {
+    "android/app/src/main/java/com/kamweflex/app/MainActivity.kt": {
+      "sha256": "c239658c78c3597ae1f6c3446b41c725e351773cc5e7e30120bd338c46e241b4",
+      "bytes": 7134
+    },
+    "android/app/src/main/java/com/kamweflex/app/KamweflexApp.kt": {
+      "sha256": "13ec0e4646a313f652dde099418ace2ef553958b717e4368622d6bd204f6cdb5",
+      "bytes": 3507
+    },
+    "android/app/src/main/java/com/kamweflex/app/ui/KamweflexAppRoot.kt": {
+      "sha256": "9bf3ebc805dfe82af4c6a73dd71fdc42ee13903f613090167445aab509c7dbcb",
+      "bytes": 51834
+    },
+    "android/app/src/main/java/com/kamweflex/app/ui/KamweflexTheme.kt": {
+      "sha256": "b8713323c9712c94c2ff0849a696f18a46f3de948bf11ab0e7316d4a129a282f",
+      "bytes": 4317
+    },
+    "android/app/src/main/java/com/kamweflex/app/KamweflexAppUpdater.kt": {
+      "sha256": "36fd35f0f987525cb1be71a68bc4f557217224ff6bf4db7ed0a7a74f6ecd747f",
+      "bytes": 30781
+    },
+    "android/app/src/main/java/com/kamweflex/app/KamweflexUpdateWorker.kt": {
+      "sha256": "5bd741980eee9fefbcbb282b36e01edfabb7fce08d08a025596cf70cdc04c7c9",
+      "bytes": 7035
+    },
+    "android/app/src/main/AndroidManifest.xml": {
+      "sha256": "fa1c6065af48af367f5f52a33478cb6710c63b181ea2b6c1880d719effbb37fe",
+      "bytes": 4174
+    }
+  },
+  "forbiddenWebViewPatterns": [
+    "android.webkit.WebView",
+    "<WebView",
+    "WebView(",
+    ".loadUrl(",
+    ".evaluateJavascript("
+  ],
+  "requiredContracts": [
+    {
+      "file": "android/app/build.gradle.kts",
+      "mustContain": [
+        "applicationId = \"com.kamweflex.app\"",
+        "dependsOn(verifyLockedLauncherIcon)",
+        "dependsOn(verifyLockedVisualMusicAndPlayer)",
+        "dependsOn(verifyLockedNativeAppView)"
+      ]
+    },
+    {
+      "file": "android/app/src/main/java/com/kamweflex/app/MainActivity.kt",
+      "mustContain": [
+        "setContent {",
+        "KamweflexAppRoot("
+      ]
+    },
+    {
+      "file": "android/app/src/main/java/com/kamweflex/app/KamweflexAppUpdater.kt",
+      "mustContain": [
+        "GITHUB_REPO = \"FARAUWA1/kamweflex.com\"",
+        "https://raw.githubusercontent.com/FARAUWA1/kamweflex.com/main/public/apk-info.json",
+        "https://api.github.com/repos/FARAUWA1/kamweflex.com/releases/latest",
+        "https://github.com/FARAUWA1/kamweflex.com/releases/latest/download/Kamweflex-Android.apk"
+      ]
+    },
+    {
+      "file": "src/worker/index.ts",
+      "mustContain": [
+        "https://raw.githubusercontent.com/FARAUWA1/kamweflex.com/main/public/apk-info.json",
+        "https://api.github.com/repos/FARAUWA1/kamweflex.com/releases/latest"
+      ]
+    },
+    {
+      "file": ".github/workflows/build-android-apk.yml",
+      "mustContain": [
+        "node scripts/verify-native-app-view-lock.mjs"
+      ]
+    }
+  ]
+}
