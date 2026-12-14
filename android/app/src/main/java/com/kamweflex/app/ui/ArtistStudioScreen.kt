@@ -271,8 +271,30 @@ fun ArtistStudioScreen(
         mutableStateOf(existingKaraokeRec?.lyricsText?.takeIf { it.isNotBlank() } ?: selectedKaraokeTrack?.lyrics.orEmpty())
     }
     var lyricsPasteInput by remember(selectedKaraokeTrack?.id) { mutableStateOf("") }
-    var syncedLinesDraft by remember(selectedKaraokeTrack?.id, existingKaraokeRec?.syncedLyrics) {
-        mutableStateOf(existingKaraokeRec?.syncedLyrics.orEmpty())
+    var syncedLinesDraft by remember(selectedKaraokeTrack?.id, existingKaraokeRec?.lyricsText, existingKaraokeRec?.syncedLyrics) {
+        mutableStateOf(
+            run {
+                val fullLyrics = (existingKaraokeRec?.lyricsText?.takeIf { it.isNotBlank() }
+                    ?: selectedKaraokeTrack?.lyrics
+                    ?: existingKaraokeRec?.syncedLyrics?.joinToString("\n") { it.text }
+                    ?: "").lines().map { it.trim() }.filter { it.isNotEmpty() }
+                val availableTimedLines = existingKaraokeRec?.syncedLyrics?.toMutableList() ?: mutableListOf()
+                fullLyrics.mapIndexed { index, lineText ->
+                    val matchIndex = availableTimedLines.indexOfFirst { it.text.trim().equals(lineText, ignoreCase = true) }
+                    if (matchIndex >= 0) {
+                        availableTimedLines.removeAt(matchIndex).copy(text = lineText)
+                    } else {
+                        KaraokeLyricLine(
+                            id = "l_$index",
+                            text = lineText,
+                            startMs = 0L,
+                            endMs = 0L,
+                            timestampSet = false
+                        )
+                    }
+                }
+            }
+        )
     }
     var syncCursorIndex by remember(selectedKaraokeTrack?.id) { mutableIntStateOf(0) }
     var karaokePreviewEnabled by remember(selectedKaraokeTrack?.id) { mutableStateOf(false) }
@@ -1009,10 +1031,10 @@ fun ArtistStudioScreen(
                         val isTrackPlaying = playerSnapshot.currentTrack?.id == track.id && playerSnapshot.isPlaying
                         val currentPosMs = if (playerSnapshot.currentTrack?.id == track.id) playerSnapshot.positionMs else 0L
                         val activeKaraokePreviewLine = syncedLinesDraft.firstOrNull {
-                            it.endMs > it.startMs && currentPosMs in it.startMs..it.endMs
+                            it.timestampSet && it.endMs > it.startMs && currentPosMs in it.startMs..it.endMs
                         }
                         val nextKaraokePreviewLine = syncedLinesDraft.firstOrNull {
-                            it.endMs > it.startMs && it.startMs > currentPosMs
+                            it.timestampSet && it.endMs > it.startMs && it.startMs > currentPosMs
                         }
                         val existingStatus = existingKaraokeRec?.status?.uppercase() ?: "NONE"
 
@@ -1190,7 +1212,8 @@ fun ArtistStudioScreen(
                                                                 id = "l_${base.size}",
                                                                 text = parsedLines[base.size],
                                                                 startMs = fallbackStart,
-                                                                endMs = fallbackStart + 3500L
+                                                                endMs = fallbackStart + 3500L,
+                                                                timestampSet = false
                                                             )
                                                         )
                                                     }
@@ -1201,7 +1224,8 @@ fun ArtistStudioScreen(
                                                     base[idx] = base[idx].copy(
                                                         text = parsedLines[idx],
                                                         startMs = nowMs,
-                                                        endMs = (nowMs + 4000L)
+                                                        endMs = (nowMs + 4000L),
+                                                        timestampSet = true
                                                     )
                                                     syncedLinesDraft = base.take(parsedLines.size)
                                                     if (idx < parsedLines.lastIndex) {
@@ -1246,7 +1270,7 @@ fun ArtistStudioScreen(
                                         )
                                         OutlinedButton(
                                             onClick = {
-                                                val previewStartMs = syncedLinesDraft.firstOrNull { it.endMs > it.startMs }?.startMs ?: 0L
+                                                val previewStartMs = syncedLinesDraft.firstOrNull { it.timestampSet && it.endMs > it.startMs }?.startMs ?: 0L
                                                 karaokePreviewEnabled = true
                                                 if (playerSnapshot.currentTrack?.id != track.id) {
                                                     scope.launch {
@@ -1419,7 +1443,7 @@ fun ArtistStudioScreen(
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Text(
-                                                    text = if (line.endMs <= line.startMs) "UNSET" else formatTimestampTag(line.startMs),
+                                                    text = if (!line.timestampSet || line.endMs <= line.startMs) "UNSET" else formatTimestampTag(line.startMs),
                                                     color = palette.secondaryAccent,
                                                     fontWeight = FontWeight.Bold,
                                                     fontSize = 11.sp
@@ -1460,7 +1484,7 @@ fun ArtistStudioScreen(
                                                 IconButton(
                                                     onClick = {
                                                         syncedLinesDraft = syncedLinesDraft.mapIndexed { lineIndex, item ->
-                                                            if (lineIndex == idx) item.copy(startMs = 0L, endMs = 0L) else item
+                                                            if (lineIndex == idx) item.copy(startMs = 0L, endMs = 0L, timestampSet = false) else item
                                                         }
                                                         syncCursorIndex = idx
                                                         vm.pushToast("Timestamp cleared for line ${idx + 1}.", ToastTone.INFO)
