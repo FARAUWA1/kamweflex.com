@@ -749,9 +749,14 @@ class KamweflexRepository(
                     return@addSnapshotListener
                 }
                 if (snap == null) return@addSnapshotListener
+                val nowMs = System.currentTimeMillis()
                 val incomingEnded = snap.documents
                     .mapNotNull { parseLiveBroadcast(it) }
-                    .filter { it.endedAtMs > 0L || it.status == "ended" }
+                    .filter { broadcast ->
+                        val endedAtMs = broadcast.endedAtMs.takeIf { it > 0L } ?: broadcast.startedAtMs
+                        broadcast.status == "ended" && endedAtMs > 0L &&
+                            nowMs - endedAtMs in 0L..(24L * 60L * 60L * 1000L)
+                    }
                     .sortedByDescending { if (it.endedAtMs > 0L) it.endedAtMs else it.startedAtMs }
                     .distinctBy { it.id }
                 _recentLiveBroadcasts.value = incomingEnded
