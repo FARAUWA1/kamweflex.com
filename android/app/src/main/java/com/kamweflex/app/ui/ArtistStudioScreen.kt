@@ -1116,21 +1116,6 @@ fun ArtistStudioScreen(
                                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                             OutlinedButton(
                                                 onClick = {
-                                                    if (playerSnapshot.currentTrack?.id != track.id) {
-                                                        vm.playTrack(track, expandPlayer = false)
-                                                    } else {
-                                                        KamweflexPlaybackBus.seekToMs(0L)
-                                                        KamweflexPlaybackBus.resumePlayback()
-                                                    }
-                                                },
-                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                                modifier = Modifier.height(30.dp)
-                                            ) {
-                                                Icon(Icons.Default.Refresh, null, tint = palette.textPrimary, modifier = Modifier.size(13.dp))
-                                                Text("Restart", color = palette.textPrimary, fontSize = 10.sp)
-                                            }
-                                            OutlinedButton(
-                                                onClick = {
                                                     if (playerSnapshot.currentTrack?.id == track.id) {
                                                         KamweflexPlaybackBus.jumpByMs(-500L)
                                                     }
@@ -1154,6 +1139,28 @@ fun ArtistStudioScreen(
                                                 Icon(Icons.Default.FastForward, null, tint = palette.textPrimary, modifier = Modifier.size(13.dp))
                                             }
                                         }
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = {
+                                            if (playerSnapshot.currentTrack?.id != track.id) {
+                                                scope.launch {
+                                                    vm.playTrack(track, expandPlayer = false)
+                                                    delay(300L)
+                                                    KamweflexPlaybackBus.seekToMs(0L)
+                                                    KamweflexPlaybackBus.resumePlayback()
+                                                }
+                                            } else {
+                                                KamweflexPlaybackBus.seekToMs(0L)
+                                                KamweflexPlaybackBus.resumePlayback()
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(50)
+                                    ) {
+                                        Icon(Icons.Default.Refresh, null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("Restart Track from Beginning", fontWeight = FontWeight.Bold, fontSize = 11.sp)
                                     }
 
                                     // Tap-to-Sync Action Row
@@ -1219,7 +1226,7 @@ fun ArtistStudioScreen(
                                             ) {
                                                 Icon(Icons.Default.Refresh, null, tint = palette.textPrimary, modifier = Modifier.size(15.dp))
                                                 Spacer(Modifier.width(4.dp))
-                                                Text("Reset", color = palette.textPrimary, fontSize = 11.sp)
+                                                Text("Clear All", color = palette.textPrimary, fontSize = 11.sp)
                                             }
                                         }
                                         Text(
@@ -1233,7 +1240,12 @@ fun ArtistStudioScreen(
                                             onClick = {
                                                 val previewStartMs = syncedLinesDraft.firstOrNull { it.startMs > 0L }?.startMs ?: 0L
                                                 if (playerSnapshot.currentTrack?.id != track.id) {
-                                                    vm.playTrack(track, expandPlayer = false)
+                                                    scope.launch {
+                                                        vm.playTrack(track, expandPlayer = false)
+                                                        delay(300L)
+                                                        KamweflexPlaybackBus.seekToMs(previewStartMs)
+                                                        KamweflexPlaybackBus.resumePlayback()
+                                                    }
                                                 } else {
                                                     KamweflexPlaybackBus.seekToMs(previewStartMs)
                                                     KamweflexPlaybackBus.resumePlayback()
@@ -1372,7 +1384,7 @@ fun ArtistStudioScreen(
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Text(
-                                                    text = formatTimestampTag(line.startMs),
+                                                    text = if (line.startMs <= 0L) "UNSET" else formatTimestampTag(line.startMs),
                                                     color = palette.secondaryAccent,
                                                     fontWeight = FontWeight.Bold,
                                                     fontSize = 11.sp
