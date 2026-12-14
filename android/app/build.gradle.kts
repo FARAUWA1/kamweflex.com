@@ -7,6 +7,13 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Every GitHub Actions APK receives a monotonically increasing Android versionCode.
+// Local builds retain the repository's current baseline version.
+val kamweflexBuildVersionCode = maxOf(
+    256,
+    (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 255) + 1
+)
+
 val firebaseAppletConfigFile = rootProject.file("../firebase-applet-config.json")
 val firebaseCfg: Map<String, Any?> = if (firebaseAppletConfigFile.exists()) {
     @Suppress("UNCHECKED_CAST")
@@ -42,7 +49,7 @@ android {
         applicationId = "com.kamweflex.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 256
+        versionCode = kamweflexBuildVersionCode
         versionName = "2.5.6"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
