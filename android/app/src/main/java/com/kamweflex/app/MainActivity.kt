@@ -168,6 +168,11 @@ class MainActivity : ComponentActivity() {
             onPushPermissionRequested = { requestPushNotificationPermission() }
         )
 
+        // Inject the bridge before the first navigation. Android WebView exposes
+        // JavascriptInterface objects to a page at navigation time; adding it only
+        // from onPageStarted can be too late for the initial document.
+        site.addJavascriptInterface(nativeBridge!!, "KamweflexNative")
+
         site.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val uri = request.url
@@ -185,9 +190,8 @@ class MainActivity : ComponentActivity() {
 
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
                 val host = runCatching { Uri.parse(url).host }.getOrNull()
-                if (host.equals(trustedHost, ignoreCase = true)) {
-                    view.addJavascriptInterface(nativeBridge!!, "KamweflexNative")
-                } else {
+                if (!host.equals(trustedHost, ignoreCase = true)) {
+                    // Never expose the native bridge to a non-Kamweflex document.
                     view.removeJavascriptInterface("KamweflexNative")
                 }
             }
@@ -195,10 +199,20 @@ class MainActivity : ComponentActivity() {
             override fun onPageFinished(view: WebView, url: String?) {
                 val host = runCatching { Uri.parse(url).host }.getOrNull()
                 if (host.equals(trustedHost, ignoreCase = true)) {
-                    view.evaluateJavascript(
-                        "if(window.KamweflexNative){window.KamweflexNative.postMessage(JSON.stringify({type:'hello'}));}",
-                        null
-                    )
+                    // The page's React effects register the native event listeners after
+                    // the document finishes loading. Retry the hello handshake briefly
+                    // so the first playback snapshot and push status are not lost.
+                    listOf(350L, 1_200L, 2_800L).forEach { delayMs ->
+                        view.postDelayed({
+                            val currentHost = runCatching { Uri.parse(view.url).host }.getOrNull()
+                            if (currentHost.equals(trustedHost, ignoreCase = true)) {
+                                view.evaluateJavascript(
+                                    "if(window.KamweflexNative){window.KamweflexNative.postMessage(JSON.stringify({type:'hello'}));}",
+                                    null
+                                )
+                            }
+                        }, delayMs)
+                    }
                     refreshFcmToken()
                 }
             }
