@@ -1423,7 +1423,7 @@ fun ArtistStudioScreen(
 
                                 if (syncedLinesDraft.isNotEmpty()) {
                                     Text(
-                                        text = "Synchronized Lines (${syncedLinesDraft.size}) — tap any line to jump audio there:",
+                                        text = "Lyric Timing (${syncedLinesDraft.size}) — tap timed lines to jump, or clear and re-time a line:",
                                         color = palette.textPrimary,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 12.sp
