@@ -945,7 +945,7 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
     const compiledVersionCode = Number(manifest?.compiledVersionCode || manifest?.versionCode || 255);
     return json({
       ok: true,
-      available: Boolean(manifest || releaseTag),
+      available: Boolean(githubToken && manifest && releaseTag),
       source: "private_github_release_proxy",
       downloadPath: "/api/android-apk/download",
       apiDownloadPath: "/api/android-apk/download",
