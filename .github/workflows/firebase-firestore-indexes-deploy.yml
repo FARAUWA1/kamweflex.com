@@ -1,0 +1,38 @@
+name: Deploy KamweFlex Firestore indexes
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firestore-indexes-production
+  cancel-in-progress: false
+
+jobs:
+  deploy-indexes:
+    name: Deploy Firestore indexes only
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out approved main branch
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24.18.0"
+
+      - name: Install Firebase CLI
+        run: npm install --global firebase-tools@15.39.0
+
+      - name: Authenticate to Google Cloud and Firebase
+        uses: google-github-actions/auth@v3
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_KAMWEFLEX_BF4AE }}
+          project_id: kamweflex-bf4ae
+          create_credentials_file: true
+          export_environment_variables: true
+
+      - name: Deploy Firestore indexes only
+        run: firebase deploy --only firestore:indexes --project kamweflex-bf4ae --non-interactive
