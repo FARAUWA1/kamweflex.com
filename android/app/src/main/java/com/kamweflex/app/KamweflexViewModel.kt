@@ -182,7 +182,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         // An available update opens the in-app installer flow; no prompt is shown when current.
         viewModelScope.launch {
             delay(3_500L)
-            checkForAppUpdate(silent = false, notifyUpToDate = false)
+            checkForAppUpdate(silent = false, notifyUpToDate = false, showErrorDialogOnFailure = false)
         }
         repository.start()
         realtimeSync.start()
@@ -1835,7 +1835,8 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun checkForAppUpdate(
         silent: Boolean = false,
-        notifyUpToDate: Boolean = true
+        notifyUpToDate: Boolean = true,
+        showErrorDialogOnFailure: Boolean = true
     ) {
         val current = _appUpdateState.value
         if (current is AppUpdateState.Downloading) {
@@ -1890,7 +1891,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
             } else {
                 val msg = res.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
                     ?: "Could not check GitHub for updates."
-                if (silent) {
+                if (silent || !showErrorDialogOnFailure) {
                     _appUpdateState.value = AppUpdateState.Idle
                 } else {
                     _appUpdateState.value = AppUpdateState.Error(msg)
