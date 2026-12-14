@@ -4632,17 +4632,15 @@ class KamweflexRepository(
         val isAdmin = prof?.isPrivilegedAdmin == true
         val clean = lyricsText.trim().take(18000)
         val normalizedSynced = syncedLines
-            .filter { it.text.isNotBlank() }
-            .sortedBy { if (it.timestampSet) it.startMs else Long.MAX_VALUE }
+            .filter { it.text.isNotBlank() && it.timestampSet && it.endMs > it.startMs }
+            .sortedBy { it.startMs }
             .take(400)
             .mapIndexed { idx, line ->
-                val timestampSet = line.timestampSet && line.endMs > line.startMs
                 mapOf(
                     "id" to line.id.ifBlank { "ln_${idx + 1}" },
                     "text" to line.text.trim().take(240),
-                    "timestampSet" to timestampSet,
-                    "startMs" to if (timestampSet) line.startMs.coerceAtLeast(0L) else 0L,
-                    "endMs" to if (timestampSet) maxOf(line.endMs, line.startMs + 400L) else 0L
+                    "startMs" to line.startMs.coerceAtLeast(0L),
+                    "endMs" to maxOf(line.endMs, line.startMs + 400L)
                 )
             }
         val targetStatus = when {
