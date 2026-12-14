@@ -127,7 +127,7 @@ jobs:
               const crypto = require("crypto");
               const gradle = fs.readFileSync("android/app/build.gradle.kts", "utf8");
               const versionName = (gradle.match(/versionName\s*=\s*"([^"]+)"/) || [])[1] || "2.5.1";
-              const versionCode = Math.max(256, Number(process.env.GITHUB_RUN_NUMBER || 255) + 1);
+              const versionCode = Math.max(256, Number(process.env.GITHUB_RUN_NUMBER || 255));
               const apkBuf = fs.readFileSync("public/kamweflex.apk");
               const sizeBytes = apkBuf.length;
               const sha256 = crypto.createHash("sha256").update(apkBuf).digest("hex");
