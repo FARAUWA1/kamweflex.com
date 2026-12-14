@@ -50,12 +50,16 @@ class KamweflexRepository(
     private var liveRoomChallengesReg: ListenerRegistration? = null
     private var liveRoomSongRequestsReg: ListenerRegistration? = null
     private var liveUserBroadcastsReg: ListenerRegistration? = null
+    private var onlinePresenceReg: ListenerRegistration? = null
+    private var onlinePresenceClientId: String? = null
 
     private val _currentUser = MutableStateFlow<FirebaseUser?>(auth.currentUser)
     val currentUser: StateFlow<FirebaseUser?> = _currentUser.asStateFlow()
 
     private val _currentProfile = MutableStateFlow<UserPublicProfile?>(null)
     val currentProfile: StateFlow<UserPublicProfile?> = _currentProfile.asStateFlow()
+    private val _adminPresenceCommand = MutableStateFlow<AdminPresenceCommand?>(null)
+    val adminPresenceCommand: StateFlow<AdminPresenceCommand?> = _adminPresenceCommand.asStateFlow()
 
     private val _privateInfo = MutableStateFlow<UserPrivateInfo?>(null)
     val privateInfo: StateFlow<UserPrivateInfo?> = _privateInfo.asStateFlow()
@@ -511,6 +515,10 @@ class KamweflexRepository(
         liveRoomTapEventsReg?.remove()
         liveRoomTapEventsReg = null
         _activeBroadcastTapNames.value = emptyList()
+        onlinePresenceReg?.remove()
+        onlinePresenceReg = null
+        onlinePresenceClientId = null
+        _adminPresenceCommand.value = null
         liveRoomGuestsReg?.remove()
         liveRoomGuestsReg = null
         liveRoomChallengesReg?.remove()
@@ -989,6 +997,10 @@ class KamweflexRepository(
         adminRegistrations.clear()
         liveUserBroadcastsReg?.remove()
         liveUserBroadcastsReg = null
+        onlinePresenceReg?.remove()
+        onlinePresenceReg = null
+        onlinePresenceClientId = null
+        _adminPresenceCommand.value = null
         ownTracksCache.clear()
         adminTracksCache.clear()
         adminLyricsCache.clear()
@@ -1198,9 +1210,133 @@ class KamweflexRepository(
         }
     }
 
+    fun updateOnlinePresence(
+        clientId: String,
+        visitorId: String,
+        profile: UserPublicProfile?,
+        activePage: String,
+        track: Track?
+    ) {
+        val user = auth.currentUser ?: return
+        if (clientId.isBlank()) return
+        val docRef = db.collection("onlinePresence").document(clientId)
+        if (onlinePresenceClientId != clientId) {
+            onlinePresenceReg?.remove()
+            onlinePresenceClientId = clientId
+            onlinePresenceReg = docRef.addSnapshotListener { doc, error ->
+                if (error != null || doc == null || !doc.exists()) return@addSnapshotListener
+                val command = doc.get("adminCommand") as? Map<*, *>
+                val commandId = command?.get("id")?.toString().orEmpty()
+                if (commandId.isBlank()) {
+                    _adminPresenceCommand.value = null
+                } else if (_adminPresenceCommand.value?.id != commandId) {
+                    _adminPresenceCommand.value = AdminPresenceCommand(
+                        id = commandId,
+                        actionType = command?.get("actionType")?.toString() ?: "notify",
+                        title = command?.get("title")?.toString().orEmpty(),
+                        message = command?.get("message")?.toString().orEmpty(),
+                        byName = command?.get("byName")?.toString() ?: "Kamweflex Admin",
+                        issuedAtMs = (command?.get("issuedAtMs") as? Number)?.toLong() ?: 0L
+                    )
+                }
+            }
+        }
+        scope.launch {
+            runCatching {
+                val nowMs = System.currentTimeMillis()
+                val existing = docRef.get().await()
+                if (existing.exists()) {
+                    // Wait for the app to acknowledge an outstanding admin command before refreshing presence.
+                    if (existing.get("adminCommand") is Map<*, *>) return@runCatching
+                    docRef.update(
+                        mapOf(
+                            "visitorId" to visitorId,
+                            "userName" to (profile?.effectiveName ?: user.displayName ?: "Kamweflex User").take(120),
+                            "userRole" to (profile?.role ?: "listener").let { if (it in listOf("listener", "artist", "admin")) it else "listener" },
+                            "avatarUrl" to (profile?.resolvedAvatarUrl ?: ""),
+                            "activePage" to activePage.take(64),
+                            "listeningTrackTitle" to track?.title.orEmpty().take(180),
+                            "listeningArtistName" to track?.artistName.orEmpty().take(140),
+                            "lastSeenMs" to nowMs,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                } else {
+                    docRef.set(
+                        mapOf(
+                            "clientId" to clientId,
+                            "visitorId" to visitorId,
+                            "userId" to user.uid,
+                            "userName" to (profile?.effectiveName ?: user.displayName ?: "Kamweflex User").take(120),
+                            "userRole" to (profile?.role ?: "listener").let { if (it in listOf("listener", "artist", "admin")) it else "listener" },
+                            "avatarUrl" to (profile?.resolvedAvatarUrl ?: ""),
+                            "activePage" to activePage.take(64).ifBlank { "home" },
+                            "inSync" to false,
+                            "syncRoomId" to "",
+                            "inCall" to false,
+                            "callMode" to "",
+                            "listeningTrackTitle" to track?.title.orEmpty().take(180),
+                            "listeningArtistName" to track?.artistName.orEmpty().take(140),
+                            "connectedAtMs" to nowMs,
+                            "lastSeenMs" to nowMs,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        ),
+                        SetOptions.merge()
+                    ).await()
+                }
+            }.onFailure { error ->
+                android.util.Log.w("KamweflexPresence", "Could not sync native app presence to Firestore", error)
+            }
+        }
+    }
+
+    fun acknowledgeAdminPresenceCommand(clientId: String, commandId: String) {
+        if (clientId.isBlank() || commandId.isBlank()) return
+        scope.launch {
+            runCatching {
+                val ref = db.collection("onlinePresence").document(clientId)
+                val snap = ref.get().await()
+                val command = snap.get("adminCommand") as? Map<*, *>
+                if (command?.get("id")?.toString() == commandId) {
+                    ref.update(
+                        mapOf(
+                            "adminCommand" to FieldValue.delete(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+                _adminPresenceCommand.value = null
+            }
+        }
+    }
+
     private fun bindAdminListeners(uid: String, isSuperAdmin: Boolean) {
         if (activeAdminUid == uid) return
         activeAdminUid = uid
+
+        val onlinePresenceQuery = if (isSuperAdmin) {
+            db.collection("onlinePresence").limit(200)
+        } else {
+            db.collection("onlinePresence").whereArrayContains("adminAclUids", uid).limit(200)
+        }
+        adminRegistrations += onlinePresenceQuery.addSnapshotListener { snap, _ ->
+            if (snap == null) return@addSnapshotListener
+            val users = snap.documents.mapNotNull { doc ->
+                val userId = doc.getString("userId") ?: return@mapNotNull null
+                OnlinePresenceUser(
+                    clientId = doc.getString("clientId") ?: doc.id,
+                    userId = userId,
+                    userName = doc.getString("userName") ?: "Kamweflex User",
+                    avatarUrl = resolveKamweflexUrl(doc.getString("avatarUrl")),
+                    role = doc.getString("userRole") ?: "listener",
+                    activePage = doc.getString("activePage") ?: "home",
+                    listeningTrackTitle = doc.getString("listeningTrackTitle") ?: "",
+                    listeningArtistName = doc.getString("listeningArtistName") ?: ""
+                )
+            }
+            realtimeSync.updateOnlineUsersFromFirestore(users)
+        }
 
         val tracksQuery = if (isSuperAdmin) {
             db.collection("tracks").limit(150)
