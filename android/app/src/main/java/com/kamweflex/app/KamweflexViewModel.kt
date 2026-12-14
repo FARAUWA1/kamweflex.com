@@ -171,6 +171,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     private var heartFlushJob: Job? = null
     private var pendingHeartBroadcastId: String? = null
     private var pendingHeartCount: Long = 0L
+    private var pendingHeartNotifyHost = false
     private var updateDownloadJob: Job? = null
     private var awaitingInstallPermissionApk: Pair<AppUpdateInfo, File>? = null
     private var lastPrefetchedCoverSignature: String = ""
@@ -582,22 +583,25 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         heartFlushJob = null
         val bid = pendingHeartBroadcastId
         val count = pendingHeartCount
+        val notifyHost = pendingHeartNotifyHost
         pendingHeartBroadcastId = null
         pendingHeartCount = 0L
+        pendingHeartNotifyHost = false
         if (!bid.isNullOrBlank() && count > 0L) {
             viewModelScope.launch {
-                repository.sendLiveHeartTap(bid, count)
+                repository.sendLiveHeartTap(bid, count, notifyHost)
             }
         }
     }
 
-    fun sendLiveHeartTap(broadcastId: String) {
+    fun sendLiveHeartTap(broadcastId: String, notifyHost: Boolean = true) {
         if (broadcastId.isBlank()) return
         if (pendingHeartBroadcastId != null && pendingHeartBroadcastId != broadcastId) {
             flushPendingHeartTaps()
         }
         pendingHeartBroadcastId = broadcastId
         pendingHeartCount += 1L
+        pendingHeartNotifyHost = pendingHeartNotifyHost || notifyHost
         heartFlushJob?.cancel()
         heartFlushJob = viewModelScope.launch {
             delay(700L)
