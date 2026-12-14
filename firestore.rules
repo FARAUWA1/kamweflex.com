@@ -134,11 +134,10 @@ service cloud.firestore {
     }
 
     function isFreeSyncRoomMode() {
-      return exists(/databases/$(database)/documents/settings/sync-room-settings) && (
-        get(/databases/$(database)/documents/settings/sync-room-settings).data.payload.feeEnabled == false ||
-        get(/databases/$(database)/documents/settings/sync-room-settings).data.payload.freeEntryToggle == true ||
-        get(/databases/$(database)/documents/settings/sync-room-settings).data.payload.entryFeeCoins == 0
-      );
+      let settings = get(/databases/$(database)/documents/settings/sync-room-settings).data.payload;
+      return settings.feeEnabled == false ||
+        settings.freeEntryToggle == true ||
+        settings.entryFeeCoins == 0;
     }
 
 
