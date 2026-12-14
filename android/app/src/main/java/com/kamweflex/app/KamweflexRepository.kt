@@ -731,6 +731,26 @@ class KamweflexRepository(
                 rebuildMergedLyrics()
             }
 
+        publicRegistrations += db.collection("settings").document("theme")
+            .addSnapshotListener { doc, _ -> applyThemeDocumentSnapshot(doc) }
+        publicRegistrations += db.collection("settings").document("global-settings")
+            .addSnapshotListener { doc, _ ->
+                applyThemeDocumentSnapshot(doc)
+                val settings = doc?.let { unwrapSettingsMap(it) }
+                val approval = settings?.get("karaokeRequireApproval") as? Boolean
+                if (approval != null) _karaokeRequireApproval.value = approval
+            }
+        publicRegistrations += db.collection("settings").document("master-controls")
+            .addSnapshotListener { doc, _ -> applyMasterControlsDocumentSnapshot(doc) }
+        publicRegistrations += db.collection("settings").document("coin-economy")
+            .addSnapshotListener { doc, _ -> applyCoinEconomyDocumentSnapshot(doc) }
+        publicRegistrations += db.collection("settings").document("karaoke-ai-config")
+            .addSnapshotListener { doc, _ ->
+                val settings = doc?.let { unwrapSettingsMap(it) }
+                val approval = settings?.get("requireApproval") as? Boolean
+                if (approval != null) _karaokeRequireApproval.value = approval
+            }
+
         publicRegistrations += db.collection("liveBroadcasts")
             .whereEqualTo("status", "live")
             .limit(40)
@@ -1124,6 +1144,18 @@ class KamweflexRepository(
                 rebuildMergedLyrics()
             }
 
+        userRegistrations += db.collection("distributionReleases")
+            .whereEqualTo("uploaderId", uid)
+            .limit(100)
+            .addSnapshotListener { snap, error ->
+                if (error != null || snap == null) return@addSnapshotListener
+                val updated = _distributionReleases.value.toMutableMap()
+                snap.documents.forEach { doc ->
+                    parseDistributionDoc(doc)?.let { record -> updated[record.trackId] = record }
+                }
+                _distributionReleases.value = updated
+            }
+
         userRegistrations += db.collection("mediaRepairRequests")
             .whereEqualTo("artistId", uid)
             .limit(50)
@@ -1277,6 +1309,20 @@ class KamweflexRepository(
             _repairRequests.value.forEach { merged[it.id] = it }
             adminItems.forEach { merged[it.id] = it }
             _repairRequests.value = merged.values.sortedByDescending { it.createdAtMs }
+        }
+
+        val distributionQuery = if (isSuperAdmin) {
+            db.collection("distributionReleases").limit(120)
+        } else {
+            db.collection("distributionReleases").whereArrayContains("adminAclUids", uid).limit(120)
+        }
+        adminRegistrations += distributionQuery.addSnapshotListener { snap, _ ->
+            if (snap == null) return@addSnapshotListener
+            val updated = _distributionReleases.value.toMutableMap()
+            snap.documents.forEach { doc ->
+                parseDistributionDoc(doc)?.let { record -> updated[record.trackId] = record }
+            }
+            _distributionReleases.value = updated
         }
 
         val txQuery = if (isSuperAdmin) {
@@ -1863,6 +1909,49 @@ class KamweflexRepository(
             announcementEnabled = annEnabled,
             announcementSpeed = annSpeed,
             announcementTheme = annTheme
+        )
+        scheduleBootstrapCacheSave()
+    }
+
+    private fun applyMasterControlsDocumentSnapshot(doc: DocumentSnapshot?) {
+        if (doc == null || !doc.exists()) return
+        val map = unwrapSettingsMap(doc) ?: return
+        val customApiBase = (map["apiBaseUrl"] as? String) ?: (map["backendUrl"] as? String)
+        val customMediaBase = (map["firebaseHostingUrl"] as? String) ?: (map["webAppUrl"] as? String)
+        KamweflexRuntimeConfig.updateApiBaseUrl(customApiBase)
+        KamweflexRuntimeConfig.updateMediaBaseUrl(customMediaBase)
+        val current = _masterControls.value
+        _masterControls.value = MasterControls(
+            maintenanceMode = map["maintenanceMode"] as? Boolean ?: current.maintenanceMode,
+            allowUploads = map["allowUploads"] as? Boolean
+                ?: map["allowArtistMusicUpload"] as? Boolean ?: current.allowUploads,
+            allowRegistrations = map["allowRegistrations"] as? Boolean ?: current.allowRegistrations,
+            allowDownloads = map["allowDownloads"] as? Boolean
+                ?: map["allowFreeGuestDownload"] as? Boolean ?: current.allowDownloads,
+            requireTrackApproval = map["requireTrackApproval"] as? Boolean ?: current.requireTrackApproval,
+            announcementText = (map["announcementText"] as? String)?.takeIf { it.isNotBlank() } ?: current.announcementText,
+            featuredBannerTitle = (map["featuredBannerTitle"] as? String)?.takeIf { it.isNotBlank() } ?: current.featuredBannerTitle
+        )
+        scheduleBootstrapCacheSave()
+    }
+
+    private fun applyCoinEconomyDocumentSnapshot(doc: DocumentSnapshot?) {
+        if (doc == null || !doc.exists()) return
+        val map = unwrapSettingsMap(doc) ?: return
+        val current = _coinEconomy.value
+        fun number(key: String, fallback: Double) = (map[key] as? Number)?.toDouble() ?: fallback
+        _coinEconomy.value = CoinEconomySettings(
+            nairaPerCoin = number("nairaPerCoin", current.nairaPerCoin),
+            minimumWithdrawalCoins = number("minWithdrawalCoins", number("minimumWithdrawalCoins", current.minimumWithdrawalCoins)),
+            artistSharePercent = number("artistSharePercent", current.artistSharePercent),
+            adminSharePercent = number("adminSharePercent", current.adminSharePercent),
+            freeStreamArtistEarnCoins = number("freeStreamArtistEarnCoins", current.freeStreamArtistEarnCoins),
+            premiumStreamTotalCoins = number("premiumStreamTotalCoins", current.premiumStreamTotalCoins),
+            freeVideoStreamArtistEarnCoins = number("freeVideoStreamArtistEarnCoins", current.freeVideoStreamArtistEarnCoins),
+            premiumVideoStreamTotalCoins = number("premiumVideoStreamTotalCoins", current.premiumVideoStreamTotalCoins),
+            minDepositCoins = number("minDepositCoins", current.minDepositCoins),
+            artistActivationFeeCoins = number("artistActivationFeeCoins", current.artistActivationFeeCoins),
+            paystackConfigured = map["paystackConfigured"] as? Boolean ?: current.paystackConfigured
         )
         scheduleBootstrapCacheSave()
     }
