@@ -40,7 +40,7 @@ class KamweflexWebBridge(
                     emitBridgeMessage(
                         JSONObject()
                             .put("type", "helloAck")
-                            .put("capabilities", JSONArray(listOf("media3", "backgroundPlayback", "pushNotifications", "nativeGoogleSignIn")))
+                            .put("capabilities", JSONArray(listOf("media3", "backgroundPlayback", "pushNotifications")))
                             .put("pushPermission", pushPermissionState())
                     )
                     emitPlaybackState()
