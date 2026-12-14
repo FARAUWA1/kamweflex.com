@@ -61,13 +61,14 @@ jobs:
           fi
 
           DATABASE_ID="$(jq -r '.firestore.database // "(default)"' firebase.json)"
+          PROJECT_NUMBER="$(jq -r '.messagingSenderId' firebase-applet-config.json)"
           RELEASE_NAME="projects/${FIREBASE_PROJECT_ID}/releases/cloud.firestore/${DATABASE_ID}"
           API_ROOT="https://firebaserules.googleapis.com/v1"
 
           jq -n \
             --rawfile content firestore.rules \
-            --arg attachment "firestore.googleapis.com/databases/${DATABASE_ID}" \
-            '{source:{files:[{name:"firestore.rules",content:$content}],attachment_point:$attachment}}' \
+            --arg attachment "firestore.googleapis.com/projects/${PROJECT_NUMBER}/databases/${DATABASE_ID}" \
+            '{source:{files:[{name:"firestore.rules",content:$content}]},attachment_point:$attachment}' \
             > "${RUNNER_TEMP}/firestore-ruleset.json"
 
           RULESET_RESPONSE="$(curl --fail-with-body --silent --show-error \
