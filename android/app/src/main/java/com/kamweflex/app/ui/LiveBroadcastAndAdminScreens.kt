@@ -2162,7 +2162,7 @@ fun LiveTvScreen(
 
         // 5. MORE STAGE ACTIONS SHEET (Share, Copy Link, Watchers, Report)
         if (showMoreActionsModal) {
-            val shareLiveUrl = "${KamweflexRuntimeConfig.apiBaseUrl.trimEnd('/')}/?broadcast=${activeRoom.id}"
+            val shareLiveUrl = buildKamweflexWebBroadcastUrl(activeRoom.id)
             Dialog(onDismissRequest = { showMoreActionsModal = false }) {
                 Surface(
                     color = palette.surface,
