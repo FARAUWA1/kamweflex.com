@@ -1116,6 +1116,21 @@ fun ArtistStudioScreen(
                                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                             OutlinedButton(
                                                 onClick = {
+                                                    if (playerSnapshot.currentTrack?.id != track.id) {
+                                                        vm.playTrack(track, expandPlayer = false)
+                                                    } else {
+                                                        KamweflexPlaybackBus.seekToMs(0L)
+                                                        KamweflexPlaybackBus.resumePlayback()
+                                                    }
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                modifier = Modifier.height(30.dp)
+                                            ) {
+                                                Icon(Icons.Default.Refresh, null, tint = palette.textPrimary, modifier = Modifier.size(13.dp))
+                                                Text("Restart", color = palette.textPrimary, fontSize = 10.sp)
+                                            }
+                                            OutlinedButton(
+                                                onClick = {
                                                     if (playerSnapshot.currentTrack?.id == track.id) {
                                                         KamweflexPlaybackBus.jumpByMs(-500L)
                                                     }
@@ -1214,6 +1229,25 @@ fun ArtistStudioScreen(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                        OutlinedButton(
+                                            onClick = {
+                                                val previewStartMs = syncedLinesDraft.firstOrNull { it.startMs > 0L }?.startMs ?: 0L
+                                                if (playerSnapshot.currentTrack?.id != track.id) {
+                                                    vm.playTrack(track, expandPlayer = false)
+                                                } else {
+                                                    KamweflexPlaybackBus.seekToMs(previewStartMs)
+                                                    KamweflexPlaybackBus.resumePlayback()
+                                                }
+                                                vm.pushToast("Previewing karaoke timing from ${formatTimestampTag(previewStartMs)}.", ToastTone.INFO)
+                                            },
+                                            enabled = syncedLinesDraft.isNotEmpty(),
+                                            modifier = Modifier.fillMaxWidth(),
+                                            shape = RoundedCornerShape(50)
+                                        ) {
+                                            Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(5.dp))
+                                            Text("Preview Timing Before Publishing", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                        }
                                     }
                                 }
 
@@ -1376,6 +1410,18 @@ fun ArtistStudioScreen(
                                                     Text("+0.1", color = palette.textMuted, fontSize = 9.sp)
                                                 }
                                                 Spacer(Modifier.width(4.dp))
+                                                IconButton(
+                                                    onClick = {
+                                                        syncedLinesDraft = syncedLinesDraft.mapIndexed { lineIndex, item ->
+                                                            if (lineIndex == idx) item.copy(startMs = 0L, endMs = 0L) else item
+                                                        }
+                                                        syncCursorIndex = idx
+                                                        vm.pushToast("Timestamp cleared for line ${idx + 1}.", ToastTone.INFO)
+                                                    },
+                                                    modifier = Modifier.size(28.dp)
+                                                ) {
+                                                    Icon(Icons.Default.Close, contentDescription = "Clear timestamp for line ${idx + 1}", tint = palette.danger, modifier = Modifier.size(15.dp))
+                                                }
                                                 Text(
                                                     text = line.text,
                                                     color = palette.textPrimary,
