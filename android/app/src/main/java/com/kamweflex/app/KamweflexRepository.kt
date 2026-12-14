@@ -1324,7 +1324,7 @@ class KamweflexRepository(
                             "adminAclUids" to activeProfile.adminAclUids
                                 .filter { it.matches(Regex("^[A-Za-z0-9_-]{1,128}$")) }
                                 .distinct()
-                                .take(40),
+                                .take(20),
                             "createdAt" to FieldValue.serverTimestamp(),
                             "updatedAt" to FieldValue.serverTimestamp()
                         ),
