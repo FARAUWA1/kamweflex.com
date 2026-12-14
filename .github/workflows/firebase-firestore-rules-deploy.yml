@@ -31,16 +31,32 @@ jobs:
         with:
           credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_KAMWEFLEX_BF4AE }}
           project_id: kamweflex-bf4ae
-          token_format: access_token
-          access_token_lifetime: 3600s
 
       - name: Create and publish the validated Firestore ruleset
         shell: bash
         env:
-          FIREBASE_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
           FIREBASE_PROJECT_ID: kamweflex-bf4ae
         run: |
           set -euo pipefail
+
+          npm install --no-save --no-package-lock google-auth-library
+          FIREBASE_ACCESS_TOKEN="$(node - <<'NODE'
+          const { GoogleAuth } = require("google-auth-library");
+          (async () => {
+            const auth = new GoogleAuth({ scopes: ["https://www.googleapis.com/auth/cloud-platform"] });
+            const client = await auth.getClient();
+            const result = await client.getAccessToken();
+            process.stdout.write(result.token || result);
+          })().catch((error) => {
+            console.error(error);
+            process.exit(1);
+          });
+          NODE
+          )"
+          if [[ -z "${FIREBASE_ACCESS_TOKEN}" ]]; then
+            echo "Could not obtain a Firebase Rules API access token."
+            exit 1
+          fi
 
           DATABASE_ID="$(jq -r '.firestore.database // "(default)"' firebase.json)"
           RELEASE_NAME="projects/${FIREBASE_PROJECT_ID}/releases/cloud.firestore/${DATABASE_ID}"
