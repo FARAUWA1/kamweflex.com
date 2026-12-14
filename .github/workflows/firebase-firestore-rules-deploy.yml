@@ -1,0 +1,45 @@
+name: Deploy KamweFlex Firestore security rules
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "firestore.rules"
+      - "firebase.json"
+      - ".github/workflows/firebase-firestore-rules-deploy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firebase-firestore-rules-production
+  cancel-in-progress: false
+
+jobs:
+  deploy-firestore-rules:
+    name: Deploy Firestore rules only
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out approved main branch
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js for Firebase CLI
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24.18.0"
+
+      - name: Install Firebase CLI
+        run: npm install --global firebase-tools@15.39.0
+
+      - name: Authenticate to Google Cloud and Firebase
+        uses: google-github-actions/auth@v3
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_KAMWEFLEX_BF4AE }}
+          project_id: kamweflex-bf4ae
+          create_credentials_file: true
+          export_environment_variables: true
+
+      - name: Deploy Firestore security rules only
+        run: firebase deploy --only firestore:rules --project kamweflex-bf4ae --non-interactive
