@@ -2706,10 +2706,6 @@ service cloud.firestore {
         allow read: if isBroadcastArtist(broadcastId);
         allow create, update: if isAuthenticatedAccount() &&
           tapId == request.auth.uid &&
-          incoming().keys().hasOnly(['displayName', 'createdAtMs']) &&
-          incoming().displayName is string &&
-          incoming().displayName.size() <= 120 &&
-          incoming().createdAtMs <= request.time.toMillis() &&
           canTapLiveBroadcast(broadcastId);
       }
 
