@@ -4187,7 +4187,6 @@ class KamweflexRepository(
             if (notifyHost) {
                 broadcastRef.collection("tapEvents").document(user.uid).set(
                     mapOf(
-                        "uid" to user.uid,
                         "displayName" to (profile?.effectiveName?.takeIf { it.isNotBlank() } ?: user.displayName ?: "Listener").take(120),
                         "createdAtMs" to System.currentTimeMillis()
                     ),
