@@ -2703,7 +2703,7 @@ service cloud.firestore {
 
       // Subcollection: One live tap record per authenticated viewer
       match /tapEvents/{tapId} {
-        allow read: if isBroadcastArtist(broadcastId);
+        allow read: if isSignedIn();
         allow create, update: if isOwner(tapId) && canTapLiveBroadcast(broadcastId);
       }
 
