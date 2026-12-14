@@ -909,6 +909,7 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
     });
   }
   if (request.method === "GET" && path === "/api/android-apk/info") {
+    const githubContentsManifestUrl = "https://api.github.com/repos/FARAUWA1/kamweflex.com/contents/public/apk-info.json?ref=main";
     const githubRawManifestUrl = "https://raw.githubusercontent.com/FARAUWA1/kamweflex.com/main/public/apk-info.json";
     const githubReleaseApiUrl = "https://api.github.com/repos/FARAUWA1/kamweflex.com/releases/latest";
     const githubToken = (env.GITHUB_TOKEN || "").trim();
@@ -916,19 +917,25 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
       "user-agent": "Kamweflex-Worker/1.0",
       accept: "application/vnd.github+json",
       ...(githubToken ? { authorization: `Bearer ${githubToken}` } : {}),
+      "x-github-api-version": "2022-11-28",
     };
     let manifest: any = null;
     let releaseSize = 0;
     let releaseTag = "";
     try {
-      const mRes = await fetch(`${githubRawManifestUrl}?ts=${Date.now()}`, {
-        headers: {
-          "user-agent": "Kamweflex-Worker/1.0",
-          accept: "application/vnd.github.raw+json",
-          ...(githubToken ? { authorization: `Bearer ${githubToken}` } : {}),
-        },
+      // Read the manifest through GitHub's authenticated Contents API. This avoids
+      // stale/unauthenticated raw-host responses for a private repository.
+      const mRes = await fetch(githubContentsManifestUrl, {
+        headers: { ...githubHeaders, accept: "application/vnd.github.raw" },
       });
-      if (mRes.ok) manifest = await mRes.json();
+      if (mRes.ok) {
+        manifest = await mRes.json();
+      } else {
+        const rawRes = await fetch(`${githubRawManifestUrl}?ts=${Date.now()}`, {
+          headers: { "user-agent": "Kamweflex-Worker/1.0", accept: "application/json" },
+        });
+        if (rawRes.ok) manifest = await rawRes.json();
+      }
     } catch {}
     try {
       const rRes = await fetch(githubReleaseApiUrl, { headers: githubHeaders });
@@ -993,57 +1000,89 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
     if (!apkAsset?.id) {
       return json({ ok: false, code: "APK_RELEASE_ASSET_MISSING" }, 404);
     }
-    // Prefer the release's browser download URL. GitHub's private release-asset
-    // API endpoint can return HTTP 412 for some fine-grained-token / asset combinations.
-    // The browser URL still requires the Worker-held token for this private repository;
-    // fetch follows GitHub's short-lived signed redirect to the binary host.
-    const browserDownloadUrl = String(apkAsset.browser_download_url || "").trim();
-    const assetApiUrl = `https://api.github.com/repos/FARAUWA1/kamweflex.com/releases/assets/${Number(apkAsset.id)}`;
-    const assetCandidates = [
-      browserDownloadUrl.startsWith("https://github.com/FARAUWA1/kamweflex.com/releases/download/")
-        ? browserDownloadUrl
-        : "",
-      assetApiUrl,
-    ].filter(Boolean);
-    let assetResponse: Response | null = null;
-    let assetFailureStatus = 0;
-    for (const assetUrl of assetCandidates) {
-      try {
-        const candidate = await fetch(assetUrl, {
-          redirect: "follow",
-          headers: {
-            ...apiHeaders,
-            accept: "application/octet-stream",
-          },
-        });
-        if (candidate.ok && candidate.body) {
-          assetResponse = candidate;
-          break;
+    // Fetch the exact APK committed by the successful build workflow via the
+    // authenticated Contents API. Release asset redirects can return HTML/JSON
+    // to a Worker while still reporting HTTP 200, which is not an installable APK.
+    const rawApkUrl = "https://api.github.com/repos/FARAUWA1/kamweflex.com/contents/public/kamweflex.apk?ref=main";
+    let apkReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+    let apkPrefixChunks: Uint8Array[] = [];
+    let apkPrefixLength = 0;
+    let apkFailureStatus = 0;
+    try {
+      const apkResponse = await fetch(rawApkUrl, {
+        headers: { ...apiHeaders, accept: "application/vnd.github.raw" },
+      });
+      if (apkResponse.ok && apkResponse.body) {
+        apkReader = apkResponse.body.getReader();
+        while (apkPrefixLength < 4) {
+          const part = await apkReader.read();
+          if (part.done) break;
+          apkPrefixChunks.push(part.value);
+          apkPrefixLength += part.value.length;
         }
-        assetFailureStatus = candidate.status;
-        try { await candidate.body?.cancel(); } catch {}
-      } catch {
-        assetFailureStatus = 0;
+        const prefix = new Uint8Array(apkPrefixLength);
+        let offset = 0;
+        for (const chunk of apkPrefixChunks) {
+          prefix.set(chunk, offset);
+          offset += chunk.length;
+        }
+        // APK files are ZIP archives and must begin with the local-file signature.
+        const validZip = prefix.length >= 4
+          && prefix[0] === 0x50 && prefix[1] === 0x4b
+          && prefix[2] === 0x03 && prefix[3] === 0x04;
+        if (!validZip) {
+          await apkReader.cancel();
+          apkReader = null;
+          apkFailureStatus = 415;
+        }
+      } else {
+        apkFailureStatus = apkResponse.status;
+        try { await apkResponse.body?.cancel(); } catch {}
       }
+    } catch {
+      apkFailureStatus = 0;
     }
-    if (!assetResponse?.body) {
+    if (!apkReader) {
       return json({
         ok: false,
-        code: "APK_ASSET_DOWNLOAD_FAILED",
-        status: assetFailureStatus || null,
-        message: "GitHub returned no APK binary from either supported release download endpoint.",
+        code: "APK_BINARY_INVALID",
+        status: apkFailureStatus || null,
+        message: "The repository did not return a valid APK binary. No file was sent to the app.",
       }, 502);
     }
+    const apkStream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        try {
+          for (const chunk of apkPrefixChunks) controller.enqueue(chunk);
+          while (true) {
+            const part = await apkReader!.read();
+            if (part.done) break;
+            controller.enqueue(part.value);
+          }
+          controller.close();
+        } catch (error) {
+          controller.error(error);
+        } finally {
+          apkReader?.releaseLock();
+        }
+      },
+      cancel() {
+        return apkReader?.cancel();
+      },
+    });
     const headers = new Headers({
       "content-type": "application/vnd.android.package-archive",
       "content-disposition": 'attachment; filename="Kamweflex-Android.apk"',
       "cache-control": "no-store",
       "x-content-type-options": "nosniff",
     });
-    const length = assetResponse.headers.get("content-length") || String(apkAsset.size || "");
+    const length = String(apkAsset.size || "");
     if (length) headers.set("content-length", length);
-    if (request.method === "HEAD") return new Response(null, { status: 200, headers });
-    return new Response(assetResponse.body, { status: 200, headers });
+    if (request.method === "HEAD") {
+      await apkReader.cancel();
+      return new Response(null, { status: 200, headers });
+    }
+    return new Response(apkStream, { status: 200, headers });
   }
   if (request.method === "GET" && path === "/api/gemini/status") {
     const configured = Boolean((env.GEMINI_API_KEY || "").trim());
