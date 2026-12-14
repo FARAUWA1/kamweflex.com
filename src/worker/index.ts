@@ -25,7 +25,7 @@ const cors = (origin: string, env: Env) => {
   const allowed = (env.APP_ORIGIN || "https://kamweflex-bf4ae.web.app").split(",").map(v => v.trim());
   return {
     "access-control-allow-origin": allowed.includes(origin) ? origin : allowed[0],
-    "access-control-allow-methods": "GET,POST,OPTIONS",
+    "access-control-allow-methods": "GET,POST,HEAD,OPTIONS",
     "access-control-allow-headers": "Authorization,Content-Type",
     "access-control-max-age": "86400",
     "vary": "Origin",
@@ -144,6 +144,338 @@ async function firestoreRequest(url: string, token: string, init: RequestInit = 
     throw error;
   }
   return body;
+}
+
+function readFirestoreDocFields(fields: Record<string, any> | undefined): Record<string, any> {
+  if (!fields || typeof fields !== "object") return {};
+  const out: Record<string, any> = {};
+  for (const [k, v] of Object.entries(fields)) {
+    const parsed = readFirestoreValue(v);
+    if (parsed !== undefined) out[k] = parsed;
+  }
+  return out;
+}
+
+function extractFirestoreDocId(name: unknown): string {
+  const s = String(name || "");
+  const idx = s.lastIndexOf("/");
+  return idx >= 0 ? s.slice(idx + 1) : s;
+}
+
+function toEpochMs(raw: any, fallback = 0): number {
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    return raw > 1e12 ? raw : raw > 1e9 ? raw * 1000 : fallback;
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return fallback;
+    const asNum = Number(trimmed);
+    if (Number.isFinite(asNum)) return asNum > 1e12 ? asNum : asNum > 1e9 ? asNum * 1000 : fallback;
+    const ms = Date.parse(trimmed);
+    return Number.isFinite(ms) ? ms : fallback;
+  }
+  return fallback;
+}
+
+function isQuarantinedCatalogTrack(id: string, title: string): boolean {
+  const cleanTitle = String(title || "").toLowerCase().trim();
+  return (
+    id === "track_1793295524457_od19v" ||
+    id.startsWith("seed-") ||
+    id.startsWith("track-calm-down") ||
+    cleanTitle === "test video"
+  );
+}
+
+async function firestoreRunCollectionFilterQuery(
+  base: string,
+  token: string,
+  collectionId: string,
+  fieldPath: string,
+  value: string | boolean,
+  limitCount: number
+): Promise<Array<{ id: string; fields: Record<string, any>; createTime?: string; updateTime?: string }>> {
+  const rows = await firestoreRequest(`${base}:runQuery`, token, {
+    method: "POST",
+    body: JSON.stringify({
+      structuredQuery: {
+        from: [{ collectionId }],
+        where: {
+          fieldFilter: {
+            field: { fieldPath },
+            op: "EQUAL",
+            value: firestoreValue(value),
+          },
+        },
+        limit: limitCount,
+      },
+    }),
+  });
+  if (!Array.isArray(rows)) return [];
+  const out: Array<{ id: string; fields: Record<string, any>; createTime?: string; updateTime?: string }> = [];
+  for (const row of rows) {
+    const doc = row?.document;
+    if (!doc?.name) continue;
+    out.push({
+      id: extractFirestoreDocId(doc.name),
+      fields: readFirestoreDocFields(doc.fields),
+      createTime: doc.createTime,
+      updateTime: doc.updateTime,
+    });
+  }
+  return out;
+}
+
+function isQuotaStatusOrError(err: any): boolean {
+  const status = Number(err?.status || 0);
+  if (status === 429) return true;
+  const msg = JSON.stringify(err?.body || err?.message || "").toLowerCase();
+  return msg.includes("resource_exhausted") || msg.includes("quota exceeded");
+}
+
+function getEdgeDefaultCache(): Cache | null {
+  try {
+    const c = (globalThis as any).caches;
+    return c && c.default ? (c.default as Cache) : null;
+  } catch {
+    return null;
+  }
+}
+
+const CATALOG_FRESH_CACHE_KEY = "https://kamweflex-cache.internal/api/public/catalog/fresh-v1";
+const CATALOG_STALE_CACHE_KEY = "https://kamweflex-cache.internal/api/public/catalog/stale-v1";
+
+function compactCoverString(val: any): string {
+  const s = typeof val === "string" ? val : "";
+  if (!s) return "";
+  if (s.startsWith("data:") && s.length > 80_000) return "";
+  return s;
+}
+
+async function buildPublicCatalogSnapshot(env: Env): Promise<Record<string, any>> {
+  const { token } = await getGoogleAccessToken(env);
+  const base = firestoreBase(env);
+
+  const safeSetting = (docId: string) =>
+    firestoreRequest(`${base}/settings/${encodeURIComponent(docId)}`, token)
+      .then((doc) => {
+        const f = readFirestoreDocFields(doc?.fields);
+        return (f.payload && typeof f.payload === "object" ? f.payload : f) as Record<string, any>;
+      })
+      .catch(() => null);
+
+  const rawTracks = await firestoreRunCollectionFilterQuery(base, token, "tracks", "status", "approved", 120);
+
+  const [
+    rawLiveNow,
+    rawRecentLives,
+    rawSocialPosts,
+    rawActiveUsers,
+    rawPublishedLyrics,
+    themeDoc,
+    globalSettingsDoc,
+    masterControlsDoc,
+    coinEconomyDoc,
+    karaokeConfigDoc,
+  ] = await Promise.all([
+    firestoreRunCollectionFilterQuery(base, token, "liveBroadcasts", "status", "live", 40).catch(() => []),
+    firestoreRunCollectionFilterQuery(base, token, "liveBroadcasts", "status", "ended", 40).catch(() => []),
+    firestoreRunCollectionFilterQuery(base, token, "socialPosts", "status", "active", 40).catch(() => []),
+    firestoreRunCollectionFilterQuery(base, token, "users", "status", "active", 80).catch(() => []),
+    firestoreRunCollectionFilterQuery(base, token, "songLyrics", "status", "published", 80).catch(() => []),
+    safeSetting("theme"),
+    safeSetting("global-settings"),
+    safeSetting("master-controls"),
+    safeSetting("coin-economy"),
+    safeSetting("karaoke-ai-config"),
+  ]);
+
+  const tracks = rawTracks
+    .map(({ id, fields, createTime }) => {
+      const title = String(fields.title || "").trim();
+      if (!id || !title || isQuarantinedCatalogTrack(id, title)) return null;
+      const createdAtMs = toEpochMs(fields.createdAtMs, 0) || toEpochMs(fields.createdAt, 0) || toEpochMs(createTime, Date.now());
+      const rawVideo = String(fields.videoUrl || "");
+      const rawMediaType = String(fields.mediaType || "").trim().toLowerCase();
+      const mediaType = rawMediaType === "video" || rawMediaType === "audio" ? rawMediaType : rawVideo ? "video" : "audio";
+      const origAudio = String(fields.originalAudioUrl || "");
+      const procAudio = String(fields.processedAudioUrl || "");
+      const audioUrl = String(fields.audioUrl || "") || procAudio || origAudio;
+      return {
+        id,
+        title,
+        artistName: String(fields.artistName || "Kamweflex Artist"),
+        featuring: String(fields.featuring || ""),
+        producer: String(fields.producer || ""),
+        album: String(fields.album || ""),
+        genre: String(fields.genre || "Afrobeats"),
+        year: String(fields.year || "2025"),
+        coverUrl: compactCoverString(fields.coverUrl),
+        originalCoverUrl: compactCoverString(fields.originalCoverUrl),
+        processedCoverUrl: compactCoverString(fields.processedCoverUrl),
+        audioUrl,
+        originalAudioUrl: origAudio,
+        processedAudioUrl: procAudio,
+        videoUrl: rawVideo,
+        canvasVideoUrl: String(fields.canvasVideoUrl || ""),
+        storagePath: String(fields.storagePath || ""),
+        coverStoragePath: String(fields.coverStoragePath || ""),
+        mediaType,
+        duration: String(fields.duration || "3:00"),
+        bitrate: String(fields.bitrate || "320kbps"),
+        streams: Number(fields.streams || 0),
+        downloads: Number(fields.downloads || 0),
+        kmCoinsEarned: Number(fields.kmCoinsEarned || 0),
+        isPremium: Boolean(fields.isPremium),
+        featured: Boolean(fields.featured),
+        rank: Number(fields.rank || 0),
+        status: String(fields.status || "approved"),
+        uploaderId: String(fields.uploaderId || ""),
+        uploaderName: String(fields.uploaderName || "Kamweflex Artist"),
+        lyrics: typeof fields.lyrics === "string" ? fields.lyrics.slice(0, 6000) : "",
+        description: typeof fields.description === "string" ? fields.description.slice(0, 1000) : "",
+        createdAtMs,
+        createdAt: createdAtMs,
+      };
+    })
+    .filter(Boolean)
+    .sort((a: any, b: any) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+
+  const mapLive = ({ id, fields, createTime, updateTime }: { id: string; fields: Record<string, any>; createTime?: string; updateTime?: string }) => {
+    const startedAtMs = toEpochMs(fields.startedAtMs, 0) || toEpochMs(fields.createdAt, 0) || toEpochMs(createTime, Date.now());
+    const endedAtMs = toEpochMs(fields.endedAtMs, 0) || toEpochMs(fields.endedAt, 0);
+    const lastHeartbeatMs = toEpochMs(fields.lastHeartbeatMs, 0) || startedAtMs || toEpochMs(updateTime, 0);
+    const category = String(fields.category || "").trim() || "Music Showcase";
+    return {
+      id,
+      roomId: String(fields.roomId || id),
+      artistId: String(fields.artistId || ""),
+      artistName: String(fields.artistName || "Kamweflex Artist"),
+      artistAvatarUrl: compactCoverString(fields.artistAvatarUrl),
+      title: String(fields.title || "Live Session"),
+      description: String(fields.description || ""),
+      category,
+      hasVideo: fields.hasVideo !== false,
+      hasAudio: fields.hasAudio !== false,
+      status: String(fields.status || "live"),
+      viewerCount: Number(fields.viewerCount || 0),
+      peakViewerCount: Number(fields.peakViewerCount || fields.viewerCount || 0),
+      totalLikes: Number(fields.totalLikes || 0),
+      totalGiftsCoins: Number(fields.totalGiftsCoins || 0),
+      startedAtMs,
+      endedAtMs,
+      lastHeartbeatMs,
+      endedReason: String(fields.endedReason || ""),
+      cameraFacing: String(fields.cameraFacing || "front"),
+      nowPlayingTrackId: String(fields.nowPlayingTrackId || ""),
+      nowPlayingTrackTitle: String(fields.nowPlayingTrackTitle || ""),
+      nowPlayingArtistName: String(fields.nowPlayingArtistName || ""),
+      nowPlayingCoverUrl: compactCoverString(fields.nowPlayingCoverUrl),
+      nowPlayingStartedAtMs: toEpochMs(fields.nowPlayingStartedAtMs, 0),
+      nowPlayingPaused: Boolean(fields.nowPlayingPaused),
+      activeChallengeId: String(fields.activeChallengeId || ""),
+      maxStageGuests: Number(fields.maxStageGuests || 3),
+      durationSec: Number(fields.durationSec || 0),
+      commentsCount: Number(fields.commentsCount || 0),
+      challengesCount: Number(fields.challengesCount || 0),
+      guestsCount: Number(fields.guestsCount || 0),
+      songRequestsCount: Number(fields.songRequestsCount || 0),
+    };
+  };
+
+  const nowMs = Date.now();
+  const liveBroadcasts = rawLiveNow
+    .map(mapLive)
+    .filter((b) => b.status === "live" && b.endedAtMs <= 0 && !b.endedReason && nowMs - (b.lastHeartbeatMs || b.startedAtMs) <= 95_000)
+    .sort((a, b) => b.viewerCount - a.viewerCount);
+
+  const recentLiveBroadcasts = rawRecentLives
+    .map(mapLive)
+    .sort((a, b) => (b.endedAtMs || b.startedAtMs) - (a.endedAtMs || a.startedAtMs))
+    .slice(0, 40);
+
+  const socialPosts = rawSocialPosts
+    .map(({ id, fields, createTime }) => ({
+      id,
+      authorId: String(fields.authorId || ""),
+      authorName: String(fields.authorName || "Kamweflex Artist"),
+      authorAvatarUrl: compactCoverString(fields.authorAvatarUrl),
+      authorRole: String(fields.authorRole || "artist"),
+      authorVerified: Boolean(fields.authorVerified),
+      type: String(fields.postType || fields.type || "post"),
+      postType: String(fields.postType || fields.type || "post"),
+      title: String(fields.title || ""),
+      body: String(fields.caption || fields.body || fields.spotifyPlaylistDescription || ""),
+      mediaUrl: compactCoverString(fields.mediaUrl || fields.trackCoverUrl || fields.spotifyPlaylistImageUrl),
+      trackId: String(fields.trackId || ""),
+      trackTitle: String(fields.trackTitle || fields.spotifyPlaylistName || ""),
+      trackArtist: String(fields.trackArtist || ""),
+      trackCoverUrl: compactCoverString(fields.trackCoverUrl),
+      likesCount: Number(fields.likesCount || 0),
+      commentsCount: Number(fields.commentsCount || 0),
+      createdAtMs: toEpochMs(fields.createdAtMs, 0) || toEpochMs(fields.createdAt, 0) || toEpochMs(createTime, 0),
+    }))
+    .sort((a, b) => b.createdAtMs - a.createdAtMs);
+
+  const artists = rawActiveUsers.map(({ id, fields, updateTime }) => ({
+    uid: String(fields.uid || id),
+    displayName: String(fields.displayName || "Kamweflex User"),
+    stageName: String(fields.stageName || ""),
+    avatarUrl: compactCoverString(fields.avatarUrl),
+    bannerUrl: compactCoverString(fields.bannerUrl),
+    bio: String(fields.bio || "").slice(0, 500),
+    country: String(fields.country || "Nigeria"),
+    genre: String(fields.genre || "Afrobeats"),
+    role: String(fields.role || "listener") === "admin" ? "artist" : String(fields.role || "listener"),
+    status: String(fields.status || "active"),
+    artistVerified: Boolean(fields.artistVerified),
+    artistActivationStatus: String(fields.artistActivationStatus || "none"),
+    rank: Number(fields.rank || 0),
+    favoritesCount: Number(fields.favoritesCount || 0),
+    tracksCount: Number(fields.tracksCount || 0),
+    updatedAtMs: toEpochMs(fields.updatedAt, 0) || toEpochMs(updateTime, 0),
+  }));
+
+  const songLyrics = rawPublishedLyrics.map(({ id, fields, updateTime }) => ({
+    id,
+    songId: String(fields.songId || id),
+    artistId: String(fields.artistId || ""),
+    songTitle: String(fields.trackTitle || fields.songTitle || ""),
+    artistName: String(fields.artistName || ""),
+    lyricsText: String(fields.lyricsText || "").slice(0, 8000),
+    syncedLyrics: Array.isArray(fields.syncedLyrics) ? fields.syncedLyrics : [],
+    status: String(fields.status || "published"),
+    approvalState: String(fields.approvalState || "approved"),
+    syncStatus: String(fields.lastAiSyncStatus || fields.syncStatus || "synced"),
+    syncMode: String(fields.synchronizationMethod || fields.syncMode || "ai"),
+    language: String(fields.language || "English"),
+    updatedAtMs: toEpochMs(fields.updatedAt, 0) || toEpochMs(updateTime, 0),
+  }));
+
+  const mergedTheme = {
+    ...(themeDoc || {}),
+    ...(globalSettingsDoc || {}),
+  };
+
+  return {
+    ok: true,
+    source: "worker_catalog_cache",
+    staleFallback: false,
+    generatedAtMs: nowMs,
+    generatedAt: new Date(nowMs).toISOString(),
+    tracks,
+    liveBroadcasts,
+    recentLiveBroadcasts,
+    socialPosts,
+    artists,
+    songLyrics,
+    settings: {
+      theme: Object.keys(mergedTheme).length > 0 ? mergedTheme : null,
+      masterControls: masterControlsDoc || null,
+      coinEconomy: coinEconomyDoc || null,
+      karaokeRequireApproval: typeof karaokeConfigDoc?.requireApproval === "boolean" ? karaokeConfigDoc.requireApproval : true,
+    },
+  };
 }
 
 function firestoreFields(fields: Record<string, any>): Record<string, any> {
@@ -268,7 +600,7 @@ async function verifyPaystackWebhookSignature(rawBody: string, signature: string
   return diff === 0;
 }
 
-async function handle(request: Request, env: Env): Promise<Response> {
+async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promise<any>) => void }): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname;
   if (request.method === "GET" && (path === "/health" || path === "/api/ping")) {
@@ -283,6 +615,90 @@ async function handle(request: Request, env: Env): Promise<Response> {
       ...(path === "/api/ping" ? { presence: { activeListeners: 0, syncParticipants: 0 } } : {}),
     });
   }
+  if (request.method === "GET" && path === "/api/public/catalog") {
+    const cache = getEdgeDefaultCache();
+    if (cache) {
+      const freshHit = await cache.match(CATALOG_FRESH_CACHE_KEY).catch(() => null);
+      if (freshHit) {
+        const bodyText = await freshHit.text();
+        return new Response(bodyText, {
+          status: 200,
+          headers: {
+            "content-type": "application/json; charset=utf-8",
+            "cache-control": "public, max-age=60, stale-while-revalidate=180",
+            "x-kamweflex-cache": "HIT",
+          },
+        });
+      }
+    }
+    try {
+      const snapshot = await buildPublicCatalogSnapshot(env);
+      const serialized = JSON.stringify(snapshot);
+      if (cache) {
+        const saveFresh = cache.put(
+          CATALOG_FRESH_CACHE_KEY,
+          new Response(serialized, {
+            headers: {
+              "content-type": "application/json; charset=utf-8",
+              "cache-control": "public, max-age=180",
+            },
+          })
+        );
+        const saveStale = cache.put(
+          CATALOG_STALE_CACHE_KEY,
+          new Response(JSON.stringify({ ...snapshot, staleFallback: true }), {
+            headers: {
+              "content-type": "application/json; charset=utf-8",
+              "cache-control": "public, max-age=86400",
+            },
+          })
+        );
+        const persistPromise = Promise.allSettled([saveFresh, saveStale]);
+        if (ctx?.waitUntil) ctx.waitUntil(persistPromise);
+        else await persistPromise;
+      }
+      return new Response(serialized, {
+        status: 200,
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "public, max-age=60, stale-while-revalidate=180",
+          "x-kamweflex-cache": "MISS",
+        },
+      });
+    } catch (error: any) {
+      if (cache) {
+        const staleHit = await cache.match(CATALOG_STALE_CACHE_KEY).catch(() => null);
+        if (staleHit) {
+          const staleText = await staleHit.text();
+          return new Response(staleText, {
+            status: 200,
+            headers: {
+              "content-type": "application/json; charset=utf-8",
+              "cache-control": "public, max-age=30, stale-while-revalidate=120",
+              "x-kamweflex-cache": "STALE",
+            },
+          });
+        }
+      }
+      const quotaExceeded = isQuotaStatusOrError(error);
+      const missingCreds = !(env.FIREBASE_SERVICE_ACCOUNT_JSON || "").trim();
+      return json(
+        {
+          ok: false,
+          quotaExceeded,
+          code: quotaExceeded
+            ? "FIRESTORE_QUOTA_EXCEEDED"
+            : missingCreds
+            ? "FIREBASE_NOT_CONFIGURED"
+            : "CATALOG_UNAVAILABLE",
+          error: quotaExceeded
+            ? "Cloud catalog read limit is temporarily busy."
+            : "Public catalog service could not load releases right now.",
+        },
+        quotaExceeded ? 429 : 503
+      );
+    }
+  }
   if (request.method === "GET" && path === "/api/app-version") {
     return json({
       ok: true,
@@ -291,6 +707,75 @@ async function handle(request: Request, env: Env): Promise<Response> {
       liveUrl: env.APP_ORIGIN?.split(",")[0]?.trim() || "https://kamweflex-bf4ae.web.app",
       runtime: "cloudflare-workers",
       timestamp: new Date().toISOString(),
+    });
+  }
+  if (request.method === "GET" && path === "/api/android-apk/info") {
+    const githubRawManifestUrl = "https://raw.githubusercontent.com/FARAUWA1/kamweflex.com/main/public/apk-info.json";
+    const githubReleaseApiUrl = "https://api.github.com/repos/FARAUWA1/kamweflex.com/releases/latest";
+    const fallbackDownloadUrl = "https://github.com/FARAUWA1/kamweflex.com/releases/latest/download/Kamweflex-Android.apk";
+    let manifest: any = null;
+    let releaseApkUrl = fallbackDownloadUrl;
+    let releaseSize = 0;
+    let releaseTag = "";
+    try {
+      const mRes = await fetch(`${githubRawManifestUrl}?ts=${Date.now()}`, { headers: { "user-agent": "Kamweflex-Worker/1.0" } });
+      if (mRes.ok) manifest = await mRes.json();
+    } catch {}
+    try {
+      const rRes = await fetch(githubReleaseApiUrl, { headers: { "user-agent": "Kamweflex-Worker/1.0", accept: "application/vnd.github+json" } });
+      if (rRes.ok) {
+        const rel: any = await rRes.json();
+        releaseTag = String(rel?.tag_name || rel?.name || "");
+        const assets = Array.isArray(rel?.assets) ? rel.assets : [];
+        const apkAsset = assets.find((a: any) => String(a?.name || "").toLowerCase() === "kamweflex-android.apk")
+          || assets.find((a: any) => String(a?.name || "").toLowerCase().endsWith(".apk"));
+        if (apkAsset?.browser_download_url) {
+          releaseApkUrl = String(apkAsset.browser_download_url);
+          releaseSize = Number(apkAsset.size || 0);
+        }
+      }
+    } catch {}
+    const compiledVersionName = String(manifest?.compiledVersionName || manifest?.versionName || "2.5.5");
+    const compiledVersionCode = Number(manifest?.compiledVersionCode || manifest?.versionCode || 255);
+    return json({
+      ok: true,
+      available: true,
+      source: "external_url",
+      downloadPath: "/api/android-apk/download",
+      apiDownloadPath: "/api/android-apk/download",
+      externalUrl: releaseApkUrl || String(manifest?.externalUrl || fallbackDownloadUrl),
+      fileName: "Kamweflex-Android.apk",
+      versionName: String(manifest?.versionName || compiledVersionName),
+      versionCode: Number(manifest?.versionCode || compiledVersionCode),
+      compiledVersionName,
+      compiledVersionCode,
+      binaryBuildPending: Boolean(manifest?.binaryBuildPending),
+      sizeBytes: releaseSize || Number(manifest?.sizeBytes || 0),
+      sha256: manifest?.sha256 ? String(manifest.sha256) : null,
+      releaseTag: releaseTag || null,
+      packageName: "com.kamweflex.app",
+      updatedAt: manifest?.updatedAt || new Date().toISOString(),
+    });
+  }
+  if ((request.method === "GET" || request.method === "HEAD") && (path === "/api/android-apk/download" || path === "/kamweflex.apk")) {
+    const targetUrl = "https://github.com/FARAUWA1/kamweflex.com/releases/latest/download/Kamweflex-Android.apk";
+    if (request.method === "HEAD") {
+      return new Response(null, {
+        status: 200,
+        headers: {
+          "content-type": "application/vnd.android.package-archive",
+          "content-disposition": 'attachment; filename="Kamweflex-Android.apk"',
+          "cache-control": "no-store",
+          "location": targetUrl,
+        },
+      });
+    }
+    return new Response(null, {
+      status: 302,
+      headers: {
+        "location": targetUrl,
+        "cache-control": "no-store",
+      },
     });
   }
   if (request.method === "GET" && path === "/api/gemini/status") {
@@ -497,12 +982,12 @@ async function handle(request: Request, env: Env): Promise<Response> {
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx?: { waitUntil?: (p: Promise<any>) => void }): Promise<Response> {
     const origin = request.headers.get("origin") || "";
     const headers = cors(origin, env);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
     try {
-      const response = await handle(request, env);
+      const response = await handle(request, env, ctx);
       const merged = new Headers(response.headers);
       for (const [key, value] of Object.entries(headers)) merged.set(key, value);
       return new Response(response.body, { status: response.status, statusText: response.statusText, headers: merged });

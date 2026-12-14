@@ -21,8 +21,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AccountCircle
@@ -131,6 +133,7 @@ fun KamweflexAppRoot(
     val playerSnapshot by vm.playerSnapshot.collectAsState()
     val sleepMinutes by vm.sleepTimerMinutes.collectAsState()
     val loadingCatalog by vm.loadingCatalog.collectAsState()
+    val catalogError by vm.catalogError.collectAsState()
     val soundstageViewAllOpen by vm.soundstageViewAllOpen.collectAsState()
 
     val playerExpanded by vm.playerExpanded.collectAsState()
@@ -205,6 +208,12 @@ fun KamweflexAppRoot(
                     drawerContainerColor = palette.chrome,
                     drawerContentColor = palette.textPrimary
                 ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(bottom = 16.dp)
+                    ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -380,6 +389,7 @@ fun KamweflexAppRoot(
                             }
                         }
                     }
+                    }
                 }
             }
         ) {
@@ -461,6 +471,7 @@ fun KamweflexAppRoot(
                                 playerSnapshot = playerSnapshot,
                                 featuredTitle = masterControls.featuredBannerTitle,
                                 loadingCatalog = loadingCatalog,
+                                catalogError = catalogError,
                                 soundstageViewAllOpen = soundstageViewAllOpen,
                                 onToggleSoundstageViewAll = { vm.setSoundstageViewAllOpen(it) }
                             )

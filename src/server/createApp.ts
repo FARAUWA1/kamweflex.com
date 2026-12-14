@@ -13510,14 +13510,15 @@ Live Public State: ${JSON.stringify({
     compiledVersionCode: number;
     binaryBuildPending: boolean;
     aiLocatorReleasePath: string | null;
+    sizeBytes: number;
     sha256: string | null;
   } => {
     try {
       const manifestPath = path.join(process.cwd(), 'android', 'release', 'apk-manifest.json');
       if (fs.existsSync(manifestPath)) {
         const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-        const versionName = String(parsed?.versionName || '2.5.3');
-        const versionCode = Number(parsed?.versionCode || 253);
+        const versionName = String(parsed?.versionName || '2.5.5');
+        const versionCode = Number(parsed?.versionCode || 255);
         const aiLocatorRel = typeof parsed?.apkLocations?.aiLocatorRelease === 'string'
           ? parsed.apkLocations.aiLocatorRelease.trim()
           : '';
@@ -13528,6 +13529,7 @@ Live Public State: ${JSON.stringify({
           compiledVersionCode: Number(parsed?.binaryIntegrity?.compiledVersionCode || versionCode),
           binaryBuildPending: Boolean(parsed?.binaryBuildPending),
           aiLocatorReleasePath: aiLocatorRel ? path.join(process.cwd(), aiLocatorRel) : null,
+          sizeBytes: Number(parsed?.binaryIntegrity?.sizeBytes || 0),
           sha256: parsed?.binaryIntegrity?.sha256 ? String(parsed.binaryIntegrity.sha256) : null,
         };
       }
@@ -13535,12 +13537,13 @@ Live Public State: ${JSON.stringify({
       // Fallback safely to compiled release metadata
     }
     return {
-      versionName: '2.5.3',
-      versionCode: 253,
-      compiledVersionName: '2.5.3',
-      compiledVersionCode: 253,
+      versionName: '2.5.5',
+      versionCode: 255,
+      compiledVersionName: '2.5.5',
+      compiledVersionCode: 255,
       binaryBuildPending: false,
       aiLocatorReleasePath: null,
+      sizeBytes: 0,
       sha256: null,
     };
   };
@@ -13548,7 +13551,7 @@ Live Public State: ${JSON.stringify({
   const OFFICIAL_GITHUB_RELEASE_APK_URL =
     'https://github.com/FARAUWA1/kamweflex.com/releases/latest/download/Kamweflex-Android.apk';
 
-  const resolveLocalApkBinary = (): { filePath: string; sizeBytes: number; updatedAt: string } | null => {
+  const resolveLocalApkBinary = (): { filePath: string; sizeBytes: number; updatedAt: string; authoritative: boolean } | null => {
     const manifest = readApkReleaseManifest();
     const versionSignedApk = path.join(
       process.cwd(),
@@ -13556,28 +13559,45 @@ Live Public State: ${JSON.stringify({
       'release',
       `Kamweflex-v${manifest.versionName}-signed.apk`
     );
+    const compiledSignedApk = path.join(
+      process.cwd(),
+      'android',
+      'release',
+      `Kamweflex-v${manifest.compiledVersionName}-signed.apk`
+    );
+    const uploadsApk = path.join(uploadsDir, 'kamweflex.apk');
     const candidates = [
-      path.join(uploadsDir, 'kamweflex.apk'),
+      uploadsApk,
       ...(manifest.aiLocatorReleasePath ? [manifest.aiLocatorReleasePath] : []),
       versionSignedApk,
+      compiledSignedApk,
       path.join(process.cwd(), 'android', 'app', 'build', 'outputs', 'apk', 'release', 'app-release.apk'),
       path.join(process.cwd(), 'android', 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk'),
       path.join(process.cwd(), 'public', 'kamweflex.apk'),
-      path.join(process.cwd(), 'android', 'release', 'Kamweflex-v2.5.3-signed.apk'),
-      path.join(process.cwd(), 'android', 'release', 'Kamweflex-v2.5.2-signed.apk'),
-      path.join(process.cwd(), 'android', 'release', 'Kamweflex-v2.5.1-signed.apk'),
-      path.join(process.cwd(), 'android', 'release', 'Kamweflex-v2.5.0-signed.apk'),
-      path.join(process.cwd(), 'android', 'release', 'Kamweflex-v2.4.0-signed.apk'),
     ];
     for (const candidate of candidates) {
       try {
         if (fs.existsSync(candidate)) {
           const stat = fs.statSync(candidate);
           if (stat.isFile() && stat.size > 1024) {
+            const isExplicitOverride =
+              candidate === uploadsApk ||
+              candidate.includes('app-release.apk') ||
+              candidate.includes('app-debug.apk') ||
+              candidate === versionSignedApk;
+            // Skip stale public/kamweflex.apk if manifest already points to a different compiled binary size (e.g. old 5.5MB v2.5.0 vs 29MB v2.5.3+)
+            if (
+              !isExplicitOverride &&
+              manifest.sizeBytes > 0 &&
+              Math.abs(stat.size - manifest.sizeBytes) > 4096
+            ) {
+              continue;
+            }
             return {
               filePath: candidate,
               sizeBytes: stat.size,
               updatedAt: stat.mtime.toISOString(),
+              authoritative: true,
             };
           }
         }
@@ -13619,7 +13639,7 @@ Live Public State: ${JSON.stringify({
       apiDownloadPath: '/api/android-apk/download',
       externalUrl,
       fileName: 'Kamweflex-Android.apk',
-      sizeBytes: localApk?.sizeBytes || 0,
+      sizeBytes: localApk?.sizeBytes || manifest.sizeBytes || 0,
       updatedAt: localApk?.updatedAt || null,
       versionName: manifest.versionName,
       versionCode: manifest.versionCode,

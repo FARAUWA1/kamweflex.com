@@ -67,6 +67,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     val masterControls = repository.masterControls
     val coinEconomy = repository.coinEconomy
     val loadingCatalog = repository.loadingCatalog
+    val catalogError = repository.catalogError
     val onlineUsers = realtimeSync.onlineUsers
     val wsConnected = realtimeSync.connected
     val playerSnapshot = KamweflexPlaybackBus.snapshot
@@ -232,6 +233,19 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun dismissToast() {
         _toastMessage.value = null
+    }
+
+    fun retryCatalogSync() {
+        viewModelScope.launch {
+            val ok = repository.retryCatalogSync()
+            if (!ok) {
+                val err = repository.catalogError.value
+                    ?: "Catalog sync is still waiting for cloud response. Please try again shortly."
+                pushToast(err, ToastTone.WARNING)
+            } else if (approvedAudioTracks.value.isNotEmpty() || allTracks.value.isNotEmpty()) {
+                pushToast("Catalog synced from Kamweflex Cloud!", ToastTone.SUCCESS)
+            }
+        }
     }
 
     fun navigateTo(page: KamweflexPage, pushHistory: Boolean = true) {
@@ -1695,12 +1709,33 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
                 val info = res.getOrThrow()
                 if (info.isUpdateAvailable) {
                     val cached = appUpdater.findCachedReadyApk(info)
-                    _appUpdateState.value = if (cached != null) {
-                        AppUpdateState.ReadyToInstall(info, cached)
+                    if (silent) {
+                        val readyApk = cached ?: appUpdater.downloadUpdateApk(info) { _, _, _ -> }.getOrNull()
+                        if (readyApk != null) {
+                            _appUpdateState.value = AppUpdateState.ReadyToInstall(info, readyApk)
+                            if (
+                                shouldTriggerSilentBackgroundInstall(
+                                    info = info,
+                                    canRequestPackageInstalls = appUpdater.canRequestPackageInstalls(),
+                                    signingCertificateMatches = appUpdater.hasMatchingSigningCertificate(readyApk)
+                                )
+                            ) {
+                                appUpdater.installSilentlyInBackground(
+                                    apkFile = readyApk,
+                                    allowInteractiveConfirmIfForeground = false
+                                )
+                            }
+                        } else {
+                            _appUpdateState.value = AppUpdateState.UpdateAvailable(info)
+                        }
                     } else {
-                        AppUpdateState.UpdateAvailable(info)
+                        _appUpdateState.value = if (cached != null) {
+                            AppUpdateState.ReadyToInstall(info, cached)
+                        } else {
+                            AppUpdateState.UpdateAvailable(info)
+                        }
+                        _showUpdateDialog.value = true
                     }
-                    _showUpdateDialog.value = true
                 } else {
                     _appUpdateState.value = AppUpdateState.UpToDate(info)
                     if (!silent) {
@@ -1779,16 +1814,32 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
             }
             return
         }
+        if (!appUpdater.hasMatchingSigningCertificate(apkFile)) {
+            val msg = "Update package uses a different signing key than the installed APK. Reinstall once from the Kamweflex website to unify signing keys."
+            _appUpdateState.value = AppUpdateState.Error(msg, info)
+            pushToast(msg, ToastTone.WARNING)
+            return
+        }
         awaitingInstallPermissionApk = null
         _appUpdateState.value = AppUpdateState.ReadyToInstall(info, apkFile)
-        val launchRes = appUpdater.launchInPlaceInstaller(apkFile)
-        if (launchRes.isSuccess) {
-            _appUpdateState.value = AppUpdateState.InstallerLaunched(info, apkFile)
-        } else {
-            val msg = launchRes.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
-                ?: "Could not open Android package installer."
-            _appUpdateState.value = AppUpdateState.Error(msg, info)
-            pushToast(msg, ToastTone.ERROR)
+        viewModelScope.launch {
+            val silentAttempt = appUpdater.installSilentlyInBackground(
+                apkFile = apkFile,
+                allowInteractiveConfirmIfForeground = true
+            )
+            if (silentAttempt is SilentInstallAttempt.SessionCommitted) {
+                _appUpdateState.value = AppUpdateState.InstallerLaunched(info, apkFile)
+            } else {
+                val launchRes = appUpdater.launchInPlaceInstaller(apkFile)
+                if (launchRes.isSuccess) {
+                    _appUpdateState.value = AppUpdateState.InstallerLaunched(info, apkFile)
+                } else {
+                    val msg = launchRes.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
+                        ?: "Could not open Android package installer."
+                    _appUpdateState.value = AppUpdateState.Error(msg, info)
+                    pushToast(msg, ToastTone.ERROR)
+                }
+            }
         }
     }
 

@@ -919,10 +919,11 @@ export const ArtistDashboard: React.FC = () => {
           const hasExplicitExternal = isExplicitExternalApkUrl(masterControls.androidApkUrl);
           const usesLocalApk = isLocalApkPath(apkHref);
           const apkVersion = String(
-            (hasExplicitExternal ? masterControls.androidApkVersion : apkInfo?.versionName) ||
+            (hasExplicitExternal ? masterControls.androidApkVersion : apkInfo?.compiledVersionName || apkInfo?.versionName) ||
+              apkInfo?.compiledVersionName ||
               apkInfo?.versionName ||
               masterControls.androidApkVersion ||
-              '2.5.3'
+              '2.5.5'
           ).trim();
           const apkReady = Boolean(apkHref) && (hasExplicitExternal || apkInfo?.available !== false);
           const sizeMb = formatApkSizeMb(apkInfo?.sizeBytes);

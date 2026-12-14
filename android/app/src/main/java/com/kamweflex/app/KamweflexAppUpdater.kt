@@ -1,8 +1,10 @@
 package com.kamweflex.app
 
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
+import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -110,6 +112,25 @@ fun isRemoteApkNewer(
     return false
 }
 
+sealed interface SilentInstallAttempt {
+    data object SessionCommitted : SilentInstallAttempt
+    data class Blocked(val reason: String) : SilentInstallAttempt
+}
+
+fun shouldTriggerSilentBackgroundInstall(
+    info: AppUpdateInfo,
+    canRequestPackageInstalls: Boolean,
+    signingCertificateMatches: Boolean
+): Boolean {
+    return info.isUpdateAvailable && canRequestPackageInstalls && signingCertificateMatches
+}
+
+private fun JSONObject.optCleanString(key: String): String {
+    if (isNull(key)) return ""
+    val v = optString(key, "").trim()
+    return if (v.equals("null", ignoreCase = true)) "" else v
+}
+
 fun parseApkInfoManifestJson(
     jsonText: String,
     sourceLabel: String = "GitHub Repository"
@@ -117,21 +138,21 @@ fun parseApkInfoManifestJson(
     return runCatching {
         val obj = JSONObject(jsonText)
         val available = obj.optBoolean("available", true)
-        if (!available && obj.optString("externalUrl").isBlank()) return null
+        if (!available && obj.optCleanString("externalUrl").isBlank()) return null
 
-        val compiledName = obj.optString("compiledVersionName").trim()
-        val versionName = compiledName.ifBlank { obj.optString("versionName").trim() }
+        val compiledName = obj.optCleanString("compiledVersionName")
+        val versionName = compiledName.ifBlank { obj.optCleanString("versionName") }
         val compiledCode = obj.optInt("compiledVersionCode", 0)
         val rawCode = if (compiledCode > 0) compiledCode else obj.optInt("versionCode", 0)
         val effectiveCode = if (rawCode > 0) rawCode else extractVersionCodeFromLabel(versionName)
         if (effectiveCode <= 0 && versionName.isBlank()) return null
 
-        val sha256 = obj.optString("sha256").trim().lowercase()
+        val sha256 = obj.optCleanString("sha256").lowercase()
         val sizeBytes = obj.optLong("sizeBytes", 0L)
-        val externalUrl = obj.optString("externalUrl").trim()
+        val externalUrl = obj.optCleanString("externalUrl")
             .takeIf { it.startsWith("https://", ignoreCase = true) }
             ?: KamweflexAppUpdaterConfig.GITHUB_LATEST_RELEASE_DOWNLOAD_URL
-        val updatedAt = obj.optString("updatedAt").trim()
+        val updatedAt = obj.optCleanString("updatedAt")
 
         RemoteApkReleaseCandidate(
             versionName = versionName.ifBlank { effectiveCode.toString() },
@@ -140,7 +161,7 @@ fun parseApkInfoManifestJson(
             sizeBytes = sizeBytes,
             downloadUrl = externalUrl,
             fallbackUrl = KamweflexAppUpdaterConfig.GITHUB_RAW_APK_URL,
-            releaseNotes = obj.optString("releaseNotes").trim(),
+            releaseNotes = obj.optCleanString("releaseNotes"),
             updatedAt = updatedAt,
             sourceLabel = sourceLabel
         )
@@ -151,10 +172,10 @@ fun parseGitHubLatestReleaseJson(jsonText: String): RemoteApkReleaseCandidate? {
     return runCatching {
         val obj = JSONObject(jsonText)
         if (obj.optBoolean("draft", false)) return null
-        val tagName = obj.optString("tag_name").trim()
-        val releaseName = obj.optString("name").trim()
-        val body = obj.optString("body").trim()
-        val publishedAt = obj.optString("published_at").trim()
+        val tagName = obj.optCleanString("tag_name")
+        val releaseName = obj.optCleanString("name")
+        val body = obj.optCleanString("body")
+        val publishedAt = obj.optCleanString("published_at")
 
         val assets = obj.optJSONArray("assets")
         var apkDownloadUrl = ""
@@ -162,8 +183,8 @@ fun parseGitHubLatestReleaseJson(jsonText: String): RemoteApkReleaseCandidate? {
         if (assets != null) {
             for (i in 0 until assets.length()) {
                 val asset = assets.optJSONObject(i) ?: continue
-                val assetName = asset.optString("name").trim()
-                val browserUrl = asset.optString("browser_download_url").trim()
+                val assetName = asset.optCleanString("name")
+                val browserUrl = asset.optCleanString("browser_download_url")
                 if (assetName.endsWith(".apk", ignoreCase = true) && browserUrl.startsWith("https://")) {
                     apkDownloadUrl = browserUrl
                     apkSizeBytes = asset.optLong("size", 0L)
@@ -208,7 +229,7 @@ fun selectBestRemoteCandidate(
 
     // Merge richer release notes / release asset URL if available for the same or newer version
     val matchingRelease = releaseCandidate?.takeIf {
-        it.versionCode == 0 || it.versionCode >= best.versionCode
+        it.versionCode >= best.versionCode && (it.versionCode > 0 || best.versionCode == 0)
     }
     val preferredUrl = matchingRelease?.downloadUrl?.takeIf { it.isNotBlank() }
         ?: best.downloadUrl
@@ -314,17 +335,17 @@ class KamweflexAppUpdater(
         }
     }
 
-    fun findCachedReadyApk(info: AppUpdateInfo): File? {
+    suspend fun findCachedReadyApk(info: AppUpdateInfo): File? = withContext(Dispatchers.IO) {
         val target = targetApkFile(info)
-        if (!target.exists() || target.length() < 1_000_000L) return null
+        if (!target.exists() || target.length() < 1_000_000L) return@withContext null
         if (info.sha256.isNotBlank()) {
             val actualSha = runCatching { computeFileSha256(target) }.getOrDefault("")
             if (!actualSha.equals(info.sha256, ignoreCase = true)) {
                 runCatching { target.delete() }
-                return null
+                return@withContext null
             }
         }
-        return if (isArchiveMatchingPackage(target)) target else null
+        if (isArchiveMatchingPackage(target)) target else null
     }
 
     suspend fun downloadUpdateApk(
@@ -404,6 +425,77 @@ class KamweflexAppUpdater(
             ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         } else {
             Intent(Settings.ACTION_SECURITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    }
+
+    /**
+     * Commits a background PackageInstaller session with USER_ACTION_NOT_REQUIRED (Android 12+)
+     * so updates install silently in the background without notifying or prompting the user when
+     * permitted by Android OS policy, with zero UI interruption.
+     */
+    suspend fun installSilentlyInBackground(
+        apkFile: File,
+        allowInteractiveConfirmIfForeground: Boolean = false
+    ): SilentInstallAttempt = withContext(Dispatchers.IO) {
+        if (!apkFile.exists() || apkFile.length() < 1_000_000L) {
+            return@withContext SilentInstallAttempt.Blocked("Update package file is missing or incomplete.")
+        }
+        if (!isArchiveMatchingPackage(apkFile)) {
+            return@withContext SilentInstallAttempt.Blocked("Update package does not match com.kamweflex.app.")
+        }
+        if (!hasMatchingSigningCertificate(apkFile)) {
+            return@withContext SilentInstallAttempt.Blocked("Update signing key does not match installed app.")
+        }
+        if (!canRequestPackageInstalls()) {
+            return@withContext SilentInstallAttempt.Blocked("Install permission not yet granted.")
+        }
+
+        val installer = context.packageManager.packageInstaller
+        var sessionId = -1
+        try {
+            val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+                setAppPackageName(context.packageName)
+                setSize(apkFile.length())
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    setPackageSource(PackageInstaller.PACKAGE_SOURCE_DOWNLOADED_FILE)
+                }
+            }
+            sessionId = installer.createSession(params)
+            installer.openSession(sessionId).use { session ->
+                FileInputStream(apkFile).use { input ->
+                    session.openWrite("kamweflex_update.apk", 0L, apkFile.length()).use { out ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read <= 0) break
+                            out.write(buf, 0, read)
+                        }
+                        session.fsync(out)
+                    }
+                }
+                val callbackIntent = Intent(context, KamweflexAppUpdateInstallReceiver::class.java).apply {
+                    action = KamweflexAppUpdateInstallReceiver.ACTION_INSTALL_COMMIT
+                    putExtra(KamweflexAppUpdateInstallReceiver.EXTRA_APK_PATH, apkFile.absolutePath)
+                    putExtra(
+                        KamweflexAppUpdateInstallReceiver.EXTRA_ALLOW_FOREGROUND_PROMPT,
+                        allowInteractiveConfirmIfForeground
+                    )
+                }
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+                val statusReceiver = PendingIntent.getBroadcast(context, sessionId, callbackIntent, flags)
+                session.commit(statusReceiver.intentSender)
+            }
+            SilentInstallAttempt.SessionCommitted
+        } catch (ce: CancellationException) {
+            if (sessionId != -1) runCatching { installer.abandonSession(sessionId) }
+            throw ce
+        } catch (t: Throwable) {
+            if (sessionId != -1) runCatching { installer.abandonSession(sessionId) }
+            SilentInstallAttempt.Blocked(t.message?.takeIf { it.isNotBlank() } ?: "Background package session failed.")
         }
     }
 
@@ -498,6 +590,63 @@ class KamweflexAppUpdater(
             }
         }
         return dest
+    }
+
+    fun hasMatchingSigningCertificate(apkFile: File): Boolean {
+        return runCatching {
+            val installedDigests = getSigningCertSha256Set(installed = true, apkPath = null)
+            val archiveDigests = getSigningCertSha256Set(installed = false, apkPath = apkFile.absolutePath)
+            if (installedDigests.isEmpty() || archiveDigests.isEmpty()) {
+                true
+            } else {
+                installedDigests.any { it in archiveDigests }
+            }
+        }.getOrDefault(true)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun getSigningCertSha256Set(installed: Boolean, apkPath: String?): Set<String> {
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            PackageManager.GET_SIGNATURES
+        }
+        val info: PackageInfo? = if (installed) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getPackageInfo(
+                    context.packageName,
+                    PackageManager.PackageInfoFlags.of(flags.toLong())
+                )
+            } else {
+                context.packageManager.getPackageInfo(context.packageName, flags)
+            }
+        } else {
+            val path = apkPath ?: return emptySet()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getPackageArchiveInfo(
+                    path,
+                    PackageManager.PackageInfoFlags.of(flags.toLong())
+                )
+            } else {
+                context.packageManager.getPackageArchiveInfo(path, flags)
+            }
+        } ?: return emptySet()
+
+        val rawSignatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.signingInfo?.let { si ->
+                if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory
+            } ?: info.signatures
+        } else {
+            info.signatures
+        } ?: return emptySet()
+
+        val digest = MessageDigest.getInstance("SHA-256")
+        return rawSignatures.mapNotNull { sig ->
+            runCatching {
+                digest.reset()
+                digest.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+            }.getOrNull()
+        }.toSet()
     }
 
     private fun isArchiveMatchingPackage(apkFile: File): Boolean {

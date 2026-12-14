@@ -811,3 +811,27 @@ fun parseSyncedLyricsJson(raw: JSONArray?): List<KaraokeLyricLine> {
 
 fun JSONObject.optStringOrEmpty(key: String): String =
     if (isNull(key)) "" else optString(key, "")
+
+fun isQuarantinedCatalogTrack(id: String, title: String): Boolean {
+    val cleanId = id.trim()
+    val cleanTitle = title.trim().lowercase(Locale.ROOT)
+    return cleanId == "track_1793295524457_od19v" ||
+        cleanId.startsWith("seed-") ||
+        cleanId.startsWith("track-calm-down") ||
+        cleanTitle == "test video"
+}
+
+data class PublicCatalogSnapshot(
+    val source: String = "worker_catalog_cache",
+    val staleFallback: Boolean = false,
+    val tracks: List<Track> = emptyList(),
+    val liveBroadcasts: List<LiveBroadcastSession> = emptyList(),
+    val recentLiveBroadcasts: List<LiveBroadcastSession> = emptyList(),
+    val socialPosts: List<SocialPostItem> = emptyList(),
+    val artists: List<UserPublicProfile> = emptyList(),
+    val songLyrics: Map<String, SongLyricsRecord> = emptyMap(),
+    val theme: ThemeSettings? = null,
+    val masterControls: MasterControls? = null,
+    val coinEconomy: CoinEconomySettings? = null,
+    val karaokeRequireApproval: Boolean? = null
+)

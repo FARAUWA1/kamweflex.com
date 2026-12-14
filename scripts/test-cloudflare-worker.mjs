@@ -77,7 +77,27 @@ const missing = await fetch(base + "/api/not-yet-migrated");
 const missingBody = await missing.json();
 assert(missing.status === 501 && missingBody.code === "ROUTE_NOT_MIGRATED", "Unmigrated APIs must return an explicit 501 response.");
 
+const publicCatalog = await fetch(base + "/api/public/catalog");
+const publicCatalogBody = await publicCatalog.json();
+assert(
+  publicCatalog.status === 503 && publicCatalogBody.ok === false && publicCatalogBody.code === "FIREBASE_NOT_CONFIGURED",
+  "Public catalog must safely report missing local Firebase service account."
+);
+
+const apkInfo = await fetch(base + "/api/android-apk/info");
+const apkInfoBody = await apkInfo.json();
+assert(
+  apkInfo.status === 200 && apkInfoBody.ok === true && apkInfoBody.available === true && typeof apkInfoBody.externalUrl === "string",
+  "Android APK info endpoint failed."
+);
+
+const apkHead = await fetch(base + "/api/android-apk/download", { method: "HEAD", redirect: "manual" });
+assert(
+  apkHead.status === 200 && (apkHead.headers.get("content-type") || "").includes("application/vnd.android.package-archive"),
+  "Android APK download HEAD check failed."
+);
+
 const options = await fetch(base + "/api/paystack/config", { method: "OPTIONS", headers: { origin, "access-control-request-method": "GET" } });
 assert(options.status === 204 && options.headers.get("access-control-allow-origin") === origin, "CORS preflight failed.");
 
-console.log("Worker smoke tests passed: health, ping, app version, Gemini/Spotify diagnostics, Paystack config/callback, signed webhook rejection, unauthenticated verification, unmigrated route, and CORS.");
+console.log("Worker smoke tests passed: health, ping, app version, APK info/download, public catalog, Gemini/Spotify diagnostics, Paystack config/callback, signed webhook rejection, unauthenticated verification, unmigrated route, and CORS.");

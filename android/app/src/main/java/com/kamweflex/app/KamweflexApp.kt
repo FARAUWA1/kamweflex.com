@@ -1,9 +1,11 @@
 package com.kamweflex.app
 
+import android.app.Activity
 import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
+import android.os.Bundle
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
@@ -35,6 +37,24 @@ class KamweflexApp : Application(), ImageLoaderFactory {
         KamweflexFirebase.ensureInitialized(this)
         KamweflexMediaCache.ensureInitialized(this)
         createNotificationChannels()
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityStarted(activity: Activity) {
+                startedActivityCount += 1
+                isAppInForeground = startedActivityCount > 0
+            }
+
+            override fun onActivityStopped(activity: Activity) {
+                startedActivityCount = (startedActivityCount - 1).coerceAtLeast(0)
+                isAppInForeground = startedActivityCount > 0
+            }
+
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+            override fun onActivityResumed(activity: Activity) = Unit
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        })
+        KamweflexUpdateWorker.scheduleBackgroundUpdates(this)
     }
 
     private fun createNotificationChannels() {
@@ -63,5 +83,12 @@ class KamweflexApp : Application(), ImageLoaderFactory {
     companion object {
         const val CHANNEL_PLAYBACK = "kamweflex_playback"
         const val CHANNEL_ALERTS = "kamweflex_alerts"
+
+        @Volatile
+        private var startedActivityCount: Int = 0
+
+        @Volatile
+        var isAppInForeground: Boolean = false
+            private set
     }
 }

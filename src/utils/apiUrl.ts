@@ -24,14 +24,22 @@ export function resolveApiUrl(rawPath: string): string {
       ? (import.meta as { env?: Record<string, unknown> }).env || {}
       : {};
 
-  // Keep the existing API origin for every service except Paystack. This allows
-  // the Cloudflare Worker to receive migrated Paystack routes without sending
-  // unrelated Firebase/media/Spotify/AI routes to endpoints it does not serve.
+  // Keep the existing API origin for every service except Paystack and public
+  // catalog cache routes. This routes static Firebase Hosting calls to the
+  // Cloudflare Worker cleanly without touching local Express/other endpoints.
   const paystackBase = String(env.VITE_PAYSTACK_API_BASE_URL || '')
     .trim()
     .replace(/\/+$/, '');
-  if (paystackBase && normalized.startsWith('/api/paystack/')) {
-    return `${paystackBase}${normalized}`;
+  const workerBase =
+    paystackBase ||
+    (isFirebaseHostingRuntime() ? 'https://kamweflex-backend.kamweflex.workers.dev' : '');
+  if (
+    workerBase &&
+    (normalized.startsWith('/api/paystack/') ||
+      normalized.startsWith('/api/public/') ||
+      normalized.startsWith('/api/android-apk/'))
+  ) {
+    return `${workerBase}${normalized}`;
   }
 
   const configuredBase = String(env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');

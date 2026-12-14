@@ -72,9 +72,9 @@ export function resolveDashboardApkUrl(
     return hasExternalFallback ? String(serverInfo?.externalUrl).trim() : '';
   }
   if (
-    serverInfo?.source === 'external_url' &&
     hasExternalFallback &&
-    (!custom || isLocalApkPath(custom))
+    (!custom || isLocalApkPath(custom)) &&
+    (serverInfo?.source === 'external_url' || Boolean(serverInfo?.binaryBuildPending))
   ) {
     return String(serverInfo?.externalUrl).trim();
   }
@@ -205,29 +205,27 @@ export async function downloadAndroidApkFile(
     return 'unavailable';
   };
 
-  if (canFetchSameOrigin || isRunningInsideIframe()) {
+  if (canFetchSameOrigin) {
     try {
       const firstAttempt = await tryFetchApkBlob(normalizedUrl);
       if (firstAttempt === 'blob') {
         return 'blob';
       }
-      if (canFetchSameOrigin) {
-        const alternatePath = normalizedUrl.endsWith('/kamweflex.apk')
-          ? resolveApiUrl('/api/android-apk/download')
-          : normalizedUrl.endsWith('/api/android-apk/download')
-            ? resolveApiUrl('/kamweflex.apk')
-            : '';
-        if (alternatePath && alternatePath !== normalizedUrl) {
-          const fallbackAttempt = await tryFetchApkBlob(alternatePath);
-          if (fallbackAttempt === 'blob') {
-            return 'blob';
-          }
+      const alternatePath = normalizedUrl.endsWith('/kamweflex.apk')
+        ? resolveApiUrl('/api/android-apk/download')
+        : normalizedUrl.endsWith('/api/android-apk/download')
+          ? resolveApiUrl('/kamweflex.apk')
+          : '';
+      if (alternatePath && alternatePath !== normalizedUrl) {
+        const fallbackAttempt = await tryFetchApkBlob(alternatePath);
+        if (fallbackAttempt === 'blob') {
+          return 'blob';
         }
-        triggerAnchor(OFFICIAL_GITHUB_RELEASE_APK_URL);
-        return 'anchor';
       }
+      triggerAnchor(OFFICIAL_GITHUB_RELEASE_APK_URL);
+      return 'anchor';
     } catch {
-      // Cross-origin custom URL: fall through to native browser anchor download
+      // Fall through to native anchor download
     }
   }
 

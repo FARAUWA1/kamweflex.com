@@ -4803,16 +4803,66 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
     }
 
+    const fetchWorkerCatalog = async (): Promise<boolean> => {
+      try {
+        const res = await fetch(resolveApiUrl('/api/public/catalog'), {
+          method: 'GET',
+          headers: { accept: 'application/json' },
+        });
+        if (!res.ok) return false;
+        const payload = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          tracks?: Track[];
+        } | null;
+        const incoming = Array.isArray(payload?.tracks)
+          ? payload.tracks.filter(
+              (item): item is Track =>
+                Boolean(
+                  item &&
+                    item.id &&
+                    item.title &&
+                    item.status === 'approved' &&
+                    item.id !== 'track_1793295524457_od19v' &&
+                    !item.id.startsWith('seed-') &&
+                    !item.id.startsWith('track-calm-down') &&
+                    item.title.toLowerCase().trim() !== 'test video'
+                )
+            )
+          : [];
+        if (incoming.length === 0) return false;
+        persistCachedApprovedTracks(incoming);
+        setCloudTracks((prev) => {
+          const map = new Map<string, Track>();
+          for (const item of prev) {
+            if (item.status !== 'approved') map.set(item.id, item);
+          }
+          for (const item of incoming) map.set(item.id, item);
+          return Array.from(map.values());
+        });
+        setCatalogLoading(false);
+        setCatalogError(null);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
     const connected = quotaHit ? false : await testFirestoreConnection(true);
     setSettingsRefreshNonce((prev) => prev + 1);
     setTracksRefreshNonce((prev) => prev + 1);
 
     if (quotaHit) {
+      const recoveredViaWorker = await fetchWorkerCatalog();
       setCatalogLoading(false);
-      pushToast(
-        'Cloud read quota is temporarily busy. Showing your locally saved data while it cools down.',
-        'warning'
-      );
+      if (recoveredViaWorker) {
+        setDataSyncError(null);
+        pushToast('Loaded latest releases from Kamweflex edge catalog!', 'success');
+      } else {
+        pushToast(
+          'Cloud read quota is temporarily busy. Showing your locally saved data while it cools down.',
+          'warning'
+        );
+      }
       return;
     }
 
@@ -4821,13 +4871,20 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setDataSyncError(null);
       pushToast('Reconnected to Kamweflex! Refreshing live data...', 'success');
     } else {
+      const recoveredViaWorker = await fetchWorkerCatalog();
       setCatalogLoading(false);
-      if (cloudTracks.length === 0 && loadCachedApprovedTracks().length === 0) {
-        setCatalogError(
-          'Could not reach Kamweflex right now. Your existing account data is completely untouched — check your connection and try again.'
-        );
+      if (recoveredViaWorker) {
+        setCatalogError(null);
+        setDataSyncError(null);
+        pushToast('Loaded releases from Kamweflex cloud cache.', 'success');
+      } else {
+        if (cloudTracks.length === 0 && loadCachedApprovedTracks().length === 0) {
+          setCatalogError(
+            'Could not reach Kamweflex right now. Your existing account data is completely untouched — check your connection and try again.'
+          );
+        }
+        pushToast('Still offline or unable to reach Kamweflex.', 'warning');
       }
-      pushToast('Still offline or unable to reach Kamweflex.', 'warning');
     }
   }, [cloudTracks.length, pushToast]);
 
@@ -5133,14 +5190,57 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
   }, [currentTrack?.id, karaokeStudioSongId, selectedLyricsTrack?.id, songLyricsMap]);
 
-  // Initial catalog loading state & session health notification (subscriptions handled by unified hook below)
+  // Initial catalog loading state, edge-cache fallback on empty localStorage, & session health notification
   useEffect(() => {
     let cancelled = false;
-    if (loadCachedApprovedTracks().length > 0 || isFirestoreQuotaCooldownActive()) {
+    const hasLocalTracks = loadCachedApprovedTracks().length > 0;
+    if (hasLocalTracks || isFirestoreQuotaCooldownActive()) {
       setCatalogLoading(false);
     } else {
       setCatalogLoading(true);
     }
+
+    if (!hasLocalTracks) {
+      void dedupeInFlight('worker:public:catalog', async () => {
+        const res = await fetch(resolveApiUrl('/api/public/catalog'), {
+          method: 'GET',
+          headers: { accept: 'application/json' },
+        });
+        if (!res.ok) return null;
+        return (await res.json().catch(() => null)) as { ok?: boolean; tracks?: Track[] } | null;
+      })
+        .then((payload) => {
+          if (cancelled || !payload || !Array.isArray(payload.tracks)) return;
+          const incoming = payload.tracks.filter(
+            (item): item is Track =>
+              Boolean(
+                item &&
+                  item.id &&
+                  item.title &&
+                  item.status === 'approved' &&
+                  item.id !== 'track_1793295524457_od19v' &&
+                  !item.id.startsWith('seed-') &&
+                  !item.id.startsWith('track-calm-down') &&
+                  item.title.toLowerCase().trim() !== 'test video'
+              )
+          );
+          if (incoming.length > 0) {
+            persistCachedApprovedTracks(incoming);
+            setCloudTracks((prev) => {
+              const map = new Map<string, Track>();
+              for (const item of prev) {
+                if (item.status !== 'approved') map.set(item.id, item);
+              }
+              for (const item of incoming) map.set(item.id, item);
+              return Array.from(map.values());
+            });
+            setCatalogLoading(false);
+            setCatalogError(null);
+          }
+        })
+        .catch(() => {});
+    }
+
     void ensureAuthReadyForFirestore().then((health) => {
       if (cancelled) return;
       if (health.tokenServiceDisabled && !notifiedExpiredSessionRef.current) {
@@ -5861,20 +5961,69 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setCatalogError(null);
       },
       onError: (err) => {
-        setCatalogLoading(false);
-        if (!isQuotaExceededError(err) && loadCachedApprovedTracks().length === 0) {
-          const errorCode = String((err as Error & { code?: string }).code || 'unknown');
-          const errorMessage = String(err.message || 'No additional error details were provided.')
-            .replace(/https?:\/\/\S+/g, '[link]')
-            .slice(0, 180);
-          console.error('[KamweFlex catalog] Firestore subscription failed:', {
-            code: errorCode,
-            message: errorMessage,
-          });
-          setCatalogError(
-            `Unable to load the music catalog. Your uploaded tracks are not deleted. Error: ${errorCode} — ${errorMessage}. Tap Retry Sync.`
-          );
+        if (loadCachedApprovedTracks().length > 0) {
+          setCatalogLoading(false);
+          return;
         }
+        void dedupeInFlight('worker:public:catalog', async () => {
+          const res = await fetch(resolveApiUrl('/api/public/catalog'), {
+            method: 'GET',
+            headers: { accept: 'application/json' },
+          });
+          if (!res.ok) return null;
+          return (await res.json().catch(() => null)) as { ok?: boolean; tracks?: Track[] } | null;
+        })
+          .then((payload) => {
+            const incoming = Array.isArray(payload?.tracks)
+              ? payload.tracks.filter(
+                  (item): item is Track =>
+                    Boolean(
+                      item &&
+                        item.id &&
+                        item.title &&
+                        item.status === 'approved' &&
+                        item.id !== 'track_1793295524457_od19v' &&
+                        !item.id.startsWith('seed-') &&
+                        !item.id.startsWith('track-calm-down') &&
+                        item.title.toLowerCase().trim() !== 'test video'
+                    )
+                )
+              : [];
+            if (incoming.length > 0) {
+              persistCachedApprovedTracks(incoming);
+              setCloudTracks((prev) => {
+                const map = new Map<string, Track>();
+                for (const item of prev) {
+                  if (item.status !== 'approved') map.set(item.id, item);
+                }
+                for (const item of incoming) map.set(item.id, item);
+                return Array.from(map.values());
+              });
+              setCatalogLoading(false);
+              setCatalogError(null);
+              return;
+            }
+            setCatalogLoading(false);
+            const errorCode = String((err as Error & { code?: string }).code || 'unknown');
+            const errorMessage = String(err.message || 'No additional error details were provided.')
+              .replace(/https?:\/\/\S+/g, '[link]')
+              .slice(0, 180);
+            console.error('[KamweFlex catalog] Firestore subscription failed:', {
+              code: errorCode,
+              message: errorMessage,
+            });
+            setCatalogError(
+              isQuotaExceededError(err)
+                ? 'Daily cloud read quota is temporarily busy. Your uploaded tracks are safe — tap Retry Sync in a moment.'
+                : `Unable to load the music catalog. Your uploaded tracks are not deleted. Error: ${errorCode} — ${errorMessage}. Tap Retry Sync.`
+            );
+          })
+          .catch(() => {
+            setCatalogLoading(false);
+            setCatalogError(
+              'Unable to load the music catalog right now. Your uploaded tracks are safe — tap Retry Sync.'
+            );
+          });
       },
     });
 
@@ -17186,7 +17335,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   // Admin: Save Native Android APK Download Link & Version to Master Controls
   const saveAndroidApkSettings = useCallback(
-    async (apkUrl: string, apkVersion = '2.5.3'): Promise<boolean> => {
+    async (apkUrl: string, apkVersion = '2.5.5'): Promise<boolean> => {
       if (!isAdmin) return false;
       const trimmedUrl = apkUrl.trim();
       if (
@@ -17199,7 +17348,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const next: MasterControls = {
         ...masterControls,
         androidApkUrl: trimmedUrl || '/kamweflex.apk',
-        androidApkVersion: apkVersion.trim() || '2.5.3',
+        androidApkVersion: apkVersion.trim() || '2.5.5',
       };
       setMasterControls(next);
       emitWs('platform:event', { kind: 'master_controls_synced', controls: next });

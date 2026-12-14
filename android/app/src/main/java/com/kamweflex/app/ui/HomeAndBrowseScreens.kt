@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ViewList
 import androidx.compose.material3.Button
@@ -313,6 +314,7 @@ fun HomeScreen(
     playerSnapshot: PlayerSnapshot,
     featuredTitle: String,
     loadingCatalog: Boolean,
+    catalogError: String? = null,
     soundstageViewAllOpen: Boolean = false,
     onToggleSoundstageViewAll: (Boolean) -> Unit = {}
 ) {
@@ -787,12 +789,79 @@ fun HomeScreen(
             }
         } else if (filteredAudio.isEmpty()) {
             item {
-                Text(
-                    text = "No approved songs match \"$selectedGenre\" yet.",
-                    color = palette.textMuted,
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(palette.surface)
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (!catalogError.isNullOrBlank()) {
+                        Text(
+                            text = "Could not load Kamweflex catalog",
+                            color = palette.textPrimary,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 15.sp
+                        )
+                        Text(
+                            text = catalogError,
+                            color = palette.textMuted,
+                            fontSize = 12.sp
+                        )
+                        Button(
+                            onClick = { vm.retryCatalogSync() },
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = palette.primaryAccent,
+                                contentColor = Color.Black
+                            ),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Retry Sync", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                        }
+                    } else if (audioTracks.isEmpty()) {
+                        Text(
+                            text = "No releases synced yet.",
+                            color = palette.textPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                        Text(
+                            text = "Tap Refresh Catalog to pull the latest approved songs and videos from Kamweflex Cloud.",
+                            color = palette.textMuted,
+                            fontSize = 12.sp
+                        )
+                        Button(
+                            onClick = { vm.retryCatalogSync() },
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = palette.primaryAccent,
+                                contentColor = Color.Black
+                            ),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Refresh Catalog", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                        }
+                    } else {
+                        Text(
+                            text = "No approved songs match \"$selectedGenre\" yet.",
+                            color = palette.textMuted,
+                            fontSize = 13.sp
+                        )
+                        TextButton(
+                            onClick = { selectedGenre = "All" },
+                            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp)
+                        ) {
+                            Text("Show All Genres", color = palette.primaryAccent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                    }
+                }
             }
         } else {
             val displayedReleases = if (showAllReleases) filteredAudio else filteredAudio.take(5)

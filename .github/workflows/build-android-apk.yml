@@ -15,6 +15,9 @@ on:
       - "src/firebase.ts"
       - "src/server/createApp.ts"
       - "src/utils/apkDownload.ts"
+      - "src/utils/apiUrl.ts"
+      - "src/worker/index.ts"
+      - "public/apk-info.json"
       - ".github/workflows/build-android-apk.yml"
   pull_request:
     paths:
@@ -25,6 +28,9 @@ on:
       - "src/firebase.ts"
       - "src/server/createApp.ts"
       - "src/utils/apkDownload.ts"
+      - "src/utils/apiUrl.ts"
+      - "src/worker/index.ts"
+      - "public/apk-info.json"
       - "firebase-applet-config.json"
   workflow_dispatch:
 
@@ -55,6 +61,12 @@ jobs:
 
       - name: Verify locked Android launcher icon integrity
         run: node scripts/verify-android-launcher-icon.mjs
+
+      - name: Cache Android debug keystore for consistent in-place OTA updates
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: kamweflex-android-debug-keystore-${{ runner.os }}-v1
 
       - name: Run unit tests and build Android APK
         working-directory: android

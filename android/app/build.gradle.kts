@@ -42,8 +42,8 @@ android {
         applicationId = "com.kamweflex.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 254
-        versionName = "2.5.4"
+        versionCode = 255
+        versionName = "2.5.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
@@ -155,6 +155,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.browser:browser:1.8.0")
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
 
     // Pure Jetpack Compose + Material 3
     implementation(platform("androidx.compose:compose-bom:2024.10.01"))

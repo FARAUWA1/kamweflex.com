@@ -408,4 +408,157 @@ class KamweflexCoreUnitTest {
         assertEquals("29.0 MB", formatApkMbLabel(30_408_704L))
         assertEquals("", formatApkMbLabel(0L))
     }
+
+    @Test
+    fun appUpdater_handlesJsonNullFieldsAndPreservesVersionedManifestUrl() {
+        val manifestWithNulls = """
+            {
+              "available": true,
+              "compiledVersionName": "2.5.5",
+              "compiledVersionCode": 255,
+              "sha256": null,
+              "releaseNotes": null,
+              "updatedAt": null,
+              "externalUrl": "https://github.com/FARAUWA1/kamweflex.com/releases/latest/download/Kamweflex-Android.apk"
+            }
+        """.trimIndent()
+        val manifestCandidate = parseApkInfoManifestJson(manifestWithNulls)
+        assertEquals("", manifestCandidate?.sha256)
+        assertEquals("", manifestCandidate?.releaseNotes)
+        assertEquals("", manifestCandidate?.updatedAt)
+
+        val unversionedRelease = RemoteApkReleaseCandidate(
+            versionName = "nightly",
+            versionCode = 0,
+            sha256 = "",
+            sizeBytes = 10_000_000L,
+            downloadUrl = "https://github.com/FARAUWA1/kamweflex.com/releases/download/old-untagged/Kamweflex-Android.apk",
+            releaseNotes = "Old untagged build"
+        )
+        val selected = selectBestRemoteCandidate(manifestCandidate, unversionedRelease, null)
+        assertEquals(255, selected?.versionCode)
+        assertEquals(
+            "https://github.com/FARAUWA1/kamweflex.com/releases/latest/download/Kamweflex-Android.apk",
+            selected?.downloadUrl
+        )
+    }
+
+    @Test
+    fun publicCatalogParser_parsesTracksSettingsAndFiltersQuarantined() {
+        val raw = """
+            {
+              "ok": true,
+              "source": "worker_catalog_cache",
+              "staleFallback": false,
+              "tracks": [
+                {
+                  "id": "track_good_1",
+                  "title": "Lagos Vibes",
+                  "artistName": "DJ Kamwe",
+                  "genre": "Afrobeats",
+                  "audioUrl": "https://cdn.example.com/lagos.mp3",
+                  "mediaType": "audio",
+                  "status": "APPROVED",
+                  "streams": 42,
+                  "createdAtMs": 1700000002000
+                },
+                {
+                  "id": "seed-1",
+                  "title": "Seed Song",
+                  "artistName": "Seed",
+                  "status": "approved"
+                },
+                {
+                  "id": "track_1793295524457_od19v",
+                  "title": "Quarantined",
+                  "status": "approved"
+                }
+              ],
+              "settings": {
+                "theme": {
+                  "brandTitle": "Kamweflex",
+                  "primaryAccent": "#1DB954",
+                  "announcementText": "Welcome to Kamweflex"
+                },
+                "masterControls": {
+                  "allowUploads": true,
+                  "featuredBannerTitle": "KAMWEFLEX SOUNDSTAGE"
+                },
+                "coinEconomy": {
+                  "nairaPerCoin": 1.0,
+                  "minWithdrawalCoins": 100.0
+                }
+              }
+            }
+        """.trimIndent()
+
+        val snap = KamweflexApiClient.parsePublicCatalogSnapshotJson(raw)
+        assertEquals(1, snap?.tracks?.size)
+        assertEquals("track_good_1", snap?.tracks?.first()?.id)
+        assertEquals("approved", snap?.tracks?.first()?.status)
+        assertEquals("Kamweflex", snap?.theme?.brandTitle)
+        assertEquals("KAMWEFLEX SOUNDSTAGE", snap?.masterControls?.featuredBannerTitle)
+        assertEquals(100.0, snap?.coinEconomy?.minimumWithdrawalCoins ?: 0.0, 0.001)
+    }
+
+    @Test
+    fun firestoreRestRunQueryParser_parsesDocumentFieldsAndNormalizesStatus() {
+        val runQueryJson = """
+            [
+              {
+                "document": {
+                  "name": "projects/kamweflex-bf4ae/databases/db/documents/tracks/tr_rest_1",
+                  "createTime": "2026-12-01T10:00:00Z",
+                  "fields": {
+                    "title": { "stringValue": "Rest Song" },
+                    "artistName": { "stringValue": "Farauwa" },
+                    "genre": { "stringValue": "Traditional Music" },
+                    "audioUrl": { "stringValue": "https://cdn.example.com/rest.mp3" },
+                    "status": { "stringValue": " Approved " },
+                    "streams": { "integerValue": "15" },
+                    "isPremium": { "booleanValue": false }
+                  }
+                }
+              },
+              {
+                "document": {
+                  "name": "projects/kamweflex-bf4ae/databases/db/documents/tracks/track-calm-down",
+                  "fields": {
+                    "title": { "stringValue": "Calm Down Seed" },
+                    "status": { "stringValue": "approved" }
+                  }
+                }
+              }
+            ]
+        """.trimIndent()
+
+        val tracks = KamweflexApiClient.parseFirestoreRestRunQueryTracks(runQueryJson)
+        assertEquals(1, tracks.size)
+        assertEquals("tr_rest_1", tracks[0].id)
+        assertEquals("Rest Song", tracks[0].title)
+        assertEquals("approved", tracks[0].status)
+        assertEquals(15L, tracks[0].streams)
+        assertTrue(tracks[0].createdAtMs > 0L)
+        assertFalse(isQuarantinedCatalogTrack("tr_rest_1", "Rest Song"))
+        assertTrue(isQuarantinedCatalogTrack("track-calm-down", "Calm Down"))
+    }
+
+    @Test
+    fun appUpdater_silentBackgroundInstallRequiresUpdatePermissionAndMatchingCert() {
+        val updateInfo = AppUpdateInfo(
+            versionName = "2.5.5",
+            versionCode = 255,
+            sha256 = "a".repeat(64),
+            sizeBytes = 29_000_000L,
+            downloadUrl = "https://github.com/FARAUWA1/kamweflex.com/releases/latest/download/Kamweflex-Android.apk",
+            isUpdateAvailable = true,
+            installedVersionName = "2.5.3",
+            installedVersionCode = 253,
+            installedSha256 = "b".repeat(64)
+        )
+        assertTrue(shouldTriggerSilentBackgroundInstall(updateInfo, true, true))
+        assertFalse(shouldTriggerSilentBackgroundInstall(updateInfo, false, true))
+        assertFalse(shouldTriggerSilentBackgroundInstall(updateInfo, true, false))
+        assertFalse(shouldTriggerSilentBackgroundInstall(updateInfo.copy(isUpdateAvailable = false), true, true))
+    }
 }

@@ -45,7 +45,7 @@ export const Footer: React.FC = () => {
 
   const footerApkUrl = OFFICIAL_GITHUB_RELEASE_APK_URL;
   const footerApkVersion = String(
-    apkInfo?.versionName || masterControls.androidApkVersion || '2.5.3'
+    apkInfo?.compiledVersionName || apkInfo?.versionName || masterControls.androidApkVersion || '2.5.5'
   ).trim();
   const isOnyx = themeSettings.footerStyle === 'deep_onyx';
 
