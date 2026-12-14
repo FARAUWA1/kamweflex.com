@@ -262,6 +262,27 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
                 pushRealtimePresence(prof, activePage.value, playerSnapshot.value.currentTrack)
             }
         }
+        viewModelScope.launch {
+            while (isActive) {
+                pushRealtimePresence(currentProfile.value, activePage.value, playerSnapshot.value.currentTrack)
+                delay(25_000L)
+            }
+        }
+        viewModelScope.launch {
+            repository.adminPresenceCommand.collectLatest { command ->
+                if (command != null) {
+                    val notice = when (command.actionType) {
+                        "kick_sync" -> command.message.ifBlank { "An administrator requested that you leave the sync session." }
+                        "mute_call" -> command.message.ifBlank { "An administrator updated your call permissions." }
+                        "force_disconnect" -> command.message.ifBlank { "An administrator requested that this session disconnect." }
+                        else -> listOf(command.title, command.message).filter { it.isNotBlank() }.joinToString("\n")
+                            .ifBlank { "You have a new message from Kamweflex Admin." }
+                    }
+                    pushToast(notice, if (command.actionType == "notify") ToastTone.INFO else ToastTone.WARNING)
+                    repository.acknowledgeAdminPresenceCommand(visitorId, command.id)
+                }
+            }
+        }
     }
 
     override fun onCleared() {
@@ -1777,6 +1798,13 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
             activePage = page.route,
             listeningTrackTitle = track?.title,
             listeningArtistName = track?.artistName
+        )
+        repository.updateOnlinePresence(
+            clientId = visitorId,
+            visitorId = visitorId,
+            profile = prof,
+            activePage = page.route,
+            track = track
         )
     }
 
