@@ -2695,6 +2695,27 @@ service cloud.firestore {
         (isAuthenticatedAccount() && existing().artistId == request.auth.uid)
       );
 
+      // Subcollection: Short-lived live screen tap activity for host notifications
+      match /tapEvents/{tapId} {
+        allow get, list: if canReadBroadcastParent(broadcastId);
+        allow create: if isAuthenticatedAccount() &&
+          isValidId(broadcastId) && isValidId(tapId) &&
+          incoming().keys().hasAll(['uid', 'displayName', 'createdAtMs', 'createdAt']) &&
+          incoming().keys().hasOnly(['uid', 'displayName', 'createdAtMs', 'createdAt']) &&
+          incoming().uid == request.auth.uid &&
+          incoming().displayName is string &&
+          incoming().displayName.size() >= 1 &&
+          incoming().displayName.size() <= 120 &&
+          incoming().createdAtMs is number &&
+          incoming().createdAtMs > 0 &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)) &&
+          get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.status == 'live' &&
+          (!('blockedUserIds' in get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data) ||
+            !(request.auth.uid in get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.blockedUserIds));
+        allow update, delete: if false;
+      }
+
       // Subcollection: Live Broadcast Comments & Pinned Chat Feed
       match /comments/{commentId} {
         allow get, list: if canReadBroadcastParent(broadcastId);
