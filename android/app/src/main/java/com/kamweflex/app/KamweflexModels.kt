@@ -600,7 +600,8 @@ data class OnlinePresenceUser(
     val role: String = "listener",
     val activePage: String = "home",
     val listeningTrackTitle: String = "",
-    val listeningArtistName: String = ""
+    val listeningArtistName: String = "",
+    val lastSeenAtMs: Long = 0L
 )
 
 data class AdminPresenceCommand(
