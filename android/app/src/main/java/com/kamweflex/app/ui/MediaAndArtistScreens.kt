@@ -671,7 +671,7 @@ fun SocialFeedScreen(
                         )
                         Row(
                             modifier = Modifier.clickable {
-                                val shareUrl = "${BuildConfig.KAMWEFLEX_MEDIA_BASE_URL.trimEnd('/')}/?post=${post.id}"
+                                val shareUrl = buildKamweflexWebPostUrl(post.id)
                                 val shareText = "${post.title.ifBlank { post.authorName + " on Kamweflex" }}\n${post.body}\n$shareUrl"
                                 val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                     type = "text/plain"
