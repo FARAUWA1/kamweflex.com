@@ -55,15 +55,17 @@ android_apk:
     - sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
   script:
     - export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+    - cd android
     - gradle :app:testDebugUnitTest :app:assembleDebug -PKAMWEFLEX_API_BASE_URL=https://kamweflex-backend.kamweflex.workers.dev -PKAMWEFLEX_MEDIA_BASE_URL=https://kamweflex-bf4ae.web.app --no-daemon
-    - mkdir -p build-metadata
-    - printf 'commit=%s\n' "$CI_COMMIT_SHA" > build-metadata/source-commit.txt
-    - sha256sum app/build/outputs/apk/debug/app-debug.apk > build-metadata/apk-sha256.txt
+    - mkdir -p ../build-metadata
+    - printf 'commit=%s\\n' "$CI_COMMIT_SHA" > ../build-metadata/source-commit.txt
+    - sha256sum app/build/outputs/apk/debug/app-debug.apk > ../build-metadata/apk-sha256.txt
+    - cd ..
   artifacts:
     name: "kamweflex-android-$CI_COMMIT_SHORT_SHA"
     paths:
       - android/app/build/outputs/apk/debug/app-debug.apk
-      - android/build-metadata/
+      - build-metadata/
     expire_in: 30 days
     when: on_success
   rules:
