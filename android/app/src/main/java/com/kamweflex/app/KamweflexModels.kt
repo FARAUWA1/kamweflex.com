@@ -733,11 +733,13 @@ fun resolveKamweflexUrl(rawUrl: String?, storagePath: String? = null): String {
     }
 }
 
+private const val KAMWEFLEX_PUBLIC_WEB_URL = "https://kamweflex-bf4ae.web.app"
+
 fun buildKamweflexWebShowcaseUrl(
     track: Track,
-    baseUrl: String = KamweflexRuntimeConfig.mediaBaseUrl
+    baseUrl: String = KAMWEFLEX_PUBLIC_WEB_URL
 ): String {
-    val cleanBase = baseUrl.trim().trimEnd('/').ifBlank { "https://kamweflex-bf4ae.web.app" }
+    val cleanBase = baseUrl.trim().trimEnd('/').ifBlank { KAMWEFLEX_PUBLIC_WEB_URL }
     val param = if (track.isVideo) "video" else "track"
     val cleanId = track.id.trim()
     if (cleanId.isEmpty()) return cleanBase
@@ -747,9 +749,9 @@ fun buildKamweflexWebShowcaseUrl(
 
 fun buildKamweflexWebBroadcastUrl(
     broadcastId: String,
-    baseUrl: String = KamweflexRuntimeConfig.mediaBaseUrl
+    baseUrl: String = KAMWEFLEX_PUBLIC_WEB_URL
 ): String {
-    val cleanBase = baseUrl.trim().trimEnd('/').ifBlank { "https://kamweflex-bf4ae.web.app" }
+    val cleanBase = baseUrl.trim().trimEnd('/').ifBlank { KAMWEFLEX_PUBLIC_WEB_URL }
     val cleanId = broadcastId.trim()
     if (cleanId.isEmpty()) return cleanBase
     val encodedId = java.net.URLEncoder.encode(cleanId, "UTF-8")
@@ -758,9 +760,9 @@ fun buildKamweflexWebBroadcastUrl(
 
 fun buildKamweflexWebPostUrl(
     postId: String,
-    baseUrl: String = KamweflexRuntimeConfig.mediaBaseUrl
+    baseUrl: String = KAMWEFLEX_PUBLIC_WEB_URL
 ): String {
-    val cleanBase = baseUrl.trim().trimEnd('/').ifBlank { "https://kamweflex-bf4ae.web.app" }
+    val cleanBase = baseUrl.trim().trimEnd('/').ifBlank { KAMWEFLEX_PUBLIC_WEB_URL }
     val cleanId = postId.trim()
     if (cleanId.isEmpty()) return cleanBase
     val encodedId = java.net.URLEncoder.encode(cleanId, "UTF-8")
