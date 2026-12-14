@@ -4633,14 +4633,16 @@ class KamweflexRepository(
         val clean = lyricsText.trim().take(18000)
         val normalizedSynced = syncedLines
             .filter { it.text.isNotBlank() }
-            .sortedBy { it.startMs }
+            .sortedBy { if (it.timestampSet) it.startMs else Long.MAX_VALUE }
             .take(400)
             .mapIndexed { idx, line ->
+                val timestampSet = line.timestampSet && line.endMs > line.startMs
                 mapOf(
                     "id" to line.id.ifBlank { "ln_${idx + 1}" },
                     "text" to line.text.trim().take(240),
-                    "startMs" to line.startMs.coerceAtLeast(0L),
-                    "endMs" to maxOf(line.endMs, line.startMs + 400L)
+                    "timestampSet" to timestampSet,
+                    "startMs" to if (timestampSet) line.startMs.coerceAtLeast(0L) else 0L,
+                    "endMs" to if (timestampSet) maxOf(line.endMs, line.startMs + 400L) else 0L
                 )
             }
         val targetStatus = when {
@@ -5076,7 +5078,7 @@ class KamweflexRepository(
         val rawArr = doc.get("syncedLyrics") as? List<Map<String, Any?>>
         val lines = rawArr?.mapIndexedNotNull { idx, item ->
             val txt = item["text"]?.toString()?.trim().orEmpty()
-            if (txt.isEmpty()) null
+            if (txt.isEmpty() || item["timestampSet"] == false) null
             else {
                 val startMs = (item["startMs"] as? Number)?.toLong() ?: 0L
                 val endMs = (item["endMs"] as? Number)?.toLong() ?: (startMs + 3000L)
