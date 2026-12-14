@@ -95,10 +95,10 @@ assert(
   "Private APK info endpoint must report that authenticated GitHub access is not configured in local smoke tests."
 );
 
-const apkHead = await fetch(base + "/api/android-apk/download", { method: "HEAD", redirect: "manual" });
-const apkHeadBody = await apkHead.json();
+const apkDownloadCheck = await fetch(base + "/api/android-apk/download", { method: "GET", redirect: "manual" });
+const apkDownloadCheckBody = await apkDownloadCheck.json();
 assert(
-  apkHead.status === 503 && apkHeadBody.code === "APK_DOWNLOAD_NOT_CONFIGURED",
+  apkDownloadCheck.status === 503 && apkDownloadCheckBody.code === "APK_DOWNLOAD_NOT_CONFIGURED",
   "Private APK download endpoint must fail closed when the GitHub token is not configured."
 );
 

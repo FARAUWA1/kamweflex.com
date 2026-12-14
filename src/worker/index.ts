@@ -993,17 +993,46 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
     if (!apkAsset?.id) {
       return json({ ok: false, code: "APK_RELEASE_ASSET_MISSING" }, 404);
     }
-    const assetResponse = await fetch(
-      `https://api.github.com/repos/FARAUWA1/kamweflex.com/releases/assets/${Number(apkAsset.id)}`,
-      {
-        headers: {
-          ...apiHeaders,
-          accept: "application/octet-stream",
-        },
+    // Prefer the release's browser download URL. GitHub's private release-asset
+    // API endpoint can return HTTP 412 for some fine-grained-token / asset combinations.
+    // The browser URL still requires the Worker-held token for this private repository;
+    // fetch follows GitHub's short-lived signed redirect to the binary host.
+    const browserDownloadUrl = String(apkAsset.browser_download_url || "").trim();
+    const assetApiUrl = `https://api.github.com/repos/FARAUWA1/kamweflex.com/releases/assets/${Number(apkAsset.id)}`;
+    const assetCandidates = [
+      browserDownloadUrl.startsWith("https://github.com/FARAUWA1/kamweflex.com/releases/download/")
+        ? browserDownloadUrl
+        : "",
+      assetApiUrl,
+    ].filter(Boolean);
+    let assetResponse: Response | null = null;
+    let assetFailureStatus = 0;
+    for (const assetUrl of assetCandidates) {
+      try {
+        const candidate = await fetch(assetUrl, {
+          redirect: "follow",
+          headers: {
+            ...apiHeaders,
+            accept: "application/octet-stream",
+          },
+        });
+        if (candidate.ok && candidate.body) {
+          assetResponse = candidate;
+          break;
+        }
+        assetFailureStatus = candidate.status;
+        try { await candidate.body?.cancel(); } catch {}
+      } catch {
+        assetFailureStatus = 0;
       }
-    );
-    if (!assetResponse.ok || !assetResponse.body) {
-      return json({ ok: false, code: "APK_ASSET_DOWNLOAD_FAILED", status: assetResponse.status }, 502);
+    }
+    if (!assetResponse?.body) {
+      return json({
+        ok: false,
+        code: "APK_ASSET_DOWNLOAD_FAILED",
+        status: assetFailureStatus || null,
+        message: "GitHub returned no APK binary from either supported release download endpoint.",
+      }, 502);
     }
     const headers = new Headers({
       "content-type": "application/vnd.android.package-archive",
