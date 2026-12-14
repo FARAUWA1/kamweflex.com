@@ -64,16 +64,17 @@ jobs:
           RELEASE_NAME="projects/${FIREBASE_PROJECT_ID}/releases/cloud.firestore/${DATABASE_ID}"
           API_ROOT="https://firebaserules.googleapis.com/v1"
 
-          RULESET_PAYLOAD="$(jq -n \
+          jq -n \
             --rawfile content firestore.rules \
             --arg attachment "firestore.googleapis.com/databases/${DATABASE_ID}" \
-            '{source:{files:[{name:"firestore.rules",content:$content}],attachment_point:$attachment}}')"
+            '{source:{files:[{name:"firestore.rules",content:$content}],attachment_point:$attachment}}' \
+            > "${RUNNER_TEMP}/firestore-ruleset.json"
 
           RULESET_RESPONSE="$(curl --fail-with-body --silent --show-error \
             -X POST "${API_ROOT}/projects/${FIREBASE_PROJECT_ID}/rulesets" \
             -H "Authorization: Bearer ${FIREBASE_ACCESS_TOKEN}" \
             -H "Content-Type: application/json" \
-            --data "${RULESET_PAYLOAD}")"
+            --data-binary @"${RUNNER_TEMP}/firestore-ruleset.json")"
 
           RULESET_NAME="$(jq -r '.name // empty' <<<"${RULESET_RESPONSE}")"
           if [[ -z "${RULESET_NAME}" ]]; then
