@@ -1,6 +1,18 @@
 name: Deploy KamweFlex website to Firebase Hosting
 
 on:
+  push:
+    branches: [ main ]
+    paths:
+      - "index.html"
+      - "src/**"
+      - "public/**"
+      - "package.json"
+      - "bun.lock"
+      - "vite.config.ts"
+      - "firebase.json"
+      - ".firebaserc"
+      - ".github/workflows/firebase-hosting-deploy.yml"
   workflow_dispatch:
 
 permissions:
