@@ -1248,7 +1248,8 @@ class KamweflexRepository(
         track: Track?
     ) {
         val user = auth.currentUser ?: return
-        if (clientId.isBlank()) return
+        val activeProfile = profile ?: return
+        if (clientId.isBlank() || activeProfile.uid != user.uid) return
         val docRef = db.collection("onlinePresence").document(clientId)
         if (onlinePresenceClientId != clientId) {
             onlinePresenceReg?.remove()
@@ -1281,9 +1282,9 @@ class KamweflexRepository(
                     docRef.update(
                         mapOf(
                             "visitorId" to visitorId,
-                            "userName" to (profile?.effectiveName ?: user.displayName ?: "Kamweflex User").take(120),
-                            "userRole" to (profile?.role ?: "listener").let { if (it in listOf("listener", "artist", "admin")) it else "listener" },
-                            "avatarUrl" to (profile?.resolvedAvatarUrl ?: ""),
+                            "userName" to (activeProfile.effectiveName.takeIf { it.isNotBlank() } ?: user.displayName ?: "Kamweflex User").take(120),
+                            "userRole" to activeProfile.role.let { if (it in listOf("listener", "artist", "admin")) it else "listener" },
+                            "avatarUrl" to activeProfile.resolvedAvatarUrl,
                             "activePage" to activePage.take(64),
                             "listeningTrackTitle" to track?.title.orEmpty().take(180),
                             "listeningArtistName" to track?.artistName.orEmpty().take(140),
@@ -1309,6 +1310,7 @@ class KamweflexRepository(
                             "listeningArtistName" to track?.artistName.orEmpty().take(140),
                             "connectedAtMs" to nowMs,
                             "lastSeenMs" to nowMs,
+                            "adminAclUids" to activeProfile.adminAclUids.filter { it.isNotBlank() }.distinct().take(40),
                             "createdAt" to FieldValue.serverTimestamp(),
                             "updatedAt" to FieldValue.serverTimestamp()
                         ),
