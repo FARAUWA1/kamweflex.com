@@ -381,7 +381,7 @@ fun LiveTvScreen(
             val displayLikes = room.totalLikes.toLong() + if (room.id == activeRoom.id) localHeartTapCount.toLong() else 0L
             val displayViewers = maxOf(room.viewerCount, if (room.id == activeRoom.id) viewers.size else 0)
             val shareLiveUrl = remember(room.id) {
-                "${KamweflexRuntimeConfig.apiBaseUrl.trimEnd('/')}/?broadcast=${room.id}"
+                buildKamweflexWebBroadcastUrl(room.id)
             }
 
             Box(
