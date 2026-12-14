@@ -275,7 +275,7 @@ fun ArtistStudioScreen(
         mutableStateOf(
             run {
                 val fullLyrics = (existingKaraokeRec?.lyricsText?.takeIf { it.isNotBlank() }
-                    ?: selectedKaraokeTrack?.lyrics
+                    ?: selectedKaraokeTrack?.lyrics?.takeIf { it.isNotBlank() }
                     ?: existingKaraokeRec?.syncedLyrics?.joinToString("\n") { it.text }
                     ?: "").lines().map { it.trim() }.filter { it.isNotEmpty() }
                 val availableTimedLines = existingKaraokeRec?.syncedLyrics?.toMutableList() ?: mutableListOf()
