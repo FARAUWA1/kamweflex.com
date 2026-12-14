@@ -285,9 +285,17 @@ class KamweflexAppUpdater(
 
             // The repository is private. Ask the Cloudflare Worker for authenticated release
             // metadata and always download through that same proxy, never with a client-side token.
-            val updateServer = fetchJson(
+            val updateServerJson = fetchJson(
                 "${KamweflexAppUpdaterConfig.WORKER_UPDATE_INFO_URL}?ts=${System.currentTimeMillis()}"
-            )?.let { parseApkInfoManifestJson(it, "Kamweflex Update Server") }
+            )
+            val updateServer = updateServerJson
+                ?.takeIf { raw ->
+                    runCatching {
+                        val obj = JSONObject(raw)
+                        obj.optBoolean("githubAccessConfigured", false) && obj.optBoolean("available", false)
+                    }.getOrDefault(false)
+                }
+                ?.let { parseApkInfoManifestJson(it, "Kamweflex Update Server") }
                 ?.copy(
                     downloadUrl = KamweflexAppUpdaterConfig.WORKER_UPDATE_DOWNLOAD_URL,
                     fallbackUrl = KamweflexAppUpdaterConfig.WORKER_UPDATE_DOWNLOAD_URL,
