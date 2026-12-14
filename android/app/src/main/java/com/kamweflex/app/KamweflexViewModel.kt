@@ -407,7 +407,12 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     fun joinLiveBroadcast(broadcastId: String) {
         val prevId = liveJoinedBroadcastId
         if (!prevId.isNullOrBlank() && prevId != broadcastId) {
-            viewModelScope.launch { repository.leaveLiveViewer(prevId) }
+            val previousRoom = liveBroadcasts.value.firstOrNull { it.id == prevId }
+            if (previousRoom?.artistId == currentUser.value?.uid) {
+                viewModelScope.launch { repository.endNativeLiveBroadcast(prevId, "host_paused") }
+            } else {
+                viewModelScope.launch { repository.leaveLiveViewer(prevId) }
+            }
         }
         _selectedBroadcastId.value = broadcastId
         repository.observeBroadcastComments(broadcastId)
@@ -437,9 +442,11 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun leaveLiveBroadcastRoom() {
+    fun leaveLiveBroadcastRoom(markHostPaused: Boolean = true) {
         flushPendingHeartTaps()
         val prevId = liveJoinedBroadcastId ?: _selectedBroadcastId.value
+        val previousRoom = prevId?.let { id -> liveBroadcasts.value.firstOrNull { it.id == id } }
+        val leavingAsHost = previousRoom?.artistId == currentUser.value?.uid
         liveHeartbeatJob?.cancel()
         liveHeartbeatJob = null
         liveJoinedBroadcastId = null
@@ -448,7 +455,13 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
             stageBackingTrackId = null
         }
         if (!prevId.isNullOrBlank()) {
-            viewModelScope.launch { repository.leaveLiveViewer(prevId) }
+            if (leavingAsHost && markHostPaused) {
+                viewModelScope.launch {
+                    repository.endNativeLiveBroadcast(prevId, "host_paused")
+                }
+            } else if (!leavingAsHost) {
+                viewModelScope.launch { repository.leaveLiveViewer(prevId) }
+            }
         }
         _selectedBroadcastId.value = null
         repository.observeBroadcastComments("")
@@ -490,12 +503,32 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             val res = repository.endNativeLiveBroadcast(broadcastId)
             if (res.isSuccess) {
-                leaveLiveBroadcastRoom()
+                leaveLiveBroadcastRoom(markHostPaused = false)
                 pushToast("Live broadcast ended and saved to Recent Lives.", ToastTone.INFO)
                 onDone(true)
             } else {
                 pushToast(
                     KamweflexFirebase.sanitizeErrorMessage(res.exceptionOrNull()?.message, "Could not end broadcast."),
+                    ToastTone.ERROR
+                )
+                onDone(false)
+            }
+        }
+    }
+
+    fun resumeNativeLiveBroadcast(broadcast: LiveBroadcastSession, onDone: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val res = repository.resumeNativeLiveBroadcast(broadcast)
+            if (res.isSuccess) {
+                joinLiveBroadcast(broadcast.id)
+                pushToast("Your previous live session has resumed.", ToastTone.SUCCESS)
+                onDone(true)
+            } else {
+                pushToast(
+                    KamweflexFirebase.sanitizeErrorMessage(
+                        res.exceptionOrNull()?.message,
+                        "Could not resume this live session."
+                    ),
                     ToastTone.ERROR
                 )
                 onDone(false)
