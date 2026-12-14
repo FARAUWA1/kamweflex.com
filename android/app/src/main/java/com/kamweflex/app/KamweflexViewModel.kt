@@ -85,6 +85,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     val approvedVideos: StateFlow<List<Track>> = allTracks.map { list ->
         list.filter { it.status == "approved" && it.isVideo }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val activeBroadcastTapNames = repository.activeBroadcastTapNames
 
     private data class NavHistoryEntry(
         val page: KamweflexPage,
@@ -411,6 +412,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         _selectedBroadcastId.value = broadcastId
         repository.observeBroadcastComments(broadcastId)
         repository.observeBroadcastViewers(broadcastId)
+        repository.observeBroadcastTapEvents(broadcastId)
         repository.observeBroadcastGuests(broadcastId)
         repository.observeBroadcastChallenges(broadcastId)
         repository.observeBroadcastSongRequests(broadcastId)
@@ -451,6 +453,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         _selectedBroadcastId.value = null
         repository.observeBroadcastComments("")
         repository.observeBroadcastViewers("")
+        repository.observeBroadcastTapEvents("")
         repository.observeBroadcastGuests("")
         repository.observeBroadcastChallenges("")
         repository.observeBroadcastSongRequests("")
