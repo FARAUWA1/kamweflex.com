@@ -14,12 +14,8 @@ import { usePlatform } from '../context/PlatformContext';
 import { ActivePageView, ArtistSectionTab } from '../types';
 import {
   AndroidApkServerInfo,
-  downloadAndroidApkFile,
   fetchAndroidApkInfo,
-  isExplicitExternalApkUrl,
-  isLocalApkPath,
-  isRunningInsideIframe,
-  resolveDashboardApkUrl,
+  OFFICIAL_GITHUB_RELEASE_APK_URL,
 } from '../utils/apkDownload';
 
 export const Footer: React.FC = () => {
@@ -48,13 +44,10 @@ export const Footer: React.FC = () => {
     };
   }, []);
 
-  const footerApkUrl = resolveDashboardApkUrl(masterControls.androidApkUrl, apkInfo);
+  const footerApkUrl = OFFICIAL_GITHUB_RELEASE_APK_URL;
   const footerApkVersion = String(
     apkInfo?.versionName || masterControls.androidApkVersion || '2.5.3'
   ).trim();
-  const footerApkReady =
-    Boolean(footerApkUrl) &&
-    (isExplicitExternalApkUrl(masterControls.androidApkUrl) || apkInfo?.available !== false);
   const isOnyx = themeSettings.footerStyle === 'deep_onyx';
 
   return (
@@ -176,29 +169,13 @@ export const Footer: React.FC = () => {
               </li>
               <li>
                 <a
-                  href={footerApkReady ? footerApkUrl : '#apk-unavailable'}
-                  download={footerApkReady ? 'Kamweflex-Android.apk' : undefined}
-                  onClick={async (e) => {
-                    if (!footerApkReady) {
-                      e.preventDefault();
-                      pushToast(
-                        'APK package is hosted separately from Firebase Hosting. Configure an external release link in Admin Master Controls or download from the backend server.',
-                        'warning'
-                      );
-                      return;
-                    }
-                    if (isRunningInsideIframe() || isLocalApkPath(footerApkUrl)) {
-                      e.preventDefault();
-                      const res = await downloadAndroidApkFile(footerApkUrl, 'Kamweflex-Android.apk');
-                      if (res === 'unavailable') {
-                        pushToast('APK binary is not hosted on this static domain yet.', 'warning');
-                      }
-                    }
-                  }}
+                  href={footerApkUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   className="inline-flex items-center gap-2 font-extrabold text-[#15803D] dark:text-[#1DB954] hover:underline cursor-pointer"
                 >
                   <Smartphone className="w-4 h-4 shrink-0" />
-                  <span>Download Android App (APK v{footerApkVersion})</span>
+                  <span>Download Latest Android App (APK v{footerApkVersion})</span>
                 </a>
               </li>
             </ul>
