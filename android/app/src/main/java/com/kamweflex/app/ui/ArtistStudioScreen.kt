@@ -275,6 +275,7 @@ fun ArtistStudioScreen(
         mutableStateOf(existingKaraokeRec?.syncedLyrics.orEmpty())
     }
     var syncCursorIndex by remember(selectedKaraokeTrack?.id) { mutableIntStateOf(0) }
+    var karaokePreviewEnabled by remember(selectedKaraokeTrack?.id) { mutableStateOf(false) }
     var karaokeSaving by remember { mutableStateOf(false) }
 
     // Repair Media State
@@ -1007,6 +1008,12 @@ fun ArtistStudioScreen(
                             .filter { it.isNotEmpty() }
                         val isTrackPlaying = playerSnapshot.currentTrack?.id == track.id && playerSnapshot.isPlaying
                         val currentPosMs = if (playerSnapshot.currentTrack?.id == track.id) playerSnapshot.positionMs else 0L
+                        val activeKaraokePreviewLine = syncedLinesDraft.firstOrNull {
+                            it.endMs > it.startMs && currentPosMs in it.startMs..it.endMs
+                        }
+                        val nextKaraokePreviewLine = syncedLinesDraft.firstOrNull {
+                            it.endMs > it.startMs && it.startMs > currentPosMs
+                        }
                         val existingStatus = existingKaraokeRec?.status?.uppercase() ?: "NONE"
 
                         item {
@@ -1220,6 +1227,7 @@ fun ArtistStudioScreen(
                                                 onClick = {
                                                     syncCursorIndex = 0
                                                     syncedLinesDraft = emptyList()
+                                                    karaokePreviewEnabled = false
                                                     vm.pushToast("Cleared timing stamps.", ToastTone.INFO)
                                                 },
                                                 shape = RoundedCornerShape(50)
@@ -1238,7 +1246,8 @@ fun ArtistStudioScreen(
                                         )
                                         OutlinedButton(
                                             onClick = {
-                                                val previewStartMs = syncedLinesDraft.firstOrNull { it.startMs > 0L }?.startMs ?: 0L
+                                                val previewStartMs = syncedLinesDraft.firstOrNull { it.endMs > it.startMs }?.startMs ?: 0L
+                                                karaokePreviewEnabled = true
                                                 if (playerSnapshot.currentTrack?.id != track.id) {
                                                     scope.launch {
                                                         vm.playTrack(track, expandPlayer = false)
@@ -1259,6 +1268,32 @@ fun ArtistStudioScreen(
                                             Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(5.dp))
                                             Text("Preview Timing Before Publishing", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                        }
+                                        if (karaokePreviewEnabled) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(palette.surfaceElevated)
+                                                    .border(1.dp, palette.primaryAccent.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                                                    .padding(12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Text("LIVE KARAOKE PREVIEW", color = palette.primaryAccent, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
+                                                Text(
+                                                    activeKaraokePreviewLine?.text
+                                                        ?: nextKaraokePreviewLine?.let { "Up next: ${it.text}" }
+                                                        ?: "No lyric is timed at this moment.",
+                                                    color = palette.textPrimary,
+                                                    fontSize = 16.sp,
+                                                    fontWeight = FontWeight.ExtraBold
+                                                )
+                                                Text(
+                                                    "Audio position ${formatTimestampTag(currentPosMs)}",
+                                                    color = palette.textMuted,
+                                                    fontSize = 10.sp
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -1384,7 +1419,7 @@ fun ArtistStudioScreen(
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Text(
-                                                    text = if (line.startMs <= 0L) "UNSET" else formatTimestampTag(line.startMs),
+                                                    text = if (line.endMs <= line.startMs) "UNSET" else formatTimestampTag(line.startMs),
                                                     color = palette.secondaryAccent,
                                                     fontWeight = FontWeight.Bold,
                                                     fontSize = 11.sp
