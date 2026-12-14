@@ -1386,7 +1386,7 @@ class KamweflexRepository(
                     activePage = doc.getString("activePage") ?: "home",
                     listeningTrackTitle = doc.getString("listeningTrackTitle") ?: "",
                     listeningArtistName = doc.getString("listeningArtistName") ?: "",
-                    lastSeenAtMs = doc.getLong("lastSeenMs") ?: 0L
+                    lastSeenAtMs = (doc.get("lastSeenMs") as? Number)?.toLong() ?: 0L
                 )
             }
             realtimeSync.updateOnlineUsersFromFirestore(users)
