@@ -966,6 +966,7 @@ export const SocialFeedView: React.FC = () => {
     if (typeof window === 'undefined') return '';
     return new URLSearchParams(window.location.search).get('post')?.trim() || '';
   }, []);
+  const [sharedPostPageAttempts, setSharedPostPageAttempts] = useState(0);
 
   useEffect(() => {
     if (!sharedPostId) return;
@@ -1217,11 +1218,17 @@ export const SocialFeedView: React.FC = () => {
       target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
-    if (hasMoreSocialPosts && !loadingMoreSocialPosts) {
+    if (
+      hasMoreSocialPosts &&
+      !loadingMoreSocialPosts &&
+      sharedPostPageAttempts < 12
+    ) {
+      setSharedPostPageAttempts((attempts) => attempts + 1);
       void loadMoreSocialPosts();
     }
   }, [
     sharedPostId,
+    sharedPostPageAttempts,
     visiblePosts,
     socialFeedLoading,
     hasMoreSocialPosts,
