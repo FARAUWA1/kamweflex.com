@@ -1070,7 +1070,10 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
     });
     const length = String(apkAsset.size || "");
     if (length) headers.set("content-length", length);
-    if (request.method === "HEAD") return new Response(null, { status: 200, headers });
+    if (request.method === "HEAD") {
+      await apkReader.cancel();
+      return new Response(null, { status: 200, headers });
+    }
     return new Response(apkStream, { status: 200, headers });
   }
   if (request.method === "GET" && path === "/api/gemini/status") {
