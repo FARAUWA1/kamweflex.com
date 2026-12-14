@@ -58,6 +58,7 @@ import {
 } from '../utils/searchAndStyles';
 import { QuickBrowseModalKind } from './QuickBrowseModals';
 import { useRegisterBackOverlay } from '../utils/backNavigation';
+import { OFFICIAL_GITHUB_RELEASE_APK_URL } from '../utils/apkDownload';
 
 export interface NavbarAndStylesProps {
   menuOpen: boolean;
@@ -1355,6 +1356,18 @@ export const NavbarAndStyles: React.FC<NavbarAndStylesProps> = ({
 
         {/* Right: Theme Mode Toggle + Notifications Bell + Profile Avatar / Sign In */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <a
+            href={OFFICIAL_GITHUB_RELEASE_APK_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Download the latest Kamweflex Android app"
+            title="Download the latest Kamweflex Android app"
+            className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 h-9 sm:h-10 rounded-full bg-[#1DB954] hover:bg-[#1ED760] text-[#050505] text-[11px] sm:text-xs font-extrabold shadow-sm transition-colors"
+          >
+            <Download className="w-4 h-4 shrink-0" />
+            <span className="hidden sm:inline">Get Android App</span>
+            <span className="sm:hidden">App</span>
+          </a>
 
           {/* Theme Mode Switcher (Dark / Light Mode) */}
           <button
