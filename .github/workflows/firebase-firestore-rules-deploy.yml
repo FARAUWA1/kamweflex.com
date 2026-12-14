@@ -65,7 +65,7 @@ jobs:
           API_ROOT="https://firebaserules.googleapis.com/v1"
 
           RULESET_PAYLOAD="$(jq -n \
-            --arg content "$(cat firestore.rules)" \
+            --rawfile content firestore.rules \
             --arg attachment "firestore.googleapis.com/databases/${DATABASE_ID}" \
             '{source:{files:[{name:"firestore.rules",content:$content}],attachment_point:$attachment}}')"
 
