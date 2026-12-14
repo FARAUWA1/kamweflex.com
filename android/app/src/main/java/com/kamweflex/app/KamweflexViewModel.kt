@@ -154,6 +154,9 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     private var liveJoinedBroadcastId: String? = null
     private var liveJoinedAtMs: Long = 0L
     private var stageBackingTrackId: String? = null
+    private var heartFlushJob: Job? = null
+    private var pendingHeartBroadcastId: String? = null
+    private var pendingHeartCount: Long = 0L
 
     init {
         KamweflexPlaybackBus.connect(application)
@@ -359,6 +362,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun leaveLiveBroadcastRoom() {
+        flushPendingHeartTaps()
         val prevId = liveJoinedBroadcastId ?: _selectedBroadcastId.value
         liveHeartbeatJob?.cancel()
         liveHeartbeatJob = null
@@ -405,11 +409,12 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun endNativeLiveBroadcast(broadcastId: String, onDone: (Boolean) -> Unit = {}) {
+        flushPendingHeartTaps()
         viewModelScope.launch {
             val res = repository.endNativeLiveBroadcast(broadcastId)
             if (res.isSuccess) {
                 leaveLiveBroadcastRoom()
-                pushToast("Live broadcast ended.", ToastTone.INFO)
+                pushToast("Live broadcast ended and saved to Recent Lives.", ToastTone.INFO)
                 onDone(true)
             } else {
                 pushToast(
@@ -441,9 +446,40 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    private fun flushPendingHeartTaps() {
+        heartFlushJob?.cancel()
+        heartFlushJob = null
+        val bid = pendingHeartBroadcastId
+        val count = pendingHeartCount
+        pendingHeartBroadcastId = null
+        pendingHeartCount = 0L
+        if (!bid.isNullOrBlank() && count > 0L) {
+            viewModelScope.launch {
+                repository.sendLiveHeartTap(bid, count)
+            }
+        }
+    }
+
     fun sendLiveHeartTap(broadcastId: String) {
+        if (broadcastId.isBlank()) return
+        if (pendingHeartBroadcastId != null && pendingHeartBroadcastId != broadcastId) {
+            flushPendingHeartTaps()
+        }
+        pendingHeartBroadcastId = broadcastId
+        pendingHeartCount += 1L
+        heartFlushJob?.cancel()
+        heartFlushJob = viewModelScope.launch {
+            delay(700L)
+            flushPendingHeartTaps()
+        }
+    }
+
+    fun loadRecentLiveActivity(
+        broadcast: LiveBroadcastSession,
+        onDone: (Result<LiveBroadcastActivityRecap>) -> Unit
+    ) {
         viewModelScope.launch {
-            repository.sendLiveHeartTap(broadcastId)
+            onDone(repository.fetchRecentLiveActivity(broadcast))
         }
     }
 

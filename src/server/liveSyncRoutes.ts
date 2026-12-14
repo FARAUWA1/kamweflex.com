@@ -284,10 +284,41 @@ export function registerLiveSyncRoutes(
   const broadcastViewerSessions = new Map<string, Map<string, BroadcastViewerSessionEntry>>();
   // broadcastId -> recent live comments
   const broadcastCommentsCache = new Map<string, LiveBroadcastComment[]>();
+  // Bounded archive of recently ended broadcasts + their activity feed so Recent Lives shows full activity immediately
+  const endedBroadcastArchive = new Map<string, { session: LiveBroadcastSession; comments: LiveBroadcastComment[] }>();
   // idempotency keys for gifts (prevents duplicate rapid tap charges)
   const giftIdempotencyCache = new Map<string, number>();
   // broadcastId -> disconnect grace timer
   const broadcasterGraceTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+  function archiveEndedBroadcastSnapshot(session: LiveBroadcastSession, endedAtMs = Date.now(), reason = 'ended') {
+    const cachedComments = (broadcastCommentsCache.get(session.id) || []).slice(-120);
+    const activeViewerCount = Math.max(
+      Number(session.viewerCount || 0),
+      getActiveBroadcastViewerCount(session.id)
+    );
+    const durationSec = Math.max(
+      Number(session.durationSec || 0),
+      Math.max(0, Math.round((endedAtMs - Number(session.startedAtMs || endedAtMs)) / 1000))
+    );
+    const archivedSession: LiveBroadcastSession = {
+      ...session,
+      status: 'ended',
+      endedAtMs,
+      endedReason: reason,
+      durationSec,
+      peakViewerCount: Math.max(Number(session.peakViewerCount || 0), activeViewerCount),
+      commentsCount: Math.max(Number(session.commentsCount || 0), cachedComments.length),
+    };
+    endedBroadcastArchive.set(session.id, {
+      session: archivedSession,
+      comments: cachedComments,
+    });
+    if (endedBroadcastArchive.size > 30) {
+      const oldest = endedBroadcastArchive.keys().next().value;
+      if (oldest) endedBroadcastArchive.delete(oldest);
+    }
+  }
 
   function recordEndedBroadcast(broadcastId: string, endedAtMs = Date.now(), reason = 'ended') {
     if (!broadcastId) return;
@@ -585,6 +616,7 @@ export function registerLiveSyncRoutes(
         b.status = 'ended';
         b.endedAtMs = now;
         b.endedReason = 'heartbeat_timeout';
+        archiveEndedBroadcastSnapshot(b, now, 'heartbeat_timeout');
         recordEndedBroadcast(id, now, 'heartbeat_timeout');
         activeBroadcasts.delete(id);
         clearBroadcastViewerMaps(id);
@@ -689,9 +721,24 @@ export function registerLiveSyncRoutes(
         ? (docItem.blockedUserIds as string[])
         : [],
       startedAtMs: Number(docItem.startedAtMs || now),
+      ...(typeof docItem.endedAtMs === 'number' && docItem.endedAtMs > 0 ? { endedAtMs: Number(docItem.endedAtMs) } : {}),
       lastHeartbeatMs: Number(docItem.lastHeartbeatMs || now),
       hasVideo: docItem.hasVideo !== false,
       hasAudio: docItem.hasAudio !== false,
+      ...(typeof docItem.endedReason === 'string' && docItem.endedReason ? { endedReason: docItem.endedReason } : {}),
+      ...(typeof docItem.durationSec === 'number' ? { durationSec: Math.max(0, Number(docItem.durationSec)) } : {}),
+      ...(typeof docItem.commentsCount === 'number' ? { commentsCount: Math.max(0, Number(docItem.commentsCount)) } : {}),
+      ...(typeof docItem.challengesCount === 'number' ? { challengesCount: Math.max(0, Number(docItem.challengesCount)) } : {}),
+      ...(typeof docItem.guestsCount === 'number' ? { guestsCount: Math.max(0, Number(docItem.guestsCount)) } : {}),
+      ...(typeof docItem.songRequestsCount === 'number' ? { songRequestsCount: Math.max(0, Number(docItem.songRequestsCount)) } : {}),
+      ...(docItem.cameraFacing === 'back' || docItem.cameraFacing === 'front' ? { cameraFacing: docItem.cameraFacing } : {}),
+      ...(typeof docItem.nowPlayingTrackId === 'string' && docItem.nowPlayingTrackId ? { nowPlayingTrackId: docItem.nowPlayingTrackId } : {}),
+      ...(typeof docItem.nowPlayingTrackTitle === 'string' && docItem.nowPlayingTrackTitle ? { nowPlayingTrackTitle: docItem.nowPlayingTrackTitle } : {}),
+      ...(typeof docItem.nowPlayingArtistName === 'string' && docItem.nowPlayingArtistName ? { nowPlayingArtistName: docItem.nowPlayingArtistName } : {}),
+      ...(typeof docItem.nowPlayingCoverUrl === 'string' && docItem.nowPlayingCoverUrl ? { nowPlayingCoverUrl: docItem.nowPlayingCoverUrl } : {}),
+      ...(typeof docItem.nowPlayingStartedAtMs === 'number' ? { nowPlayingStartedAtMs: Number(docItem.nowPlayingStartedAtMs) } : {}),
+      ...(typeof docItem.nowPlayingPaused === 'boolean' ? { nowPlayingPaused: docItem.nowPlayingPaused } : {}),
+      ...(typeof docItem.activeChallengeId === 'string' && docItem.activeChallengeId ? { activeChallengeId: docItem.activeChallengeId } : {}),
     };
   }
 
@@ -787,15 +834,27 @@ export function registerLiveSyncRoutes(
   async function getHybridInactiveLiveBroadcasts(idToken?: string): Promise<LiveBroadcastSession[]> {
     const now = Date.now();
     const map = new Map<string, LiveBroadcastSession>();
+    for (const [id, entry] of endedBroadcastArchive.entries()) {
+      map.set(id, { ...entry.session });
+    }
     try {
-      const firestoreDocs = await queryFirestoreCollectionRest(
-        cfg,
-        'liveBroadcasts',
-        [{ field: 'status', op: 'IN', value: ['live', 'ended'] }],
-        idToken,
-        40
-      );
-      for (const docItem of firestoreDocs) {
+      const [endedDocs, mixedDocs] = await Promise.all([
+        queryFirestoreCollectionRest(
+          cfg,
+          'liveBroadcasts',
+          [{ field: 'status', value: 'ended' }],
+          idToken,
+          30
+        ),
+        queryFirestoreCollectionRest(
+          cfg,
+          'liveBroadcasts',
+          [{ field: 'status', op: 'IN', value: ['live', 'ended'] }],
+          idToken,
+          40
+        ),
+      ]);
+      for (const docItem of [...endedDocs, ...mixedDocs]) {
         if (typeof docItem.id !== 'string') continue;
         const lastHb = Number(docItem.lastHeartbeatMs || docItem.startedAtMs || 0);
         const isInactive =
@@ -808,10 +867,16 @@ export function registerLiveSyncRoutes(
           const built = buildBroadcastSessionFromFirestore(docItem.id, docItem, now);
           built.status = 'ended';
           built.endedAtMs = Number(docItem.endedAtMs || lastHb || now);
+          if (!built.durationSec && built.startedAtMs > 0) {
+            built.durationSec = Math.max(0, Math.round((built.endedAtMs - built.startedAtMs) / 1000));
+          }
           if (typeof docItem.endedReason === 'string' && docItem.endedReason) {
             built.endedReason = docItem.endedReason;
           }
-          map.set(docItem.id, built);
+          const prev = map.get(docItem.id);
+          if (!prev || (built.endedAtMs || 0) >= (prev.endedAtMs || 0)) {
+            map.set(docItem.id, built);
+          }
         }
       }
     } catch {
@@ -819,7 +884,7 @@ export function registerLiveSyncRoutes(
     }
     return Array.from(map.values())
       .sort((a, b) => (b.endedAtMs || b.startedAtMs) - (a.endedAtMs || a.startedAtMs))
-      .slice(0, 20);
+      .slice(0, 30);
   }
 
   // -----------------------------------------------------------------------
@@ -1153,6 +1218,25 @@ export function registerLiveSyncRoutes(
     session.status = 'ended';
     session.endedAtMs = endedAtMs;
     session.endedReason = adminRole && session.artistId !== caller.uid ? 'ended_by_admin' : 'artist_ended';
+    if (Number.isFinite(Number(req.body?.durationSec))) {
+      session.durationSec = Math.max(0, Number(req.body.durationSec));
+    }
+    if (Number.isFinite(Number(req.body?.commentsCount))) {
+      session.commentsCount = Math.max(0, Number(req.body.commentsCount));
+    }
+    if (Number.isFinite(Number(req.body?.challengesCount))) {
+      session.challengesCount = Math.max(0, Number(req.body.challengesCount));
+    }
+    if (Number.isFinite(Number(req.body?.guestsCount))) {
+      session.guestsCount = Math.max(0, Number(req.body.guestsCount));
+    }
+    if (Number.isFinite(Number(req.body?.songRequestsCount))) {
+      session.songRequestsCount = Math.max(0, Number(req.body.songRequestsCount));
+    }
+    if (Number.isFinite(Number(req.body?.totalLikes))) {
+      session.totalLikes = Math.max(Number(session.totalLikes || 0), Number(req.body.totalLikes));
+    }
+    archiveEndedBroadcastSnapshot(session, endedAtMs, session.endedReason);
     recordEndedBroadcast(broadcastId, endedAtMs, session.endedReason);
     activeBroadcasts.delete(broadcastId);
     clearBroadcastViewerMaps(broadcastId);
@@ -1413,7 +1497,7 @@ export function registerLiveSyncRoutes(
     res.json({ ok: true, ...modPayload });
   });
 
-  app.post('/api/live-rooms/broadcasts/:id/comment', requireAuth, (req, res) => {
+  const handlePostBroadcastComment = (req: Request, res: Response) => {
     const caller = (req as Request & { verifiedCaller: VerifiedCaller }).verifiedCaller;
     const broadcastId = sanitizeSafeId(req.params.id, 'live');
     const session = activeBroadcasts.get(broadcastId);
@@ -1421,27 +1505,67 @@ export function registerLiveSyncRoutes(
       res.status(403).json({ ok: false, error: 'You are muted or blocked from commenting in this broadcast.' });
       return;
     }
-    const bodyText = String(req.body?.body || '').trim().slice(0, 300);
+    const bodyText = String(req.body?.body ?? req.body?.text ?? '').trim().slice(0, 500);
     if (!bodyText) {
       res.status(400).json({ ok: false, error: 'Comment text cannot be empty.' });
       return;
     }
+    const rawKind = String(req.body?.kind ?? req.body?.type ?? 'chat').trim().toLowerCase();
+    const kind: LiveBroadcastComment['kind'] =
+      rawKind === 'gift' || rawKind === 'system' ? rawKind : 'chat';
+    const rawRole = String(req.body?.senderRole ?? req.body?.role ?? '').trim().toLowerCase();
+    const senderRole =
+      rawRole === 'listener' || rawRole === 'artist' || rawRole === 'admin'
+        ? (rawRole as LiveBroadcastComment['senderRole'])
+        : undefined;
+    const senderName = String(
+      req.body?.senderName ?? req.body?.userName ?? caller.email.split('@')[0] ?? 'Listener'
+    )
+      .trim()
+      .slice(0, 120) || 'Listener';
+    const senderAvatarUrl = String(req.body?.senderAvatarUrl ?? req.body?.avatarUrl ?? '')
+      .trim()
+      .slice(0, 4800);
+
     const comment: LiveBroadcastComment = {
       id: sanitizeSafeId(req.body?.id || `bcm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, 'bcm'),
       broadcastId,
       senderId: caller.uid,
-      senderName: String(req.body?.senderName || caller.email.split('@')[0] || 'Listener').slice(0, 100),
-      ...(req.body?.senderAvatarUrl ? { senderAvatarUrl: String(req.body.senderAvatarUrl).slice(0, 4800) } : {}),
-      kind: 'chat',
+      senderName,
+      ...(senderAvatarUrl ? { senderAvatarUrl } : {}),
+      ...(senderRole ? { senderRole } : {}),
+      kind,
       body: bodyText,
       createdAtMs: Date.now(),
     };
     const list = broadcastCommentsCache.get(broadcastId) || [];
-    list.push(comment);
-    broadcastCommentsCache.set(broadcastId, list.slice(-120));
+    if (!list.some((item) => item.id === comment.id)) {
+      list.push(comment);
+      broadcastCommentsCache.set(broadcastId, list.slice(-120));
+    }
+    if (session) {
+      session.commentsCount = Math.max(Number(session.commentsCount || 0) + 1, list.length);
+    }
     deps.broadcast('live:broadcast-comment', comment);
     pushBroadcastSignalEvent(broadcastId, 'live:broadcast-comment', comment as unknown as Record<string, unknown>);
     res.json({ ok: true, comment });
+  };
+
+  app.post('/api/live-rooms/broadcasts/:id/comment', requireAuth, handlePostBroadcastComment);
+  app.post('/api/live-rooms/broadcasts/:id/comments', requireAuth, handlePostBroadcastComment);
+
+  app.get('/api/live-rooms/broadcasts/:id/activity', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const broadcastId = sanitizeSafeId(req.params.id, 'live');
+    const archived = endedBroadcastArchive.get(broadcastId);
+    const active = activeBroadcasts.get(broadcastId);
+    const comments = archived?.comments || broadcastCommentsCache.get(broadcastId) || [];
+    res.json({
+      ok: true,
+      broadcastId,
+      session: archived?.session || active || null,
+      comments,
+    });
   });
 
   app.post('/api/live-rooms/broadcasts/:id/reaction', requireAuth, (req, res) => {

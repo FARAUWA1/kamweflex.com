@@ -14,6 +14,7 @@ import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.storage.StorageMetadata
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,6 +23,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
 
 class KamweflexRepository(
     private val context: Context,
@@ -142,6 +146,9 @@ class KamweflexRepository(
 
     private var activeBoundUid: String? = null
     private var activeAdminUid: String? = null
+    private var bootstrapSaveJob: Job? = null
+    private val bootstrapCacheFile: File
+        get() = File(context.filesDir, "kamweflex_bootstrap_cache_v1.json")
     @Volatile private var storageBucketUnavailable = false
     @Volatile private var approvedTracksGeneration = 0L
     @Volatile private var ownTracksGeneration = 0L
@@ -171,9 +178,301 @@ class KamweflexRepository(
     }
 
     fun start() {
+        loadBootstrapCacheSync()
         attachPublicListeners()
         auth.addAuthStateListener(authStateListener)
         auth.currentUser?.let { bindUserListeners(it) }
+    }
+
+    private fun loadBootstrapCacheSync() {
+        runCatching {
+            val file = bootstrapCacheFile
+            if (!file.exists() || file.length() <= 2L) return
+            val root = JSONObject(file.readText())
+            root.optJSONObject("theme")?.let { t ->
+                _themeSettings.value = ThemeSettings(
+                    brandTitle = t.optString("brandTitle", "Kamweflex"),
+                    darkBgColor = t.optString("darkBgColor", "#121212"),
+                    darkCardColor = t.optString("darkCardColor", "#181818"),
+                    lightBgColor = t.optString("lightBgColor", "#F5F6F5"),
+                    primaryAccent = t.optString("primaryAccent", "#1DB954"),
+                    secondaryAccent = t.optString("secondaryAccent", "#FFD000"),
+                    defaultThemeMode = t.optString("defaultThemeMode", "dark"),
+                    allowUserThemeToggle = t.optBoolean("allowUserThemeToggle", true),
+                    announcementText = t.optString("announcementText", _themeSettings.value.announcementText),
+                    announcementEnabled = t.optBoolean("announcementEnabled", true),
+                    announcementSpeed = t.optString("announcementSpeed", "normal"),
+                    announcementTheme = t.optString("announcementTheme", "flame")
+                )
+            }
+            root.optJSONObject("master")?.let { m ->
+                _masterControls.value = MasterControls(
+                    maintenanceMode = m.optBoolean("maintenanceMode", false),
+                    allowUploads = m.optBoolean("allowUploads", true),
+                    allowRegistrations = m.optBoolean("allowRegistrations", true),
+                    allowDownloads = m.optBoolean("allowDownloads", true),
+                    requireTrackApproval = m.optBoolean("requireTrackApproval", true),
+                    announcementText = m.optString("announcementText", _masterControls.value.announcementText),
+                    featuredBannerTitle = m.optString("featuredBannerTitle", _masterControls.value.featuredBannerTitle)
+                )
+            }
+            root.optJSONArray("tracks")?.let { arr ->
+                val restored = mutableListOf<Track>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("id").trim()
+                    val title = o.optString("title").trim()
+                    if (id.isEmpty() || title.isEmpty()) continue
+                    val tr = Track(
+                        id = id,
+                        title = title,
+                        artistName = o.optString("artistName", "Kamweflex Artist"),
+                        featuring = o.optString("featuring"),
+                        producer = o.optString("producer"),
+                        album = o.optString("album"),
+                        genre = o.optString("genre", "Afrobeats"),
+                        year = o.optString("year", "2025"),
+                        coverUrl = o.optString("coverUrl"),
+                        originalCoverUrl = o.optString("originalCoverUrl"),
+                        processedCoverUrl = o.optString("processedCoverUrl"),
+                        audioUrl = o.optString("audioUrl"),
+                        originalAudioUrl = o.optString("originalAudioUrl"),
+                        processedAudioUrl = o.optString("processedAudioUrl"),
+                        videoUrl = o.optString("videoUrl"),
+                        canvasVideoUrl = o.optString("canvasVideoUrl"),
+                        storagePath = o.optString("storagePath"),
+                        coverStoragePath = o.optString("coverStoragePath"),
+                        mediaType = o.optString("mediaType", "audio"),
+                        duration = o.optString("duration", "3:00"),
+                        streams = o.optLong("streams", 0L),
+                        downloads = o.optLong("downloads", 0L),
+                        kmCoinsEarned = o.optDouble("kmCoinsEarned", 0.0),
+                        isPremium = o.optBoolean("isPremium", false),
+                        isFeatured = o.optBoolean("isFeatured", false),
+                        isTrending = o.optBoolean("isTrending", false),
+                        status = o.optString("status", "approved"),
+                        uploaderId = o.optString("uploaderId"),
+                        uploaderName = o.optString("uploaderName", "Kamweflex Artist"),
+                        createdAtMs = o.optLong("createdAtMs", 0L)
+                    )
+                    restored.add(tr)
+                    if (tr.status == "approved") {
+                        approvedTracksCache[tr.id] = tr
+                    }
+                }
+                if (restored.isNotEmpty()) {
+                    _tracks.value = restored.sortedByDescending { it.createdAtMs }
+                    _loadingCatalog.value = false
+                }
+            }
+            root.optJSONArray("recentLives")?.let { arr ->
+                val list = mutableListOf<LiveBroadcastSession>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("id").trim()
+                    if (id.isEmpty()) continue
+                    list.add(
+                        LiveBroadcastSession(
+                            id = id,
+                            roomId = o.optString("roomId", id),
+                            artistId = o.optString("artistId"),
+                            artistName = o.optString("artistName", "Kamweflex Artist"),
+                            artistAvatarUrl = o.optString("artistAvatarUrl"),
+                            title = o.optString("title", "Live Session"),
+                            description = o.optString("description"),
+                            genre = o.optString("category", "Music Showcase"),
+                            category = o.optString("category", "Music Showcase"),
+                            mode = o.optString("mode", "video"),
+                            status = "ended",
+                            viewerCount = o.optInt("viewerCount", 0),
+                            totalLikes = o.optInt("totalLikes", 0),
+                            totalGiftsCoins = o.optDouble("totalGiftsCoins", 0.0),
+                            thumbnailUrl = o.optString("thumbnailUrl"),
+                            startedAtMs = o.optLong("startedAtMs", 0L),
+                            endedAtMs = o.optLong("endedAtMs", 0L),
+                            lastHeartbeatMs = o.optLong("lastHeartbeatMs", 0L),
+                            endedReason = o.optString("endedReason"),
+                            peakViewerCount = o.optInt("peakViewerCount", 0),
+                            isLiveNow = false,
+                            nowPlayingTrackId = o.optString("nowPlayingTrackId"),
+                            nowPlayingTrackTitle = o.optString("nowPlayingTrackTitle"),
+                            nowPlayingArtistName = o.optString("nowPlayingArtistName"),
+                            nowPlayingCoverUrl = o.optString("nowPlayingCoverUrl"),
+                            durationSec = o.optLong("durationSec", 0L),
+                            commentsCount = o.optLong("commentsCount", 0L),
+                            challengesCount = o.optLong("challengesCount", 0L),
+                            guestsCount = o.optLong("guestsCount", 0L),
+                            songRequestsCount = o.optLong("songRequestsCount", 0L)
+                        )
+                    )
+                }
+                if (list.isNotEmpty()) {
+                    _recentLiveBroadcasts.value = list
+                }
+            }
+            root.optJSONArray("socialPosts")?.let { arr ->
+                val list = mutableListOf<SocialPostItem>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("id").trim()
+                    if (id.isEmpty()) continue
+                    list.add(
+                        SocialPostItem(
+                            id = id,
+                            authorId = o.optString("authorId"),
+                            authorName = o.optString("authorName", "Kamweflex Artist"),
+                            authorAvatarUrl = o.optString("authorAvatarUrl"),
+                            authorRole = o.optString("authorRole", "artist"),
+                            authorVerified = o.optBoolean("authorVerified", false),
+                            type = o.optString("type", "post"),
+                            postType = o.optString("postType", "post"),
+                            title = o.optString("title"),
+                            body = o.optString("body"),
+                            mediaUrl = o.optString("mediaUrl"),
+                            trackId = o.optString("trackId"),
+                            trackTitle = o.optString("trackTitle"),
+                            trackArtist = o.optString("trackArtist"),
+                            trackCoverUrl = o.optString("trackCoverUrl"),
+                            likesCount = o.optLong("likesCount", 0L),
+                            commentsCount = o.optLong("commentsCount", 0L),
+                            createdAtMs = o.optLong("createdAtMs", 0L)
+                        )
+                    )
+                }
+                if (list.isNotEmpty()) {
+                    _socialPosts.value = list
+                }
+            }
+        }
+    }
+
+    private fun scheduleBootstrapCacheSave() {
+        bootstrapSaveJob?.cancel()
+        bootstrapSaveJob = scope.launch {
+            delay(850L)
+            runCatching {
+                val root = JSONObject()
+                val t = _themeSettings.value
+                root.put("theme", JSONObject().apply {
+                    put("brandTitle", t.brandTitle)
+                    put("darkBgColor", t.darkBgColor)
+                    put("darkCardColor", t.darkCardColor)
+                    put("lightBgColor", t.lightBgColor)
+                    put("primaryAccent", t.primaryAccent)
+                    put("secondaryAccent", t.secondaryAccent)
+                    put("defaultThemeMode", t.defaultThemeMode)
+                    put("allowUserThemeToggle", t.allowUserThemeToggle)
+                    put("announcementText", t.announcementText)
+                    put("announcementEnabled", t.announcementEnabled)
+                    put("announcementSpeed", t.announcementSpeed)
+                    put("announcementTheme", t.announcementTheme)
+                })
+                val m = _masterControls.value
+                root.put("master", JSONObject().apply {
+                    put("maintenanceMode", m.maintenanceMode)
+                    put("allowUploads", m.allowUploads)
+                    put("allowRegistrations", m.allowRegistrations)
+                    put("allowDownloads", m.allowDownloads)
+                    put("requireTrackApproval", m.requireTrackApproval)
+                    put("announcementText", m.announcementText)
+                    put("featuredBannerTitle", m.featuredBannerTitle)
+                })
+                val trackArr = JSONArray()
+                _tracks.value.filter { it.status == "approved" }.take(140).forEach { tr ->
+                    trackArr.put(JSONObject().apply {
+                        put("id", tr.id)
+                        put("title", tr.title)
+                        put("artistName", tr.artistName)
+                        put("featuring", tr.featuring)
+                        put("producer", tr.producer)
+                        put("album", tr.album)
+                        put("genre", tr.genre)
+                        put("year", tr.year)
+                        put("coverUrl", tr.coverUrl)
+                        put("originalCoverUrl", tr.originalCoverUrl)
+                        put("processedCoverUrl", tr.processedCoverUrl)
+                        put("audioUrl", tr.audioUrl)
+                        put("originalAudioUrl", tr.originalAudioUrl)
+                        put("processedAudioUrl", tr.processedAudioUrl)
+                        put("videoUrl", tr.videoUrl)
+                        put("canvasVideoUrl", tr.canvasVideoUrl)
+                        put("storagePath", tr.storagePath)
+                        put("coverStoragePath", tr.coverStoragePath)
+                        put("mediaType", tr.mediaType)
+                        put("duration", tr.duration)
+                        put("streams", tr.streams)
+                        put("downloads", tr.downloads)
+                        put("kmCoinsEarned", tr.kmCoinsEarned)
+                        put("isPremium", tr.isPremium)
+                        put("isFeatured", tr.isFeatured)
+                        put("isTrending", tr.isTrending)
+                        put("status", tr.status)
+                        put("uploaderId", tr.uploaderId)
+                        put("uploaderName", tr.uploaderName)
+                        put("createdAtMs", tr.createdAtMs)
+                    })
+                }
+                root.put("tracks", trackArr)
+                val recentArr = JSONArray()
+                _recentLiveBroadcasts.value.take(30).forEach { b ->
+                    recentArr.put(JSONObject().apply {
+                        put("id", b.id)
+                        put("roomId", b.roomId)
+                        put("artistId", b.artistId)
+                        put("artistName", b.artistName)
+                        put("artistAvatarUrl", b.artistAvatarUrl)
+                        put("title", b.title)
+                        put("description", b.description)
+                        put("category", b.category)
+                        put("mode", b.mode)
+                        put("viewerCount", b.viewerCount)
+                        put("totalLikes", b.totalLikes)
+                        put("totalGiftsCoins", b.totalGiftsCoins)
+                        put("thumbnailUrl", b.thumbnailUrl)
+                        put("startedAtMs", b.startedAtMs)
+                        put("endedAtMs", b.endedAtMs)
+                        put("lastHeartbeatMs", b.lastHeartbeatMs)
+                        put("endedReason", b.endedReason)
+                        put("peakViewerCount", b.peakViewerCount)
+                        put("nowPlayingTrackId", b.nowPlayingTrackId)
+                        put("nowPlayingTrackTitle", b.nowPlayingTrackTitle)
+                        put("nowPlayingArtistName", b.nowPlayingArtistName)
+                        put("nowPlayingCoverUrl", b.nowPlayingCoverUrl)
+                        put("durationSec", b.durationSec)
+                        put("commentsCount", b.commentsCount)
+                        put("challengesCount", b.challengesCount)
+                        put("guestsCount", b.guestsCount)
+                        put("songRequestsCount", b.songRequestsCount)
+                    })
+                }
+                root.put("recentLives", recentArr)
+                val postsArr = JSONArray()
+                _socialPosts.value.take(30).forEach { p ->
+                    postsArr.put(JSONObject().apply {
+                        put("id", p.id)
+                        put("authorId", p.authorId)
+                        put("authorName", p.authorName)
+                        put("authorAvatarUrl", p.authorAvatarUrl)
+                        put("authorRole", p.authorRole)
+                        put("authorVerified", p.authorVerified)
+                        put("type", p.type)
+                        put("postType", p.postType)
+                        put("title", p.title)
+                        put("body", p.body)
+                        put("mediaUrl", p.mediaUrl)
+                        put("trackId", p.trackId)
+                        put("trackTitle", p.trackTitle)
+                        put("trackArtist", p.trackArtist)
+                        put("trackCoverUrl", p.trackCoverUrl)
+                        put("likesCount", p.likesCount)
+                        put("commentsCount", p.commentsCount)
+                        put("createdAtMs", p.createdAtMs)
+                    })
+                }
+                root.put("socialPosts", postsArr)
+                bootstrapCacheFile.writeText(root.toString())
+            }
+        }
     }
 
     fun stop() {
@@ -215,7 +514,7 @@ class KamweflexRepository(
                     android.util.Log.w("KamweflexCatalog", "Approved tracks listener returned an empty snapshot handle.")
                     return@addSnapshotListener
                 }
-                if (snap.isEmpty && snap.metadata.isFromCache && approvedTracksCache.isEmpty()) {
+                if (snap.isEmpty && snap.metadata.isFromCache && approvedTracksCache.isEmpty() && _tracks.value.isEmpty()) {
                     return@addSnapshotListener
                 }
                 _loadingCatalog.value = false
@@ -307,6 +606,7 @@ class KamweflexRepository(
                     featuredBannerTitle = (map["featuredBannerTitle"] as? String)?.takeIf { it.isNotBlank() }
                         ?: "KAMWEFLEX OFFICIAL SOUNDSTAGE"
                 )
+                scheduleBootstrapCacheSave()
             }
 
         publicRegistrations += db.collection("settings").document("coin-economy")
@@ -347,21 +647,20 @@ class KamweflexRepository(
 
         publicRegistrations += db.collection("liveBroadcasts")
             .whereEqualTo("status", "ended")
-            .orderBy("endedAtMs", Query.Direction.DESCENDING)
-            .limit(250)
+            .limit(80)
             .addSnapshotListener { snap, error ->
-                if (error != null || snap == null) {
-                    if (error != null) _recentLiveBroadcasts.value = emptyList()
+                if (error != null) {
+                    android.util.Log.w("KamweflexLive", "Recent ended broadcasts listener warning", error)
                     return@addSnapshotListener
                 }
-                // Keep the most recently completed session for each artist.
-                // Older sessions remain stored with their saved activity; they are
-                // simply not repeated in the Recent Lives feed.
-                _recentLiveBroadcasts.value = snap.documents
+                if (snap == null) return@addSnapshotListener
+                val incomingEnded = snap.documents
                     .mapNotNull { parseLiveBroadcast(it) }
                     .filter { it.endedAtMs > 0L || it.status == "ended" }
-                    .sortedByDescending { it.endedAtMs }
-                    .distinctBy { it.artistId.ifBlank { it.id } }
+                    .sortedByDescending { if (it.endedAtMs > 0L) it.endedAtMs else it.startedAtMs }
+                    .distinctBy { it.id }
+                _recentLiveBroadcasts.value = incomingEnded
+                scheduleBootstrapCacheSave()
             }
 
         publicRegistrations += db.collection("giftCatalog")
@@ -446,6 +745,7 @@ class KamweflexRepository(
                     )
                 }.sortedByDescending { it.createdAtMs }
                 _socialPosts.value = posts
+                scheduleBootstrapCacheSave()
             }
 
         publicRegistrations += db.collection("userNotifications")
@@ -1374,6 +1674,7 @@ class KamweflexRepository(
             announcementSpeed = annSpeed,
             announcementTheme = annTheme
         )
+        scheduleBootstrapCacheSave()
     }
 
     suspend fun completeVerifiedPaystackDeposit(
@@ -1651,9 +1952,10 @@ class KamweflexRepository(
         liveRoomCommentsReg = db.collection("liveBroadcasts")
             .document(broadcastId)
             .collection("comments")
+            .orderBy("createdAtMs", Query.Direction.DESCENDING)
             .limit(100)
-            .addSnapshotListener { snap, _ ->
-                if (snap == null) return@addSnapshotListener
+            .addSnapshotListener { snap, error ->
+                if (error != null || snap == null) return@addSnapshotListener
                 _activeBroadcastComments.value = snap.documents.mapNotNull { d ->
                     if (d.getBoolean("hiddenByHost") == true) return@mapNotNull null
                     val rawKind = d.getString("kind") ?: "chat"
@@ -1954,6 +2256,30 @@ class KamweflexRepository(
             return Result.failure(IllegalStateException("No active broadcast."))
         }
         val nowMs = System.currentTimeMillis()
+        val existingRoom = _liveBroadcasts.value.firstOrNull { it.id == broadcastId }
+        val startedMs = existingRoom?.startedAtMs?.takeIf { it > 0L } ?: nowMs
+        val durationSec = ((nowMs - startedMs) / 1000L).coerceAtLeast(0L)
+        val commentsCount = maxOf(
+            existingRoom?.commentsCount ?: 0L,
+            _activeBroadcastComments.value.count { it.broadcastId == broadcastId || it.broadcastId.isBlank() }.toLong()
+        )
+        val challengesCount = maxOf(
+            existingRoom?.challengesCount ?: 0L,
+            _activeBroadcastChallenges.value.count { it.broadcastId == broadcastId || it.broadcastId.isBlank() }.toLong()
+        )
+        val guestsCount = maxOf(
+            existingRoom?.guestsCount ?: 0L,
+            _activeBroadcastGuests.value.count { it.status == "on_stage" || it.status == "left" }.toLong()
+        )
+        val songRequestsCount = maxOf(
+            existingRoom?.songRequestsCount ?: 0L,
+            _activeBroadcastSongRequests.value.count { it.broadcastId == broadcastId || it.broadcastId.isBlank() }.toLong()
+        )
+        val peakCount = maxOf(
+            existingRoom?.peakViewerCount ?: 0,
+            existingRoom?.viewerCount ?: 0,
+            _activeBroadcastViewers.value.size
+        )
         return try {
             db.collection("liveBroadcasts").document(broadcastId).update(
                 mapOf(
@@ -1961,11 +2287,173 @@ class KamweflexRepository(
                     "endedAtMs" to nowMs,
                     "endedReason" to reason.take(80),
                     "viewerCount" to 0,
+                    "peakViewerCount" to peakCount,
+                    "durationSec" to durationSec,
+                    "commentsCount" to commentsCount,
+                    "challengesCount" to challengesCount,
+                    "guestsCount" to guestsCount,
+                    "songRequestsCount" to songRequestsCount,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
             _liveBroadcasts.value = _liveBroadcasts.value.filterNot { it.id == broadcastId }
+            if (existingRoom != null) {
+                val endedCopy = existingRoom.copy(
+                    status = "ended",
+                    endedAtMs = nowMs,
+                    endedReason = reason.take(80),
+                    viewerCount = 0,
+                    peakViewerCount = peakCount,
+                    isLiveNow = false,
+                    durationSec = durationSec,
+                    commentsCount = commentsCount,
+                    challengesCount = challengesCount,
+                    guestsCount = guestsCount,
+                    songRequestsCount = songRequestsCount
+                )
+                _recentLiveBroadcasts.value = (listOf(endedCopy) + _recentLiveBroadcasts.value.filterNot { it.id == broadcastId })
+                    .sortedByDescending { if (it.endedAtMs > 0L) it.endedAtMs else it.startedAtMs }
+                scheduleBootstrapCacheSave()
+            }
             Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun fetchRecentLiveActivity(broadcast: LiveBroadcastSession): Result<LiveBroadcastActivityRecap> {
+        if (broadcast.id.isBlank()) {
+            return Result.failure(IllegalArgumentException("Broadcast details unavailable."))
+        }
+        return try {
+            val docRef = db.collection("liveBroadcasts").document(broadcast.id)
+            val parentSnap = runCatching { docRef.get().await() }.getOrNull()
+            val resolvedBroadcast = parentSnap?.let { parseLiveBroadcast(it) } ?: broadcast
+
+            val commentsSnap = runCatching {
+                docRef.collection("comments").orderBy("createdAtMs", Query.Direction.ASCENDING).limit(120).get().await()
+            }.getOrNull() ?: runCatching {
+                docRef.collection("comments").limit(120).get().await()
+            }.getOrNull()
+
+            val comments = commentsSnap?.documents?.mapNotNull { d ->
+                if (d.getBoolean("hiddenByHost") == true) return@mapNotNull null
+                val rawKind = d.getString("kind") ?: "chat"
+                val normalizedType = if (rawKind == "comment") "chat" else rawKind
+                LiveBroadcastComment(
+                    id = d.id,
+                    broadcastId = broadcast.id,
+                    userId = d.getString("senderId") ?: "",
+                    userName = d.getString("senderName") ?: "Listener",
+                    avatarUrl = resolveKamweflexUrl(d.getString("senderAvatarUrl")),
+                    role = d.getString("senderRole") ?: "listener",
+                    type = normalizedType,
+                    text = d.getString("body") ?: "",
+                    giftId = d.getString("giftId") ?: "",
+                    giftName = d.getString("giftName") ?: "",
+                    giftIcon = d.getString("giftEmoji") ?: "",
+                    giftCoins = d.getDouble("giftCoins") ?: 0.0,
+                    recipientUid = d.getString("recipientUid") ?: "",
+                    recipientName = d.getString("recipientName") ?: "",
+                    pinned = d.getBoolean("isPinned") ?: false,
+                    createdAtMs = d.getLong("createdAtMs") ?: 0L
+                )
+            }?.sortedBy { it.createdAtMs } ?: emptyList()
+
+            val viewersSnap = runCatching { docRef.collection("viewers").limit(100).get().await() }.getOrNull()
+            val viewers = viewersSnap?.documents?.mapNotNull { d ->
+                val uid = d.getString("uid") ?: d.id
+                LiveBroadcastViewer(
+                    uid = uid,
+                    broadcastId = broadcast.id,
+                    displayName = d.getString("displayName") ?: "Listener",
+                    avatarUrl = resolveKamweflexUrl(d.getString("avatarUrl")),
+                    role = d.getString("role") ?: "listener",
+                    joinedAtMs = d.getLong("joinedAtMs") ?: 0L,
+                    lastSeenMs = d.getLong("lastSeenMs") ?: 0L
+                )
+            }?.sortedByDescending { it.joinedAtMs } ?: emptyList()
+
+            val guestsSnap = runCatching { docRef.collection("guests").limit(40).get().await() }.getOrNull()
+            val guests = guestsSnap?.documents?.mapNotNull { d ->
+                val status = d.getString("status") ?: return@mapNotNull null
+                LiveStageGuest(
+                    uid = d.getString("uid") ?: d.id,
+                    broadcastId = broadcast.id,
+                    displayName = d.getString("displayName") ?: "Guest",
+                    avatarUrl = resolveKamweflexUrl(d.getString("avatarUrl")),
+                    role = d.getString("role") ?: "listener",
+                    status = status,
+                    seatIndex = safeLong(d, "seatIndex", 1L).toInt().coerceIn(0, 3),
+                    cameraEnabled = d.getBoolean("cameraEnabled") ?: true,
+                    micMuted = d.getBoolean("micMuted") ?: false,
+                    cheersCount = safeLong(d, "cheersCount", 0L),
+                    joinedAtMs = safeLong(d, "joinedAtMs", 0L)
+                )
+            }?.sortedWith(compareBy<LiveStageGuest> { it.seatIndex }.thenBy { it.joinedAtMs }) ?: emptyList()
+
+            val challengesSnap = runCatching { docRef.collection("challenges").limit(30).get().await() }.getOrNull()
+            val challenges = challengesSnap?.documents?.mapNotNull { d ->
+                val title = d.getString("title") ?: return@mapNotNull null
+                @Suppress("UNCHECKED_CAST")
+                val uids = (d.get("contestantUids") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
+                @Suppress("UNCHECKED_CAST")
+                val names = (d.get("contestantNames") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
+                @Suppress("UNCHECKED_CAST")
+                val rawVotes = (d.get("contestantVotes") as? Map<*, *>)
+                    ?.mapNotNull { (k, v) ->
+                        val ks = k?.toString()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                        val vi = (v as? Number)?.toInt() ?: 0
+                        ks to vi
+                    }?.toMap() ?: emptyMap()
+                LiveMusicChallenge(
+                    id = d.id,
+                    broadcastId = broadcast.id,
+                    creatorId = d.getString("creatorId") ?: "",
+                    creatorName = d.getString("creatorName") ?: "",
+                    title = title,
+                    category = d.getString("category") ?: "Freestyle",
+                    status = d.getString("status") ?: "active",
+                    giftId = d.getString("giftId") ?: "",
+                    giftName = d.getString("giftName") ?: "",
+                    giftEmoji = d.getString("giftEmoji") ?: "🎁",
+                    prizeCoins = safeDouble(d, "prizeCoins", 0.0),
+                    contestantUids = uids,
+                    contestantNames = names,
+                    contestantVotes = rawVotes,
+                    winnerUid = d.getString("winnerUid") ?: "",
+                    winnerName = d.getString("winnerName") ?: "",
+                    createdAtMs = safeLong(d, "createdAtMs", 0L),
+                    completedAtMs = safeLong(d, "completedAtMs", 0L)
+                )
+            }?.sortedByDescending { it.createdAtMs } ?: emptyList()
+
+            val requestsSnap = runCatching { docRef.collection("songRequests").limit(40).get().await() }.getOrNull()
+            val songRequests = requestsSnap?.documents?.mapNotNull { d ->
+                val trackTitle = d.getString("trackTitle") ?: return@mapNotNull null
+                LiveSongRequest(
+                    id = d.id,
+                    broadcastId = broadcast.id,
+                    requesterUid = d.getString("requesterUid") ?: "",
+                    requesterName = d.getString("requesterName") ?: "Fan",
+                    trackId = d.getString("trackId") ?: "",
+                    trackTitle = trackTitle,
+                    artistName = d.getString("artistName") ?: "",
+                    status = d.getString("status") ?: "pending",
+                    createdAtMs = safeLong(d, "createdAtMs", 0L)
+                )
+            }?.sortedByDescending { it.createdAtMs } ?: emptyList()
+
+            Result.success(
+                LiveBroadcastActivityRecap(
+                    broadcast = resolvedBroadcast,
+                    comments = comments,
+                    viewers = viewers,
+                    guests = guests,
+                    challenges = challenges,
+                    songRequests = songRequests
+                )
+            )
         } catch (t: Throwable) {
             Result.failure(t)
         }
@@ -2008,24 +2496,49 @@ class KamweflexRepository(
 
     suspend fun sendLiveComment(broadcast: LiveBroadcastSession, text: String): Result<Unit> {
         val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in to chat in Live TV."))
-        val prof = _currentProfile.value ?: return Result.failure(IllegalStateException("Profile loading."))
+        if (broadcast.blockedUserIds.contains(user.uid) || broadcast.mutedUserIds.contains(user.uid)) {
+            return Result.failure(IllegalStateException("You are muted or blocked from commenting in this broadcast."))
+        }
         val clean = text.trim().take(500)
         if (clean.isEmpty()) return Result.failure(IllegalArgumentException("Enter a message."))
-        val cId = "c_${System.currentTimeMillis()}_${user.uid.take(6)}"
-        val safeRole = prof.role.takeIf { it in listOf("listener", "artist", "admin") } ?: "listener"
+        val prof = ensureAndGetProfile(user)
+        val senderName = prof?.effectiveName?.trim()?.ifBlank { null }
+            ?: user.displayName?.trim()?.ifBlank { null }
+            ?: user.email?.substringBefore("@")?.trim()?.ifBlank { null }
+            ?: "Listener"
+        val senderAvatar = prof?.avatarUrl?.takeIf { it.isNotBlank() }
+            ?: user.photoUrl?.toString().orEmpty()
+        val safeRole = (prof?.role ?: if (user.email.equals(SUPER_ADMIN_EMAIL, ignoreCase = true)) "admin" else "listener")
+            .takeIf { it in listOf("listener", "artist", "admin") } ?: "listener"
+        val nowMs = System.currentTimeMillis()
+        val cId = "c_${nowMs}_${user.uid.take(6)}"
+        val optimistic = LiveBroadcastComment(
+            id = cId,
+            broadcastId = broadcast.id,
+            userId = user.uid,
+            userName = senderName.take(120),
+            avatarUrl = resolveKamweflexUrl(senderAvatar),
+            role = safeRole,
+            type = "chat",
+            text = clean,
+            createdAtMs = nowMs
+        )
+        _activeBroadcastComments.value = (_activeBroadcastComments.value.filterNot { it.id == cId } + optimistic)
+            .sortedBy { it.createdAtMs }
+
         val docPayload = mutableMapOf<String, Any>(
             "id" to cId,
             "broadcastId" to broadcast.id,
             "senderId" to user.uid,
-            "senderName" to prof.effectiveName.ifBlank { "Listener" }.take(120),
+            "senderName" to senderName.take(120),
             "senderRole" to safeRole,
             "kind" to "chat",
             "body" to clean,
-            "createdAtMs" to System.currentTimeMillis(),
+            "createdAtMs" to nowMs,
             "createdAt" to FieldValue.serverTimestamp()
         )
-        if (prof.avatarUrl.isNotBlank()) {
-            docPayload["senderAvatarUrl"] = prof.avatarUrl.take(500)
+        if (senderAvatar.isNotBlank()) {
+            docPayload["senderAvatarUrl"] = senderAvatar.take(500)
         }
         return try {
             db.collection("liveBroadcasts").document(broadcast.id)
@@ -2034,14 +2547,16 @@ class KamweflexRepository(
             scope.launch {
                 apiClient.publishLiveBroadcastComment(
                     broadcast.id,
-                    prof.effectiveName,
-                    prof.avatarUrl,
+                    cId,
+                    senderName,
+                    senderAvatar,
                     safeRole,
                     clean
                 )
             }
             Result.success(Unit)
         } catch (t: Throwable) {
+            _activeBroadcastComments.value = _activeBroadcastComments.value.filterNot { it.id == cId }
             Result.failure(t)
         }
     }
@@ -2164,6 +2679,7 @@ class KamweflexRepository(
             scope.launch {
                 apiClient.publishLiveBroadcastComment(
                     broadcast.id,
+                    cId,
                     prof.effectiveName,
                     prof.avatarUrl,
                     safeRole,
@@ -3103,13 +3619,14 @@ class KamweflexRepository(
         )
     }
 
-    suspend fun sendLiveHeartTap(broadcastId: String): Boolean {
+    suspend fun sendLiveHeartTap(broadcastId: String, count: Long = 1L): Boolean {
+        val incrementBy = count.coerceIn(1L, 500L)
         if (broadcastId.isBlank() || auth.currentUser == null) return false
         return try {
             db.collection("liveBroadcasts").document(broadcastId)
                 .update(
                     mapOf(
-                        "totalLikes" to FieldValue.increment(1L),
+                        "totalLikes" to FieldValue.increment(incrementBy),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -3925,6 +4442,7 @@ class KamweflexRepository(
         ownTracksCache.values.forEach { merged[it.id] = it }
         adminTracksCache.values.forEach { merged[it.id] = it }
         _tracks.value = merged.values.sortedByDescending { it.createdAtMs }
+        scheduleBootstrapCacheSave()
     }
 
     private fun rebuildMergedLyrics() {
@@ -4152,7 +4670,12 @@ class KamweflexRepository(
             nowPlayingStartedAtMs = safeLong(doc, "nowPlayingStartedAtMs", 0L),
             nowPlayingPaused = doc.getBoolean("nowPlayingPaused") ?: false,
             activeChallengeId = doc.getString("activeChallengeId") ?: "",
-            maxStageGuests = safeLong(doc, "maxStageGuests", 3L).toInt().coerceIn(1, 3)
+            maxStageGuests = safeLong(doc, "maxStageGuests", 3L).toInt().coerceIn(1, 3),
+            durationSec = safeLong(doc, "durationSec", 0L),
+            commentsCount = safeLong(doc, "commentsCount", 0L),
+            challengesCount = safeLong(doc, "challengesCount", 0L),
+            guestsCount = safeLong(doc, "guestsCount", 0L),
+            songRequestsCount = safeLong(doc, "songRequestsCount", 0L)
         )
     }
 

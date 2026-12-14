@@ -342,26 +342,34 @@ class KamweflexApiClient(
 
     suspend fun publishLiveBroadcastComment(
         broadcastId: String,
+        commentId: String,
         userName: String,
         avatarUrl: String,
         role: String,
         text: String,
         gift: GiftCatalogItem? = null
     ): Boolean {
+        val kind = if (gift != null) "gift" else "chat"
         val payload = JSONObject().apply {
+            if (commentId.isNotBlank()) put("id", commentId)
+            put("senderName", userName)
+            put("senderAvatarUrl", avatarUrl)
+            put("senderRole", role)
+            put("kind", kind)
+            put("body", text)
             put("userName", userName)
             put("avatarUrl", avatarUrl)
             put("role", role)
-            put("type", if (gift != null) "gift" else "comment")
+            put("type", kind)
             put("text", text)
             if (gift != null) {
                 put("giftId", gift.id)
                 put("giftName", gift.name)
-                put("giftIcon", gift.iconEmoji)
+                put("giftEmoji", gift.iconEmoji)
                 put("giftCoins", gift.priceCoins)
             }
         }
-        val resp = authorizedJsonPost("/api/live-rooms/broadcasts/$broadcastId/comments", payload)
+        val resp = authorizedJsonPost("/api/live-rooms/broadcasts/$broadcastId/comment", payload)
         return resp?.optBoolean("ok", false) == true
     }
 

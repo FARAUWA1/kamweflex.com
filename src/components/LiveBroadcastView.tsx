@@ -10,12 +10,15 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
   Coins,
   Eye,
   Filter,
   Flag,
   Gift,
   Heart,
+  History,
+  Loader2,
   LogOut,
   Maximize2,
   MessageCircle,
@@ -23,6 +26,7 @@ import {
   MicOff,
   Minimize2,
   MoreHorizontal,
+  Music2,
   Pin,
   PinOff,
   Radio,
@@ -30,7 +34,9 @@ import {
   Send,
   Share2,
   ShieldAlert,
+  Sparkles,
   SwitchCamera,
+  Trophy,
   UserCheck,
   UserPlus,
   Users,
@@ -56,6 +62,7 @@ import {
   ActivePageView,
   GiftCatalogItem,
   GiftCategory,
+  LiveBroadcastActivityRecap,
   LiveBroadcastCategory,
   LiveBroadcastComment,
   LiveBroadcastSession,
@@ -102,7 +109,40 @@ interface LiveMusicChallengeRecord {
   voterSelections: Record<string, string>;
 }
 
-type LiveFeedTab = 'for_you' | 'following' | 'popular';
+type LiveFeedTab = 'for_you' | 'following' | 'popular' | 'recent';
+
+interface StageFloatingHeart {
+  id: string;
+  x: number;
+  y: number;
+  color: string;
+  drift: number;
+  rot: number;
+  scale: number;
+}
+
+const TIKTOK_HEART_COLORS = [
+  '#FE2C55',
+  '#FF4D6D',
+  '#FF758F',
+  '#1DB954',
+  '#FFD000',
+  '#25F4EE',
+];
+
+function formatEndedTimestamp(epochMs?: number): string {
+  if (!epochMs || epochMs <= 0) return 'Recently ended';
+  try {
+    return new Date(epochMs).toLocaleString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+  } catch {
+    return 'Recently ended';
+  }
+}
 
 const BLOCKED_CREATORS_STORAGE_KEY = 'kfx_blocked_broadcasters_v1';
 
@@ -144,6 +184,7 @@ export const LiveBroadcastView: React.FC = () => {
     isAdmin,
     setActivePage,
     liveBroadcasts,
+    inactiveLiveBroadcasts,
     activeLiveBroadcast,
     isBroadcastingLive,
     broadcastConnectionStatus,
@@ -177,6 +218,7 @@ export const LiveBroadcastView: React.FC = () => {
     pinBroadcastComment,
     moderateBroadcastViewer,
     sendBroadcastReaction,
+    loadRecentLiveActivityRecap,
     reportLiveBroadcast,
     giftSyncRoomCoins,
     refreshLiveSessions,
@@ -236,36 +278,76 @@ export const LiveBroadcastView: React.FC = () => {
   const [reportReason, setReportReason] = useState(REPORT_REASONS[0]);
   const [reportDetails, setReportDetails] = useState('');
   const [submittingReport, setSubmittingReport] = useState(false);
-  const [stageTapHearts, setStageTapHearts] = useState<Array<{ id: string; x: number; y: number }>>(
-    []
-  );
-  const lastStageTapRef = useRef<number>(0);
+  const [stageTapHearts, setStageTapHearts] = useState<StageFloatingHeart[]>([]);
+  const stagePointerDownRef = useRef<{ x: number; y: number } | null>(null);
   const [activeChallenges, setActiveChallenges] = useState<LiveMusicChallengeRecord[]>([]);
   const [votingChallengeId, setVotingChallengeId] = useState<string | null>(null);
+  const [recentRecapTarget, setRecentRecapTarget] = useState<LiveBroadcastSession | null>(null);
+  const [recentRecapData, setRecentRecapData] = useState<LiveBroadcastActivityRecap | null>(null);
+  const [recentRecapLoading, setRecentRecapLoading] = useState(false);
+
+  const handleStagePointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    stagePointerDownRef.current = { x: e.clientX, y: e.clientY };
+  }, []);
 
   const handleStageTap = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
-      const now = Date.now();
-      if (now - lastStageTapRef.current < 320) {
-        lastStageTapRef.current = 0;
-        const rect = e.currentTarget.getBoundingClientRect();
-        const x = e.clientX - rect.left;
-        const y = e.clientY - rect.top;
-        const id = `th_${now}_${Math.random().toString(36).slice(2, 6)}`;
-        setStageTapHearts((prev) => [...prev.slice(-8), { id, x, y }]);
-        window.setTimeout(() => {
-          setStageTapHearts((prev) => prev.filter((item) => item.id !== id));
-        }, 950);
-        if (!firebaseUser) {
-          setShowAuthModal(true);
+      const targetEl = e.target as HTMLElement | null;
+      if (
+        targetEl?.closest(
+          'button, a, input, textarea, select, form, [role="button"], [data-live-interactive="true"]'
+        )
+      ) {
+        return;
+      }
+      const down = stagePointerDownRef.current;
+      stagePointerDownRef.current = null;
+      if (down) {
+        const dx = e.clientX - down.x;
+        const dy = e.clientY - down.y;
+        if (Math.hypot(dx, dy) > 14) {
           return;
         }
+      }
+      const rect = e.currentTarget.getBoundingClientRect();
+      const baseX = Math.max(24, Math.min(rect.width - 24, e.clientX - rect.left));
+      const baseY = Math.max(24, Math.min(rect.height - 24, e.clientY - rect.top));
+      const now = Date.now();
+      const burstCount = 2;
+      const newHearts: StageFloatingHeart[] = Array.from({ length: burstCount }, (_, i) => ({
+        id: `th_${now}_${i}_${Math.random().toString(36).slice(2, 6)}`,
+        x: baseX + (i === 0 ? 0 : (Math.random() - 0.5) * 28),
+        y: baseY + (i === 0 ? 0 : (Math.random() - 0.5) * 18),
+        color: TIKTOK_HEART_COLORS[Math.floor(Math.random() * TIKTOK_HEART_COLORS.length)],
+        drift: Math.round((Math.random() - 0.5) * 34),
+        rot: Math.round((Math.random() - 0.5) * 32),
+        scale: i === 0 ? 1.08 : 0.82 + Math.random() * 0.25,
+      }));
+      setStageTapHearts((prev) => [...prev.slice(-18), ...newHearts]);
+      const createdIds = new Set(newHearts.map((h) => h.id));
+      window.setTimeout(() => {
+        setStageTapHearts((prev) => prev.filter((item) => !createdIds.has(item.id)));
+      }, 1000);
+      if (firebaseUser) {
         sendBroadcastReaction('❤️');
-      } else {
-        lastStageTapRef.current = now;
       }
     },
-    [firebaseUser, sendBroadcastReaction, setShowAuthModal]
+    [firebaseUser, sendBroadcastReaction]
+  );
+
+  const handleOpenRecentActivity = useCallback(
+    async (broadcast: LiveBroadcastSession) => {
+      setRecentRecapTarget(broadcast);
+      setRecentRecapData(null);
+      setRecentRecapLoading(true);
+      try {
+        const recap = await loadRecentLiveActivityRecap(broadcast);
+        setRecentRecapData(recap);
+      } finally {
+        setRecentRecapLoading(false);
+      }
+    },
+    [loadRecentLiveActivityRecap]
   );
 
   const feedContainerRef = useRef<HTMLDivElement | null>(null);
@@ -304,6 +386,18 @@ export const LiveBroadcastView: React.FC = () => {
     }
     return list;
   }, [liveBroadcasts, blockedCreatorIds, selectedCategory, feedTab, followingIds]);
+
+  const filteredRecentBroadcasts = useMemo(() => {
+    const blockedSet = new Set(blockedCreatorIds);
+    return inactiveLiveBroadcasts
+      .filter((b) => !blockedSet.has(b.artistId))
+      .filter((b) => (selectedCategory === 'All' ? true : b.category === selectedCategory))
+      .slice()
+      .sort(
+        (a, b) =>
+          (b.endedAtMs || b.startedAtMs || 0) - (a.endedAtMs || a.startedAtMs || 0)
+      );
+  }, [inactiveLiveBroadcasts, blockedCreatorIds, selectedCategory]);
 
   // Refresh live broadcasts snapshot cleanly whenever entering Live TV feed
   useEffect(() => {
@@ -673,6 +767,10 @@ export const LiveBroadcastView: React.FC = () => {
 
   // Register back overlays cleanly
   useRegisterBackOverlay('broadcast_summary_modal', Boolean(lastBroadcastSummary), clearLastBroadcastSummary, 95);
+  useRegisterBackOverlay('broadcast_recent_activity_modal', Boolean(recentRecapTarget), () => {
+    setRecentRecapTarget(null);
+    setRecentRecapData(null);
+  }, 91);
   useRegisterBackOverlay('broadcast_report_sheet', Boolean(reportTarget), () => setReportTarget(null), 92);
   useRegisterBackOverlay('broadcast_more_sheet', Boolean(moreActionsBroadcast), () => setMoreActionsBroadcast(null), 90);
   useRegisterBackOverlay('broadcast_profile_sheet', Boolean(profileSheetBroadcast), () => setProfileSheetBroadcast(null), 89);
@@ -1192,7 +1290,11 @@ export const LiveBroadcastView: React.FC = () => {
 @media (prefers-reduced-motion: reduce) { .kfx-live-room-motion, .kfx-live-stage-frame, .kfx-live-heart-burst { animation: none !important; } }
 `}</style>
         <div className="pointer-events-none absolute inset-0 z-0 bg-[radial-gradient(ellipse_at_50%_15%,rgba(57,255,20,0.10),transparent_55%)]" aria-hidden="true" />
-        <div className="kfx-live-stage-frame relative w-full h-full sm:h-full sm:max-h-[94dvh] sm:w-auto sm:aspect-[9/16] sm:max-w-[460px] sm:rounded-3xl overflow-hidden bg-zinc-950 sm:border sm:border-white/15 shadow-2xl flex flex-col justify-between">
+        <div
+          onPointerDown={handleStagePointerDown}
+          onClick={handleStageTap}
+          className="kfx-live-stage-frame relative w-full h-full sm:h-full sm:max-h-[94dvh] sm:w-auto sm:aspect-[9/16] sm:max-w-[460px] sm:rounded-3xl overflow-hidden bg-zinc-950 sm:border sm:border-white/15 shadow-2xl flex flex-col justify-between select-none"
+        >
           {/* Host Camera Feed (Portrait Stage — Wide Fit preserves head & shoulders) */}
           <div className="absolute inset-0 bg-black flex items-center justify-center">
             {localBroadcastStream &&
@@ -1223,6 +1325,27 @@ export const LiveBroadcastView: React.FC = () => {
           </div>
 
           <LiveGiftCelebrationOverlay celebration={activeGiftCelebration} />
+
+          {stageTapHearts.map((heart) => (
+            <div
+              key={heart.id}
+              aria-hidden="true"
+              style={
+                {
+                  left: heart.x,
+                  top: heart.y,
+                  color: heart.color,
+                  filter: `drop-shadow(0 0 18px ${heart.color})`,
+                  '--kfx-heart-drift': `${heart.drift}px`,
+                  '--kfx-heart-rot': `${heart.rot}deg`,
+                  '--kfx-heart-scale': heart.scale,
+                } as React.CSSProperties
+              }
+              className="kfx-double-tap-heart pointer-events-none absolute z-35"
+            >
+              <Heart className="w-14 h-14 fill-current" />
+            </div>
+          ))}
 
           {/* Floating Emoji Reactions (Host Stage) */}
           <div
@@ -1452,7 +1575,11 @@ export const LiveBroadcastView: React.FC = () => {
               )}
             </div>
 
-            <form onSubmit={handleSendCommentSubmit} className="flex items-center gap-2">
+            <form
+              onSubmit={handleSendCommentSubmit}
+              data-live-interactive="true"
+              className="flex items-center gap-2"
+            >
               <input
                 type="text"
                 value={commentInput}
@@ -1466,7 +1593,11 @@ export const LiveBroadcastView: React.FC = () => {
                 aria-label="Send Live Comment"
                 className="kfx-live-control kfx-neon-btn min-h-[44px] min-w-[44px] rounded-full bg-gradient-to-r from-[#1DB954] to-[#1ED760] hover:brightness-105 text-[#050505] flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-45"
               >
-                <Send className="w-4 h-4" />
+                {sendingComment ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Send className="w-4 h-4" />
+                )}
               </button>
             </form>
           </div>
@@ -1656,6 +1787,7 @@ export const LiveBroadcastView: React.FC = () => {
                 { id: 'for_you', label: 'For You' },
                 { id: 'following', label: 'Following' },
                 { id: 'popular', label: 'Popular' },
+                { id: 'recent', label: `Recent Lives${filteredRecentBroadcasts.length > 0 ? ` (${filteredRecentBroadcasts.length})` : ''}` },
               ] as const
             ).map((tab) => {
               const active = feedTab === tab.id;
@@ -1774,8 +1906,141 @@ export const LiveBroadcastView: React.FC = () => {
         </div>
       )}
 
-      {/* Main Snap-Scrolling Active Live Feed */}
-      {feedStreams.length === 0 ? (
+      {/* Main Feed: Recent Lives Archive OR Snap-Scrolling Active Live Feed */}
+      {feedTab === 'recent' ? (
+        <div className="h-[100dvh] w-full overflow-y-auto pt-28 sm:pt-24 pb-20 px-4 sm:px-6">
+          <div className="max-w-5xl mx-auto space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h1 className="font-display text-xl sm:text-2xl font-extrabold text-white flex items-center gap-2">
+                  <History className="w-5 h-5 text-[#1DB954]" />
+                  <span>Recent Lives Archive</span>
+                </h1>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  Every ended live broadcast is archived with its duration, hearts, gifts, challenges, co-hosts, and chat feed.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleRefreshDiscovery()}
+                className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-extrabold text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${refreshingList ? 'animate-spin' : ''}`} />
+                <span>Refresh Archive</span>
+              </button>
+            </div>
+
+            {filteredRecentBroadcasts.length === 0 ? (
+              <div className="rounded-3xl bg-zinc-950/90 border border-zinc-800 p-8 text-center space-y-3 shadow-2xl">
+                <div className="w-14 h-14 rounded-2xl bg-[#1DB954]/15 border border-[#1DB954]/30 text-[#1DB954] mx-auto flex items-center justify-center">
+                  <History className="w-7 h-7" />
+                </div>
+                <div className="font-display text-lg font-extrabold text-white">
+                  No Recent Lives Recorded Yet
+                </div>
+                <p className="text-xs sm:text-sm text-zinc-400 max-w-md mx-auto">
+                  When an artist opens and closes a live stream, its complete broadcast recap and saved room activity will appear right here.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {filteredRecentBroadcasts.map((recent) => (
+                  <button
+                    key={recent.id}
+                    type="button"
+                    onClick={() => void handleOpenRecentActivity(recent)}
+                    className="group text-left rounded-3xl bg-[#181818] hover:bg-[#202020] border border-[#282828] hover:border-[#1DB954]/60 p-4 space-y-3 transition shadow-xl cursor-pointer flex flex-col justify-between"
+                  >
+                    <div className="space-y-3">
+                      <div className="flex items-start justify-between gap-2.5">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <ResilientImage
+                            src={recent.artistAvatarUrl}
+                            kind="avatar"
+                            alt={recent.artistName}
+                            className="w-11 h-11 rounded-full object-cover border border-[#1DB954]/60 shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <div className="text-sm font-extrabold text-white truncate">
+                              {recent.artistName}
+                            </div>
+                            <div className="text-[11px] text-zinc-400 truncate">
+                              {formatEndedTimestamp(recent.endedAtMs || recent.startedAtMs)}
+                            </div>
+                          </div>
+                        </div>
+                        <span className="px-2.5 py-1 rounded-full bg-zinc-800 border border-zinc-700 text-[10px] font-extrabold uppercase text-zinc-300 shrink-0">
+                          Ended
+                        </span>
+                      </div>
+
+                      <div>
+                        <div className="text-sm font-extrabold text-white line-clamp-2 group-hover:text-[#1DB954] transition">
+                          {recent.title}
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-400">
+                          <span className="px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-emerald-300 font-bold">
+                            {recent.category || 'Music Showcase'}
+                          </span>
+                          <span className="inline-flex items-center gap-1 font-mono-num">
+                            <Clock className="w-3 h-3" />
+                            {formatDurationClock(
+                              recent.durationSec ||
+                                (recent.endedAtMs && recent.startedAtMs
+                                  ? Math.max(1, Math.floor((recent.endedAtMs - recent.startedAtMs) / 1000))
+                                  : 0)
+                            )}
+                          </span>
+                        </div>
+                      </div>
+
+                      {recent.nowPlayingTrackTitle && (
+                        <div className="px-2.5 py-1.5 rounded-xl bg-black/40 border border-white/10 text-[11px] text-zinc-300 flex items-center gap-1.5 truncate">
+                          <Music2 className="w-3.5 h-3.5 text-[#1DB954] shrink-0" />
+                          <span className="truncate">{recent.nowPlayingTrackTitle}</span>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="pt-2 border-t border-white/10 space-y-2.5">
+                      <div className="grid grid-cols-4 gap-1.5 text-center text-[11px] font-mono-num">
+                        <div className="px-2 py-1.5 rounded-xl bg-black/40">
+                          <div className="text-zinc-400 text-[10px]">Peak</div>
+                          <div className="font-extrabold text-cyan-300">
+                            {Math.max(recent.peakViewerCount || 0, recent.viewerCount || 0).toLocaleString()}
+                          </div>
+                        </div>
+                        <div className="px-2 py-1.5 rounded-xl bg-black/40">
+                          <div className="text-zinc-400 text-[10px]">Hearts</div>
+                          <div className="font-extrabold text-rose-400">
+                            {(recent.totalLikes || 0).toLocaleString()}
+                          </div>
+                        </div>
+                        <div className="px-2 py-1.5 rounded-xl bg-black/40">
+                          <div className="text-zinc-400 text-[10px]">Coins</div>
+                          <div className="font-extrabold text-[#FFD000]">
+                            {(recent.totalGiftsCoins || 0).toLocaleString()}
+                          </div>
+                        </div>
+                        <div className="px-2 py-1.5 rounded-xl bg-black/40">
+                          <div className="text-zinc-400 text-[10px]">Chat</div>
+                          <div className="font-extrabold text-emerald-300">
+                            {(recent.commentsCount || 0).toLocaleString()}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="w-full min-h-[38px] rounded-xl bg-[#1DB954]/15 group-hover:bg-[#1DB954] border border-[#1DB954]/40 text-[#1DB954] group-hover:text-black text-xs font-extrabold flex items-center justify-center gap-1.5 transition">
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>View Saved Live Activity</span>
+                      </div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : feedStreams.length === 0 ? (
         <div className="h-[100dvh] w-full overflow-y-auto pt-28 sm:pt-24 pb-16 px-4 sm:px-6 flex items-center justify-center">
           <div className="w-full max-w-2xl mx-auto">
             <div className="rounded-3xl bg-zinc-950/90 border border-zinc-800 p-7 text-center space-y-4 shadow-2xl">
@@ -1805,6 +2070,16 @@ export const LiveBroadcastView: React.FC = () => {
                     className="min-h-[44px] px-4 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-extrabold text-white cursor-pointer"
                   >
                     Show For You Feed
+                  </button>
+                )}
+                {filteredRecentBroadcasts.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setFeedTab('recent')}
+                    className="min-h-[44px] px-4 py-2 rounded-xl bg-zinc-900 border border-[#1DB954]/50 text-xs font-extrabold text-[#1DB954] inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <History className="w-4 h-4" />
+                    <span>View Recent Lives ({filteredRecentBroadcasts.length})</span>
                   </button>
                 )}
                 {blockedCreatorIds.length > 0 && (
@@ -1862,13 +2137,14 @@ export const LiveBroadcastView: React.FC = () => {
                   className="hidden sm:block absolute inset-0 bg-gradient-to-b from-[#181818] via-[#121212] to-black opacity-95"
                 />
 
-                {/* Portrait 9:16 Stage Frame (Double-tap video backdrop for Heart Burst) */}
-                <div className="relative w-full h-full sm:h-[94dvh] sm:w-auto sm:aspect-[9/16] sm:max-w-[460px] sm:rounded-3xl overflow-hidden bg-[#121212] sm:border sm:border-[#282828] shadow-2xl flex flex-col justify-between">
+                {/* Portrait 9:16 Stage Frame (Tap anywhere on stage for TikTok Floating Heart Burst) */}
+                <div
+                  onPointerDown={isActiveSlide ? handleStagePointerDown : undefined}
+                  onClick={isActiveSlide ? handleStageTap : undefined}
+                  className="relative w-full h-full sm:h-[94dvh] sm:w-auto sm:aspect-[9/16] sm:max-w-[460px] sm:rounded-3xl overflow-hidden bg-[#121212] sm:border sm:border-[#282828] shadow-2xl flex flex-col justify-between"
+                >
                   {/* Video / Signed-Out Poster / Connecting Backdrop */}
-                  <div
-                    onClick={isActiveSlide ? handleStageTap : undefined}
-                    className="absolute inset-0 bg-[#121212] flex items-center justify-center"
-                  >
+                  <div className="absolute inset-0 bg-[#121212] flex items-center justify-center">
                     {!firebaseUser ? (
                       /* Signed-Out Guest Poster — zero 401 API calls */
                       <div className="relative w-full h-full flex flex-col items-center justify-center p-6 text-center bg-gradient-to-b from-[#242424] via-[#181818] to-[#121212]">
@@ -1973,10 +2249,20 @@ export const LiveBroadcastView: React.FC = () => {
                       <div
                         key={heart.id}
                         aria-hidden="true"
-                        style={{ left: heart.x, top: heart.y }}
-                        className="kfx-double-tap-heart kfx-live-heart-burst pointer-events-none absolute z-30 text-rose-500 drop-shadow-[0_0_18px_rgba(244,63,94,0.85)]"
+                        style={
+                          {
+                            left: heart.x,
+                            top: heart.y,
+                            color: heart.color,
+                            filter: `drop-shadow(0 0 18px ${heart.color})`,
+                            '--kfx-heart-drift': `${heart.drift}px`,
+                            '--kfx-heart-rot': `${heart.rot}deg`,
+                            '--kfx-heart-scale': heart.scale,
+                          } as React.CSSProperties
+                        }
+                        className="kfx-double-tap-heart pointer-events-none absolute z-35"
                       >
-                        <Heart className="w-16 h-16 fill-current" />
+                        <Heart className="w-14 h-14 fill-current" />
                       </div>
                     ))}
 
@@ -2224,14 +2510,15 @@ export const LiveBroadcastView: React.FC = () => {
                     )}
 
                     {/* Live Comments (visible on active connected stream) */}
-                    {isConnectedToThis && (
+                    {isActiveSlide && (isConnectedToThis || activeLiveBroadcast?.id === stream.id) && (
                       <div
                         ref={commentsFeedRef}
+                        data-live-interactive="true"
                         className="max-h-36 overflow-y-auto space-y-1.5 pr-1"
                       >
                         {broadcastComments.length === 0 ? (
                           <div className="text-[11px] text-zinc-300/80 py-1">
-                            Say hello to {stream.artistName} in live chat!
+                            Say hello to {stream.artistName} in live chat! Tap anywhere for ❤️
                           </div>
                         ) : (
                           broadcastComments.map((comment) =>
@@ -2274,7 +2561,10 @@ export const LiveBroadcastView: React.FC = () => {
 
                     {/* Quick Emoji Reactions */}
                     {isActiveSlide && (
-                      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                      <div
+                        data-live-interactive="true"
+                        className="flex items-center gap-1.5 overflow-x-auto no-scrollbar"
+                      >
                         {['❤️', '🔥', '👏', '🎵', '💎'].map((emoji) => (
                           <button
                             key={emoji}
@@ -2304,7 +2594,11 @@ export const LiveBroadcastView: React.FC = () => {
                         Your chat messages are muted by the broadcaster.
                       </div>
                     ) : (
-                      <form onSubmit={handleSendCommentSubmit} className="flex items-center gap-2">
+                      <form
+                        onSubmit={handleSendCommentSubmit}
+                        data-live-interactive="true"
+                        className="flex items-center gap-2"
+                      >
                         <input
                           type="text"
                           value={isActiveSlide ? commentInput : ''}
@@ -2332,11 +2626,15 @@ export const LiveBroadcastView: React.FC = () => {
                         )}
                         <button
                           type="submit"
-                          disabled={sendingComment || !commentInput.trim() || !firebaseUser}
+                          disabled={sendingComment || !commentInput.trim()}
                           aria-label="Send Live Comment"
                           className="kfx-live-control kfx-neon-btn min-h-[44px] min-w-[44px] rounded-full bg-gradient-to-r from-[#1DB954] to-[#1ED760] hover:brightness-105 text-[#050505] flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-45"
                         >
-                          <Send className="w-4 h-4" />
+                          {sendingComment ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <Send className="w-4 h-4" />
+                          )}
                         </button>
                       </form>
                     )}
@@ -2901,6 +3199,323 @@ export const LiveBroadcastView: React.FC = () => {
               {submittingReport ? 'Submitting Report...' : 'Submit Safety Report'}
             </button>
           </form>
+        </div>
+      )}
+
+      {/* Recent Live Activity Recap Modal */}
+      {recentRecapTarget && (
+        <div
+          onClick={() => {
+            setRecentRecapTarget(null);
+            setRecentRecapData(null);
+          }}
+          className="fixed inset-0 z-[94] bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="kfx-live-panel-enter w-full max-w-2xl max-h-[88dvh] rounded-3xl bg-[#181818] border border-[#282828] shadow-2xl flex flex-col overflow-hidden text-white"
+          >
+            {(() => {
+              const recapBroadcast = recentRecapData?.broadcast || recentRecapTarget;
+              const durationVal =
+                recapBroadcast.durationSec ||
+                (recapBroadcast.endedAtMs && recapBroadcast.startedAtMs
+                  ? Math.max(
+                      1,
+                      Math.floor((recapBroadcast.endedAtMs - recapBroadcast.startedAtMs) / 1000)
+                    )
+                  : 0);
+              const comments = recentRecapData?.comments || [];
+              const viewers = recentRecapData?.viewers || [];
+              const guests = recentRecapData?.guests || [];
+              const challenges = recentRecapData?.challenges || [];
+              const songRequests = recentRecapData?.songRequests || [];
+
+              return (
+                <>
+                  <div className="p-4 sm:p-5 border-b border-[#282828] flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <ResilientImage
+                        src={recapBroadcast.artistAvatarUrl}
+                        kind="avatar"
+                        alt={recapBroadcast.artistName}
+                        className="w-12 h-12 rounded-full object-cover border-2 border-[#1DB954] shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#1DB954]">
+                          {recapBroadcast.category || 'Music Showcase'} ·{' '}
+                          {formatEndedTimestamp(recapBroadcast.endedAtMs || recapBroadcast.startedAtMs)}
+                        </div>
+                        <h3 className="font-display text-base sm:text-lg font-extrabold truncate">
+                          {recapBroadcast.title}
+                        </h3>
+                        <div className="text-xs text-zinc-400 truncate">
+                          Hosted by {recapBroadcast.artistName}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRecentRecapTarget(null);
+                        setRecentRecapData(null);
+                      }}
+                      aria-label="Close Recent Live Activity"
+                      className="min-h-[40px] min-w-[40px] rounded-full bg-[#242424] hover:bg-zinc-800 flex items-center justify-center shrink-0 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
+                      <div className="p-3 rounded-2xl bg-[#222] border border-[#2d2d2d]">
+                        <div className="text-[10px] uppercase font-bold text-zinc-400">Duration</div>
+                        <div className="text-base font-mono-num font-extrabold mt-0.5">
+                          {formatDurationClock(durationVal)}
+                        </div>
+                      </div>
+                      <div className="p-3 rounded-2xl bg-[#222] border border-[#2d2d2d]">
+                        <div className="text-[10px] uppercase font-bold text-zinc-400">Peak Viewers</div>
+                        <div className="text-base font-mono-num font-extrabold text-cyan-300 mt-0.5">
+                          {Math.max(
+                            recapBroadcast.peakViewerCount || 0,
+                            recapBroadcast.viewerCount || 0,
+                            viewers.length
+                          ).toLocaleString()}
+                        </div>
+                      </div>
+                      <div className="p-3 rounded-2xl bg-[#222] border border-[#2d2d2d]">
+                        <div className="text-[10px] uppercase font-bold text-zinc-400">Hearts</div>
+                        <div className="text-base font-mono-num font-extrabold text-rose-400 mt-0.5">
+                          {(recapBroadcast.totalLikes || 0).toLocaleString()}
+                        </div>
+                      </div>
+                      <div className="p-3 rounded-2xl bg-[#222] border border-[#2d2d2d]">
+                        <div className="text-[10px] uppercase font-bold text-zinc-400">KM Coins Gifted</div>
+                        <div className="text-base font-mono-num font-extrabold text-[#FFD000] mt-0.5">
+                          {(recapBroadcast.totalGiftsCoins || 0).toLocaleString()}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="px-3 py-1 rounded-full bg-white/5 border border-white/10 font-bold">
+                        💬 {Math.max(recapBroadcast.commentsCount || 0, comments.length).toLocaleString()} Comments
+                      </span>
+                      <span className="px-3 py-1 rounded-full bg-white/5 border border-white/10 font-bold">
+                        🎁 {(recapBroadcast.giftsCount || 0).toLocaleString()} Gifts
+                      </span>
+                      <span className="px-3 py-1 rounded-full bg-white/5 border border-white/10 font-bold">
+                        🏆 {Math.max(recapBroadcast.challengesCount || 0, challenges.length)} Challenges
+                      </span>
+                      <span className="px-3 py-1 rounded-full bg-white/5 border border-white/10 font-bold">
+                        🎤 {Math.max(recapBroadcast.guestsCount || 0, guests.length)} Stage Guests
+                      </span>
+                      <span className="px-3 py-1 rounded-full bg-white/5 border border-white/10 font-bold">
+                        🎵 {Math.max(recapBroadcast.songRequestsCount || 0, songRequests.length)} Song Requests
+                      </span>
+                    </div>
+
+                    {recapBroadcast.nowPlayingTrackTitle && (
+                      <div className="p-3 rounded-2xl bg-[#222] border border-[#1DB954]/30 flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-xl bg-[#1DB954]/15 text-[#1DB954] flex items-center justify-center shrink-0">
+                          <Music2 className="w-5 h-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-[10px] uppercase font-bold text-[#1DB954]">
+                            Stage Backing Track
+                          </div>
+                          <div className="text-xs font-extrabold truncate">
+                            {recapBroadcast.nowPlayingTrackTitle}
+                            {recapBroadcast.nowPlayingArtistName
+                              ? ` · ${recapBroadcast.nowPlayingArtistName}`
+                              : ''}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {recentRecapLoading && (
+                      <div className="py-6 flex items-center justify-center gap-2 text-xs text-zinc-400">
+                        <Loader2 className="w-4 h-4 animate-spin text-[#1DB954]" />
+                        <span>Loading full saved room activity...</span>
+                      </div>
+                    )}
+
+                    {!recentRecapLoading && challenges.length > 0 && (
+                      <div className="space-y-2">
+                        <div className="text-xs font-extrabold uppercase tracking-wider text-[#FFD000] flex items-center gap-1.5">
+                          <Trophy className="w-4 h-4" />
+                          <span>Music Challenges &amp; Winners</span>
+                        </div>
+                        <div className="space-y-2">
+                          {challenges.map((ch) => (
+                            <div
+                              key={ch.id}
+                              className="p-3 rounded-2xl bg-[#222] border border-[#333] space-y-2 text-xs"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div>
+                                  <div className="font-extrabold text-white">{ch.title}</div>
+                                  <div className="text-[11px] text-zinc-400">
+                                    {ch.category} · Prize: {ch.giftEmoji} {ch.giftName} (
+                                    {ch.prizeCoins.toLocaleString()} KM Coins)
+                                  </div>
+                                </div>
+                                {ch.winnerName && (
+                                  <span className="px-2.5 py-0.5 rounded-full bg-[#FFD000]/20 border border-[#FFD000]/50 text-[#FFD000] text-[10px] font-extrabold shrink-0">
+                                    Winner: {ch.winnerName}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex flex-wrap gap-1.5">
+                                {ch.contestantUids.map((uid, idx) => (
+                                  <span
+                                    key={uid}
+                                    className={`px-2.5 py-1 rounded-xl border text-[11px] font-bold ${
+                                      ch.winnerUid === uid
+                                        ? 'bg-[#1DB954]/20 border-[#1DB954]/60 text-[#1DB954]'
+                                        : 'bg-black/40 border-white/10 text-zinc-300'
+                                    }`}
+                                  >
+                                    {ch.contestantNames[idx] || 'Contestant'} ·{' '}
+                                    {(ch.contestantVotes[uid] || 0).toLocaleString()} votes
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {!recentRecapLoading && guests.length > 0 && (
+                      <div className="space-y-2">
+                        <div className="text-xs font-extrabold uppercase tracking-wider text-cyan-300">
+                          On-Stage Co-Hosts &amp; Guests ({guests.length})
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {guests.map((g) => (
+                            <div
+                              key={g.uid}
+                              className="px-3 py-1.5 rounded-2xl bg-[#222] border border-[#333] text-xs flex items-center gap-2"
+                            >
+                              <ResilientImage
+                                src={g.avatarUrl}
+                                kind="avatar"
+                                alt={g.displayName}
+                                className="w-6 h-6 rounded-full object-cover"
+                              />
+                              <span className="font-bold">{g.displayName}</span>
+                              {Boolean(g.cheersCount) && (
+                                <span className="text-[10px] text-[#FFD000] font-mono-num">
+                                  👏 {g.cheersCount}
+                                </span>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {!recentRecapLoading && songRequests.length > 0 && (
+                      <div className="space-y-2">
+                        <div className="text-xs font-extrabold uppercase tracking-wider text-emerald-300">
+                          Song Requests ({songRequests.length})
+                        </div>
+                        <div className="space-y-1.5">
+                          {songRequests.map((reqItem) => (
+                            <div
+                              key={reqItem.id}
+                              className="px-3 py-2 rounded-xl bg-[#222] border border-[#333] text-xs flex items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-extrabold truncate">{reqItem.songTitle}</div>
+                                <div className="text-[11px] text-zinc-400 truncate">
+                                  Requested by {reqItem.requesterName}
+                                  {reqItem.note ? ` · ${reqItem.note}` : ''}
+                                </div>
+                              </div>
+                              <span className="px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-[10px] font-bold uppercase text-zinc-300 shrink-0">
+                                {reqItem.status}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {!recentRecapLoading && viewers.length > 0 && (
+                      <div className="space-y-2">
+                        <div className="text-xs font-extrabold uppercase tracking-wider text-zinc-300">
+                          Viewers Joined ({viewers.length})
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {viewers.slice(0, 24).map((v) => (
+                            <span
+                              key={v.uid}
+                              className="px-2.5 py-1 rounded-full bg-[#222] border border-[#333] text-[11px] text-zinc-200 font-semibold"
+                            >
+                              {v.displayName}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {!recentRecapLoading && (
+                      <div className="space-y-2">
+                        <div className="text-xs font-extrabold uppercase tracking-wider text-zinc-300">
+                          Saved Chat &amp; Gift Activity ({comments.length})
+                        </div>
+                        {comments.length === 0 ? (
+                          <div className="p-4 rounded-2xl bg-[#222] border border-[#333] text-center text-xs text-zinc-400">
+                            No chat or gift messages were recorded during this live session.
+                          </div>
+                        ) : (
+                          <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
+                            {comments.map((cmt) =>
+                              cmt.kind === 'gift' ? (
+                                <div
+                                  key={cmt.id}
+                                  className="px-3 py-2 rounded-2xl bg-gradient-to-r from-[#FFD000]/20 to-[#FFA42B]/15 border border-[#FFD000]/40 text-xs flex items-center gap-2"
+                                >
+                                  <KamweflexGiftSvg
+                                    visualKey={resolveGiftVisualKey(cmt.giftSvgKey || cmt.giftName)}
+                                    className="w-5 h-5 shrink-0"
+                                  />
+                                  <span className="font-extrabold text-[#FFD000]">{cmt.body}</span>
+                                </div>
+                              ) : (
+                                <div
+                                  key={cmt.id}
+                                  className="px-3 py-2 rounded-xl bg-[#222] border border-[#303030] text-xs flex items-start gap-2"
+                                >
+                                  <ResilientImage
+                                    src={cmt.senderAvatarUrl}
+                                    kind="avatar"
+                                    alt={cmt.senderName}
+                                    className="w-6 h-6 rounded-full object-cover shrink-0 mt-0.5"
+                                  />
+                                  <div className="min-w-0 flex-1">
+                                    <span className="font-extrabold text-[#1DB954] mr-1.5">
+                                      {cmt.senderName}
+                                    </span>
+                                    <span className="text-zinc-100 break-words">{cmt.body}</span>
+                                  </div>
+                                </div>
+                              )
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </>
+              );
+            })()}
+          </div>
         </div>
       )}
 

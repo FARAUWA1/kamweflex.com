@@ -328,7 +328,12 @@ data class LiveBroadcastSession(
     val nowPlayingStartedAtMs: Long = 0L,
     val nowPlayingPaused: Boolean = false,
     val activeChallengeId: String = "",
-    val maxStageGuests: Int = 3
+    val maxStageGuests: Int = 3,
+    val durationSec: Long = 0L,
+    val commentsCount: Long = 0L,
+    val challengesCount: Long = 0L,
+    val guestsCount: Long = 0L,
+    val songRequestsCount: Long = 0L
 ) {
     fun isLiveBroadcastActive(nowMs: Long = System.currentTimeMillis()): Boolean {
         if (id.isBlank()) return false
@@ -396,6 +401,15 @@ data class LiveSongRequest(
     val artistName: String = "",
     val status: String = "pending", // pending | queued | played | declined
     val createdAtMs: Long = 0L
+)
+
+data class LiveBroadcastActivityRecap(
+    val broadcast: LiveBroadcastSession,
+    val comments: List<LiveBroadcastComment> = emptyList(),
+    val viewers: List<LiveBroadcastViewer> = emptyList(),
+    val guests: List<LiveStageGuest> = emptyList(),
+    val challenges: List<LiveMusicChallenge> = emptyList(),
+    val songRequests: List<LiveSongRequest> = emptyList()
 )
 
 data class MediaRepairRequestItem(

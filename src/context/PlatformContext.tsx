@@ -138,6 +138,7 @@ import {
   KaraokeAiSyncSettings,
   KaraokeLyricLine,
   LiveBroadcastCategory,
+  LiveBroadcastActivityRecap,
   LiveBroadcastComment,
   LiveBroadcastConnectionStatus,
   LiveBroadcastQualityMetrics,
@@ -145,6 +146,9 @@ import {
   LiveBroadcastSession,
   LiveBroadcastSummary,
   LiveBroadcastViewer,
+  LiveMusicChallengeSummaryRecord,
+  LiveSongRequestRecord,
+  LiveStageGuestRecord,
   LyricsSyncMethod,
   LyricsSyncStatus,
   MasterControls,
@@ -489,6 +493,7 @@ interface PlatformContextValue {
     targetName?: string
   ) => Promise<boolean>;
   sendBroadcastReaction: (emoji: string) => void;
+  loadRecentLiveActivityRecap: (broadcast: LiveBroadcastSession) => Promise<LiveBroadcastActivityRecap>;
   reportLiveBroadcast: (input: {
     broadcastId: string;
     reason: string;
@@ -1213,6 +1218,97 @@ function persistCachedApprovedTracks(list: Track[]): void {
   }
 }
 
+const CACHED_LIVE_BROADCASTS_KEY = 'kfx_cached_live_broadcasts_v1';
+const CACHED_RECENT_LIVES_KEY = 'kfx_cached_recent_lives_v1';
+const CACHED_SOCIAL_POSTS_KEY = 'kfx_cached_social_posts_v1';
+
+function loadCachedLiveBroadcastList(key: string): LiveBroadcastSession[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is LiveBroadcastSession =>
+        Boolean(item && typeof item.id === 'string' && typeof item.artistId === 'string')
+    );
+  } catch {
+    return [];
+  }
+}
+
+function persistCachedLiveBroadcastList(key: string, list: LiveBroadcastSession[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const compact = list.slice(0, 30).map((b) => ({
+      ...b,
+      artistAvatarUrl:
+        typeof b.artistAvatarUrl === 'string' &&
+        b.artistAvatarUrl.startsWith('data:') &&
+        b.artistAvatarUrl.length > 4000
+          ? ''
+          : b.artistAvatarUrl || '',
+      nowPlayingCoverUrl:
+        typeof b.nowPlayingCoverUrl === 'string' &&
+        b.nowPlayingCoverUrl.startsWith('data:') &&
+        b.nowPlayingCoverUrl.length > 4000
+          ? ''
+          : b.nowPlayingCoverUrl || '',
+    }));
+    window.localStorage.setItem(key, JSON.stringify(compact));
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+function loadCachedSocialPosts(): SocialPostRecord[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(CACHED_SOCIAL_POSTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter(
+          (p): p is SocialPostRecord =>
+            Boolean(p && typeof p.id === 'string' && typeof p.authorId === 'string')
+        )
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function persistCachedSocialPosts(list: SocialPostRecord[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const compact = list.slice(0, 40).map((p) => ({
+      ...p,
+      authorAvatarUrl:
+        typeof p.authorAvatarUrl === 'string' &&
+        p.authorAvatarUrl.startsWith('data:') &&
+        p.authorAvatarUrl.length > 4000
+          ? ''
+          : p.authorAvatarUrl || '',
+      trackCoverUrl:
+        typeof p.trackCoverUrl === 'string' &&
+        p.trackCoverUrl.startsWith('data:') &&
+        p.trackCoverUrl.length > 4000
+          ? ''
+          : p.trackCoverUrl,
+      spotifyPlaylistImageUrl:
+        typeof p.spotifyPlaylistImageUrl === 'string' &&
+        p.spotifyPlaylistImageUrl.startsWith('data:') &&
+        p.spotifyPlaylistImageUrl.length > 4000
+          ? ''
+          : p.spotifyPlaylistImageUrl,
+    }));
+    window.localStorage.setItem(CACHED_SOCIAL_POSTS_KEY, JSON.stringify(compact));
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
 function loadNotificationPreferences(): NotificationPreferences {
   if (typeof window === 'undefined') return DEFAULT_NOTIFICATION_PREFS;
   try {
@@ -1737,8 +1833,10 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const tracksCursorRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
   const extraPaginatedTracksRef = useRef<Map<string, Track>>(new Map());
 
-  const [socialPosts, setSocialPosts] = useState<SocialPostRecord[]>([]);
-  const [socialFeedLoading, setSocialFeedLoading] = useState<boolean>(true);
+  const [socialPosts, setSocialPosts] = useState<SocialPostRecord[]>(() => loadCachedSocialPosts());
+  const [socialFeedLoading, setSocialFeedLoading] = useState<boolean>(
+    () => loadCachedSocialPosts().length === 0
+  );
   const [hasMoreSocialPosts, setHasMoreSocialPosts] = useState<boolean>(false);
   const [loadingMoreSocialPosts, setLoadingMoreSocialPosts] = useState<boolean>(false);
   const socialPostsCursorRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
@@ -2029,8 +2127,12 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [privateCameraOff, setPrivateCameraOff] = useState<boolean>(false);
   const privatePeerConnRef = useRef<RTCPeerConnection | null>(null);
   const pendingPrivateIceRef = useRef<RTCIceCandidateInit[]>([]);
-  const [liveBroadcasts, setLiveBroadcasts] = useState<LiveBroadcastSession[]>([]);
-  const [inactiveLiveBroadcasts, setInactiveLiveBroadcasts] = useState<LiveBroadcastSession[]>([]);
+  const [liveBroadcasts, setLiveBroadcasts] = useState<LiveBroadcastSession[]>(() =>
+    filterActiveLiveBroadcasts(loadCachedLiveBroadcastList(CACHED_LIVE_BROADCASTS_KEY))
+  );
+  const [inactiveLiveBroadcasts, setInactiveLiveBroadcasts] = useState<LiveBroadcastSession[]>(() =>
+    loadCachedLiveBroadcastList(CACHED_RECENT_LIVES_KEY)
+  );
   const [activeLiveBroadcast, setActiveLiveBroadcast] = useState<LiveBroadcastSession | null>(null);
   const activeLiveBroadcastRef = useRef<LiveBroadcastSession | null>(null);
   const [isBroadcastingLive, setIsBroadcastingLive] = useState<boolean>(false);
@@ -2052,6 +2154,8 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [broadcastCameraOff, setBroadcastCameraOff] = useState<boolean>(false);
   const [broadcastFacingMode, setBroadcastFacingMode] = useState<'user' | 'environment'>('user');
   const [broadcastComments, setBroadcastComments] = useState<LiveBroadcastComment[]>([]);
+  const broadcastCommentsRef = useRef<LiveBroadcastComment[]>([]);
+  broadcastCommentsRef.current = broadcastComments;
   const [broadcastViewers, setBroadcastViewers] = useState<LiveBroadcastViewer[]>([]);
   const [broadcastReactions, setBroadcastReactions] = useState<LiveBroadcastReactionEvent[]>([]);
   const [lastBroadcastSummary, setLastBroadcastSummary] = useState<LiveBroadcastSummary | null>(null);
@@ -4834,21 +4938,28 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
 
     const cachedBundle = readTtlCache<CachedSettingsBundle>(SETTINGS_BUNDLE_TTL_KEY, SETTINGS_TTL_MS);
+    const staleBundleInitial =
+      cachedBundle || readStaleCacheFallback<CachedSettingsBundle>(SETTINGS_BUNDLE_TTL_KEY);
     const cachedToastCfg = readTtlCache<ToastPopupSettings>(TOAST_CFG_TTL_KEY, SETTINGS_TTL_MS);
+    const staleToastInitial =
+      cachedToastCfg || readStaleCacheFallback<ToastPopupSettings>(TOAST_CFG_TTL_KEY);
     const cachedLyrics = readTtlCache<Record<string, SongLyricsRecord>>(
       PUBLISHED_LYRICS_TTL_KEY,
       LYRICS_TTL_MS
     );
+    const staleLyricsInitial =
+      cachedLyrics ||
+      readStaleCacheFallback<Record<string, SongLyricsRecord>>(PUBLISHED_LYRICS_TTL_KEY);
 
-    if (cachedBundle) {
-      applySettingsBundle(cachedBundle);
+    if (staleBundleInitial) {
+      applySettingsBundle(staleBundleInitial);
     }
-    if (cachedToastCfg) {
-      toastPopupSettingsRef.current = cachedToastCfg;
-      setToastPopupSettings(cachedToastCfg);
+    if (staleToastInitial) {
+      toastPopupSettingsRef.current = staleToastInitial;
+      setToastPopupSettings(staleToastInitial);
     }
-    if (cachedLyrics) {
-      setSongLyricsMap((prev) => ({ ...cachedLyrics, ...prev }));
+    if (staleLyricsInitial) {
+      setSongLyricsMap((prev) => ({ ...staleLyricsInitial, ...prev }));
     }
 
     if (cachedBundle && cachedToastCfg && cachedLyrics) {
@@ -5831,6 +5942,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         const finalPosts = Array.from(merged.values()).sort(
           (a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0)
         );
+        persistCachedSocialPosts(finalPosts);
         setSocialPosts(finalPosts);
         setSocialFeedLoading(false);
       },
@@ -6259,10 +6371,9 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }
       );
 
-      // 6. Active Live Broadcasts, Comments, Viewers, Reports & Virtual Gift Catalog
+      // 6. Active Live Broadcasts, Recent Ended Broadcasts, Comments, Viewers, Reports & Virtual Gift Catalog
       const liveBcastFeedEnabled = Boolean(
         authReady &&
-          hasAuthUser &&
           (adminAreaActive ||
             activePage === ActivePageView.ARTIST_DASHBOARD ||
             activePage === ActivePageView.LIVE_BROADCAST ||
@@ -6280,29 +6391,17 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           operationType: OperationType.LIST,
           path: 'liveBroadcasts',
           enabled: liveBcastFeedEnabled,
-          target: query(collection(db, 'liveBroadcasts'), where('status', 'in', ['live', 'ended']), limit(40)),
+          target: query(collection(db, 'liveBroadcasts'), where('status', '==', 'live'), limit(30)),
           onData: (rawSnap) => {
             const snap = rawSnap as import('firebase/firestore').QuerySnapshot<DocumentData>;
             const now = getServerNowMs();
             const docsList: LiveBroadcastSession[] = [];
-            const inactiveList: LiveBroadcastSession[] = [];
             snap.forEach((d) => {
               const item = d.data() as LiveBroadcastSession;
               if (isLiveBroadcastSessionActive(item, now, endedBroadcastTombstonesRef.current)) {
                 docsList.push(item);
-              } else {
-                inactiveList.push({
-                  ...item,
-                  status: 'ended',
-                  endedAtMs: item.endedAtMs || item.lastHeartbeatMs || item.startedAtMs || now,
-                });
               }
             });
-            setInactiveLiveBroadcasts(
-              inactiveList
-                .sort((a, b) => (b.endedAtMs || b.startedAtMs || 0) - (a.endedAtMs || a.startedAtMs || 0))
-                .slice(0, 20)
-            );
             setLiveBroadcasts(() => {
               const localActive = activeLiveBroadcastRef.current;
               const candidates = [...docsList];
@@ -6317,8 +6416,49 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                   lastHeartbeatMs: Math.max(localActive.lastHeartbeatMs || 0, now),
                 });
               }
-              return filterActiveLiveBroadcasts(candidates, now, endedBroadcastTombstonesRef.current)
-                .sort((a, b) => (b.startedAtMs || 0) - (a.startedAtMs || 0));
+              const nextLive = filterActiveLiveBroadcasts(
+                candidates,
+                now,
+                endedBroadcastTombstonesRef.current
+              ).sort((a, b) => (b.startedAtMs || 0) - (a.startedAtMs || 0));
+              persistCachedLiveBroadcastList(CACHED_LIVE_BROADCASTS_KEY, nextLive);
+              return nextLive;
+            });
+          },
+        },
+        {
+          key: 'liveBroadcasts:recent',
+          signature: `recent_lives:${liveBcastFeedEnabled ? '1' : '0'}`,
+          label: 'liveBroadcasts:recent',
+          operationType: OperationType.LIST,
+          path: 'liveBroadcasts/recent',
+          enabled: liveBcastFeedEnabled,
+          target: query(collection(db, 'liveBroadcasts'), where('status', '==', 'ended'), limit(35)),
+          onData: (rawSnap) => {
+            const snap = rawSnap as import('firebase/firestore').QuerySnapshot<DocumentData>;
+            const now = getServerNowMs();
+            const endedList: LiveBroadcastSession[] = [];
+            snap.forEach((d) => {
+              const item = d.data() as LiveBroadcastSession;
+              endedList.push({
+                ...item,
+                status: 'ended',
+                endedAtMs: item.endedAtMs || item.lastHeartbeatMs || item.startedAtMs || now,
+              });
+            });
+            setInactiveLiveBroadcasts((prev) => {
+              const map = new Map<string, LiveBroadcastSession>();
+              for (const b of prev) map.set(b.id, b);
+              for (const b of endedList) map.set(b.id, b);
+              const nextRecent = Array.from(map.values())
+                .filter((b) => b.status === 'ended')
+                .sort(
+                  (a, b) =>
+                    (b.endedAtMs || b.startedAtMs || 0) - (a.endedAtMs || a.startedAtMs || 0)
+                )
+                .slice(0, 30);
+              persistCachedLiveBroadcastList(CACHED_RECENT_LIVES_KEY, nextRecent);
+              return nextRecent;
             });
           },
         },
@@ -6357,9 +6497,10 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           label: 'liveBroadcast:comments',
           operationType: OperationType.LIST,
           path: activeBroadcastId ? `liveBroadcasts/${activeBroadcastId}/comments` : 'liveBroadcasts/none/comments',
-          enabled: Boolean(authReady && hasAuthUser && activeBroadcastId),
+          enabled: Boolean(authReady && activeBroadcastId),
           target: query(
             collection(db, 'liveBroadcasts', activeBroadcastId || 'none', 'comments'),
+            orderBy('createdAtMs', 'desc'),
             limit(100)
           ),
           onData: (rawSnap) => {
@@ -6372,8 +6513,25 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 createdAtMs: raw.createdAt?.toMillis?.() || raw.createdAtMs || 0,
               });
             });
-            items.sort((a, b) => (a.createdAtMs || 0) - (b.createdAtMs || 0));
-            setBroadcastComments(items.slice(-100));
+            setBroadcastComments((prev) => {
+              const nowMs = Date.now();
+              const byId = new Map<string, LiveBroadcastComment>();
+              // Keep recent optimistic comments for 15s while Firestore echoes
+              for (const existing of prev) {
+                if (
+                  existing.broadcastId === activeBroadcastId &&
+                  nowMs - (existing.createdAtMs || 0) < 15_000
+                ) {
+                  byId.set(existing.id, existing);
+                }
+              }
+              for (const item of items) {
+                byId.set(item.id, item);
+              }
+              return Array.from(byId.values())
+                .sort((a, b) => (a.createdAtMs || 0) - (b.createdAtMs || 0))
+                .slice(-100);
+            });
           },
         },
         {
@@ -7253,12 +7411,19 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         );
       }
       if (Array.isArray(data.inactiveBroadcasts)) {
-        setInactiveLiveBroadcasts(
-          (data.inactiveBroadcasts as LiveBroadcastSession[])
-            .slice()
+        setInactiveLiveBroadcasts((prev) => {
+          const map = new Map<string, LiveBroadcastSession>();
+          for (const item of prev) map.set(item.id, item);
+          for (const item of data.inactiveBroadcasts as LiveBroadcastSession[]) {
+            map.set(item.id, item);
+          }
+          const nextRecent = Array.from(map.values())
+            .filter((b) => b.status === 'ended')
             .sort((a, b) => (b.endedAtMs || b.startedAtMs || 0) - (a.endedAtMs || a.startedAtMs || 0))
-            .slice(0, 20)
-        );
+            .slice(0, 30);
+          persistCachedLiveBroadcastList(CACHED_RECENT_LIVES_KEY, nextRecent);
+          return nextRecent;
+        });
       }
       if (Array.isArray(data.gifts) && data.gifts.length > 0 && activePage !== ActivePageView.ADMIN_DASHBOARD) {
         setGiftCatalog((prev) => {
@@ -12148,10 +12313,34 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
         if (canWriteUserCloudData(firebaseUser)) {
           await setDoc(doc(db, 'liveBroadcasts', session.id), {
-            ...session,
+            id: session.id,
+            roomId: session.roomId,
+            artistId: session.artistId,
+            artistName: session.artistName,
+            ...(session.artistAvatarUrl ? { artistAvatarUrl: session.artistAvatarUrl } : {}),
+            broadcasterClientId: session.broadcasterClientId || '',
+            title: session.title,
+            category: session.category || 'Music Showcase',
+            ...(session.description ? { description: session.description } : {}),
+            status: 'live',
+            viewerCount: Number(session.viewerCount || 0),
+            peakViewerCount: Number(session.peakViewerCount || 0),
+            totalGiftsCoins: Number(session.totalGiftsCoins || 0),
+            platformCommissionCoins: Number(session.platformCommissionCoins || 0),
+            creatorEarnedCoins: Number(session.creatorEarnedCoins || 0),
+            giftsCount: Number(session.giftsCount || 0),
+            totalLikes: Number(session.totalLikes || 0),
+            mutedUserIds: Array.isArray(session.mutedUserIds) ? session.mutedUserIds : [],
+            blockedUserIds: Array.isArray(session.blockedUserIds) ? session.blockedUserIds : [],
+            startedAtMs: Number(session.startedAtMs || Date.now()),
+            lastHeartbeatMs: Number(session.lastHeartbeatMs || Date.now()),
+            hasVideo: session.hasVideo !== false,
+            hasAudio: session.hasAudio !== false,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
-          }).catch(() => {});
+          }).catch((fsErr) => {
+            console.warn('Firestore liveBroadcasts create warning:', fsErr);
+          });
         }
 
         pushToast(`🔴 You are LIVE now: "${session.title}"!`, 'success');
@@ -12180,15 +12369,26 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const targetId = broadcastId || activeLiveBroadcastRef.current?.id;
       const snap = activeLiveBroadcastRef.current;
       const wasHost = Boolean(snap && isBroadcastingLiveRef.current);
+      const capturedCommentsCount = Math.max(
+        Number(snap?.commentsCount || 0),
+        broadcastCommentsRef.current.filter((c) => c.broadcastId === (targetId || snap?.id)).length
+      );
+      const capturedLikes = Math.max(0, Number(snap?.totalLikes || 0));
+      const capturedPeakViewers = Math.max(
+        Number(snap?.peakViewerCount || 0),
+        Number(snap?.viewerCount || 0)
+      );
+      const elapsedSec = snap
+        ? Math.max(1, Math.floor((Date.now() - (snap.startedAtMs || Date.now())) / 1000))
+        : 0;
 
       if (snap && wasHost) {
-        const elapsedSec = Math.max(1, Math.floor((Date.now() - (snap.startedAtMs || Date.now())) / 1000));
         setLastBroadcastSummary({
           broadcastId: snap.id,
           title: snap.title,
           category: snap.category,
           durationSec: elapsedSec,
-          peakViewers: Math.max(snap.peakViewerCount || 0, snap.viewerCount || 0),
+          peakViewers: capturedPeakViewers,
           totalGiftsCount: Number(snap.giftsCount || 0),
           grossGiftsCoins: Number(snap.totalGiftsCoins || 0),
           platformCommissionCoins: Number(snap.platformCommissionCoins || 0),
@@ -12225,12 +12425,39 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         emitWs('live:broadcast-end', { broadcastId: targetId, reason: 'artist_ended' });
         const endedAtMs = getServerNowMs();
 
+        if (snap) {
+          const archivedSession: LiveBroadcastSession = {
+            ...snap,
+            id: targetId,
+            status: 'ended',
+            endedAtMs,
+            endedReason: 'artist_ended',
+            durationSec: elapsedSec,
+            commentsCount: capturedCommentsCount,
+            totalLikes: capturedLikes,
+            peakViewerCount: capturedPeakViewers,
+          };
+          setInactiveLiveBroadcasts((prev) => {
+            const nextRecent = [
+              archivedSession,
+              ...prev.filter((item) => item.id !== targetId),
+            ].slice(0, 30);
+            persistCachedLiveBroadcastList(CACHED_RECENT_LIVES_KEY, nextRecent);
+            return nextRecent;
+          });
+        }
+
         const serverEndPromise = (async () => {
           try {
             const headers = await getFirebaseAuthHeaders();
             await fetch(resolveApiUrl(`/api/live-rooms/broadcasts/${encodeURIComponent(targetId)}/end`), {
               method: 'POST',
               headers: { 'Content-Type': 'application/json', ...headers },
+              body: JSON.stringify({
+                durationSec: elapsedSec,
+                commentsCount: capturedCommentsCount,
+                totalLikes: capturedLikes,
+              }),
             });
           } catch {
             // continue Firestore cleanup
@@ -12243,12 +12470,16 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 status: 'ended',
                 endedAtMs,
                 endedReason: 'artist_ended',
+                durationSec: elapsedSec,
+                commentsCount: capturedCommentsCount,
+                totalLikes: capturedLikes,
+                peakViewerCount: capturedPeakViewers,
                 updatedAt: serverTimestamp(),
               }).catch(() => {})
             : Promise.resolve();
 
         await Promise.allSettled([serverEndPromise, firestoreEndPromise]);
-        pushToast('Live broadcast ended cleanly.', 'info');
+        pushToast('Live broadcast ended and saved to Recent Lives.', 'info');
       } finally {
         endingBroadcastIdsRef.current.delete(targetId);
       }
@@ -12484,54 +12715,159 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const sendBroadcastComment = useCallback(
     async (body: string): Promise<boolean> => {
-      if (!firebaseUser || !currentProfile) {
+      if (!firebaseUser) {
         setShowAuthModal(true);
         return false;
       }
       const bcast = activeLiveBroadcastRef.current;
-      if (!bcast || bcast.status !== 'live') return false;
-      if (bcast.mutedUserIds?.includes(currentProfile.uid)) {
+      if (!bcast || bcast.status !== 'live') {
+        pushToast('Join an active live broadcast before sending a comment.', 'warning');
+        return false;
+      }
+      const senderUid = currentProfile?.uid || firebaseUser.uid;
+      if (bcast.mutedUserIds?.includes(senderUid)) {
         pushToast('You have been muted by the broadcast host.', 'warning');
         return false;
       }
-      if (bcast.blockedUserIds?.includes(currentProfile.uid)) {
+      if (bcast.blockedUserIds?.includes(senderUid)) {
         pushToast('You are blocked from commenting in this broadcast.', 'error');
         return false;
       }
       const cleanBody = body.trim().slice(0, 480);
       if (!cleanBody) return false;
+
       const commentId = sanitizeId(`bc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
-      const senderName = (currentProfile.stageName || currentProfile.displayName).slice(0, 115);
-      const rawAv = (currentProfile.avatarUrl || '').trim();
+      const senderName = (
+        currentProfile?.stageName ||
+        currentProfile?.displayName ||
+        firebaseUser.displayName ||
+        firebaseUser.email?.split('@')[0] ||
+        'Listener'
+      )
+        .trim()
+        .slice(0, 115) || 'Listener';
+      const rawAv = (currentProfile?.avatarUrl || firebaseUser.photoURL || '').trim();
       const senderAvatarUrl = rawAv && rawAv.length <= 4800 ? rawAv : '';
+      const senderRole: LiveBroadcastComment['senderRole'] = isAdmin
+        ? 'admin'
+        : currentProfile?.role === 'artist'
+        ? 'artist'
+        : 'listener';
+      const nowMs = getServerNowMs();
+
       const comment: LiveBroadcastComment = {
         id: commentId,
         broadcastId: bcast.id,
-        senderId: currentProfile.uid,
+        senderId: senderUid,
         senderName,
         ...(senderAvatarUrl ? { senderAvatarUrl } : {}),
-        senderRole: isAdmin ? 'admin' : currentProfile.role === 'artist' ? 'artist' : 'listener',
+        senderRole,
         kind: 'chat',
         body: cleanBody,
-        createdAtMs: getServerNowMs(),
+        createdAtMs: nowMs,
       };
-      setBroadcastComments((prev) => [...prev.slice(-99), comment]);
+      seenBroadcastEventIdsRef.current.add(`cmt:${commentId}`);
+      setBroadcastComments((prev) =>
+        prev.some((c) => c.id === commentId) ? prev : [...prev.slice(-99), comment]
+      );
       emitWs('live:broadcast-comment', comment);
-      try {
-        const headers = await getFirebaseAuthHeaders();
-        await fetch(resolveApiUrl(`/api/live-rooms/broadcasts/${encodeURIComponent(bcast.id)}/comment`), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...headers },
-          body: JSON.stringify(comment),
-        });
-      } catch {
-        // non-blocking
-      }
-      if (canWriteUserCloudData(firebaseUser)) {
-        void setDoc(doc(db, 'liveBroadcasts', bcast.id, 'comments', commentId), {
-          ...comment,
-          createdAt: serverTimestamp(),
-        }).catch(() => {});
+
+      const apiPublish = async (): Promise<{ ok: boolean; error?: string }> => {
+        try {
+          const headers = await getFirebaseAuthHeaders();
+          const res = await fetch(
+            resolveApiUrl(`/api/live-rooms/broadcasts/${encodeURIComponent(bcast.id)}/comment`),
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', ...headers },
+              body: JSON.stringify(comment),
+            }
+          );
+          if (!res.ok) {
+            const payload = await res.json().catch(() => ({}));
+            return { ok: false, error: String(payload?.error || `HTTP ${res.status}`) };
+          }
+          return { ok: true };
+        } catch (err) {
+          return { ok: false, error: err instanceof Error ? err.message : 'Network error' };
+        }
+      };
+
+      const firestorePayload = {
+        id: commentId,
+        broadcastId: bcast.id,
+        senderId: senderUid,
+        senderName,
+        ...(senderAvatarUrl ? { senderAvatarUrl } : {}),
+        senderRole,
+        kind: 'chat' as const,
+        body: cleanBody,
+        createdAtMs: nowMs,
+        createdAt: serverTimestamp(),
+      };
+
+      const firestorePublish = async (): Promise<{ ok: boolean; error?: string }> => {
+        if (!canWriteUserCloudData(firebaseUser)) {
+          return { ok: false, error: 'Account cannot write to Firestore.' };
+        }
+        try {
+          await setDoc(doc(db, 'liveBroadcasts', bcast.id, 'comments', commentId), firestorePayload);
+          return { ok: true };
+        } catch (fsErr) {
+          // If the broadcaster started on Express before Firestore parent landed, heal parent doc if current user is host
+          if (bcast.artistId === senderUid) {
+            try {
+              const parentSnap = await getDoc(doc(db, 'liveBroadcasts', bcast.id));
+              if (!parentSnap.exists()) {
+                await setDoc(doc(db, 'liveBroadcasts', bcast.id), {
+                  id: bcast.id,
+                  roomId: bcast.roomId || 'global',
+                  artistId: bcast.artistId,
+                  artistName: bcast.artistName || senderName,
+                  ...(bcast.artistAvatarUrl ? { artistAvatarUrl: bcast.artistAvatarUrl } : {}),
+                  broadcasterClientId: bcast.broadcasterClientId || '',
+                  title: (bcast.title || 'Live Session').slice(0, 140),
+                  category: bcast.category || 'Music Showcase',
+                  ...(bcast.description ? { description: bcast.description.slice(0, 500) } : {}),
+                  status: 'live',
+                  viewerCount: Number(bcast.viewerCount || 0),
+                  peakViewerCount: Number(bcast.peakViewerCount || 0),
+                  totalGiftsCoins: Number(bcast.totalGiftsCoins || 0),
+                  platformCommissionCoins: Number(bcast.platformCommissionCoins || 0),
+                  creatorEarnedCoins: Number(bcast.creatorEarnedCoins || 0),
+                  giftsCount: Number(bcast.giftsCount || 0),
+                  totalLikes: Number(bcast.totalLikes || 0),
+                  mutedUserIds: bcast.mutedUserIds || [],
+                  blockedUserIds: bcast.blockedUserIds || [],
+                  startedAtMs: Number(bcast.startedAtMs || nowMs),
+                  lastHeartbeatMs: Number(bcast.lastHeartbeatMs || nowMs),
+                  hasVideo: bcast.hasVideo !== false,
+                  hasAudio: bcast.hasAudio !== false,
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                });
+                await setDoc(
+                  doc(db, 'liveBroadcasts', bcast.id, 'comments', commentId),
+                  firestorePayload
+                );
+                return { ok: true };
+              }
+            } catch {
+              // fall through
+            }
+          }
+          return {
+            ok: false,
+            error: fsErr instanceof Error ? fsErr.message : 'Unable to save live comment.',
+          };
+        }
+      };
+
+      const [apiRes, fsRes] = await Promise.all([apiPublish(), firestorePublish()]);
+      if (!apiRes.ok && !fsRes.ok) {
+        setBroadcastComments((prev) => prev.filter((c) => c.id !== commentId));
+        pushToast(fsRes.error || apiRes.error || 'Could not send live comment.', 'error');
+        return false;
       }
       return true;
     },
@@ -12731,6 +13067,170 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         .catch(() => {});
     },
     [emitWs, firebaseUser]
+  );
+
+  const loadRecentLiveActivityRecap = useCallback(
+    async (broadcast: LiveBroadcastSession): Promise<LiveBroadcastActivityRecap> => {
+      let resolvedBroadcast: LiveBroadcastSession = broadcast;
+      let comments: LiveBroadcastComment[] = [];
+      let viewers: LiveBroadcastViewer[] = [];
+      let guests: LiveStageGuestRecord[] = [];
+      let challenges: LiveMusicChallengeSummaryRecord[] = [];
+      let songRequests: LiveSongRequestRecord[] = [];
+
+      try {
+        const parentRef = doc(db, 'liveBroadcasts', broadcast.id);
+        const [parentSnap, commentsSnap, viewersSnap, guestsSnap, challengesSnap, requestsSnap] =
+          await Promise.all([
+            getDoc(parentRef).catch(() => null),
+            getDocs(
+              query(
+                collection(db, 'liveBroadcasts', broadcast.id, 'comments'),
+                orderBy('createdAtMs', 'desc'),
+                limit(120)
+              )
+            ).catch(() => null),
+            getDocs(
+              query(collection(db, 'liveBroadcasts', broadcast.id, 'viewers'), limit(60))
+            ).catch(() => null),
+            getDocs(
+              query(collection(db, 'liveBroadcasts', broadcast.id, 'guests'), limit(30))
+            ).catch(() => null),
+            getDocs(
+              query(collection(db, 'liveBroadcasts', broadcast.id, 'challenges'), limit(20))
+            ).catch(() => null),
+            getDocs(
+              query(collection(db, 'liveBroadcasts', broadcast.id, 'songRequests'), limit(40))
+            ).catch(() => null),
+          ]);
+
+        if (parentSnap && parentSnap.exists()) {
+          resolvedBroadcast = {
+            ...broadcast,
+            ...(parentSnap.data() as Partial<LiveBroadcastSession>),
+            id: broadcast.id,
+            status: 'ended',
+          };
+        }
+        if (commentsSnap) {
+          comments = commentsSnap.docs
+            .map((d) => {
+              const raw = d.data() as LiveBroadcastComment & {
+                createdAt?: { toMillis?: () => number };
+              };
+              return {
+                ...raw,
+                id: raw.id || d.id,
+                createdAtMs: raw.createdAt?.toMillis?.() || raw.createdAtMs || 0,
+              };
+            })
+            .sort((a, b) => (a.createdAtMs || 0) - (b.createdAtMs || 0));
+        }
+        if (viewersSnap) {
+          viewers = viewersSnap.docs
+            .map((d) => d.data() as LiveBroadcastViewer)
+            .filter((v) => Boolean(v?.uid));
+        }
+        if (guestsSnap) {
+          guests = guestsSnap.docs
+            .map((d) => d.data() as LiveStageGuestRecord)
+            .sort((a, b) => (a.seatIndex || 0) - (b.seatIndex || 0));
+        }
+        if (challengesSnap) {
+          challenges = challengesSnap.docs
+            .map((d) => {
+              const raw = d.data() as Record<string, unknown>;
+              return {
+                id: String(raw.id || d.id),
+                broadcastId: broadcast.id,
+                title: String(raw.title || 'Live Challenge'),
+                category: String(raw.category || 'Freestyle'),
+                status: String(raw.status || 'completed'),
+                giftName: String(raw.giftName || 'Live Gift'),
+                giftEmoji: String(raw.giftEmoji || '🎁'),
+                prizeCoins: Math.max(0, Number(raw.prizeCoins || 0)),
+                contestantUids: Array.isArray(raw.contestantUids)
+                  ? raw.contestantUids.map(String)
+                  : [],
+                contestantNames: Array.isArray(raw.contestantNames)
+                  ? raw.contestantNames.map(String)
+                  : [],
+                contestantVotes:
+                  raw.contestantVotes && typeof raw.contestantVotes === 'object'
+                    ? (raw.contestantVotes as Record<string, number>)
+                    : {},
+                winnerUid: typeof raw.winnerUid === 'string' ? raw.winnerUid : undefined,
+                winnerName: typeof raw.winnerName === 'string' ? raw.winnerName : undefined,
+                createdAtMs: Number(raw.createdAtMs || 0),
+                completedAtMs:
+                  typeof raw.completedAtMs === 'number' ? raw.completedAtMs : undefined,
+              } satisfies LiveMusicChallengeSummaryRecord;
+            })
+            .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+        }
+        if (requestsSnap) {
+          songRequests = requestsSnap.docs
+            .map((d) => d.data() as LiveSongRequestRecord)
+            .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+        }
+      } catch {
+        // non-fatal, fall through to API fallback
+      }
+
+      if (comments.length === 0) {
+        try {
+          const res = await fetch(
+            resolveApiUrl(`/api/live-rooms/broadcasts/${encodeURIComponent(broadcast.id)}/activity`),
+            { cache: 'no-store' }
+          );
+          if (res.ok) {
+            const payload = await res.json();
+            if (payload?.session) {
+              resolvedBroadcast = {
+                ...resolvedBroadcast,
+                ...(payload.session as Partial<LiveBroadcastSession>),
+                status: 'ended',
+              };
+            }
+            if (Array.isArray(payload?.comments) && payload.comments.length > 0) {
+              comments = (payload.comments as LiveBroadcastComment[])
+                .slice()
+                .sort((a, b) => (a.createdAtMs || 0) - (b.createdAtMs || 0));
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      const enrichedBroadcast: LiveBroadcastSession = {
+        ...resolvedBroadcast,
+        commentsCount: Math.max(Number(resolvedBroadcast.commentsCount || 0), comments.length),
+        challengesCount: Math.max(
+          Number(resolvedBroadcast.challengesCount || 0),
+          challenges.length
+        ),
+        guestsCount: Math.max(Number(resolvedBroadcast.guestsCount || 0), guests.length),
+        songRequestsCount: Math.max(
+          Number(resolvedBroadcast.songRequestsCount || 0),
+          songRequests.length
+        ),
+      };
+
+      setInactiveLiveBroadcasts((prev) =>
+        prev.map((item) => (item.id === enrichedBroadcast.id ? enrichedBroadcast : item))
+      );
+
+      return {
+        broadcast: enrichedBroadcast,
+        comments,
+        viewers,
+        guests,
+        challenges,
+        songRequests,
+      };
+    },
+    []
   );
 
   const reportLiveBroadcast = useCallback(
@@ -22419,6 +22919,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     pinBroadcastComment,
     moderateBroadcastViewer,
     sendBroadcastReaction,
+    loadRecentLiveActivityRecap,
     reportLiveBroadcast,
     updateBroadcastReportStatus,
     refreshLiveSessions,

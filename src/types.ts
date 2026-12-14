@@ -621,6 +621,20 @@ export interface LiveBroadcastSession {
   hasVideo?: boolean;
   hasAudio?: boolean;
   endedReason?: string;
+  durationSec?: number;
+  commentsCount?: number;
+  challengesCount?: number;
+  guestsCount?: number;
+  songRequestsCount?: number;
+  cameraFacing?: 'front' | 'back';
+  nowPlayingTrackId?: string;
+  nowPlayingTrackTitle?: string;
+  nowPlayingArtistName?: string;
+  nowPlayingCoverUrl?: string;
+  nowPlayingStartedAtMs?: number;
+  nowPlayingPaused?: boolean;
+  activeChallengeId?: string;
+  maxStageGuests?: number;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -696,6 +710,56 @@ export interface LiveBroadcastSummary {
   commissionPercent?: number;
   endedReason?: string;
   endedAtMs: number;
+}
+
+export interface LiveStageGuestRecord {
+  uid: string;
+  broadcastId: string;
+  displayName: string;
+  avatarUrl?: string;
+  role?: UserRole;
+  status: string;
+  seatIndex: number;
+  cheersCount?: number;
+  joinedAtMs: number;
+}
+
+export interface LiveSongRequestRecord {
+  id: string;
+  broadcastId: string;
+  requesterId: string;
+  requesterName: string;
+  songTitle: string;
+  note?: string;
+  status: string;
+  createdAtMs: number;
+}
+
+export interface LiveMusicChallengeSummaryRecord {
+  id: string;
+  broadcastId: string;
+  title: string;
+  category: string;
+  status: string;
+  giftName: string;
+  giftEmoji: string;
+  prizeCoins: number;
+  contestantUids: string[];
+  contestantNames: string[];
+  contestantVotes: Record<string, number>;
+  winnerUid?: string;
+  winnerName?: string;
+  createdAtMs: number;
+  completedAtMs?: number;
+}
+
+export interface LiveBroadcastActivityRecap {
+  broadcast: LiveBroadcastSession;
+  comments: LiveBroadcastComment[];
+  viewers: LiveBroadcastViewer[];
+  guests: LiveStageGuestRecord[];
+  challenges: LiveMusicChallengeSummaryRecord[];
+  songRequests: LiveSongRequestRecord[];
 }
 
 export interface UserPlaylist {

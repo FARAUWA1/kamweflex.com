@@ -264,22 +264,22 @@ service cloud.firestore {
         (!('recipientId' in data) || isNonEmptyId(data.recipientId)) &&
         (!('trackId' in data) || isNonEmptyId(data.trackId)) &&
         (!('relatedSyncTxId' in data) || isNonEmptyId(data.relatedSyncTxId)) &&
-        (!('payoutDestination' in data) || (data.payoutDestination is string && data.payoutDestination.size() <= 240)) &&
-        (!('bankName' in data) || (data.bankName is string && data.bankName.size() <= 120)) &&
-        (!('bankCode' in data) || (data.bankCode is string && data.bankCode.size() <= 20)) &&
-        (!('accountNumber' in data) || (data.accountNumber is string && data.accountNumber.size() <= 20)) &&
-        (!('accountName' in data) || (data.accountName is string && data.accountName.size() <= 140)) &&
-        (!('verifiedAccountName' in data) || (data.verifiedAccountName is string && data.verifiedAccountName.size() <= 140)) &&
+        (!('payoutDestination' in data) || data.payoutDestination is string) &&
+        (!('bankName' in data) || data.bankName is string) &&
+        (!('bankCode' in data) || data.bankCode is string) &&
+        (!('accountNumber' in data) || data.accountNumber is string) &&
+        (!('accountName' in data) || data.accountName is string) &&
+        (!('verifiedAccountName' in data) || data.verifiedAccountName is string) &&
         (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 600)) &&
-        (!('giftId' in data) || (data.giftId is string && data.giftId.size() <= 128)) &&
-        (!('giftName' in data) || (data.giftName is string && data.giftName.size() <= 80)) &&
-        (!('broadcastId' in data) || (data.broadcastId is string && data.broadcastId.size() <= 128)) &&
-        (!('commissionCoins' in data) || (data.commissionCoins is number && data.commissionCoins >= 0 && data.commissionCoins <= 100000000)) &&
-        (!('netRecipientCoins' in data) || (data.netRecipientCoins is number && data.netRecipientCoins >= 0 && data.netRecipientCoins <= 100000000)) &&
-        (!('idempotencyKey' in data) || (data.idempotencyKey is string && data.idempotencyKey.size() <= 128)) &&
-        (!('payoutTransferStatus' in data) || (data.payoutTransferStatus is string && data.payoutTransferStatus.size() <= 60)) &&
-        (!('payoutTransferReference' in data) || (data.payoutTransferReference is string && data.payoutTransferReference.size() <= 150)) &&
-        (!('payoutTransferMessage' in data) || (data.payoutTransferMessage is string && data.payoutTransferMessage.size() <= 500)) &&
+        (!('giftId' in data) || data.giftId is string) &&
+        (!('giftName' in data) || data.giftName is string) &&
+        (!('broadcastId' in data) || data.broadcastId is string) &&
+        (!('commissionCoins' in data) || (data.commissionCoins is number && data.commissionCoins >= 0)) &&
+        (!('netRecipientCoins' in data) || (data.netRecipientCoins is number && data.netRecipientCoins >= 0)) &&
+        (!('idempotencyKey' in data) || data.idempotencyKey is string) &&
+        (!('payoutTransferStatus' in data) || data.payoutTransferStatus is string) &&
+        (!('payoutTransferReference' in data) || data.payoutTransferReference is string) &&
+        (!('payoutTransferMessage' in data) || data.payoutTransferMessage is string) &&
         hasValidAdminAcl(data) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -369,6 +369,7 @@ service cloud.firestore {
           'totalGiftsCoins', 'platformCommissionCoins', 'creatorEarnedCoins', 'giftsCount', 'totalLikes', 'lastGiftAtMs',
           'pinnedCommentId', 'pinnedCommentText', 'pinnedCommentAuthor', 'mutedUserIds', 'blockedUserIds',
           'startedAtMs', 'endedAtMs', 'lastHeartbeatMs', 'hasVideo', 'hasAudio', 'endedReason',
+          'durationSec', 'commentsCount', 'challengesCount', 'guestsCount', 'songRequestsCount',
           'cameraFacing', 'nowPlayingTrackId', 'nowPlayingTrackTitle', 'nowPlayingArtistName',
           'nowPlayingCoverUrl', 'nowPlayingStartedAtMs', 'nowPlayingPaused', 'activeChallengeId', 'maxStageGuests',
           'createdAt', 'updatedAt'
@@ -385,15 +386,20 @@ service cloud.firestore {
         (!('totalGiftsCoins' in data) || (data.totalGiftsCoins is number && data.totalGiftsCoins >= 0 && data.totalGiftsCoins <= 100000000)) &&
         (!('platformCommissionCoins' in data) || (data.platformCommissionCoins is number && data.platformCommissionCoins >= 0 && data.platformCommissionCoins <= 100000000)) &&
         (!('creatorEarnedCoins' in data) || (data.creatorEarnedCoins is number && data.creatorEarnedCoins >= 0 && data.creatorEarnedCoins <= 100000000)) &&
-        (!('totalLikes' in data) || (data.totalLikes is number && data.totalLikes >= 0 && data.totalLikes <= 1000000000)) &&
+        (!('totalLikes' in data) || (data.totalLikes is number && data.totalLikes >= 0)) &&
+        (!('durationSec' in data) || (data.durationSec is number && data.durationSec >= 0)) &&
+        (!('commentsCount' in data) || (data.commentsCount is number && data.commentsCount >= 0)) &&
+        (!('challengesCount' in data) || (data.challengesCount is number && data.challengesCount >= 0)) &&
+        (!('guestsCount' in data) || (data.guestsCount is number && data.guestsCount >= 0)) &&
+        (!('songRequestsCount' in data) || (data.songRequestsCount is number && data.songRequestsCount >= 0)) &&
         (!('cameraFacing' in data) || data.cameraFacing in ['front', 'back']) &&
-        (!('nowPlayingTrackId' in data) || (data.nowPlayingTrackId is string && data.nowPlayingTrackId.size() <= 128)) &&
-        (!('nowPlayingTrackTitle' in data) || (data.nowPlayingTrackTitle is string && data.nowPlayingTrackTitle.size() <= 180)) &&
-        (!('nowPlayingArtistName' in data) || (data.nowPlayingArtistName is string && data.nowPlayingArtistName.size() <= 140)) &&
+        (!('nowPlayingTrackId' in data) || data.nowPlayingTrackId is string) &&
+        (!('nowPlayingTrackTitle' in data) || data.nowPlayingTrackTitle is string) &&
+        (!('nowPlayingArtistName' in data) || data.nowPlayingArtistName is string) &&
         (!('nowPlayingCoverUrl' in data) || (data.nowPlayingCoverUrl is string && data.nowPlayingCoverUrl.size() <= 5000)) &&
         (!('nowPlayingStartedAtMs' in data) || (data.nowPlayingStartedAtMs is number && data.nowPlayingStartedAtMs >= 0)) &&
         (!('nowPlayingPaused' in data) || data.nowPlayingPaused is bool) &&
-        (!('activeChallengeId' in data) || (data.activeChallengeId is string && data.activeChallengeId.size() <= 128)) &&
+        (!('activeChallengeId' in data) || data.activeChallengeId is string) &&
         (!('maxStageGuests' in data) || (data.maxStageGuests is number && data.maxStageGuests >= 1 && data.maxStageGuests <= 3)) &&
         hasValidUidModerationList(data, 'mutedUserIds') &&
         hasValidUidModerationList(data, 'blockedUserIds') &&
@@ -973,139 +979,143 @@ service cloud.firestore {
       allow get: if isValidId(userId) && (resource == null || existing().status == 'active' || isOwner(userId) || isAdmin());
       allow list: if existing().status == 'active' || (isSignedIn() && existing().uid == request.auth.uid) || isSuperAdminEmail() || isInAdminAcl(existing());
 
-      allow create: if isAuthenticatedAccount() && isValidId(userId) && isValidUserPublicProfile(incoming()) &&
-        incoming().uid == userId &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time && (
-          isAdmin() || (
-            isOwner(userId) &&
-            incoming().role in ['listener', 'artist'] &&
-            incoming().status == 'active' &&
-            incoming().artistVerified == false &&
-            (!('freeUploadAllowed' in incoming()) || incoming().freeUploadAllowed == false) &&
-            (!('freePremiumUpload' in incoming()) || incoming().freePremiumUpload == false) &&
-            (!('freePremiumUploadSlots' in incoming()) || incoming().freePremiumUploadSlots == 0) &&
-            (!('assignedAdminScopes' in incoming()) || incoming().assignedAdminScopes.size() == 0) &&
-            (!('nonWithdrawableCoins' in incoming()) || incoming().nonWithdrawableCoins == 0) &&
-            incoming().kmCoins == 0
+      allow create, update: if isAuthenticatedAccount() && isValidId(userId) && isValidUserPublicProfile(incoming()) && (
+        (
+          resource == null &&
+          incoming().uid == userId &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time && (
+            isAdmin() || (
+              isOwner(userId) &&
+              incoming().role in ['listener', 'artist'] &&
+              incoming().status == 'active' &&
+              incoming().artistVerified == false &&
+              (!('freeUploadAllowed' in incoming()) || incoming().freeUploadAllowed == false) &&
+              (!('freePremiumUpload' in incoming()) || incoming().freePremiumUpload == false) &&
+              (!('freePremiumUploadSlots' in incoming()) || incoming().freePremiumUploadSlots == 0) &&
+              (!('assignedAdminScopes' in incoming()) || incoming().assignedAdminScopes.size() == 0) &&
+              (!('nonWithdrawableCoins' in incoming()) || incoming().nonWithdrawableCoins == 0) &&
+              incoming().kmCoins == 0
+            )
           )
-        );
-
-      allow update: if isAuthenticatedAccount() && isValidId(userId) && isValidUserPublicProfile(incoming()) &&
-        incoming().uid == existing().uid &&
-        (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) && (
-          (
-            isSuperAdminEmail() &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'adminAclUids', 'assignedAdminScopes', 'updatedAt'])
-          ) || (
-            incoming().updatedAt == request.time && (
-              isSuperAdminEmail() ||
-              (
-                isAdmin() &&
-                existing().role in ['listener', 'artist'] &&
-                incoming().role in ['listener', 'artist'] &&
-                incoming().diff(existing()).affectedKeys().hasOnly([
-                  'role', 'artistVerified', 'artistActivationStatus', 'stageName', 'updatedAt'
-                ])
-              ) || (
-                isAdmin() &&
-                incoming().role != 'admin' &&
-                !incoming().diff(existing()).affectedKeys().hasAny(['role', 'assignedAdminScopes', 'adminAclUids'])
-              ) || (
-                // Action 1: Owner edits permitted profile details (or requests listener->artist upgrade) without altering status, verification, slots, or kmCoins
-                isOwner(userId) &&
-                existing().status == 'active' &&
-                (incoming().role == existing().role || (existing().role == 'listener' && incoming().role == 'artist')) &&
-                incoming().status == existing().status &&
-                incoming().artistVerified == existing().artistVerified &&
-                incoming().kmCoins == existing().kmCoins &&
-                incoming().diff(existing()).affectedKeys().hasOnly([
-                  'displayName', 'stageName', 'avatarUrl', 'bio', 'country', 'genre',
-                  'role', 'artistActivationStatus', 'favoritesCount', 'tracksCount', 'updatedAt'
-                ])
-              ) || (
-                // Action 1B: Owner consumes 1 Admin-granted Free Premium Upload Slot (-1 slot, 0 coin change)
-                isOwner(userId) &&
-                existing().status == 'active' &&
-                incoming().role == existing().role &&
-                incoming().status == existing().status &&
-                incoming().artistVerified == existing().artistVerified &&
-                incoming().kmCoins == existing().kmCoins &&
-                'freePremiumUploadSlots' in existing() &&
-                existing().freePremiumUploadSlots is number &&
-                existing().freePremiumUploadSlots > 0 &&
-                'freePremiumUploadSlots' in incoming() &&
-                incoming().freePremiumUploadSlots == existing().freePremiumUploadSlots - 1 &&
-                incoming().diff(existing()).affectedKeys().hasOnly(['freePremiumUploadSlots', 'tracksCount', 'updatedAt'])
-              ) || (
-                // Action 2: Owner wallet spend (Live Sync Room pass, Standard/Premium upload, Stream milestone, Paid download, or Gift) — strictly decreases balance
-                isOwner(userId) &&
-                existing().status == 'active' &&
-                incoming().role == existing().role &&
-                incoming().status == existing().status &&
-                incoming().artistVerified == existing().artistVerified &&
-                asFloat(incoming().kmCoins) >= 0.0 &&
-                asFloat(incoming().kmCoins) < asFloat(existing().kmCoins) &&
-                (!('nonWithdrawableCoins' in incoming()) || asFloat(incoming().nonWithdrawableCoins) <= asFloat('nonWithdrawableCoins' in existing() ? existing().nonWithdrawableCoins : 0.0) + 0.01) &&
-                incoming().diff(existing()).affectedKeys().hasOnly(['kmCoins', 'nonWithdrawableCoins', 'lastWalletTxId', 'tracksCount', 'updatedAt'])
-              ) || (
-                // Action 3: Non-owner, non-admin listener credits legitimate stream royalty (bounded <= 50 coins per stream)
-                !isOwner(userId) &&
-                !isAdmin() &&
-                existing().status == 'active' &&
-                incoming().role == existing().role &&
-                incoming().status == existing().status &&
-                incoming().artistVerified == existing().artistVerified &&
-                asFloat(incoming().kmCoins) > asFloat(existing().kmCoins) &&
-                asFloat(incoming().kmCoins) <= asFloat(existing().kmCoins) + 50.0 &&
-                incoming().diff(existing()).affectedKeys().hasOnly(['kmCoins', 'updatedAt'])
-              ) || (
-                // Action 4: Conservation-of-Coins transfer (Paid Download split, Premium Stream share, or Fan Coin Gift carrying nonWithdrawableCoins + Creator gift stats)
-                !isOwner(userId) &&
-                existing().status == 'active' &&
-                incoming().role == existing().role &&
-                incoming().status == existing().status &&
-                incoming().artistVerified == existing().artistVerified &&
-                asFloat(incoming().kmCoins) > asFloat(existing().kmCoins) &&
-                (!('nonWithdrawableCoins' in incoming()) || asFloat(incoming().nonWithdrawableCoins) >= existingOrZero(existing(), 'nonWithdrawableCoins') - 0.01) &&
-                (!('creatorGiftEarningsCoins' in incoming()) || (
-                  asFloat(incoming().creatorGiftEarningsCoins) >= existingOrZero(existing(), 'creatorGiftEarningsCoins') &&
-                  asFloat(incoming().creatorGiftEarningsCoins) <= existingOrZero(existing(), 'creatorGiftEarningsCoins') + (asFloat(incoming().kmCoins) - asFloat(existing().kmCoins)) + 0.01
-                )) &&
-                (!('totalGiftCoinsReceived' in incoming()) || (
-                  asFloat(incoming().totalGiftCoinsReceived) >= existingOrZero(existing(), 'totalGiftCoinsReceived')
-                )) &&
-                (!('totalGiftsReceivedCount' in incoming()) || (
-                  asFloat(incoming().totalGiftsReceivedCount) >= existingOrZero(existing(), 'totalGiftsReceivedCount') &&
-                  asFloat(incoming().totalGiftsReceivedCount) <= existingOrZero(existing(), 'totalGiftsReceivedCount') + 1.0
-                )) &&
-                exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-                asFloat(getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.kmCoins) <=
-                  asFloat(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.kmCoins) - (asFloat(incoming().kmCoins) - asFloat(existing().kmCoins)) + 0.01 &&
-                incoming().diff(existing()).affectedKeys().hasOnly([
-                  'kmCoins', 'nonWithdrawableCoins',
-                  'creatorGiftEarningsCoins', 'totalGiftCoinsReceived', 'totalGiftsReceivedCount',
-                  'updatedAt'
-                ])
-              ) || (
-                // Action 6: Owner auto-refunds failed AI Sync KM Coin charge atomically when failedRequestRefund is enabled (non-replayable 1:1 tx_airf_ binding)
-                isOwner(userId) &&
-                existing().status == 'active' &&
-                incoming().role == existing().role &&
-                incoming().status == existing().status &&
-                incoming().artistVerified == existing().artistVerified &&
-                'lastRefundTxId' in incoming() &&
-                isValidId(incoming().lastRefundTxId) &&
-                incoming().lastRefundTxId.matches('^tx_airf_tx_aisync_[a-zA-Z0-9_\\-]+$') &&
-                (!('lastRefundTxId' in existing()) || incoming().lastRefundTxId != existing().lastRefundTxId) &&
-                !exists(/databases/$(database)/documents/transactions/$(incoming().lastRefundTxId)) &&
-                existsAfter(/databases/$(database)/documents/transactions/$(incoming().lastRefundTxId)) &&
-                matchesUserTxAfter(getAfter(/databases/$(database)/documents/transactions/$(incoming().lastRefundTxId)).data, userId, 'ai_lyrics_refund', incoming(), existing()) &&
-                incoming().diff(existing()).affectedKeys().hasOnly(['kmCoins', 'lastRefundTxId', 'updatedAt'])
+        ) || (
+          resource != null &&
+          incoming().uid == existing().uid &&
+          (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) && (
+            (
+              isSuperAdminEmail() &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['role', 'adminAclUids', 'assignedAdminScopes', 'updatedAt'])
+            ) || (
+              incoming().updatedAt == request.time && (
+                isSuperAdminEmail() ||
+                (
+                  isAdmin() &&
+                  existing().role in ['listener', 'artist'] &&
+                  incoming().role in ['listener', 'artist'] &&
+                  incoming().diff(existing()).affectedKeys().hasOnly([
+                    'role', 'artistVerified', 'artistActivationStatus', 'stageName', 'updatedAt'
+                  ])
+                ) || (
+                  isAdmin() &&
+                  incoming().role != 'admin' &&
+                  !incoming().diff(existing()).affectedKeys().hasAny(['role', 'assignedAdminScopes', 'adminAclUids'])
+                ) || (
+                  // Action 1: Owner edits permitted profile details (or requests listener->artist upgrade) without altering status, verification, slots, or kmCoins
+                  isOwner(userId) &&
+                  existing().status == 'active' &&
+                  (incoming().role == existing().role || (existing().role == 'listener' && incoming().role == 'artist')) &&
+                  incoming().status == existing().status &&
+                  incoming().artistVerified == existing().artistVerified &&
+                  incoming().kmCoins == existing().kmCoins &&
+                  incoming().diff(existing()).affectedKeys().hasOnly([
+                    'displayName', 'stageName', 'avatarUrl', 'bio', 'country', 'genre',
+                    'role', 'artistActivationStatus', 'favoritesCount', 'tracksCount', 'updatedAt'
+                  ])
+                ) || (
+                  // Action 1B: Owner consumes 1 Admin-granted Free Premium Upload Slot (-1 slot, 0 coin change)
+                  isOwner(userId) &&
+                  existing().status == 'active' &&
+                  incoming().role == existing().role &&
+                  incoming().status == existing().status &&
+                  incoming().artistVerified == existing().artistVerified &&
+                  incoming().kmCoins == existing().kmCoins &&
+                  'freePremiumUploadSlots' in existing() &&
+                  existing().freePremiumUploadSlots is number &&
+                  existing().freePremiumUploadSlots > 0 &&
+                  'freePremiumUploadSlots' in incoming() &&
+                  incoming().freePremiumUploadSlots == existing().freePremiumUploadSlots - 1 &&
+                  incoming().diff(existing()).affectedKeys().hasOnly(['freePremiumUploadSlots', 'tracksCount', 'updatedAt'])
+                ) || (
+                  // Action 2: Owner wallet spend (Live Sync Room pass, Standard/Premium upload, Stream milestone, Paid download, or Gift) — strictly decreases balance
+                  isOwner(userId) &&
+                  existing().status == 'active' &&
+                  incoming().role == existing().role &&
+                  incoming().status == existing().status &&
+                  incoming().artistVerified == existing().artistVerified &&
+                  asFloat(incoming().kmCoins) >= 0.0 &&
+                  asFloat(incoming().kmCoins) < asFloat(existing().kmCoins) &&
+                  (!('nonWithdrawableCoins' in incoming()) || asFloat(incoming().nonWithdrawableCoins) <= asFloat('nonWithdrawableCoins' in existing() ? existing().nonWithdrawableCoins : 0.0) + 0.01) &&
+                  incoming().diff(existing()).affectedKeys().hasOnly(['kmCoins', 'nonWithdrawableCoins', 'lastWalletTxId', 'tracksCount', 'updatedAt'])
+                ) || (
+                  // Action 3: Non-owner, non-admin listener credits legitimate stream royalty (bounded <= 50 coins per stream)
+                  !isOwner(userId) &&
+                  !isAdmin() &&
+                  existing().status == 'active' &&
+                  incoming().role == existing().role &&
+                  incoming().status == existing().status &&
+                  incoming().artistVerified == existing().artistVerified &&
+                  asFloat(incoming().kmCoins) > asFloat(existing().kmCoins) &&
+                  asFloat(incoming().kmCoins) <= asFloat(existing().kmCoins) + 50.0 &&
+                  incoming().diff(existing()).affectedKeys().hasOnly(['kmCoins', 'updatedAt'])
+                ) || (
+                  // Action 4: Conservation-of-Coins transfer (Paid Download split, Premium Stream share, or Fan Coin Gift carrying nonWithdrawableCoins + Creator gift stats)
+                  !isOwner(userId) &&
+                  existing().status == 'active' &&
+                  incoming().role == existing().role &&
+                  incoming().status == existing().status &&
+                  incoming().artistVerified == existing().artistVerified &&
+                  asFloat(incoming().kmCoins) > asFloat(existing().kmCoins) &&
+                  (!('nonWithdrawableCoins' in incoming()) || asFloat(incoming().nonWithdrawableCoins) >= existingOrZero(existing(), 'nonWithdrawableCoins') - 0.01) &&
+                  (!('creatorGiftEarningsCoins' in incoming()) || (
+                    asFloat(incoming().creatorGiftEarningsCoins) >= existingOrZero(existing(), 'creatorGiftEarningsCoins') &&
+                    asFloat(incoming().creatorGiftEarningsCoins) <= existingOrZero(existing(), 'creatorGiftEarningsCoins') + (asFloat(incoming().kmCoins) - asFloat(existing().kmCoins)) + 0.01
+                  )) &&
+                  (!('totalGiftCoinsReceived' in incoming()) || (
+                    asFloat(incoming().totalGiftCoinsReceived) >= existingOrZero(existing(), 'totalGiftCoinsReceived')
+                  )) &&
+                  (!('totalGiftsReceivedCount' in incoming()) || (
+                    asFloat(incoming().totalGiftsReceivedCount) >= existingOrZero(existing(), 'totalGiftsReceivedCount') &&
+                    asFloat(incoming().totalGiftsReceivedCount) <= existingOrZero(existing(), 'totalGiftsReceivedCount') + 1.0
+                  )) &&
+                  exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+                  asFloat(getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.kmCoins) <=
+                    asFloat(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.kmCoins) - (asFloat(incoming().kmCoins) - asFloat(existing().kmCoins)) + 0.01 &&
+                  incoming().diff(existing()).affectedKeys().hasOnly([
+                    'kmCoins', 'nonWithdrawableCoins',
+                    'creatorGiftEarningsCoins', 'totalGiftCoinsReceived', 'totalGiftsReceivedCount',
+                    'updatedAt'
+                  ])
+                ) || (
+                  // Action 6: Owner auto-refunds failed AI Sync KM Coin charge atomically when failedRequestRefund is enabled (non-replayable 1:1 tx_airf_ binding)
+                  isOwner(userId) &&
+                  existing().status == 'active' &&
+                  incoming().role == existing().role &&
+                  incoming().status == existing().status &&
+                  incoming().artistVerified == existing().artistVerified &&
+                  'lastRefundTxId' in incoming() &&
+                  isValidId(incoming().lastRefundTxId) &&
+                  incoming().lastRefundTxId.matches('^tx_airf_tx_aisync_[a-zA-Z0-9_\\-]+$') &&
+                  (!('lastRefundTxId' in existing()) || incoming().lastRefundTxId != existing().lastRefundTxId) &&
+                  !exists(/databases/$(database)/documents/transactions/$(incoming().lastRefundTxId)) &&
+                  existsAfter(/databases/$(database)/documents/transactions/$(incoming().lastRefundTxId)) &&
+                  matchesUserTxAfter(getAfter(/databases/$(database)/documents/transactions/$(incoming().lastRefundTxId)).data, userId, 'ai_lyrics_refund', incoming(), existing()) &&
+                  incoming().diff(existing()).affectedKeys().hasOnly(['kmCoins', 'lastRefundTxId', 'updatedAt'])
+                )
               )
             )
           )
-        );
+        )
+      );
 
       allow delete: if isAdmin() && isValidId(userId);
 
@@ -1440,62 +1450,65 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(txId) && (resource == null || existing().userId == request.auth.uid || ('recipientId' in existing() && existing().recipientId == request.auth.uid) || isAdmin());
       allow list: if isSignedIn() && (existing().userId == request.auth.uid || ('recipientId' in existing() && existing().recipientId == request.auth.uid) || isSuperAdminEmail() || isInAdminAcl(existing()));
 
-      allow create: if isAuthenticatedAccount() && isValidId(txId) && isValidTransaction(incoming()) &&
-        incoming().id == txId &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time && (
-          isAdmin() || (
-            incoming().userId == request.auth.uid &&
-            exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' && (
-              (incoming().type in ['deposit', 'withdrawal'] && incoming().status == 'pending') ||
-              (
-                incoming().type in ['tip', 'sync_entry', 'standard_upload', 'premium_upload', 'stream_charge', 'download_charge', 'ai_lyrics_sync'] &&
-                incoming().status == 'completed' &&
-                asFloat(getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.kmCoins) <=
-                  asFloat(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.kmCoins) - asFloat(incoming().amountCoins) + 0.01
-              ) ||
-              (
-                incoming().type == 'ai_lyrics_refund' &&
-                incoming().status == 'completed' &&
-                'relatedSyncTxId' in incoming() &&
-                isValidId(incoming().relatedSyncTxId) &&
-                incoming().relatedSyncTxId.matches('^tx_aisync_[a-zA-Z0-9_\\-]+$') &&
-                txId == ('tx_airf_' + incoming().relatedSyncTxId) &&
-                exists(/databases/$(database)/documents/transactions/$(incoming().relatedSyncTxId)) &&
-                matchesRelatedSyncTx(get(/databases/$(database)/documents/transactions/$(incoming().relatedSyncTxId)).data, request.auth.uid, incoming().amountCoins) &&
-                exists(/databases/$(database)/documents/settings/karaoke-ai-config) &&
-                get(/databases/$(database)/documents/settings/karaoke-ai-config).data.payload.failedRequestRefund == true &&
-                getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastRefundTxId == txId
+      allow create, update: if isAuthenticatedAccount() && isValidId(txId) && isValidTransaction(incoming()) && (
+        (
+          resource == null &&
+          incoming().id == txId &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time && (
+            isAdmin() || (
+              incoming().userId == request.auth.uid &&
+              exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' && (
+                (incoming().type in ['deposit', 'withdrawal'] && incoming().status == 'pending') ||
+                (
+                  incoming().type in ['tip', 'sync_entry', 'standard_upload', 'premium_upload', 'stream_charge', 'download_charge', 'ai_lyrics_sync'] &&
+                  incoming().status == 'completed' &&
+                  asFloat(getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.kmCoins) <=
+                    asFloat(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.kmCoins) - asFloat(incoming().amountCoins) + 0.01
+                ) ||
+                (
+                  incoming().type == 'ai_lyrics_refund' &&
+                  incoming().status == 'completed' &&
+                  'relatedSyncTxId' in incoming() &&
+                  isValidId(incoming().relatedSyncTxId) &&
+                  incoming().relatedSyncTxId.matches('^tx_aisync_[a-zA-Z0-9_\\-]+$') &&
+                  txId == ('tx_airf_' + incoming().relatedSyncTxId) &&
+                  exists(/databases/$(database)/documents/transactions/$(incoming().relatedSyncTxId)) &&
+                  matchesRelatedSyncTx(get(/databases/$(database)/documents/transactions/$(incoming().relatedSyncTxId)).data, request.auth.uid, incoming().amountCoins) &&
+                  exists(/databases/$(database)/documents/settings/karaoke-ai-config) &&
+                  get(/databases/$(database)/documents/settings/karaoke-ai-config).data.payload.failedRequestRefund == true &&
+                  getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastRefundTxId == txId
+                )
               )
+            ) || (
+              // Legitimate atomic Royalty ledger record created for track uploader when their kmCoins increases in the same commit
+              incoming().type == 'royalty' &&
+              incoming().status == 'completed' &&
+              incoming().userId != request.auth.uid &&
+              asFloat(incoming().amountCoins) <= 500.0 &&
+              exists(/databases/$(database)/documents/users/$(incoming().userId)) &&
+              asFloat(getAfter(/databases/$(database)/documents/users/$(incoming().userId)).data.kmCoins) >=
+                asFloat(get(/databases/$(database)/documents/users/$(incoming().userId)).data.kmCoins) + asFloat(incoming().amountCoins) - 0.01
             )
-          ) || (
-            // Legitimate atomic Royalty ledger record created for track uploader when their kmCoins increases in the same commit
-            incoming().type == 'royalty' &&
-            incoming().status == 'completed' &&
-            incoming().userId != request.auth.uid &&
-            asFloat(incoming().amountCoins) <= 500.0 &&
-            exists(/databases/$(database)/documents/users/$(incoming().userId)) &&
-            asFloat(getAfter(/databases/$(database)/documents/users/$(incoming().userId)).data.kmCoins) >=
-              asFloat(get(/databases/$(database)/documents/users/$(incoming().userId)).data.kmCoins) + asFloat(incoming().amountCoins) - 0.01
           )
-        );
-
-      // Terminal State Locking: Only pending transactions can be finalized by Admin, or Super Admin syncs adminAclUids
-      allow update: if isAuthenticatedAccount() && isValidId(txId) && isValidTransaction(incoming()) &&
-        incoming().id == existing().id &&
-        incoming().userId == existing().userId &&
-        incoming().createdAt == existing().createdAt && (
-          (
-            isSuperAdminEmail() &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['adminAclUids'])
-          ) || (
-            isAdmin() &&
-            incoming().updatedAt == request.time &&
-            (existing().status == 'pending' || isSuperAdminEmail()) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'verifiedAccountName', 'rejectionReason', 'payoutTransferStatus', 'payoutTransferReference', 'payoutTransferMessage', 'updatedAt'])
+        ) || (
+          resource != null &&
+          incoming().id == existing().id &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt && (
+            (
+              isSuperAdminEmail() &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['adminAclUids'])
+            ) || (
+              isAdmin() &&
+              incoming().updatedAt == request.time &&
+              (existing().status == 'pending' || isSuperAdminEmail()) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'verifiedAccountName', 'rejectionReason', 'payoutTransferStatus', 'payoutTransferReference', 'payoutTransferMessage', 'updatedAt'])
+            )
           )
-        );
+        )
+      );
 
       allow delete: if false;
     }
@@ -2114,60 +2127,64 @@ service cloud.firestore {
         isInAdminAcl(existing()) ||
         (isAdmin() && existing().status == 'pending_review');
 
-      allow create: if isAuthenticatedAccount() && isValidId(songId) && isValidSongLyrics(incoming()) &&
-        incoming().songId == songId &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time && (
-          isAdmin() || (
-            incoming().artistId == request.auth.uid &&
-            (
-              incoming().status in ['draft', 'synced', 'pending_review'] ||
+      allow create, update: if isAuthenticatedAccount() && isValidId(songId) && isValidSongLyrics(incoming()) && (
+        (
+          resource == null &&
+          incoming().songId == songId &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time && (
+            isAdmin() || (
+              incoming().artistId == request.auth.uid &&
               (
-                incoming().status == 'published' &&
-                exists(/databases/$(database)/documents/settings/karaoke-ai-config) &&
-                get(/databases/$(database)/documents/settings/karaoke-ai-config).data.payload.requireApproval == false
-              )
-            ) &&
-            exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
-            exists(/databases/$(database)/documents/tracks/$(songId)) &&
-            get(/databases/$(database)/documents/tracks/$(songId)).data.uploaderId == request.auth.uid
-          )
-        );
-
-      allow update: if isAuthenticatedAccount() && isValidId(songId) && isValidSongLyrics(incoming()) &&
-        incoming().songId == existing().songId &&
-        incoming().artistId == existing().artistId &&
-        incoming().createdAt == existing().createdAt && (
-          (
-            isSuperAdminEmail() &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['adminAclUids'])
-          ) || (
-            incoming().updatedAt == request.time && (
-              isAdmin() || (
-                existing().artistId == request.auth.uid &&
+                incoming().status in ['draft', 'synced', 'pending_review'] ||
                 (
-                  incoming().status in ['draft', 'synced', 'pending_review'] ||
+                  incoming().status == 'published' &&
+                  exists(/databases/$(database)/documents/settings/karaoke-ai-config) &&
+                  get(/databases/$(database)/documents/settings/karaoke-ai-config).data.payload.requireApproval == false
+                )
+              ) &&
+              exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
+              exists(/databases/$(database)/documents/tracks/$(songId)) &&
+              get(/databases/$(database)/documents/tracks/$(songId)).data.uploaderId == request.auth.uid
+            )
+          )
+        ) || (
+          resource != null &&
+          incoming().songId == existing().songId &&
+          incoming().artistId == existing().artistId &&
+          incoming().createdAt == existing().createdAt && (
+            (
+              isSuperAdminEmail() &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['adminAclUids'])
+            ) || (
+              incoming().updatedAt == request.time && (
+                isAdmin() || (
+                  existing().artistId == request.auth.uid &&
                   (
-                    incoming().status == 'published' &&
-                    exists(/databases/$(database)/documents/settings/karaoke-ai-config) &&
-                    get(/databases/$(database)/documents/settings/karaoke-ai-config).data.payload.requireApproval == false
-                  )
-                ) &&
-                exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-                get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
-                incoming().diff(existing()).affectedKeys().hasOnly([
-                  'artistName', 'trackTitle', 'lyricsText', 'syncedLyrics',
-                  'synchronizationMethod', 'language', 'status', 'approvalState', 'visibility',
-                  'aiSyncConfidenceAvg', 'lastAiSyncStatus', 'lastAiSyncError',
-                  'hasManualEdits', 'wordSyncEnabled',
-                  'lastEditedByUid', 'lastEditedByName', 'lastEditedByRole',
-                  'version', 'submittedAtIso', 'approvedAtIso', 'updatedAtIso', 'updatedAt'
-                ])
+                    incoming().status in ['draft', 'synced', 'pending_review'] ||
+                    (
+                      incoming().status == 'published' &&
+                      exists(/databases/$(database)/documents/settings/karaoke-ai-config) &&
+                      get(/databases/$(database)/documents/settings/karaoke-ai-config).data.payload.requireApproval == false
+                    )
+                  ) &&
+                  exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+                  get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
+                  incoming().diff(existing()).affectedKeys().hasOnly([
+                    'artistName', 'trackTitle', 'lyricsText', 'syncedLyrics',
+                    'synchronizationMethod', 'language', 'status', 'approvalState', 'visibility',
+                    'aiSyncConfidenceAvg', 'lastAiSyncStatus', 'lastAiSyncError',
+                    'hasManualEdits', 'wordSyncEnabled',
+                    'lastEditedByUid', 'lastEditedByName', 'lastEditedByRole',
+                    'version', 'submittedAtIso', 'approvedAtIso', 'updatedAtIso', 'updatedAt'
+                  ])
+                )
               )
             )
           )
-        );
+        )
+      );
 
       allow delete: if isValidId(songId) && (
         isAdmin() || (
@@ -2288,66 +2305,69 @@ service cloud.firestore {
         (isSignedIn() && existing().authorId == request.auth.uid) ||
         isSuperAdminEmail();
 
-      allow create: if isAuthenticatedAccount() && isValidId(postId) && isValidSocialPost(incoming()) &&
-        incoming().id == postId &&
-        incoming().authorId == request.auth.uid &&
-        incoming().likesCount == 0 &&
-        incoming().commentsCount == 0 &&
-        incoming().status == 'active' &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active';
-
-      allow update: if isAuthenticatedAccount() && isValidId(postId) && isValidSocialPost(incoming()) &&
-        incoming().id == existing().id &&
-        incoming().authorId == existing().authorId &&
-        incoming().postType == existing().postType &&
-        incoming().createdAt == existing().createdAt &&
+      allow create, update: if isAuthenticatedAccount() && isValidId(postId) && isValidSocialPost(incoming()) &&
         incoming().updatedAt == request.time && (
-          isAdmin() || (
-            // Action 1: Author edits post caption
-            existing().authorId == request.auth.uid &&
-            existing().status == 'active' &&
+          (
+            resource == null &&
+            incoming().id == postId &&
+            incoming().authorId == request.auth.uid &&
+            incoming().likesCount == 0 &&
+            incoming().commentsCount == 0 &&
             incoming().status == 'active' &&
-            incoming().likesCount == existing().likesCount &&
-            incoming().commentsCount == existing().commentsCount &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'updatedAt'])
+            incoming().createdAt == request.time &&
+            exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active'
           ) || (
-            // Action 2: Atomic +1 Like (Pillar 7 existsAfter)
-            existing().status == 'active' &&
-            incoming().likesCount == existing().likesCount + 1 &&
-            !exists(/databases/$(database)/documents/socialPosts/$(postId)/likes/$(request.auth.uid)) &&
-            existsAfter(/databases/$(database)/documents/socialPosts/$(postId)/likes/$(request.auth.uid)) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt'])
-          ) || (
-            // Action 3: Atomic -1 Unlike (Pillar 7 !existsAfter)
-            existing().status == 'active' &&
-            existing().likesCount > 0 &&
-            incoming().likesCount == existing().likesCount - 1 &&
-            exists(/databases/$(database)/documents/socialPosts/$(postId)/likes/$(request.auth.uid)) &&
-            !existsAfter(/databases/$(database)/documents/socialPosts/$(postId)/likes/$(request.auth.uid)) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt'])
-          ) || (
-            // Action 4: Atomic +1 Comment (Pillar 7 existsAfter via lastCommentId)
-            existing().status == 'active' &&
-            'lastCommentId' in incoming() &&
-            isValidId(incoming().lastCommentId) &&
-            incoming().commentsCount == existing().commentsCount + 1 &&
-            !exists(/databases/$(database)/documents/socialPosts/$(postId)/comments/$(incoming().lastCommentId)) &&
-            existsAfter(/databases/$(database)/documents/socialPosts/$(postId)/comments/$(incoming().lastCommentId)) &&
-            getAfter(/databases/$(database)/documents/socialPosts/$(postId)/comments/$(incoming().lastCommentId)).data.authorId == request.auth.uid &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'lastCommentId', 'updatedAt'])
-          ) || (
-            // Action 5: Atomic -1 Comment Delete (Pillar 7 !existsAfter via lastCommentId)
-            existing().status == 'active' &&
-            'lastCommentId' in incoming() &&
-            isValidId(incoming().lastCommentId) &&
-            existing().commentsCount > 0 &&
-            incoming().commentsCount == existing().commentsCount - 1 &&
-            exists(/databases/$(database)/documents/socialPosts/$(postId)/comments/$(incoming().lastCommentId)) &&
-            !existsAfter(/databases/$(database)/documents/socialPosts/$(postId)/comments/$(incoming().lastCommentId)) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'lastCommentId', 'updatedAt'])
+            resource != null &&
+            incoming().id == existing().id &&
+            incoming().authorId == existing().authorId &&
+            incoming().postType == existing().postType &&
+            incoming().createdAt == existing().createdAt && (
+              isAdmin() || (
+                // Action 1: Author edits post caption
+                existing().authorId == request.auth.uid &&
+                existing().status == 'active' &&
+                incoming().status == 'active' &&
+                incoming().likesCount == existing().likesCount &&
+                incoming().commentsCount == existing().commentsCount &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'updatedAt'])
+              ) || (
+                // Action 2: Atomic +1 Like (Pillar 7 existsAfter)
+                existing().status == 'active' &&
+                incoming().likesCount == existing().likesCount + 1 &&
+                !exists(/databases/$(database)/documents/socialPosts/$(postId)/likes/$(request.auth.uid)) &&
+                existsAfter(/databases/$(database)/documents/socialPosts/$(postId)/likes/$(request.auth.uid)) &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt'])
+              ) || (
+                // Action 3: Atomic -1 Unlike (Pillar 7 !existsAfter)
+                existing().status == 'active' &&
+                existing().likesCount > 0 &&
+                incoming().likesCount == existing().likesCount - 1 &&
+                exists(/databases/$(database)/documents/socialPosts/$(postId)/likes/$(request.auth.uid)) &&
+                !existsAfter(/databases/$(database)/documents/socialPosts/$(postId)/likes/$(request.auth.uid)) &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt'])
+              ) || (
+                // Action 4: Atomic +1 Comment (Pillar 7 existsAfter via lastCommentId)
+                existing().status == 'active' &&
+                'lastCommentId' in incoming() &&
+                isValidId(incoming().lastCommentId) &&
+                incoming().commentsCount == existing().commentsCount + 1 &&
+                !exists(/databases/$(database)/documents/socialPosts/$(postId)/comments/$(incoming().lastCommentId)) &&
+                existsAfter(/databases/$(database)/documents/socialPosts/$(postId)/comments/$(incoming().lastCommentId)) &&
+                getAfter(/databases/$(database)/documents/socialPosts/$(postId)/comments/$(incoming().lastCommentId)).data.authorId == request.auth.uid &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'lastCommentId', 'updatedAt'])
+              ) || (
+                // Action 5: Atomic -1 Comment Delete (Pillar 7 !existsAfter via lastCommentId)
+                existing().status == 'active' &&
+                'lastCommentId' in incoming() &&
+                isValidId(incoming().lastCommentId) &&
+                existing().commentsCount > 0 &&
+                incoming().commentsCount == existing().commentsCount - 1 &&
+                exists(/databases/$(database)/documents/socialPosts/$(postId)/comments/$(incoming().lastCommentId)) &&
+                !existsAfter(/databases/$(database)/documents/socialPosts/$(postId)/comments/$(incoming().lastCommentId)) &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'lastCommentId', 'updatedAt'])
+              )
+            )
           )
         );
 
@@ -2445,35 +2465,39 @@ service cloud.firestore {
         isInAdminAcl(existing())
       );
 
-      allow create: if isAuthenticatedAccount() && isValidId(sessionId) && isValidOnlinePresence(incoming()) &&
-        incoming().clientId == sessionId &&
-        incoming().userId == request.auth.uid &&
-        !('adminCommand' in incoming()) &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
-
-      allow update: if isAuthenticatedAccount() && isValidId(sessionId) && isValidOnlinePresence(incoming()) &&
-        incoming().clientId == existing().clientId &&
-        incoming().userId == existing().userId &&
-        incoming().createdAt == existing().createdAt && (
-          (
-            isSuperAdminEmail() &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['adminAclUids'])
-          ) || (
-            incoming().updatedAt == request.time && (
-              isAdmin() || (
-                existing().userId == request.auth.uid &&
-                !('adminCommand' in incoming()) &&
-                incoming().diff(existing()).affectedKeys().hasOnly([
-                  'visitorId', 'userName', 'userRole', 'avatarUrl',
-                  'activePage', 'inSync', 'syncRoomId', 'inCall', 'callMode',
-                  'listeningTrackTitle', 'listeningArtistName',
-                  'lastSeenMs', 'adminCommand', 'updatedAt'
-                ])
+      allow create, update: if isAuthenticatedAccount() && isValidId(sessionId) && isValidOnlinePresence(incoming()) && (
+        (
+          resource == null &&
+          incoming().clientId == sessionId &&
+          incoming().userId == request.auth.uid &&
+          !('adminCommand' in incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time
+        ) || (
+          resource != null &&
+          incoming().clientId == existing().clientId &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt && (
+            (
+              isSuperAdminEmail() &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['adminAclUids'])
+            ) || (
+              incoming().updatedAt == request.time && (
+                isAdmin() || (
+                  existing().userId == request.auth.uid &&
+                  !('adminCommand' in incoming()) &&
+                  incoming().diff(existing()).affectedKeys().hasOnly([
+                    'visitorId', 'userName', 'userRole', 'avatarUrl',
+                    'activePage', 'inSync', 'syncRoomId', 'inCall', 'callMode',
+                    'listeningTrackTitle', 'listeningArtistName',
+                    'lastSeenMs', 'adminCommand', 'updatedAt'
+                  ])
+                )
               )
             )
           )
-        );
+        )
+      );
 
       allow delete: if isValidId(sessionId) && (
         isAdmin() || (
@@ -2494,15 +2518,11 @@ service cloud.firestore {
         isSuperAdminEmail() ||
         isInAdminAcl(existing());
 
-      allow create: if isAdmin() && isValidId(articleId) && isValidDocArticle(incoming()) &&
-        incoming().id == articleId &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
-
-      allow update: if isAdmin() && isValidId(articleId) && isValidDocArticle(incoming()) &&
-        incoming().id == existing().id &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time;
+      allow create, update: if isAdmin() && isValidId(articleId) && isValidDocArticle(incoming()) &&
+        incoming().updatedAt == request.time && (
+          (resource == null && incoming().id == articleId && incoming().createdAt == request.time) ||
+          (resource != null && incoming().id == existing().id && incoming().createdAt == existing().createdAt)
+        );
 
       allow delete: if isAdmin() && isValidId(articleId);
     }
@@ -2549,15 +2569,10 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(statusId) && isAdmin();
       allow list: if isSignedIn() && isSuperAdminEmail();
 
-      allow create: if isAdmin() && isValidId(statusId) && isValidDocIndexStatus(incoming()) &&
-        incoming().id == statusId &&
+      allow create, update: if isAdmin() && isValidId(statusId) && isValidDocIndexStatus(incoming()) &&
         incoming().rebuiltByUid == request.auth.uid &&
-        incoming().updatedAt == request.time;
-
-      allow update: if isAdmin() && isValidId(statusId) && isValidDocIndexStatus(incoming()) &&
-        incoming().id == existing().id &&
-        incoming().rebuiltByUid == request.auth.uid &&
-        incoming().updatedAt == request.time;
+        incoming().updatedAt == request.time &&
+        (resource == null ? incoming().id == statusId : incoming().id == existing().id);
 
       allow delete: if false;
     }
@@ -2607,17 +2622,12 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(uid) && (isOwner(uid) || isAdmin());
       allow list: if isSignedIn() && (existing().uid == request.auth.uid || isSuperAdminEmail() || isInAdminAcl(existing()));
 
-      allow create: if isSuperAdminEmail() && isValidId(uid) && isValidStorageRbacRole(incoming()) &&
-        incoming().uid == uid &&
+      allow create, update: if isSuperAdminEmail() && isValidId(uid) && isValidStorageRbacRole(incoming()) &&
         incoming().assignedByUid == request.auth.uid &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
-
-      allow update: if isSuperAdminEmail() && isValidId(uid) && isValidStorageRbacRole(incoming()) &&
-        incoming().uid == existing().uid &&
-        incoming().assignedByUid == request.auth.uid &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time;
+        incoming().updatedAt == request.time && (
+          (resource == null && incoming().uid == uid && incoming().createdAt == request.time) ||
+          (resource != null && incoming().uid == existing().uid && incoming().createdAt == existing().createdAt)
+        );
 
       allow delete: if isSuperAdminEmail() && isValidId(uid);
     }
@@ -2645,35 +2655,38 @@ service cloud.firestore {
         (isSignedIn() && existing().artistId == request.auth.uid) ||
         isSuperAdminEmail();
 
-      allow create: if isAuthenticatedAccount() && isValidId(broadcastId) && isValidLiveBroadcast(incoming()) &&
-        incoming().id == broadcastId &&
-        incoming().createdAt == request.time &&
+      allow create, update: if isAuthenticatedAccount() && isValidId(broadcastId) && isValidLiveBroadcast(incoming()) &&
         incoming().updatedAt == request.time && (
-          isAdmin() || (
-            incoming().artistId == request.auth.uid &&
-            exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
-            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['artist', 'admin']
-          )
-        );
-
-      allow update: if isAuthenticatedAccount() && isValidId(broadcastId) && isValidLiveBroadcast(incoming()) &&
-        incoming().id == existing().id &&
-        incoming().artistId == existing().artistId &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time && (
-          isAdmin() ||
-          existing().artistId == request.auth.uid || (
-            exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
-            existingOrZero(incoming(), 'totalGiftsCoins') >= existingOrZero(existing(), 'totalGiftsCoins') &&
-            existingOrZero(incoming(), 'creatorEarnedCoins') >= existingOrZero(existing(), 'creatorEarnedCoins') &&
-            existingOrZero(incoming(), 'platformCommissionCoins') >= existingOrZero(existing(), 'platformCommissionCoins') &&
-            existingOrZero(incoming(), 'totalLikes') >= existingOrZero(existing(), 'totalLikes') &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'viewerCount', 'peakViewerCount', 'totalGiftsCoins', 'platformCommissionCoins',
-              'creatorEarnedCoins', 'giftsCount', 'totalLikes', 'lastGiftAtMs', 'updatedAt'
-            ])
+          (
+            resource == null &&
+            incoming().id == broadcastId &&
+            incoming().createdAt == request.time && (
+              isAdmin() || (
+                incoming().artistId == request.auth.uid &&
+                exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+                get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
+                get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['artist', 'admin']
+              )
+            )
+          ) || (
+            resource != null &&
+            incoming().id == existing().id &&
+            incoming().artistId == existing().artistId &&
+            incoming().createdAt == existing().createdAt && (
+              isAdmin() ||
+              existing().artistId == request.auth.uid || (
+                exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+                get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
+                existingOrZero(incoming(), 'totalGiftsCoins') >= existingOrZero(existing(), 'totalGiftsCoins') &&
+                existingOrZero(incoming(), 'creatorEarnedCoins') >= existingOrZero(existing(), 'creatorEarnedCoins') &&
+                existingOrZero(incoming(), 'platformCommissionCoins') >= existingOrZero(existing(), 'platformCommissionCoins') &&
+                existingOrZero(incoming(), 'totalLikes') >= existingOrZero(existing(), 'totalLikes') &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'viewerCount', 'peakViewerCount', 'totalGiftsCoins', 'platformCommissionCoins',
+                  'creatorEarnedCoins', 'giftsCount', 'totalLikes', 'lastGiftAtMs', 'updatedAt'
+                ])
+              )
+            )
           )
         );
 
@@ -2686,27 +2699,30 @@ service cloud.firestore {
       match /comments/{commentId} {
         allow get, list: if canReadBroadcastParent(broadcastId);
 
-        allow create: if isAuthenticatedAccount() && isValidId(broadcastId) && isValidId(commentId) &&
-          isValidLiveBroadcastComment(incoming()) &&
-          incoming().id == commentId &&
-          incoming().broadcastId == broadcastId &&
-          incoming().senderId == request.auth.uid &&
-          incoming().createdAt == request.time &&
-          exists(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)) &&
-          get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.status == 'live' &&
-          (!('blockedUserIds' in get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data) ||
-            !(request.auth.uid in get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.blockedUserIds)) &&
-          (!('mutedUserIds' in get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data) ||
-            !(request.auth.uid in get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.mutedUserIds));
-
-        allow update: if isAuthenticatedAccount() && isValidId(broadcastId) && isValidId(commentId) &&
-          isValidLiveBroadcastComment(incoming()) &&
-          incoming().id == existing().id &&
-          incoming().broadcastId == existing().broadcastId &&
-          incoming().senderId == existing().senderId && (
-            isAdmin() || (
-              isBroadcastArtist(broadcastId) &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['isPinned', 'hiddenByHost'])
+        allow create, update: if isAuthenticatedAccount() && isValidId(broadcastId) && isValidId(commentId) &&
+          isValidLiveBroadcastComment(incoming()) && (
+            (
+              resource == null &&
+              incoming().id == commentId &&
+              incoming().broadcastId == broadcastId &&
+              incoming().senderId == request.auth.uid &&
+              incoming().createdAt == request.time &&
+              exists(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)) &&
+              get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.status == 'live' &&
+              (!('blockedUserIds' in get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data) ||
+                !(request.auth.uid in get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.blockedUserIds)) &&
+              (!('mutedUserIds' in get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data) ||
+                !(request.auth.uid in get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.mutedUserIds))
+            ) || (
+              resource != null &&
+              incoming().id == existing().id &&
+              incoming().broadcastId == existing().broadcastId &&
+              incoming().senderId == existing().senderId && (
+                isAdmin() || (
+                  isBroadcastArtist(broadcastId) &&
+                  incoming().diff(existing()).affectedKeys().hasOnly(['isPinned', 'hiddenByHost'])
+                )
+              )
             )
           );
 
@@ -2771,35 +2787,39 @@ service cloud.firestore {
       match /challenges/{challengeId} {
         allow get, list: if canReadBroadcastParent(broadcastId);
 
-        allow create: if isAuthenticatedAccount() && isValidId(challengeId) && isValidLiveMusicChallenge(incoming()) &&
-          incoming().id == challengeId && incoming().broadcastId == broadcastId &&
-          incoming().creatorId == request.auth.uid && incoming().status == 'active' &&
-          incoming().createdAt == request.time && incoming().updatedAt == request.time && (
-            isBroadcastArtist(broadcastId) ||
-            isSuperAdminEmail()
-          );
-
-        allow update: if isAuthenticatedAccount() && isValidLiveMusicChallenge(incoming()) &&
-          incoming().id == existing().id && incoming().broadcastId == existing().broadcastId &&
-          incoming().creatorId == existing().creatorId && incoming().createdAt == existing().createdAt &&
+        allow create, update: if isAuthenticatedAccount() && isValidId(challengeId) && isValidLiveMusicChallenge(incoming()) &&
           incoming().updatedAt == request.time && (
-            isBroadcastArtist(broadcastId) ||
-            isSuperAdminEmail() ||
             (
-              existing().status == 'active' &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['contestantVotes', 'voterSelections', 'updatedAt']) &&
-              incoming().voterSelections is map &&
-              incoming().voterSelections.diff(('voterSelections' in existing()) ? existing().voterSelections : {}).addedKeys().hasOnly([request.auth.uid]) &&
-              incoming().voterSelections.diff(('voterSelections' in existing()) ? existing().voterSelections : {}).addedKeys().hasAll([request.auth.uid]) &&
-              incoming().voterSelections.diff(('voterSelections' in existing()) ? existing().voterSelections : {}).removedKeys().size() == 0 &&
-              request.auth.uid in incoming().voterSelections &&
-              incoming().voterSelections[request.auth.uid] in existing().contestantUids &&
-              incoming().contestantVotes is map &&
-              incoming().contestantVotes.diff(('contestantVotes' in existing()) ? existing().contestantVotes : {}).affectedKeys().hasOnly([incoming().voterSelections[request.auth.uid]]) &&
-              incoming().contestantVotes[incoming().voterSelections[request.auth.uid]] ==
-                ((('contestantVotes' in existing()) && (incoming().voterSelections[request.auth.uid] in existing().contestantVotes))
-                  ? existing().contestantVotes[incoming().voterSelections[request.auth.uid]]
-                  : 0) + 1
+              resource == null &&
+              incoming().id == challengeId && incoming().broadcastId == broadcastId &&
+              incoming().creatorId == request.auth.uid && incoming().status == 'active' &&
+              incoming().createdAt == request.time && (
+                isBroadcastArtist(broadcastId) ||
+                isSuperAdminEmail()
+              )
+            ) || (
+              resource != null &&
+              incoming().id == existing().id && incoming().broadcastId == existing().broadcastId &&
+              incoming().creatorId == existing().creatorId && incoming().createdAt == existing().createdAt && (
+                isBroadcastArtist(broadcastId) ||
+                isSuperAdminEmail() ||
+                (
+                  existing().status == 'active' &&
+                  incoming().diff(existing()).affectedKeys().hasOnly(['contestantVotes', 'voterSelections', 'updatedAt']) &&
+                  incoming().voterSelections is map &&
+                  incoming().voterSelections.diff(('voterSelections' in existing()) ? existing().voterSelections : {}).addedKeys().hasOnly([request.auth.uid]) &&
+                  incoming().voterSelections.diff(('voterSelections' in existing()) ? existing().voterSelections : {}).addedKeys().hasAll([request.auth.uid]) &&
+                  incoming().voterSelections.diff(('voterSelections' in existing()) ? existing().voterSelections : {}).removedKeys().size() == 0 &&
+                  request.auth.uid in incoming().voterSelections &&
+                  incoming().voterSelections[request.auth.uid] in existing().contestantUids &&
+                  incoming().contestantVotes is map &&
+                  incoming().contestantVotes.diff(('contestantVotes' in existing()) ? existing().contestantVotes : {}).affectedKeys().hasOnly([incoming().voterSelections[request.auth.uid]]) &&
+                  incoming().contestantVotes[incoming().voterSelections[request.auth.uid]] ==
+                    ((('contestantVotes' in existing()) && (incoming().voterSelections[request.auth.uid] in existing().contestantVotes))
+                      ? existing().contestantVotes[incoming().voterSelections[request.auth.uid]]
+                      : 0) + 1
+                )
+              )
             )
           );
 
@@ -2839,15 +2859,11 @@ service cloud.firestore {
       allow get: if isValidId(giftId) && (resource == null || existing().enabled == true || isAdmin());
       allow list: if existing().enabled == true || isSuperAdminEmail();
 
-      allow create: if isAdmin() && isValidId(giftId) && isValidGiftCatalogItem(incoming()) &&
-        incoming().id == giftId &&
-        incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
-
-      allow update: if isAdmin() && isValidId(giftId) && isValidGiftCatalogItem(incoming()) &&
-        incoming().id == existing().id &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time;
+      allow create, update: if isAdmin() && isValidId(giftId) && isValidGiftCatalogItem(incoming()) &&
+        incoming().updatedAt == request.time && (
+          (resource == null && incoming().id == giftId && incoming().createdAt == request.time) ||
+          (resource != null && incoming().id == existing().id && incoming().createdAt == existing().createdAt)
+        );
 
       allow delete: if isAdmin() && isValidId(giftId);
     }
