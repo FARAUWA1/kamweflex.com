@@ -46,6 +46,7 @@ class KamweflexRepository(
     private var liveRoomCommentsReg: ListenerRegistration? = null
     private var liveRoomViewersReg: ListenerRegistration? = null
     private var liveRoomTapEventsReg: ListenerRegistration? = null
+    private var liveTapExpiryJob: Job? = null
     private var liveRoomGuestsReg: ListenerRegistration? = null
     private var liveRoomChallengesReg: ListenerRegistration? = null
     private var liveRoomSongRequestsReg: ListenerRegistration? = null
@@ -537,6 +538,8 @@ class KamweflexRepository(
         liveRoomViewersReg = null
         liveRoomTapEventsReg?.remove()
         liveRoomTapEventsReg = null
+        liveTapExpiryJob?.cancel()
+        liveTapExpiryJob = null
         _activeBroadcastTapNames.value = emptyList()
         onlinePresenceReg?.remove()
         onlinePresenceReg = null
@@ -2456,10 +2459,12 @@ class KamweflexRepository(
 
     fun observeBroadcastTapEvents(broadcastId: String) {
         liveRoomTapEventsReg?.remove()
-        if (broadcastId.isBlank()) {
-            _activeBroadcastTapNames.value = emptyList()
-            return
-        }
+        liveTapExpiryJob?.cancel()
+        liveTapExpiryJob = null
+        _activeBroadcastTapNames.value = emptyList()
+        if (broadcastId.isBlank()) return
+
+        var latestTapEvents: List<Pair<Long, String>> = emptyList()
         liveRoomTapEventsReg = db.collection("liveBroadcasts")
             .document(broadcastId)
             .collection("tapEvents")
@@ -2467,12 +2472,29 @@ class KamweflexRepository(
             .limit(30)
             .addSnapshotListener { snap, error ->
                 if (error != null || snap == null) return@addSnapshotListener
-                val cutoff = System.currentTimeMillis() - 5_000L
-                _activeBroadcastTapNames.value = snap.documents
-                    .filter { (it.getLong("createdAtMs") ?: 0L) >= cutoff }
-                    .mapNotNull { it.getString("displayName")?.trim()?.takeIf(String::isNotBlank) }
-                    .distinct()
-                    .take(8)
+                latestTapEvents = snap.documents.mapNotNull { doc ->
+                    val timestamp = doc.getLong("createdAtMs") ?: return@mapNotNull null
+                    val name = doc.getString("displayName")?.trim()?.takeIf(String::isNotBlank)
+                        ?: return@mapNotNull null
+                    timestamp to name
+                }
+                fun publishRecentTapNames() {
+                    val cutoff = System.currentTimeMillis() - 5_000L
+                    _activeBroadcastTapNames.value = latestTapEvents
+                        .filter { it.first >= cutoff }
+                        .map { it.second }
+                        .distinct()
+                        .take(8)
+                }
+                publishRecentTapNames()
+                liveTapExpiryJob?.cancel()
+                liveTapExpiryJob = scope.launch {
+                    while (latestTapEvents.any { System.currentTimeMillis() - it.first < 5_000L }) {
+                        delay(1_000L)
+                        publishRecentTapNames()
+                    }
+                    _activeBroadcastTapNames.value = emptyList()
+                }
             }
     }
 
