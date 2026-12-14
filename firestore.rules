@@ -130,7 +130,7 @@ service cloud.firestore {
     function canTapLiveBroadcast(broadcastId) {
       let broadcast = get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data;
       return broadcast.status == 'live' &&
-        (!('blockedUserIds' in broadcast) || !(request.auth.uid in broadcast.blockedUserIds));
+        !('blockedUserIds' in broadcast && request.auth.uid in broadcast.blockedUserIds);
     }
 
     function isFreeSyncRoomMode() {
@@ -2703,16 +2703,12 @@ service cloud.firestore {
 
       // Subcollection: One live tap record per authenticated viewer
       match /tapEvents/{tapId} {
-        allow read: if canReadBroadcastParent(broadcastId);
+        allow read: if isBroadcastArtist(broadcastId);
         allow create, update: if isAuthenticatedAccount() &&
           tapId == request.auth.uid &&
-          incoming().uid == request.auth.uid &&
-          incoming().keys().hasOnly(['uid', 'displayName', 'createdAtMs']) &&
+          incoming().keys().hasOnly(['displayName', 'createdAtMs']) &&
           incoming().displayName is string &&
-          incoming().displayName.size() >= 1 &&
           incoming().displayName.size() <= 120 &&
-          incoming().createdAtMs is number &&
-          incoming().createdAtMs > 0 &&
           incoming().createdAtMs <= request.time.toMillis() &&
           canTapLiveBroadcast(broadcastId);
       }
