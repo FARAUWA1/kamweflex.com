@@ -211,6 +211,7 @@ class MainActivity : ComponentActivity() {
                 popup.settings.domStorageEnabled = true
                 popup.settings.javaScriptCanOpenWindowsAutomatically = true
                 popup.settings.setSupportMultipleWindows(true)
+                CookieManager.getInstance().setAcceptThirdPartyCookies(popup, true)
                 popup.settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
                 popup.webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(child: WebView, request: WebResourceRequest): Boolean {
@@ -225,7 +226,7 @@ class MainActivity : ComponentActivity() {
                 val transport = resultMsg.obj as WebView.WebViewTransport
                 transport.webView = popup
                 resultMsg.sendToTarget()
-                (webView?.parent as? FrameLayout)?.addView(popup, FrameLayout.LayoutParams(dp(1), dp(1)))
+                (webView?.parent as? FrameLayout)?.addView(popup, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
                 return true
             }
 
