@@ -4,6 +4,7 @@ import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,23 +27,35 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationDrawerItemDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -63,11 +76,16 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.core.view.WindowCompat
+import com.kamweflex.app.AppUpdateInfo
+import com.kamweflex.app.AppUpdateState
+import com.kamweflex.app.BuildConfig
 import com.kamweflex.app.KamweflexPage
 import com.kamweflex.app.KamweflexPlaybackBus
 import com.kamweflex.app.KamweflexViewModel
 import com.kamweflex.app.R
+import com.kamweflex.app.formatApkMbLabel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -128,6 +146,8 @@ fun KamweflexAppRoot(
     val toast by vm.toastMessage.collectAsState()
     val banks by vm.banksList.collectAsState()
     val pendingPaystackRef by vm.pendingPaystackRef.collectAsState()
+    val appUpdateState by vm.appUpdateState.collectAsState()
+    val showUpdateDialog by vm.showUpdateDialog.collectAsState()
     var showAnnouncementEditor by remember { mutableStateOf(false) }
 
     LaunchedEffect(toast?.id) {
@@ -290,6 +310,75 @@ fun KamweflexAppRoot(
                                 else vm.navigateTo(page)
                             }
                         )
+                    }
+                    HorizontalDivider(
+                        color = palette.border,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+                    val hasUpdateBadge = appUpdateState is AppUpdateState.UpdateAvailable ||
+                        appUpdateState is AppUpdateState.ReadyToInstall ||
+                        appUpdateState is AppUpdateState.NeedsInstallPermission ||
+                        appUpdateState is AppUpdateState.InstallerLaunched ||
+                        appUpdateState is AppUpdateState.Downloading
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                if (hasUpdateBadge) palette.primaryAccent.copy(alpha = 0.14f)
+                                else palette.surfaceElevated
+                            )
+                            .clickable {
+                                scope.launch { drawerState.close() }
+                                if (hasUpdateBadge) {
+                                    vm.openUpdateDialog()
+                                } else {
+                                    vm.checkForAppUpdate(silent = false)
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(
+                                imageVector = Icons.Default.Sync,
+                                contentDescription = "App Updates",
+                                tint = if (hasUpdateBadge) palette.primaryAccent else palette.textMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = if (hasUpdateBadge) "Update Ready" else "Check App Update",
+                                    color = palette.textPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                                Text(
+                                    text = "Installed v${BuildConfig.VERSION_NAME} • GitHub Sync",
+                                    color = palette.textMuted,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                        if (appUpdateState is AppUpdateState.Checking) {
+                            CircularProgressIndicator(
+                                color = palette.primaryAccent,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        } else if (hasUpdateBadge) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(palette.primaryAccent)
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) {
+                                Text("NEW", color = Color.Black, fontWeight = FontWeight.ExtraBold, fontSize = 10.sp)
+                            }
+                        }
                     }
                 }
             }
@@ -462,6 +551,9 @@ fun KamweflexAppRoot(
                                 notifications = notifications
                             )
                             KamweflexPage.ABOUT -> AboutScreen(
+                                updateState = appUpdateState,
+                                onCheckUpdate = { vm.checkForAppUpdate(silent = false) },
+                                onOpenUpdateModal = { vm.openUpdateDialog() },
                                 onBackHome = { vm.navigateTo(KamweflexPage.HOME) }
                             )
                         }
@@ -545,6 +637,16 @@ fun KamweflexAppRoot(
                         playlists = playlists,
                         vm = vm,
                         onDismiss = { vm.openPlaylistPicker(null) }
+                    )
+                }
+
+                if (showUpdateDialog) {
+                    KamweflexAppUpdateDialog(
+                        state = appUpdateState,
+                        onCheckAgain = { vm.checkForAppUpdate(silent = false) },
+                        onDownloadAndInstall = { vm.startAppUpdateDownload() },
+                        onOpenPermissionSettings = { vm.openInstallPermissionSettings() },
+                        onDismiss = { vm.dismissUpdateDialog() }
                     )
                 }
 
@@ -632,3 +734,272 @@ private fun NavTabItem(
         )
     }
 }
+
+@Composable
+fun KamweflexAppUpdateDialog(
+    state: AppUpdateState,
+    onCheckAgain: () -> Unit,
+    onDownloadAndInstall: () -> Unit,
+    onOpenPermissionSettings: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = LocalKamweflexColors.current
+    val info: AppUpdateInfo? = when (state) {
+        is AppUpdateState.UpToDate -> state.info
+        is AppUpdateState.UpdateAvailable -> state.info
+        is AppUpdateState.Downloading -> state.info
+        is AppUpdateState.ReadyToInstall -> state.info
+        is AppUpdateState.NeedsInstallPermission -> state.info
+        is AppUpdateState.InstallerLaunched -> state.info
+        is AppUpdateState.Error -> state.info
+        else -> null
+    }
+    val canDismiss = state !is AppUpdateState.Downloading
+
+    Dialog(onDismissRequest = { if (canDismiss) onDismiss() }) {
+        Surface(
+            color = palette.surface,
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, palette.border, RoundedCornerShape(18.dp))
+        ) {
+            Column(modifier = Modifier.padding(18.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = if (state is AppUpdateState.UpToDate) Icons.Default.CheckCircle else Icons.Default.Sync,
+                            contentDescription = null,
+                            tint = palette.primaryAccent,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = when (state) {
+                                is AppUpdateState.Checking -> "Checking GitHub..."
+                                is AppUpdateState.UpToDate -> "Kamweflex Is Up To Date"
+                                is AppUpdateState.Downloading -> "Downloading Update..."
+                                is AppUpdateState.ReadyToInstall,
+                                is AppUpdateState.InstallerLaunched -> "Installing In-Place"
+                                is AppUpdateState.NeedsInstallPermission -> "Allow App Install"
+                                is AppUpdateState.Error -> "Update Check Issue"
+                                else -> "New Update Available"
+                            },
+                            color = palette.textPrimary,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 17.sp
+                        )
+                    }
+                    if (canDismiss) {
+                        IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = "Close", tint = palette.textMuted)
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                if (info != null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(palette.surfaceElevated)
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Installed: v${info.installedVersionName} (Build ${info.installedVersionCode})",
+                            color = palette.textMuted,
+                            fontSize = 12.sp
+                        )
+                        val sizeText = formatApkMbLabel(info.sizeBytes).takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+                        Text(
+                            text = "GitHub Latest: v${info.versionName} (Build ${info.versionCode})$sizeText",
+                            color = palette.primaryAccent,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                        if (info.releaseNotes.isNotBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = info.releaseNotes,
+                                color = palette.textPrimary,
+                                fontSize = 12.sp,
+                                maxLines = 4
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
+
+                when (state) {
+                    is AppUpdateState.Checking -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(vertical = 12.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                color = palette.primaryAccent,
+                                strokeWidth = 2.5.dp,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Text(
+                                text = "Checking GitHub Releases & main branch for a newer Kamweflex APK...",
+                                color = palette.textMuted,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+
+                    is AppUpdateState.Downloading -> {
+                        val pct = (state.progress * 100).toInt().coerceIn(0, 100)
+                        LinearProgressIndicator(
+                            progress = { if (state.totalBytes > 0L) state.progress else 0.15f },
+                            color = palette.primaryAccent,
+                            trackColor = palette.surfaceElevated,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(50))
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        val dlLabel = formatApkMbLabel(state.downloadedBytes).ifBlank { "0.0 MB" }
+                        val totalLabel = formatApkMbLabel(state.totalBytes)
+                        Text(
+                            text = if (totalLabel.isNotBlank()) "Downloaded $dlLabel of $totalLabel ($pct%)" else "Downloaded $dlLabel...",
+                            color = palette.textPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Android will update in-place when finished — no uninstall needed.",
+                            color = palette.textMuted,
+                            fontSize = 11.sp
+                        )
+                    }
+
+                    is AppUpdateState.NeedsInstallPermission -> {
+                        Text(
+                            text = "Tap \"Open Settings\" and turn ON \"Allow from this source\" for Kamweflex. When you come back, the update installer will open automatically without uninstalling.",
+                            color = palette.textPrimary,
+                            fontSize = 13.sp
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Button(
+                            onClick = onOpenPermissionSettings,
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Open Install Permission Settings", fontWeight = FontWeight.ExtraBold)
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = onDownloadAndInstall,
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Already Enabled — Install Now", color = palette.textPrimary)
+                        }
+                    }
+
+                    is AppUpdateState.ReadyToInstall,
+                    is AppUpdateState.InstallerLaunched -> {
+                        Text(
+                            text = "Verified APK is ready. Confirm \"Update\" on Android's system prompt to upgrade right over your existing app without losing your login or offline songs.",
+                            color = palette.textPrimary,
+                            fontSize = 13.sp
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Button(
+                            onClick = onDownloadAndInstall,
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Install Update Over Current App", fontWeight = FontWeight.ExtraBold)
+                        }
+                    }
+
+                    is AppUpdateState.UpdateAvailable -> {
+                        Text(
+                            text = "A newer build was pushed to GitHub. Updating installs directly over your current app without uninstalling, keeping your account and offline tracks.",
+                            color = palette.textPrimary,
+                            fontSize = 13.sp
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Button(
+                            onClick = onDownloadAndInstall,
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Download & Update Now", fontWeight = FontWeight.ExtraBold)
+                        }
+                        TextButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Later", color = palette.textMuted)
+                        }
+                    }
+
+                    is AppUpdateState.UpToDate -> {
+                        Text(
+                            text = "Your phone already has the latest Kamweflex build published on GitHub.",
+                            color = palette.textMuted,
+                            fontSize = 13.sp
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Button(
+                            onClick = onDismiss,
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Done", fontWeight = FontWeight.ExtraBold)
+                        }
+                    }
+
+                    is AppUpdateState.Error -> {
+                        Text(
+                            text = state.message,
+                            color = palette.danger,
+                            fontSize = 13.sp
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Button(
+                            onClick = if (state.info != null) onDownloadAndInstall else onCheckAgain,
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (state.info != null) "Retry Download" else "Retry Check", fontWeight = FontWeight.ExtraBold)
+                        }
+                    }
+
+                    AppUpdateState.Idle -> {
+                        Button(
+                            onClick = onCheckAgain,
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Check GitHub for Update", fontWeight = FontWeight.ExtraBold)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

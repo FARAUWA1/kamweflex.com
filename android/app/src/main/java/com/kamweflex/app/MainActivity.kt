@@ -110,6 +110,7 @@ class MainActivity : ComponentActivity() {
         if (!pendingRef.isNullOrBlank()) {
             viewModel.verifyPendingPaystackDeposit(pendingRef)
         }
+        viewModel.resumePendingAppInstallIfPermitted()
     }
 
     private fun launchGoogleSignIn() {

@@ -347,4 +347,65 @@ class KamweflexCoreUnitTest {
         assertEquals(StudioJumpTarget.DISTRIBUTION, StudioJumpTarget.fromTabId("distribution"))
         assertEquals(StudioJumpTarget.RELEASES, StudioJumpTarget.fromTabId("unknown"))
     }
+
+    @Test
+    fun appUpdater_versionComparisonManifestAndReleaseSelectionWork() {
+        assertEquals(254, extractVersionCodeFromLabel("2.5.4"))
+        assertEquals(261, extractVersionCodeFromLabel("v2.6.1"))
+        assertEquals(0, extractVersionCodeFromLabel("build-latest"))
+
+        val shaOld = "a".repeat(64)
+        val shaNew = "b".repeat(64)
+        assertTrue(isRemoteApkNewer(254, shaOld, 255, shaOld))
+        assertTrue(isRemoteApkNewer(254, shaOld, 254, shaNew))
+        assertFalse(isRemoteApkNewer(254, shaOld, 254, shaOld.uppercase()))
+        assertFalse(isRemoteApkNewer(255, shaOld, 254, shaNew))
+
+        val manifestJson = """
+            {
+              "available": true,
+              "compiledVersionName": "2.5.5",
+              "compiledVersionCode": 255,
+              "sizeBytes": 30408704,
+              "sha256": "$shaNew",
+              "externalUrl": "https://github.com/FARAUWA1/kamweflex.com/releases/latest/download/Kamweflex-Android.apk",
+              "updatedAt": "2026-12-14T00:00:00.000Z"
+            }
+        """.trimIndent()
+        val manifestCandidate = parseApkInfoManifestJson(manifestJson)
+        assertEquals(255, manifestCandidate?.versionCode)
+        assertEquals("2.5.5", manifestCandidate?.versionName)
+        assertEquals(shaNew, manifestCandidate?.sha256)
+
+        val releaseJson = """
+            {
+              "draft": false,
+              "tag_name": "kamweflex-android-build-99",
+              "name": "KamweFlex Android APK v2.5.5",
+              "body": "In-place OTA update improvements.",
+              "published_at": "2026-12-14T00:01:00Z",
+              "assets": [
+                {
+                  "name": "Kamweflex-Android.apk",
+                  "size": 30408704,
+                  "browser_download_url": "https://github.com/FARAUWA1/kamweflex.com/releases/download/kamweflex-android-build-99/Kamweflex-Android.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+        val releaseCandidate = parseGitHubLatestReleaseJson(releaseJson)
+        assertEquals(255, releaseCandidate?.versionCode)
+        assertEquals("In-place OTA update improvements.", releaseCandidate?.releaseNotes)
+
+        val best = selectBestRemoteCandidate(manifestCandidate, releaseCandidate, null)
+        assertEquals(255, best?.versionCode)
+        assertEquals(shaNew, best?.sha256)
+        assertEquals(
+            "https://github.com/FARAUWA1/kamweflex.com/releases/download/kamweflex-android-build-99/Kamweflex-Android.apk",
+            best?.downloadUrl
+        )
+        assertEquals("In-place OTA update improvements.", best?.releaseNotes)
+        assertEquals("29.0 MB", formatApkMbLabel(30_408_704L))
+        assertEquals("", formatApkMbLabel(0L))
+    }
 }

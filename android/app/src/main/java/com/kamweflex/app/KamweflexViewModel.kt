@@ -7,6 +7,7 @@ import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.firebase.auth.UserProfileChangeRequest
+import java.io.File
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,6 +36,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     val realtimeSync = KamweflexRealtimeSync()
     val repository = KamweflexRepository(application, realtimeSync, apiClient)
     val paymentEngine = KamweflexPaymentEngine(apiClient, repository)
+    val appUpdater = KamweflexAppUpdater(application)
 
     val currentUser = repository.currentUser
     val currentProfile = repository.currentProfile
@@ -148,6 +150,12 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     private val _banksList = MutableStateFlow<List<PaystackBankItem>>(emptyList())
     val banksList: StateFlow<List<PaystackBankItem>> = _banksList.asStateFlow()
 
+    private val _appUpdateState = MutableStateFlow<AppUpdateState>(AppUpdateState.Idle)
+    val appUpdateState: StateFlow<AppUpdateState> = _appUpdateState.asStateFlow()
+
+    private val _showUpdateDialog = MutableStateFlow(false)
+    val showUpdateDialog: StateFlow<Boolean> = _showUpdateDialog.asStateFlow()
+
     private val freeCreditedSessionTracks = mutableSetOf<String>()
 
     private var liveHeartbeatJob: Job? = null
@@ -157,11 +165,17 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     private var heartFlushJob: Job? = null
     private var pendingHeartBroadcastId: String? = null
     private var pendingHeartCount: Long = 0L
+    private var updateDownloadJob: Job? = null
+    private var awaitingInstallPermissionApk: Pair<AppUpdateInfo, File>? = null
 
     init {
         KamweflexPlaybackBus.connect(application)
         repository.start()
         realtimeSync.start()
+        viewModelScope.launch {
+            delay(2600L)
+            checkForAppUpdate(silent = true)
+        }
 
         viewModelScope.launch {
             KamweflexPlaybackBus.playbackTicks.collectLatest { tick ->
@@ -243,6 +257,10 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun navigateBack(): Boolean {
+        if (_showUpdateDialog.value) {
+            _showUpdateDialog.value = false
+            return true
+        }
         if (_playlistPickerTrack.value != null) {
             _playlistPickerTrack.value = null
             return true
@@ -1649,5 +1667,149 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
             listeningTrackTitle = track?.title,
             listeningArtistName = track?.artistName
         )
+    }
+
+    fun openUpdateDialog() {
+        _showUpdateDialog.value = true
+        if (_appUpdateState.value is AppUpdateState.Idle) {
+            checkForAppUpdate(silent = false)
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        _showUpdateDialog.value = false
+    }
+
+    fun checkForAppUpdate(silent: Boolean = false) {
+        val current = _appUpdateState.value
+        if (current is AppUpdateState.Downloading) {
+            if (!silent) _showUpdateDialog.value = true
+            return
+        }
+        if (current is AppUpdateState.Checking) return
+
+        viewModelScope.launch {
+            _appUpdateState.value = AppUpdateState.Checking
+            val res = appUpdater.checkForUpdates()
+            if (res.isSuccess) {
+                val info = res.getOrThrow()
+                if (info.isUpdateAvailable) {
+                    val cached = appUpdater.findCachedReadyApk(info)
+                    _appUpdateState.value = if (cached != null) {
+                        AppUpdateState.ReadyToInstall(info, cached)
+                    } else {
+                        AppUpdateState.UpdateAvailable(info)
+                    }
+                    _showUpdateDialog.value = true
+                } else {
+                    _appUpdateState.value = AppUpdateState.UpToDate(info)
+                    if (!silent) {
+                        pushToast(
+                            "You're on the latest Kamweflex APK (v${info.installedVersionName}).",
+                            ToastTone.SUCCESS
+                        )
+                    }
+                }
+            } else {
+                val msg = res.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
+                    ?: "Could not check GitHub for updates."
+                if (silent) {
+                    _appUpdateState.value = AppUpdateState.Idle
+                } else {
+                    _appUpdateState.value = AppUpdateState.Error(msg)
+                    _showUpdateDialog.value = true
+                }
+            }
+        }
+    }
+
+    fun startAppUpdateDownload() {
+        val current = _appUpdateState.value
+        val info = when (current) {
+            is AppUpdateState.UpdateAvailable -> current.info
+            is AppUpdateState.ReadyToInstall -> {
+                installReadyApk(current.info, current.apkFile)
+                return
+            }
+            is AppUpdateState.NeedsInstallPermission -> {
+                installReadyApk(current.info, current.apkFile)
+                return
+            }
+            is AppUpdateState.InstallerLaunched -> {
+                installReadyApk(current.info, current.apkFile)
+                return
+            }
+            is AppUpdateState.Error -> current.info
+            else -> null
+        } ?: run {
+            checkForAppUpdate(silent = false)
+            return
+        }
+
+        updateDownloadJob?.cancel()
+        updateDownloadJob = viewModelScope.launch {
+            _appUpdateState.value = AppUpdateState.Downloading(info, 0L, info.sizeBytes, 0f)
+            val dlRes = appUpdater.downloadUpdateApk(info) { downloaded, total, progress ->
+                _appUpdateState.value = AppUpdateState.Downloading(info, downloaded, total, progress)
+            }
+            if (dlRes.isSuccess) {
+                installReadyApk(info, dlRes.getOrThrow())
+            } else {
+                val msg = dlRes.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
+                    ?: "Failed to download Kamweflex update."
+                _appUpdateState.value = AppUpdateState.Error(msg, info)
+                pushToast(msg, ToastTone.ERROR)
+            }
+        }
+    }
+
+    fun installReadyApk(info: AppUpdateInfo, apkFile: File) {
+        if (!apkFile.exists()) {
+            _appUpdateState.value = AppUpdateState.UpdateAvailable(info)
+            startAppUpdateDownload()
+            return
+        }
+        if (!appUpdater.canRequestPackageInstalls()) {
+            awaitingInstallPermissionApk = info to apkFile
+            _appUpdateState.value = AppUpdateState.NeedsInstallPermission(info, apkFile)
+            runCatching {
+                getApplication<Application>().startActivity(appUpdater.buildUnknownSourcesSettingsIntent())
+            }.onFailure {
+                pushToast("Enable 'Install unknown apps' for Kamweflex in Settings.", ToastTone.WARNING)
+            }
+            return
+        }
+        awaitingInstallPermissionApk = null
+        _appUpdateState.value = AppUpdateState.ReadyToInstall(info, apkFile)
+        val launchRes = appUpdater.launchInPlaceInstaller(apkFile)
+        if (launchRes.isSuccess) {
+            _appUpdateState.value = AppUpdateState.InstallerLaunched(info, apkFile)
+        } else {
+            val msg = launchRes.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
+                ?: "Could not open Android package installer."
+            _appUpdateState.value = AppUpdateState.Error(msg, info)
+            pushToast(msg, ToastTone.ERROR)
+        }
+    }
+
+    fun openInstallPermissionSettings() {
+        val pending = awaitingInstallPermissionApk
+            ?: (_appUpdateState.value as? AppUpdateState.NeedsInstallPermission)?.let { it.info to it.apkFile }
+        if (pending != null) {
+            awaitingInstallPermissionApk = pending
+        }
+        runCatching {
+            getApplication<Application>().startActivity(appUpdater.buildUnknownSourcesSettingsIntent())
+        }.onFailure {
+            pushToast("Enable 'Install unknown apps' for Kamweflex in Android Settings.", ToastTone.WARNING)
+        }
+    }
+
+    fun resumePendingAppInstallIfPermitted() {
+        val pending = awaitingInstallPermissionApk ?: return
+        if (appUpdater.canRequestPackageInstalls()) {
+            awaitingInstallPermissionApk = null
+            installReadyApk(pending.first, pending.second)
+        }
     }
 }

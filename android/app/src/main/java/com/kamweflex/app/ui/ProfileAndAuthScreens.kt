@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Payment
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -70,6 +71,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.kamweflex.app.AppUpdateState
+import com.kamweflex.app.BuildConfig
 import com.kamweflex.app.CoinEconomySettings
 import com.kamweflex.app.DepositMethodOption
 import com.kamweflex.app.KAMWEFLEX_DEPOSIT_METHODS
@@ -1142,6 +1145,7 @@ fun ProfileScreen(
     val palette = LocalKamweflexColors.current
     val scope = rememberCoroutineScope()
     val banks by vm.banksList.collectAsState()
+    val appUpdateState by vm.appUpdateState.collectAsState()
 
     androidx.compose.runtime.LaunchedEffect(Unit) {
         if (banks.size < 30) {
@@ -1166,6 +1170,15 @@ fun ProfileScreen(
                 colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black)
             ) {
                 Text("Sign In / Join Kamweflex", fontWeight = FontWeight.ExtraBold)
+            }
+            Spacer(Modifier.height(12.dp))
+            OutlinedButton(
+                onClick = { vm.checkForAppUpdate(silent = false) },
+                shape = RoundedCornerShape(50)
+            ) {
+                Icon(Icons.Default.Sync, contentDescription = null, tint = palette.primaryAccent, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Check GitHub Update (v${BuildConfig.VERSION_NAME})", color = palette.textPrimary, fontSize = 12.sp)
             }
         }
         return
@@ -1354,6 +1367,78 @@ fun ProfileScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(if (saving) "Saving..." else "Save Profile Changes", fontWeight = FontWeight.ExtraBold)
+            }
+        }
+
+        item {
+            val hasUpdateReady = appUpdateState is AppUpdateState.UpdateAvailable ||
+                appUpdateState is AppUpdateState.ReadyToInstall ||
+                appUpdateState is AppUpdateState.NeedsInstallPermission ||
+                appUpdateState is AppUpdateState.InstallerLaunched ||
+                appUpdateState is AppUpdateState.Downloading
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(palette.surface)
+                    .border(
+                        1.dp,
+                        if (hasUpdateReady) palette.primaryAccent.copy(alpha = 0.65f) else palette.border,
+                        RoundedCornerShape(12.dp)
+                    )
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Sync, contentDescription = null, tint = palette.primaryAccent, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("App Updates (GitHub Sync)", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    }
+                    Text(
+                        text = "v${BuildConfig.VERSION_NAME}",
+                        color = palette.textMuted,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                val statusSummary = when (val st = appUpdateState) {
+                    is AppUpdateState.Checking -> "Checking GitHub for the latest APK..."
+                    is AppUpdateState.UpToDate -> "You are running the latest build (v${st.info.versionName})."
+                    is AppUpdateState.UpdateAvailable -> "New GitHub build v${st.info.versionName} is ready to update in-place."
+                    is AppUpdateState.Downloading -> "Downloading update (${(st.progress * 100).toInt()}%)..."
+                    is AppUpdateState.ReadyToInstall,
+                    is AppUpdateState.InstallerLaunched -> "Downloaded APK ready to install over your current app."
+                    is AppUpdateState.NeedsInstallPermission -> "Grant 'Install unknown apps' to finish updating."
+                    is AppUpdateState.Error -> st.message
+                    AppUpdateState.Idle -> "Installs updates pushed to GitHub without uninstalling your app."
+                }
+                Text(statusSummary, color = palette.textMuted, fontSize = 12.sp)
+                Button(
+                    onClick = {
+                        if (hasUpdateReady) vm.openUpdateDialog() else vm.checkForAppUpdate(silent = false)
+                    },
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (hasUpdateReady) palette.primaryAccent else palette.surfaceElevated,
+                        contentColor = if (hasUpdateReady) Color.Black else palette.textPrimary
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = when {
+                            appUpdateState is AppUpdateState.Checking -> "Checking GitHub..."
+                            hasUpdateReady -> "Open Update Installer"
+                            else -> "Check for GitHub Update"
+                        },
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 13.sp
+                    )
+                }
             }
         }
 

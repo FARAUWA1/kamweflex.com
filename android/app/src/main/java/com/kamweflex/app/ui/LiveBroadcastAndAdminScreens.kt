@@ -75,6 +75,7 @@ import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.StopCircle
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
@@ -3621,8 +3622,19 @@ fun AdminCenterScreen(
 }
 
 @Composable
-fun AboutScreen(onBackHome: () -> Unit) {
+fun AboutScreen(
+    updateState: com.kamweflex.app.AppUpdateState = com.kamweflex.app.AppUpdateState.Idle,
+    onCheckUpdate: () -> Unit = {},
+    onOpenUpdateModal: () -> Unit = {},
+    onBackHome: () -> Unit
+) {
     val palette = LocalKamweflexColors.current
+    val hasUpdate = updateState is com.kamweflex.app.AppUpdateState.UpdateAvailable ||
+        updateState is com.kamweflex.app.AppUpdateState.ReadyToInstall ||
+        updateState is com.kamweflex.app.AppUpdateState.NeedsInstallPermission ||
+        updateState is com.kamweflex.app.AppUpdateState.InstallerLaunched ||
+        updateState is com.kamweflex.app.AppUpdateState.Downloading
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -3640,7 +3652,13 @@ fun AboutScreen(onBackHome: () -> Unit) {
         )
         Spacer(Modifier.height(14.dp))
         Text("KAMWEFLEX", color = palette.primaryAccent, fontWeight = FontWeight.ExtraBold, fontSize = 24.sp)
-        Spacer(Modifier.height(6.dp))
+        Text(
+            text = "Android Native v${com.kamweflex.app.BuildConfig.VERSION_NAME} (Build ${com.kamweflex.app.BuildConfig.VERSION_CODE})",
+            color = palette.secondaryAccent,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 12.sp
+        )
+        Spacer(Modifier.height(8.dp))
         Text(
             text = "Stream African & global music, watch HD videos, join interactive live stages, and share official releases on Kamweflex.",
             color = palette.textMuted,
@@ -3648,11 +3666,27 @@ fun AboutScreen(onBackHome: () -> Unit) {
         )
         Spacer(Modifier.height(18.dp))
         Button(
-            onClick = onBackHome,
+            onClick = { if (hasUpdate) onOpenUpdateModal() else onCheckUpdate() },
             shape = RoundedCornerShape(50),
             colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black)
         ) {
-            Text("Back to Home", fontWeight = FontWeight.ExtraBold)
+            Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = when {
+                    updateState is com.kamweflex.app.AppUpdateState.Checking -> "Checking GitHub..."
+                    hasUpdate -> "Install GitHub Update"
+                    else -> "Check GitHub for Update"
+                },
+                fontWeight = FontWeight.ExtraBold
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        OutlinedButton(
+            onClick = onBackHome,
+            shape = RoundedCornerShape(50)
+        ) {
+            Text("Back to Home", color = palette.textPrimary, fontWeight = FontWeight.Bold)
         }
     }
 }
