@@ -357,8 +357,9 @@ class KamweflexCoreUnitTest {
         val shaOld = "a".repeat(64)
         val shaNew = "b".repeat(64)
         assertTrue(isRemoteApkNewer(254, shaOld, 255, shaOld))
-        assertTrue(isRemoteApkNewer(254, shaOld, 254, shaNew))
+        assertFalse(isRemoteApkNewer(254, shaOld, 254, shaNew))
         assertFalse(isRemoteApkNewer(254, shaOld, 254, shaOld.uppercase()))
+        assertTrue(isRemoteApkNewer(254, shaOld, 255, shaNew))
         assertFalse(isRemoteApkNewer(255, shaOld, 254, shaNew))
 
         val manifestJson = """

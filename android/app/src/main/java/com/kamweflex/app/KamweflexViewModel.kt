@@ -178,6 +178,12 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
 
     init {
         KamweflexPlaybackBus.connect(application)
+        // Check the official main-branch release feed on each app launch.
+        // An available update opens the in-app installer flow; no prompt is shown when current.
+        viewModelScope.launch {
+            delay(3_500L)
+            checkForAppUpdate(silent = false, notifyUpToDate = false, showErrorDialogOnFailure = false)
+        }
         repository.start()
         realtimeSync.start()
         viewModelScope.launch(Dispatchers.IO) {
@@ -1817,7 +1823,8 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun openUpdateDialog() {
         _showUpdateDialog.value = true
-        if (_appUpdateState.value is AppUpdateState.Idle) {
+        val current = _appUpdateState.value
+        if (current !is AppUpdateState.Checking && current !is AppUpdateState.Downloading) {
             checkForAppUpdate(silent = false)
         }
     }
@@ -1826,7 +1833,11 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         _showUpdateDialog.value = false
     }
 
-    fun checkForAppUpdate(silent: Boolean = false) {
+    fun checkForAppUpdate(
+        silent: Boolean = false,
+        notifyUpToDate: Boolean = true,
+        showErrorDialogOnFailure: Boolean = true
+    ) {
         val current = _appUpdateState.value
         if (current is AppUpdateState.Downloading) {
             if (!silent) _showUpdateDialog.value = true
@@ -1870,7 +1881,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                 } else {
                     _appUpdateState.value = AppUpdateState.UpToDate(info)
-                    if (!silent) {
+                    if (!silent && notifyUpToDate) {
                         pushToast(
                             "You're on the latest Kamweflex APK (v${info.installedVersionName}).",
                             ToastTone.SUCCESS
@@ -1880,7 +1891,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
             } else {
                 val msg = res.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
                     ?: "Could not check GitHub for updates."
-                if (silent) {
+                if (silent || !showErrorDialogOnFailure) {
                     _appUpdateState.value = AppUpdateState.Idle
                 } else {
                     _appUpdateState.value = AppUpdateState.Error(msg)
