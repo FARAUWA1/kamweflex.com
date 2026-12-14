@@ -360,7 +360,10 @@ const SocialPostCard: React.FC<SocialPostCardProps> = ({
   }, [catalogTrack]);
 
   return (
-    <article className="rounded-2xl bg-white dark:bg-[#181818] border border-zinc-200/80 dark:border-[#282828] p-4 sm:p-5 space-y-3.5 transition-colors">
+    <article
+      id={`kamweflex-social-post-${post.id}`}
+      className="rounded-2xl bg-white dark:bg-[#181818] border border-zinc-200/80 dark:border-[#282828] p-4 sm:p-5 space-y-3.5 transition-colors"
+    >
       {/* Author Header Row */}
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
@@ -959,6 +962,17 @@ export const SocialFeedView: React.FC = () => {
   const [networkTab, setNetworkTab] = useState<'suggested' | 'following' | 'followers'>(
     'suggested'
   );
+  const sharedPostId = useMemo(() => {
+    if (typeof window === 'undefined') return '';
+    return new URLSearchParams(window.location.search).get('post')?.trim() || '';
+  }, []);
+
+  useEffect(() => {
+    if (!sharedPostId) return;
+    setFeedScope('discover');
+    setTypeFilter('all');
+    setFeedSearch('');
+  }, [sharedPostId]);
 
   const approvedTracks = useMemo(
     () => tracks.filter((t) => t.status === 'approved'),
@@ -1194,6 +1208,26 @@ export const SocialFeedView: React.FC = () => {
       return true;
     });
   }, [socialPosts, feedScope, firebaseUser, followingIds, typeFilter, feedSearch]);
+
+  // Open the exact post from a shared public link, paging through the feed if needed.
+  useEffect(() => {
+    if (!sharedPostId || socialFeedLoading) return;
+    if (visiblePosts.some((post) => post.id === sharedPostId)) {
+      const target = document.getElementById(`kamweflex-social-post-${sharedPostId}`);
+      target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+    if (hasMoreSocialPosts && !loadingMoreSocialPosts) {
+      void loadMoreSocialPosts();
+    }
+  }, [
+    sharedPostId,
+    visiblePosts,
+    socialFeedLoading,
+    hasMoreSocialPosts,
+    loadingMoreSocialPosts,
+    loadMoreSocialPosts,
+  ]);
 
   // Suggested community members to follow (combining active profiles + online listeners)
   const suggestedUsers = useMemo(() => {
