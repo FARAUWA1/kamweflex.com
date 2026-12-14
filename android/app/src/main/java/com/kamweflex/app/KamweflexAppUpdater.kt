@@ -101,15 +101,9 @@ fun isRemoteApkNewer(
     remoteVersionCode: Int,
     remoteSha256: String
 ): Boolean {
-    if (remoteVersionCode > installedVersionCode) return true
-    if (remoteVersionCode == installedVersionCode &&
-        remoteSha256.isNotBlank() &&
-        installedSha256.isNotBlank() &&
-        !remoteSha256.equals(installedSha256, ignoreCase = true)
-    ) {
-        return true
-    }
-    return false
+    // Never replace an installed APK with a different build carrying the same or lower
+    // versionCode. CI assigns a higher versionCode to every published build.
+    return remoteVersionCode > installedVersionCode
 }
 
 sealed interface SilentInstallAttempt {
