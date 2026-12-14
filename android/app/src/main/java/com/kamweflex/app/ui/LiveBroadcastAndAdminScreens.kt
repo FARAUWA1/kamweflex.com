@@ -2693,6 +2693,29 @@ fun LiveTvScreen(
                     }
                     Spacer(Modifier.height(10.dp))
 
+                    if (targetRoom.artistId == currentUid) {
+                        Button(
+                            onClick = {
+                                vm.resumeNativeLiveBroadcast(targetRoom) { resumed ->
+                                    if (resumed) {
+                                        selectedRecentBroadcast = null
+                                        recentActivityRecap = null
+                                        categoryTab = "For You"
+                                        userExitedStage = false
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black)
+                        ) {
+                            Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Resume My Live", fontWeight = FontWeight.ExtraBold)
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+
                     if (recentActivityLoading) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
