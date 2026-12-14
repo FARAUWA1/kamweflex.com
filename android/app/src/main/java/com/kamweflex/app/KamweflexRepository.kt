@@ -45,6 +45,7 @@ class KamweflexRepository(
     private val adminRegistrations = mutableListOf<ListenerRegistration>()
     private var liveRoomCommentsReg: ListenerRegistration? = null
     private var liveRoomViewersReg: ListenerRegistration? = null
+    private var liveRoomTapEventsReg: ListenerRegistration? = null
     private var liveRoomGuestsReg: ListenerRegistration? = null
     private var liveRoomChallengesReg: ListenerRegistration? = null
     private var liveRoomSongRequestsReg: ListenerRegistration? = null
@@ -96,6 +97,8 @@ class KamweflexRepository(
 
     private val _activeBroadcastViewers = MutableStateFlow<List<LiveBroadcastViewer>>(emptyList())
     val activeBroadcastViewers: StateFlow<List<LiveBroadcastViewer>> = _activeBroadcastViewers.asStateFlow()
+    private val _activeBroadcastTapNames = MutableStateFlow<List<String>>(emptyList())
+    val activeBroadcastTapNames: StateFlow<List<String>> = _activeBroadcastTapNames.asStateFlow()
 
     private val _activeBroadcastGuests = MutableStateFlow<List<LiveStageGuest>>(emptyList())
     val activeBroadcastGuests: StateFlow<List<LiveStageGuest>> = _activeBroadcastGuests.asStateFlow()
@@ -505,6 +508,9 @@ class KamweflexRepository(
         liveRoomCommentsReg = null
         liveRoomViewersReg?.remove()
         liveRoomViewersReg = null
+        liveRoomTapEventsReg?.remove()
+        liveRoomTapEventsReg = null
+        _activeBroadcastTapNames.value = emptyList()
         liveRoomGuestsReg?.remove()
         liveRoomGuestsReg = null
         liveRoomChallengesReg?.remove()
@@ -2196,6 +2202,28 @@ class KamweflexRepository(
             }
     }
 
+    fun observeBroadcastTapEvents(broadcastId: String) {
+        liveRoomTapEventsReg?.remove()
+        if (broadcastId.isBlank()) {
+            _activeBroadcastTapNames.value = emptyList()
+            return
+        }
+        liveRoomTapEventsReg = db.collection("liveBroadcasts")
+            .document(broadcastId)
+            .collection("tapEvents")
+            .orderBy("createdAtMs", Query.Direction.DESCENDING)
+            .limit(30)
+            .addSnapshotListener { snap, error ->
+                if (error != null || snap == null) return@addSnapshotListener
+                val cutoff = System.currentTimeMillis() - 5_000L
+                _activeBroadcastTapNames.value = snap.documents
+                    .filter { (it.getLong("createdAtMs") ?: 0L) >= cutoff }
+                    .mapNotNull { it.getString("displayName")?.trim()?.takeIf(String::isNotBlank) }
+                    .distinct()
+                    .take(8)
+            }
+    }
+
     fun observeBroadcastGuests(broadcastId: String) {
         liveRoomGuestsReg?.remove()
         if (broadcastId.isBlank()) {
@@ -3805,13 +3833,26 @@ class KamweflexRepository(
 
     suspend fun sendLiveHeartTap(broadcastId: String, count: Long = 1L): Boolean {
         val incrementBy = count.coerceIn(1L, 500L)
-        if (broadcastId.isBlank() || auth.currentUser == null) return false
+        val user = auth.currentUser ?: return false
+        if (broadcastId.isBlank()) return false
         return try {
+            val profile = _currentProfile.value
             db.collection("liveBroadcasts").document(broadcastId)
                 .update(
                     mapOf(
                         "totalLikes" to FieldValue.increment(incrementBy),
                         "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            db.collection("liveBroadcasts").document(broadcastId)
+                .collection("tapEvents")
+                .add(
+                    mapOf(
+                        "uid" to user.uid,
+                        "displayName" to (profile?.effectiveName?.takeIf { it.isNotBlank() } ?: user.displayName ?: "Listener").take(120),
+                        "createdAtMs" to System.currentTimeMillis(),
+                        "createdAt" to FieldValue.serverTimestamp()
                     )
                 )
                 .await()
