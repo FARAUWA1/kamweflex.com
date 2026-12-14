@@ -280,7 +280,11 @@ fun ArtistStudioScreen(
                     ?: "").lines().map { it.trim() }.filter { it.isNotEmpty() }
                 val availableTimedLines = existingKaraokeRec?.syncedLyrics?.toMutableList() ?: mutableListOf()
                 fullLyrics.mapIndexed { index, lineText ->
-                    val matchIndex = availableTimedLines.indexOfFirst { it.text.trim().equals(lineText, ignoreCase = true) }
+                    val stableId = "l_$index"
+                    val idMatchIndex = availableTimedLines.indexOfFirst { it.id == stableId }
+                    val matchIndex = if (idMatchIndex >= 0) idMatchIndex else {
+                        availableTimedLines.indexOfFirst { it.text.trim().equals(lineText, ignoreCase = true) }
+                    }
                     if (matchIndex >= 0) {
                         availableTimedLines.removeAt(matchIndex).copy(text = lineText)
                     } else {
