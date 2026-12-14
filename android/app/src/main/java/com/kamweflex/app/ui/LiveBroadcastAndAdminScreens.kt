@@ -197,6 +197,7 @@ fun LiveTvScreen(
     val density = LocalDensity.current
     val clipboardManager = LocalClipboardManager.current
     val currentUid = currentProfile?.uid.orEmpty()
+    val activeTapNames by vm.activeBroadcastTapNames.collectAsState()
     val mediaPermissions = rememberLiveMediaPermissions()
 
     var categoryTab by remember { mutableStateOf("For You") }
@@ -495,6 +496,28 @@ fun LiveTvScreen(
                             )
                         }
                 )
+
+                if (isActiveHost && activeTapNames.isNotEmpty()) {
+                    val tapNotice = when {
+                        activeTapNames.size > 2 -> "Multiple people are tapping"
+                        activeTapNames.size == 2 -> "${activeTapNames[0]} and ${activeTapNames[1]} are tapping"
+                        else -> "${activeTapNames.first()} is tapping"
+                    }
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 112.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.Black.copy(alpha = 0.72f))
+                            .border(1.dp, palette.primaryAccent.copy(alpha = 0.7f), RoundedCornerShape(50))
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.Favorite, contentDescription = null, tint = palette.danger, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(tapNotice, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                }
 
                 // LAYER 2: TOP SAFE-ZONE HUD (Organized Column — Nothing Clips or Hides)
                 Column(
