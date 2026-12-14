@@ -125,6 +125,12 @@ class KamweflexRealtimeSync(
         }
     }
 
+    fun pruneStaleOnlineUsers(nowMs: Long = System.currentTimeMillis()) {
+        _onlineUsers.value = _onlineUsers.value.filter { user ->
+            user.lastSeenAtMs <= 0L || nowMs - user.lastSeenAtMs in 0L..90_000L
+        }
+    }
+
     fun send(type: String, payload: JSONObject): Boolean {
         val ws = activeSocket ?: return false
         return try {
@@ -257,7 +263,8 @@ class KamweflexRealtimeSync(
                     role = obj.optString("role", "listener"),
                     activePage = obj.optString("activePage", "home"),
                     listeningTrackTitle = obj.optStringOrEmpty("listeningTrackTitle"),
-                    listeningArtistName = obj.optStringOrEmpty("listeningArtistName")
+                    listeningArtistName = obj.optStringOrEmpty("listeningArtistName"),
+                    lastSeenAtMs = obj.optLong("lastSeenMs", System.currentTimeMillis())
                 )
             )
         }
