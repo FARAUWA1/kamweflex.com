@@ -11,7 +11,7 @@ plugins {
 // Local builds retain the repository's current baseline version.
 val kamweflexBuildVersionCode = maxOf(
     256,
-    (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 255) + 1
+    (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 255)
 )
 
 val firebaseAppletConfigFile = rootProject.file("../firebase-applet-config.json")
