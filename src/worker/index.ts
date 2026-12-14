@@ -8,6 +8,8 @@ export interface Env {
   FIREBASE_PROJECT_ID?: string;
   FIREBASE_DATABASE_ID?: string;
   FIREBASE_SERVICE_ACCOUNT_JSON?: string;
+  // Fine-grained GitHub token with read-only Contents access for the private APK release.
+  GITHUB_TOKEN?: string;
   APP_ORIGIN?: string;
   GEMINI_API_KEY?: string;
   SPOTIFY_CLIENT_ID?: string;
@@ -909,38 +911,45 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
   if (request.method === "GET" && path === "/api/android-apk/info") {
     const githubRawManifestUrl = "https://raw.githubusercontent.com/FARAUWA1/kamweflex.com/main/public/apk-info.json";
     const githubReleaseApiUrl = "https://api.github.com/repos/FARAUWA1/kamweflex.com/releases/latest";
-    const fallbackDownloadUrl = "https://github.com/FARAUWA1/kamweflex.com/releases/latest/download/Kamweflex-Android.apk";
+    const githubToken = (env.GITHUB_TOKEN || "").trim();
+    const githubHeaders = {
+      "user-agent": "Kamweflex-Worker/1.0",
+      accept: "application/vnd.github+json",
+      ...(githubToken ? { authorization: `Bearer ${githubToken}` } : {}),
+    };
     let manifest: any = null;
-    let releaseApkUrl = fallbackDownloadUrl;
     let releaseSize = 0;
     let releaseTag = "";
     try {
-      const mRes = await fetch(`${githubRawManifestUrl}?ts=${Date.now()}`, { headers: { "user-agent": "Kamweflex-Worker/1.0" } });
+      const mRes = await fetch(`${githubRawManifestUrl}?ts=${Date.now()}`, {
+        headers: {
+          "user-agent": "Kamweflex-Worker/1.0",
+          accept: "application/vnd.github.raw+json",
+          ...(githubToken ? { authorization: `Bearer ${githubToken}` } : {}),
+        },
+      });
       if (mRes.ok) manifest = await mRes.json();
     } catch {}
     try {
-      const rRes = await fetch(githubReleaseApiUrl, { headers: { "user-agent": "Kamweflex-Worker/1.0", accept: "application/vnd.github+json" } });
+      const rRes = await fetch(githubReleaseApiUrl, { headers: githubHeaders });
       if (rRes.ok) {
         const rel: any = await rRes.json();
         releaseTag = String(rel?.tag_name || rel?.name || "");
         const assets = Array.isArray(rel?.assets) ? rel.assets : [];
         const apkAsset = assets.find((a: any) => String(a?.name || "").toLowerCase() === "kamweflex-android.apk")
           || assets.find((a: any) => String(a?.name || "").toLowerCase().endsWith(".apk"));
-        if (apkAsset?.browser_download_url) {
-          releaseApkUrl = String(apkAsset.browser_download_url);
-          releaseSize = Number(apkAsset.size || 0);
-        }
+        if (apkAsset?.browser_download_url) releaseSize = Number(apkAsset.size || 0);
       }
     } catch {}
     const compiledVersionName = String(manifest?.compiledVersionName || manifest?.versionName || "2.5.5");
     const compiledVersionCode = Number(manifest?.compiledVersionCode || manifest?.versionCode || 255);
     return json({
       ok: true,
-      available: true,
-      source: "external_url",
+      available: Boolean(githubToken && manifest && releaseTag),
+      source: "private_github_release_proxy",
       downloadPath: "/api/android-apk/download",
       apiDownloadPath: "/api/android-apk/download",
-      externalUrl: releaseApkUrl || String(manifest?.externalUrl || fallbackDownloadUrl),
+      externalUrl: `${url.origin}/api/android-apk/download`,
       fileName: "Kamweflex-Android.apk",
       versionName: String(manifest?.versionName || compiledVersionName),
       versionCode: Number(manifest?.versionCode || compiledVersionCode),
@@ -951,29 +960,61 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
       sha256: manifest?.sha256 ? String(manifest.sha256) : null,
       releaseTag: releaseTag || null,
       packageName: "com.kamweflex.app",
+      githubAccessConfigured: Boolean(githubToken),
       updatedAt: manifest?.updatedAt || new Date().toISOString(),
     });
   }
   if ((request.method === "GET" || request.method === "HEAD") && (path === "/api/android-apk/download" || path === "/kamweflex.apk")) {
-    const targetUrl = "https://github.com/FARAUWA1/kamweflex.com/releases/latest/download/Kamweflex-Android.apk";
-    if (request.method === "HEAD") {
-      return new Response(null, {
-        status: 200,
-        headers: {
-          "content-type": "application/vnd.android.package-archive",
-          "content-disposition": 'attachment; filename="Kamweflex-Android.apk"',
-          "cache-control": "no-store",
-          "location": targetUrl,
-        },
-      });
+    const githubToken = (env.GITHUB_TOKEN || "").trim();
+    if (!githubToken) {
+      return json({
+        ok: false,
+        code: "APK_DOWNLOAD_NOT_CONFIGURED",
+        error: "Private GitHub APK download is not configured on the update server.",
+      }, 503);
     }
-    return new Response(null, {
-      status: 302,
-      headers: {
-        "location": targetUrl,
-        "cache-control": "no-store",
-      },
+    const apiHeaders = {
+      "user-agent": "Kamweflex-Worker/1.0",
+      accept: "application/vnd.github+json",
+      authorization: `Bearer ${githubToken}`,
+      "x-github-api-version": "2022-11-28",
+    };
+    const releaseResponse = await fetch(
+      "https://api.github.com/repos/FARAUWA1/kamweflex.com/releases/latest",
+      { headers: apiHeaders }
+    );
+    if (!releaseResponse.ok) {
+      return json({ ok: false, code: "GITHUB_RELEASE_LOOKUP_FAILED", status: releaseResponse.status }, 502);
+    }
+    const release: any = await releaseResponse.json();
+    const assets = Array.isArray(release?.assets) ? release.assets : [];
+    const apkAsset = assets.find((a: any) => String(a?.name || "").toLowerCase() === "kamweflex-android.apk")
+      || assets.find((a: any) => String(a?.name || "").toLowerCase().endsWith(".apk"));
+    if (!apkAsset?.id) {
+      return json({ ok: false, code: "APK_RELEASE_ASSET_MISSING" }, 404);
+    }
+    const assetResponse = await fetch(
+      `https://api.github.com/repos/FARAUWA1/kamweflex.com/releases/assets/${Number(apkAsset.id)}`,
+      {
+        headers: {
+          ...apiHeaders,
+          accept: "application/octet-stream",
+        },
+      }
+    );
+    if (!assetResponse.ok || !assetResponse.body) {
+      return json({ ok: false, code: "APK_ASSET_DOWNLOAD_FAILED", status: assetResponse.status }, 502);
+    }
+    const headers = new Headers({
+      "content-type": "application/vnd.android.package-archive",
+      "content-disposition": 'attachment; filename="Kamweflex-Android.apk"',
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
     });
+    const length = assetResponse.headers.get("content-length") || String(apkAsset.size || "");
+    if (length) headers.set("content-length", length);
+    if (request.method === "HEAD") return new Response(null, { status: 200, headers });
+    return new Response(assetResponse.body, { status: 200, headers });
   }
   if (request.method === "GET" && path === "/api/gemini/status") {
     const configured = Boolean((env.GEMINI_API_KEY || "").trim());

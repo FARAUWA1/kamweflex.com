@@ -128,6 +128,10 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIntentNavigation(sourceIntent: Intent?) {
         if (sourceIntent == null) return
+        if (sourceIntent.getBooleanExtra(KamweflexUpdateWorker.EXTRA_OPEN_APP_UPDATE, false)) {
+            viewModel.openUpdateDialog()
+            sourceIntent.removeExtra(KamweflexUpdateWorker.EXTRA_OPEN_APP_UPDATE)
+        }
         val deepLink = sourceIntent.data
         if (deepLink != null) {
             viewModel.handleIncomingDeepLink(deepLink)

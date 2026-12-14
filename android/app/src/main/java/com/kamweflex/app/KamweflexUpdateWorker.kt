@@ -1,9 +1,12 @@
 package com.kamweflex.app
 
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import android.os.Build
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -29,6 +32,9 @@ class KamweflexAppUpdateInstallReceiver : BroadcastReceiver() {
             PackageInstaller.STATUS_SUCCESS -> {
                 if (apkPath.isNotBlank()) {
                     runCatching { File(apkPath).delete() }
+                }
+                runCatching {
+                    NotificationManagerCompat.from(context).cancel(KamweflexUpdateWorker.UPDATE_NOTIFICATION_ID)
                 }
             }
 
@@ -77,6 +83,10 @@ class KamweflexUpdateWorker(
                 return Result.retry()
             }
 
+        // Android may require the user to confirm an APK install. Notify them after
+        // downloading so the update is not silently stranded in the background.
+        notifyUpdateReady(applicationContext, info)
+
         if (
             shouldTriggerSilentBackgroundInstall(
                 info = info,
@@ -86,15 +96,44 @@ class KamweflexUpdateWorker(
         ) {
             updater.installSilentlyInBackground(
                 apkFile = apkFile,
-                allowInteractiveConfirmIfForeground = false
+                allowInteractiveConfirmIfForeground = KamweflexApp.isAppInForeground
             )
         }
         return Result.success()
     }
 
     companion object {
+        const val EXTRA_OPEN_APP_UPDATE = "com.kamweflex.app.extra.OPEN_APP_UPDATE"
+        const val UPDATE_NOTIFICATION_ID = 256
         private const val PERIODIC_WORK_NAME = "kamweflex_github_silent_update_periodic"
         private const val IMMEDIATE_WORK_NAME = "kamweflex_github_silent_update_now"
+
+        private fun notifyUpdateReady(context: Context, info: AppUpdateInfo) {
+            val openAppIntent = Intent(context, MainActivity::class.java).apply {
+                action = "com.kamweflex.app.action.OPEN_APP_UPDATE"
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(EXTRA_OPEN_APP_UPDATE, true)
+            }
+            val openAppPendingIntent = PendingIntent.getActivity(
+                context,
+                UPDATE_NOTIFICATION_ID,
+                openAppIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val message = "Version ${info.versionName} is downloaded and ready. Tap to continue installation."
+            val notification = NotificationCompat.Builder(context, KamweflexApp.CHANNEL_ALERTS)
+                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setContentTitle("Kamweflex update ready")
+                .setContentText(message)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setContentIntent(openAppPendingIntent)
+                .build()
+            runCatching {
+                NotificationManagerCompat.from(context).notify(UPDATE_NOTIFICATION_ID, notification)
+            }
+        }
 
         fun scheduleBackgroundUpdates(context: Context) {
             runCatching {

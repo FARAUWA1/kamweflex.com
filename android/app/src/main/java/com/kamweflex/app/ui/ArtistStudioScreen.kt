@@ -471,6 +471,30 @@ fun ArtistStudioScreen(
                         }
                     }
 
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = { vm.openUpdateDialog() },
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.primaryAccent),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("Check for Update", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        }
+                        OutlinedButton(
+                            onClick = { vm.signOut() },
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.danger)
+                        ) {
+                            Text("Log Out", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                    }
+
                     Spacer(Modifier.height(12.dp))
 
                     // Colored 2x2 Action Grid:

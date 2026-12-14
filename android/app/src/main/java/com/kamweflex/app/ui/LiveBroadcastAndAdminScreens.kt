@@ -2867,57 +2867,6 @@ fun LiveTvScreen(
                 ) {
                     Text("Start Portrait Music Live", color = palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
 
-                    val myRecentShows = recentBroadcasts
-                        .filter { it.artistId == currentUid }
-                        .sortedByDescending { maxOf(it.endedAtMs, it.lastHeartbeatMs, it.startedAtMs) }
-                        .take(5)
-
-                    Text("Continue an Existing Show", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    Text("Choose one of your recent shows to resume, or continue below to create a new live.", color = palette.textMuted, fontSize = 11.sp)
-                    if (myRecentShows.isEmpty()) {
-                        Text(
-                            "Your recent shows will appear here after you have hosted a live.",
-                            color = palette.textMuted,
-                            fontSize = 11.sp,
-                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(palette.surfaceElevated).padding(10.dp)
-                        )
-                    } else {
-                        myRecentShows.forEach { previousShow ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(palette.surfaceElevated).padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(previousShow.title, color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    val showType = if (previousShow.mode == "audio") "Audio Stage" else "Portrait Video"
-                                    Text("${previousShow.category.ifBlank { previousShow.genre }} · $showType", color = palette.textMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                                Button(
-                                    enabled = !goLiveSubmitting,
-                                    onClick = {
-                                        if (previousShow.mode != "audio" && !mediaPermissions.hasCamera) mediaPermissions.requestPermissions()
-                                        goLiveSubmitting = true
-                                        userExitedStage = false
-                                        vm.resumeNativeLiveBroadcast(previousShow) { resumed ->
-                                            goLiveSubmitting = false
-                                            if (resumed) {
-                                                showGoLiveModal = false
-                                                categoryTab = "For You"
-                                                userExitedStage = false
-                                            }
-                                        }
-                                    },
-                                    shape = RoundedCornerShape(50),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black)
-                                ) {
-                                    Text("Resume", fontWeight = FontWeight.ExtraBold, fontSize = 11.sp)
-                                }
-                            }
-                        }
-                    }
-
                     Text("Or Start a New Live", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     OutlinedTextField(
                         value = goLiveTitle,
@@ -2973,6 +2922,57 @@ fun LiveTvScreen(
                             }
                         }
                     }
+                    val myRecentShows = recentBroadcasts
+                        .filter { it.artistId == currentUid }
+                        .sortedByDescending { maxOf(it.endedAtMs, it.lastHeartbeatMs, it.startedAtMs) }
+                        .take(1)
+
+                    Text("Continue an Existing Show", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text("Choose one of your recent shows to resume, or continue below to create a new live.", color = palette.textMuted, fontSize = 11.sp)
+                    if (myRecentShows.isEmpty()) {
+                        Text(
+                            "Your recent shows will appear here after you have hosted a live.",
+                            color = palette.textMuted,
+                            fontSize = 11.sp,
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(palette.surfaceElevated).padding(10.dp)
+                        )
+                    } else {
+                        myRecentShows.forEach { previousShow ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(palette.surfaceElevated).padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(previousShow.title, color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    val showType = if (previousShow.mode == "audio") "Audio Stage" else "Portrait Video"
+                                    Text("${previousShow.category.ifBlank { previousShow.genre }} · $showType", color = palette.textMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                Button(
+                                    enabled = !goLiveSubmitting,
+                                    onClick = {
+                                        if (previousShow.mode != "audio" && !mediaPermissions.hasCamera) mediaPermissions.requestPermissions()
+                                        goLiveSubmitting = true
+                                        userExitedStage = false
+                                        vm.resumeNativeLiveBroadcast(previousShow) { resumed ->
+                                            goLiveSubmitting = false
+                                            if (resumed) {
+                                                showGoLiveModal = false
+                                                categoryTab = "For You"
+                                                userExitedStage = false
+                                            }
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(50),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black)
+                                ) {
+                                    Text("Resume", fontWeight = FontWeight.ExtraBold, fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         TextButton(onClick = { if (!goLiveSubmitting) showGoLiveModal = false }) {
                             Text("Cancel", color = palette.textMuted)

@@ -87,14 +87,19 @@ assert(
 const apkInfo = await fetch(base + "/api/android-apk/info");
 const apkInfoBody = await apkInfo.json();
 assert(
-  apkInfo.status === 200 && apkInfoBody.ok === true && apkInfoBody.available === true && typeof apkInfoBody.externalUrl === "string",
-  "Android APK info endpoint failed."
+  apkInfo.status === 200 &&
+    apkInfoBody.ok === true &&
+    apkInfoBody.githubAccessConfigured === false &&
+    apkInfoBody.available === false &&
+    typeof apkInfoBody.externalUrl === "string",
+  "Private APK info endpoint must report that authenticated GitHub access is not configured in local smoke tests."
 );
 
 const apkHead = await fetch(base + "/api/android-apk/download", { method: "HEAD", redirect: "manual" });
+const apkHeadBody = await apkHead.json();
 assert(
-  apkHead.status === 200 && (apkHead.headers.get("content-type") || "").includes("application/vnd.android.package-archive"),
-  "Android APK download HEAD check failed."
+  apkHead.status === 503 && apkHeadBody.code === "APK_DOWNLOAD_NOT_CONFIGURED",
+  "Private APK download endpoint must fail closed when the GitHub token is not configured."
 );
 
 const options = await fetch(base + "/api/paystack/config", { method: "OPTIONS", headers: { origin, "access-control-request-method": "GET" } });
