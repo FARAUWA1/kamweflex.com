@@ -147,7 +147,7 @@ class MainActivity : ComponentActivity() {
         site.settings.databaseEnabled = true
         site.settings.mediaPlaybackRequiresUserGesture = false
         site.settings.javaScriptCanOpenWindowsAutomatically = true
-        site.settings.setSupportMultipleWindows(false)
+        site.settings.setSupportMultipleWindows(true)
         site.settings.allowFileAccess = false
         site.settings.allowContentAccess = true
         site.settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
@@ -199,6 +199,36 @@ class MainActivity : ComponentActivity() {
         }
 
         site.webChromeClient = object : WebChromeClient() {
+            override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message): Boolean {
+                // Firebase Auth signInWithPopup requires a secondary WebView window.
+                val popup = WebView(this@MainActivity)
+                popup.settings.javaScriptEnabled = true
+                popup.settings.domStorageEnabled = true
+                popup.settings.javaScriptCanOpenWindowsAutomatically = true
+                popup.settings.setSupportMultipleWindows(true)
+                popup.settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                popup.webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(child: WebView, request: WebResourceRequest): Boolean {
+                        val uri = request.url
+                        return if (uri.scheme == "https" || uri.scheme == "http") false else {
+                            runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                            true
+                        }
+                    }
+                }
+                popup.webChromeClient = this
+                val transport = resultMsg.obj as WebView.WebViewTransport
+                transport.webView = popup
+                resultMsg.sendToTarget()
+                (webView?.parent as? FrameLayout)?.addView(popup, FrameLayout.LayoutParams(dp(1), dp(1)))
+                return true
+            }
+
+            override fun onCloseWindow(window: WebView) {
+                (window.parent as? FrameLayout)?.removeView(window)
+                window.stopLoading()
+                window.destroy()
+            }
             override fun onPermissionRequest(request: PermissionRequest) {
                 runOnUiThread {
                     val requested = request.resources
@@ -227,14 +257,14 @@ class MainActivity : ComponentActivity() {
             ): Boolean {
                 pendingFileChooser?.onReceiveValue(null)
                 pendingFileChooser = filePathCallback
-                val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "*/*"
-                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("audio/*", "video/*", "image/*", "application/*"))
-                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, false)
+                val intent = runCatching { fileChooserParams.createIntent() }.getOrElse {
+                    Intent(Intent.ACTION_GET_CONTENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                    }
                 }
                 return try {
-                    fileChooserLauncher.launch(Intent.createChooser(intent, "Choose media or file"))
+                    fileChooserLauncher.launch(intent)
                     true
                 } catch (_: Throwable) {
                     pendingFileChooser = null
