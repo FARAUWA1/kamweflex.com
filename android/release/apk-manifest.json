@@ -32,8 +32,8 @@
     "fileName": "Kamweflex-v2.5.6-debug.apk",
     "compiledVersionName": "2.5.6",
     "compiledVersionCode": 256,
-    "sizeBytes": 29748890,
-    "sha256": "03f1b11d77d1dc8cf89f75fcc3d2b95c32825a13d731afb130cbc79839f2ea3e",
+    "sizeBytes": 29765274,
+    "sha256": "905be05a1bc252756d955ecfee2297c0b5b7ba2946adf552578a8d45f07c4d8d",
     "zipAligned": true,
     "r8Minified": true,
     "resourceShrinking": true,
@@ -88,5 +88,5 @@
       "android/app/src/test/java/com/kamweflex/app/KamweflexCoreUnitTest.kt"
     ]
   },
-  "builtAtUtc": "2026-12-14T10:05:36.341Z"
+  "builtAtUtc": "2026-12-14T10:45:55.524Z"
 }
