@@ -127,6 +127,12 @@ service cloud.firestore {
         get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.artistId == request.auth.uid;
     }
 
+    function canTapLiveBroadcast(broadcastId) {
+      let broadcast = get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data;
+      return broadcast.status == 'live' &&
+        (!('blockedUserIds' in broadcast) || !(request.auth.uid in broadcast.blockedUserIds));
+    }
+
     function isFreeSyncRoomMode() {
       return exists(/databases/$(database)/documents/settings/sync-room-settings) && (
         get(/databases/$(database)/documents/settings/sync-room-settings).data.payload.feeEnabled == false ||
@@ -2695,26 +2701,20 @@ service cloud.firestore {
         (isAuthenticatedAccount() && existing().artistId == request.auth.uid)
       );
 
-      // Subcollection: Short-lived live screen tap activity for host notifications
+      // Subcollection: One live tap record per authenticated viewer
       match /tapEvents/{tapId} {
-        allow get, list: if canReadBroadcastParent(broadcastId);
+        allow read: if canReadBroadcastParent(broadcastId);
         allow create, update: if isAuthenticatedAccount() &&
-          isValidId(broadcastId) && isValidId(tapId) &&
           tapId == request.auth.uid &&
-          incoming().keys().hasAll(['uid', 'displayName', 'createdAtMs', 'createdAt']) &&
-          incoming().keys().hasOnly(['uid', 'displayName', 'createdAtMs', 'createdAt']) &&
           incoming().uid == request.auth.uid &&
+          incoming().keys().hasOnly(['uid', 'displayName', 'createdAtMs']) &&
           incoming().displayName is string &&
           incoming().displayName.size() >= 1 &&
           incoming().displayName.size() <= 120 &&
           incoming().createdAtMs is number &&
           incoming().createdAtMs > 0 &&
-          incoming().createdAt == request.time &&
-          exists(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)) &&
-          get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.status == 'live' &&
-          (!('blockedUserIds' in get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data) ||
-            !(request.auth.uid in get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.blockedUserIds));
-        allow delete: if false;
+          incoming().createdAtMs <= request.time.toMillis() &&
+          canTapLiveBroadcast(broadcastId);
       }
 
       // Subcollection: Live Broadcast Comments & Pinned Chat Feed
