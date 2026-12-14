@@ -910,6 +910,7 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
   }
   if (request.method === "GET" && path === "/api/android-apk/info") {
     const githubContentsManifestUrl = "https://api.github.com/repos/FARAUWA1/kamweflex.com/contents/public/apk-info.json?ref=main";
+    const githubRawManifestUrl = "https://raw.githubusercontent.com/FARAUWA1/kamweflex.com/main/public/apk-info.json";
     const githubReleaseApiUrl = "https://api.github.com/repos/FARAUWA1/kamweflex.com/releases/latest";
     const githubToken = (env.GITHUB_TOKEN || "").trim();
     const githubHeaders = {
@@ -927,7 +928,14 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
       const mRes = await fetch(githubContentsManifestUrl, {
         headers: { ...githubHeaders, accept: "application/vnd.github.raw" },
       });
-      if (mRes.ok) manifest = await mRes.json();
+      if (mRes.ok) {
+        manifest = await mRes.json();
+      } else {
+        const rawRes = await fetch(`${githubRawManifestUrl}?ts=${Date.now()}`, {
+          headers: { "user-agent": "Kamweflex-Worker/1.0", accept: "application/json" },
+        });
+        if (rawRes.ok) manifest = await rawRes.json();
+      }
     } catch {}
     try {
       const rRes = await fetch(githubReleaseApiUrl, { headers: githubHeaders });
