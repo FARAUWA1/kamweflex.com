@@ -28,7 +28,6 @@ export const Footer: React.FC = () => {
     themeSettings,
     masterControls,
     wsConnected,
-    pushToast,
   } = usePlatform();
 
   const [apkInfo, setApkInfo] = useState<AndroidApkServerInfo | null>(null);
