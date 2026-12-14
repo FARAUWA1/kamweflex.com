@@ -1,8 +1,8 @@
 {
   "appName": "Kamweflex",
   "applicationId": "com.kamweflex.app",
-  "versionName": "2.5.3",
-  "versionCode": 253,
+  "versionName": "2.5.4",
+  "versionCode": 254,
   "minSdk": 24,
   "targetSdk": 35,
   "compileSdk": 35,
@@ -29,11 +29,11 @@
   },
   "binaryBuildPending": false,
   "binaryIntegrity": {
-    "fileName": "Kamweflex-v2.5.3-debug.apk",
-    "compiledVersionName": "2.5.3",
-    "compiledVersionCode": 253,
-    "sizeBytes": 29237361,
-    "sha256": "aef30e9302ab355d9847761a493817c03c30440c5d85808c6c496b5721def2f5",
+    "fileName": "Kamweflex-v2.5.4-debug.apk",
+    "compiledVersionName": "2.5.4",
+    "compiledVersionCode": 254,
+    "sizeBytes": 29303453,
+    "sha256": "9d8f3b52fd7f07828bf2ed939160a3b97f07c4c0dcc5b1df90d2a65a1c79eb57",
     "zipAligned": true,
     "r8Minified": true,
     "resourceShrinking": true,
@@ -86,5 +86,5 @@
       "android/app/src/test/java/com/kamweflex/app/KamweflexCoreUnitTest.kt"
     ]
   },
-  "builtAtUtc": "2026-12-14T05:33:38.205Z"
+  "builtAtUtc": "2026-12-14T05:56:15.635Z"
 }
