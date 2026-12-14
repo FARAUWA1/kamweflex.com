@@ -114,7 +114,8 @@ private fun CanvasMusicPreviewCard(
     androidx.compose.runtime.key(track.id, previewUrl) {
         val previewPlayer = remember(previewUrl) {
             val previewLoadControl = DefaultLoadControl.Builder()
-                .setBufferDurationsMs(10_000, 30_000, 750, 1_500)
+                // Start playback sooner, while retaining a deeper buffer for unstable networks.
+                .setBufferDurationsMs(12_000, 45_000, 400, 1_000)
                 .build()
             ExoPlayer.Builder(context)
                 .setLoadControl(previewLoadControl)
