@@ -15,6 +15,8 @@ import com.google.firebase.storage.StorageMetadata
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -3875,26 +3877,36 @@ class KamweflexRepository(
         }
 
         scope.launch {
+            // Resolve independent Storage URLs concurrently so one slow object lookup
+            // does not delay the other media URLs for this track on weak networks.
+            val resolvedUrls = coroutineScope {
+                val audioTask = async {
+                    if (resolveAudio) {
+                        resolveExistingBucketObject(rawAudio.trim().ifBlank { track.storagePath })
+                    } else ""
+                }
+                val videoTask = async {
+                    if (resolveVideo) {
+                        val videoPath = track.videoUrl.trim().ifBlank { rawAudio.trim().ifBlank { track.storagePath } }
+                        resolveExistingBucketObject(videoPath)
+                    } else ""
+                }
+                val canvasTask = async {
+                    if (resolveCanvas) resolveExistingBucketObject(track.canvasVideoUrl.trim()) else ""
+                }
+                val coverTask = async {
+                    if (resolveCover) {
+                        resolveExistingBucketObject(rawCover.trim().ifBlank { track.coverStoragePath })
+                    } else ""
+                }
+                listOf(audioTask.await(), videoTask.await(), canvasTask.await(), coverTask.await())
+            }
+
             var resolved = track
-            if (resolveAudio) {
-                val audioPath = rawAudio.trim().ifBlank { track.storagePath }
-                val audioUrl = resolveExistingBucketObject(audioPath)
-                if (audioUrl.isNotBlank()) resolved = resolved.copy(audioUrl = audioUrl)
-            }
-            if (resolveVideo) {
-                val videoPath = track.videoUrl.trim().ifBlank { resolved.audioUrl.ifBlank { track.storagePath } }
-                val videoUrl = resolveExistingBucketObject(videoPath)
-                if (videoUrl.isNotBlank()) resolved = resolved.copy(videoUrl = videoUrl)
-            }
-            if (resolveCanvas) {
-                val canvasUrl = resolveExistingBucketObject(track.canvasVideoUrl.trim())
-                if (canvasUrl.isNotBlank()) resolved = resolved.copy(canvasVideoUrl = canvasUrl)
-            }
-            if (resolveCover) {
-                val coverPath = rawCover.trim().ifBlank { track.coverStoragePath }
-                val coverUrl = resolveExistingBucketObject(coverPath)
-                if (coverUrl.isNotBlank()) resolved = resolved.copy(coverUrl = coverUrl)
-            }
+            resolvedUrls[0].takeIf { it.isNotBlank() }?.let { resolved = resolved.copy(audioUrl = it) }
+            resolvedUrls[1].takeIf { it.isNotBlank() }?.let { resolved = resolved.copy(videoUrl = it) }
+            resolvedUrls[2].takeIf { it.isNotBlank() }?.let { resolved = resolved.copy(canvasVideoUrl = it) }
+            resolvedUrls[3].takeIf { it.isNotBlank() }?.let { resolved = resolved.copy(coverUrl = it) }
 
             if (resolved != track && isStillCurrent()) {
                 target[track.id] = resolved
