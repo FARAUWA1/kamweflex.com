@@ -106,7 +106,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        viewModel.onAppForegrounded()
         val pendingRef = viewModel.pendingPaystackRef.value
         if (!pendingRef.isNullOrBlank()) {
             viewModel.verifyPendingPaystackDeposit(pendingRef)
