@@ -511,7 +511,7 @@ export interface CoinEconomySettings {
   videoDownloadArtistShareCoins: number; // default 60 KM Coins to uploader, remainder to admin
   minWithdrawalCoins: number; // default 100 KM Coins
   minSyncGiftCoins: number; // default 1 KM Coin
-  liveGiftCommissionPercent?: number; // default 15% platform commission on creator live gifts
+  liveGiftCommissionPercent?: number; // default 10% platform commission on creator live gifts
 }
 
 export function getSafeNairaRate(nairaPerCoin?: number): number {
