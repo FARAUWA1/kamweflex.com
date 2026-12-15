@@ -94,9 +94,23 @@ jobs:
             fi
             echo "BUILT_SIGNED_RELEASE=true" >> "$GITHUB_ENV"
           else
-            gradle :app:assembleDebug -PKAMWEFLEX_API_BASE_URL=https://kamweflex-backend.kamweflex.workers.dev -PKAMWEFLEX_MEDIA_BASE_URL=https://kamweflex-bf4ae.web.app --no-daemon
-            cp app/build/outputs/apk/debug/app-debug.apk /tmp/Kamweflex-Android.apk
-            echo "BUILT_SIGNED_RELEASE=false" >> "$GITHUB_ENV"
+            # Keep the existing cached Android debug signing identity for in-place updates,
+            # but build the optimized release variant (R8 + resource shrinking) to reduce APK size.
+            if [ ! -f "$HOME/.android/debug.keystore" ]; then
+              echo "ERROR: Cached Android debug keystore is missing; refusing to generate a new signing identity that could block app updates."
+              exit 1
+            fi
+            gradle :app:assembleRelease -PKAMWEFLEX_API_BASE_URL=https://kamweflex-backend.kamweflex.workers.dev -PKAMWEFLEX_MEDIA_BASE_URL=https://kamweflex-bf4ae.web.app --no-daemon
+            UNSIGNED_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+            "$ANDROID_SDK_ROOT/build-tools/35.0.0/zipalign" -p -f 4 "$UNSIGNED_APK" /tmp/kamweflex-aligned.apk
+            "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner" sign \
+              --ks "$HOME/.android/debug.keystore" \
+              --ks-pass "pass:android" \
+              --ks-key-alias androiddebugkey \
+              --key-pass "pass:android" \
+              --out /tmp/Kamweflex-Android.apk \
+              /tmp/kamweflex-aligned.apk
+            echo "BUILT_SIGNED_RELEASE=true" >> "$GITHUB_ENV"
           fi
 
       - name: Update APK download manifest without committing the binary
