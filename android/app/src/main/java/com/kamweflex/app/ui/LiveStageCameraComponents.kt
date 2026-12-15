@@ -231,7 +231,7 @@ fun KamweflexWebRtcVideoSurface(
         val renderer = remember(context, eglContext) {
             SurfaceViewRenderer(context).apply {
                 init(eglContext, null)
-                setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
+                setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
                 setEnableHardwareScaler(true)
                 setZOrderMediaOverlay(false)
             }
@@ -275,7 +275,7 @@ fun KamweflexLiveKitVideoSurface(
         val renderer = remember(context, room) {
             LiveKitTextureViewRenderer(context).apply {
                 runCatching { room.initVideoRenderer(this) }
-                setScalingType(LiveKitRendererCommon.ScalingType.SCALE_ASPECT_FILL)
+                setScalingType(LiveKitRendererCommon.ScalingType.SCALE_ASPECT_FIT)
             }
         }
 
@@ -304,7 +304,7 @@ fun KamweflexLiveKitVideoSurface(
         val renderer = remember(context, room) {
             LiveKitSurfaceViewRenderer(context).apply {
                 runCatching { room.initVideoRenderer(this) }
-                setScalingType(LiveKitRendererCommon.ScalingType.SCALE_ASPECT_FILL)
+                setScalingType(LiveKitRendererCommon.ScalingType.SCALE_ASPECT_FIT)
                 setEnableHardwareScaler(true)
                 setZOrderMediaOverlay(false)
             }
@@ -404,13 +404,14 @@ fun KamweflexPortraitCameraPreview(
 
     val previewView = remember(context) {
         PreviewView(context).apply {
-            scaleType = PreviewView.ScaleType.FILL_CENTER
+            scaleType = PreviewView.ScaleType.FIT_CENTER
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
         }
     }
 
     DisposableEffect(lifecycleOwner, useFrontCamera, enabled, hasCameraPermission) {
         var activeProvider: ProcessCameraProvider? = null
+        var activePreview: Preview? = null
         var disposed = false
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener(
@@ -437,7 +438,10 @@ fun KamweflexPortraitCameraPreview(
                     val preview = Preview.Builder().build().also {
                         it.surfaceProvider = previewView.surfaceProvider
                     }
-                    provider.unbindAll()
+                    // Only release this composable's own preview. unbindAll() can tear down
+                    // another live/camera screen and leave the next session with a dead camera.
+                    activePreview?.let { oldPreview -> runCatching { provider.unbind(oldPreview) } }
+                    activePreview = preview
                     provider.bindToLifecycle(lifecycleOwner, finalSelector, preview)
                     cameraError = null
                 }.onFailure { err ->
@@ -449,7 +453,9 @@ fun KamweflexPortraitCameraPreview(
 
         onDispose {
             disposed = true
-            runCatching { activeProvider?.unbindAll() }
+            val previewToRelease = activePreview
+            activePreview = null
+            if (previewToRelease != null) runCatching { activeProvider?.unbind(previewToRelease) }
         }
     }
 
