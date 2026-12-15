@@ -17663,7 +17663,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         videoDownloadArtistShareCoins: Math.max(0, Number(next.videoDownloadArtistShareCoins ?? 60)),
         minWithdrawalCoins: Math.max(1, Number(next.minWithdrawalCoins ?? 100)),
         minSyncGiftCoins: Math.max(1, Number(next.minSyncGiftCoins ?? 1)),
-        liveGiftCommissionPercent: Math.min(50, Math.max(0, Number(next.liveGiftCommissionPercent ?? 10))),
+        liveGiftCommissionPercent: 10,
       };
       if (sanitized.premiumStreamArtistShareCoins > sanitized.premiumStreamTotalCoins) {
         sanitized.premiumStreamArtistShareCoins = sanitized.premiumStreamTotalCoins;
