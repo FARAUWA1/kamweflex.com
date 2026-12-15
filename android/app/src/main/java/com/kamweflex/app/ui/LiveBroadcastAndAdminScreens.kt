@@ -395,7 +395,12 @@ fun LiveTvScreen(
                 }
             }
             val displayLikes = room.totalLikes.toLong() + if (room.id == activeRoom.id) localHeartTapCount.toLong() else 0L
-            val displayViewers = maxOf(room.viewerCount, if (room.id == activeRoom.id) viewers.size else 0)
+            // The host is not an audience viewer. Firestore's room.viewerCount currently
+            // includes the host session, so subtract one and also exclude the host UID from
+            // the live audience list before showing the counter.
+            val audienceCountFromRoom = (room.viewerCount - 1).coerceAtLeast(0)
+            val audienceCountFromList = viewers.count { it.uid != room.artistId }
+            val displayViewers = maxOf(audienceCountFromRoom, if (room.id == activeRoom.id) audienceCountFromList else 0)
             val shareLiveUrl = remember(room.id) {
                 buildKamweflexWebBroadcastUrl(room.id)
             }
