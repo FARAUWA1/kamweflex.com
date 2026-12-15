@@ -3,6 +3,8 @@ package com.kamweflex.app.live
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -685,12 +687,15 @@ class KamweflexLiveRtcManager(
             Camera1Enumerator(true)
         }
         val deviceNames = enumerator.deviceNames
-        var chosenDevice = deviceNames.firstOrNull { name ->
+        // Prefer the widest available physical lens for the requested facing. Some phones
+        // expose multiple front/back cameras (including wide-angle lenses) to Camera2.
+        // If camera metadata is unavailable, fall back to WebRTC's normal facing selection.
+        val matchingFacing = deviceNames.filter { name ->
             if (preferFront) enumerator.isFrontFacing(name) else enumerator.isBackFacing(name)
         }
-        if (chosenDevice == null) {
-            chosenDevice = deviceNames.firstOrNull()
-        }
+        var chosenDevice = matchingFacing.maxByOrNull { cameraWideAngleScore(it, preferFront) }
+            ?: deviceNames.firstOrNull()
+
         if (chosenDevice == null) {
             KamweflexLogger.warn("No camera device available for WebRTC live capture", null)
             return
@@ -706,6 +711,31 @@ class KamweflexLiveRtcManager(
         capturer.startCapture(720, 960, 24)
         capturerRunning = true
         capturerFront = enumerator.isFrontFacing(chosenDevice)
+    }
+
+    /**
+     * Returns a relative wide-angle score for a WebRTC Camera2 device name.
+     * Larger sensor width / focal length means a wider horizontal field of view.
+     * Non-Camera2 names safely score zero so legacy camera selection still works.
+     */
+    private fun cameraWideAngleScore(name: String, preferFront: Boolean): Double {
+        if (name.contains("ultra", ignoreCase = true) || name.contains("wide", ignoreCase = true)) {
+            return 1000.0
+        }
+        val cameraId = Regex("Camera\\s+(\\d+)", RegexOption.IGNORE_CASE)
+            .find(name)?.groupValues?.getOrNull(1) ?: return 0.0
+        return runCatching {
+            val manager = appContext.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            val characteristics = manager.getCameraCharacteristics(cameraId)
+            val facing = characteristics.get(CameraCharacteristics.LENS_FACING)
+            if (preferFront && facing != CameraCharacteristics.LENS_FACING_FRONT) return@runCatching 0.0
+            if (!preferFront && facing != CameraCharacteristics.LENS_FACING_BACK) return@runCatching 0.0
+            val sensor = characteristics.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+                ?: return@runCatching 0.0
+            val focalLength = characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+                ?.minOrNull() ?: return@runCatching 0.0
+            sensor.width.toDouble() / focalLength.toDouble()
+        }.getOrDefault(0.0)
     }
 
     private fun releasePublisherCapturerOnly() {
