@@ -1458,20 +1458,19 @@ fun LiveTvScreen(
 
                     // Bottom Sleek Comment Pill Bar
                     val submitComment: () -> Unit = submit@{
-                        if (commentSending) return@submit
                         val txt = commentDraft.trim()
                         if (txt.isEmpty()) return@submit
                         if (vm.currentUser.value == null) {
                             vm.openAuthModal(true)
                             return@submit
                         }
-                        commentSending = true
+
+                        // Clear the composer immediately and send in the background so the
+                        // send button never blocks on a spinner while the network responds.
+                        commentDraft = ""
                         scope.launch {
                             val res = vm.repository.sendLiveComment(room, txt)
-                            commentSending = false
-                            if (res.isSuccess) {
-                                commentDraft = ""
-                            } else {
+                            if (res.isFailure) {
                                 vm.pushToast(
                                     KamweflexFirebase.sanitizeErrorMessage(
                                         res.exceptionOrNull()?.message,
@@ -1525,29 +1524,21 @@ fun LiveTvScreen(
                         }
                         IconButton(
                             onClick = { submitComment() },
-                            enabled = commentDraft.isNotBlank() && !commentSending,
+                            enabled = commentDraft.isNotBlank(),
                             modifier = Modifier
                                 .size(42.dp)
                                 .clip(CircleShape)
                                 .background(
-                                    if (commentDraft.isNotBlank() && !commentSending) palette.primaryAccent
+                                    if (commentDraft.isNotBlank()) palette.primaryAccent
                                     else Color(0x33FFFFFF)
                                 )
                         ) {
-                            if (commentSending) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    color = Color.White,
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                Icon(
-                                    Icons.AutoMirrored.Filled.Send,
-                                    contentDescription = "Send",
-                                    tint = if (commentDraft.isNotBlank()) Color.Black else Color.White,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
+                            Icon(
+                                Icons.AutoMirrored.Filled.Send,
+                                contentDescription = "Send",
+                                tint = if (commentDraft.isNotBlank()) Color.Black else Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
                 }
