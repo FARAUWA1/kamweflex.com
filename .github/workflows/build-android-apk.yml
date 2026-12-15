@@ -117,7 +117,7 @@ jobs:
               const fs = require("fs");
               const crypto = require("crypto");
               const gradle = fs.readFileSync("android/app/build.gradle.kts", "utf8");
-              const versionName = (gradle.match(/versionName\\s*=\\s*"([^"]+)"/) || [])[1] || "2.5.1";
+              const versionName = (gradle.match(/versionName\s*=\s*"([^"]+)"/) || [])[1] || "2.5.1";
               const versionCode = Math.max(256, Number(process.env.GITHUB_RUN_NUMBER || 255));
               const apkBuf = fs.readFileSync("/tmp/Kamweflex-Android.apk");
               const sizeBytes = apkBuf.length;
@@ -144,7 +144,7 @@ jobs:
                 packageName: "com.kamweflex.app",
                 updatedAt: nowIso
               };
-              fs.writeFileSync("public/apk-info.json", JSON.stringify(apkInfo, null, 2) + "\\n");
+              fs.writeFileSync("public/apk-info.json", JSON.stringify(apkInfo, null, 2) + "\n");
               const manifestPath = "android/release/apk-manifest.json";
               let manifest = {};
               try { manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")); } catch {}
@@ -164,7 +164,7 @@ jobs:
                 ...(manifest.apkLocations || {}),
                 githubLatestRelease: externalUrl
               };
-              fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\\n");
+              fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
             '
 
             git add public/apk-info.json android/release/apk-manifest.json
