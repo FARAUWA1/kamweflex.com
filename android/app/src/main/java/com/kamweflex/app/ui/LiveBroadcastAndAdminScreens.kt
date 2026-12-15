@@ -1507,7 +1507,10 @@ fun LiveTvScreen(
                         if (!isHost && myGuest == null) {
                             IconButton(
                                 onClick = {
-                                    mediaPermissions.requestPermissions()
+                                    if (!mediaPermissions.hasCamera || !mediaPermissions.hasAudio) {
+                                        mediaPermissions.requestPermissions()
+                                        return@IconButton
+                                    }
                                     vm.requestToJoinStage(room.id)
                                 },
                                 modifier = Modifier.size(36.dp)
@@ -1781,7 +1784,10 @@ fun LiveTvScreen(
                             if (myGuest?.status == "invited") {
                                 Button(
                                     onClick = {
-                                        mediaPermissions.requestPermissions()
+                                        if (!mediaPermissions.hasCamera || !mediaPermissions.hasAudio) {
+                                            mediaPermissions.requestPermissions()
+                                            return@Button
+                                        }
                                         vm.acceptStageInvite(activeRoom.id, currentUid)
                                         showStageBoardSheet = false
                                     },
@@ -1801,7 +1807,10 @@ fun LiveTvScreen(
                                 Button(
                                     enabled = myGuest?.status != "requested",
                                     onClick = {
-                                        mediaPermissions.requestPermissions()
+                                        if (!mediaPermissions.hasCamera || !mediaPermissions.hasAudio) {
+                                            mediaPermissions.requestPermissions()
+                                            return@Button
+                                        }
                                         vm.requestToJoinStage(activeRoom.id)
                                     },
                                     colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
