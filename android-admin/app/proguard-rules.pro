@@ -1,0 +1,15 @@
+-keep class com.kamweflex.admin.** { *; }
+-keepclassmembers class com.kamweflex.admin.** { *; }
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
+-dontwarn javax.annotation.**
+-keepattributes Signature,*Annotation*,InnerClasses,EnclosingMethod
+-keep class com.google.firebase.** { *; }
+-keep class com.google.firestore.** { *; }
+-keep class com.google.protobuf.** { *; }
+-keep class io.grpc.** { *; }
+-keep class com.google.android.gms.auth.** { *; }
+-dontwarn io.grpc.**
+-dontwarn okio.**
+-dontwarn okhttp3.**

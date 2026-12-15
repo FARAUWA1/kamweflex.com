@@ -405,7 +405,7 @@ service cloud.firestore {
         (!('nowPlayingStartedAtMs' in data) || (data.nowPlayingStartedAtMs is number && data.nowPlayingStartedAtMs >= 0)) &&
         (!('nowPlayingPaused' in data) || data.nowPlayingPaused is bool) &&
         (!('activeChallengeId' in data) || data.activeChallengeId is string) &&
-        (!('maxStageGuests' in data) || (data.maxStageGuests is number && data.maxStageGuests >= 1 && data.maxStageGuests <= 3)) &&
+        (!('maxStageGuests' in data) || (data.maxStageGuests is number && data.maxStageGuests >= 1 && data.maxStageGuests <= 1000)) &&
         hasValidUidModerationList(data, 'mutedUserIds') &&
         hasValidUidModerationList(data, 'blockedUserIds') &&
         data.startedAtMs is number && data.startedAtMs > 0 &&
@@ -448,9 +448,39 @@ service cloud.firestore {
         isNonEmptyId(d.uid) && isNonEmptyId(d.broadcastId) &&
         d.displayName is string && d.displayName.size() >= 1 && d.displayName.size() <= 120 &&
         d.status in ['requested', 'invited', 'on_stage', 'left', 'removed'] &&
-        d.seatIndex is number && d.seatIndex >= 0 && d.seatIndex <= 3 &&
+        d.seatIndex is number && d.seatIndex >= 0 && d.seatIndex <= 1000 &&
         d.cameraEnabled is bool && d.micMuted is bool &&
         d.joinedAtMs is number && d.joinedAtMs > 0 && d.updatedAt is timestamp;
+    }
+
+    function isValidLiveRtcSignal(d) {
+      return d.keys().hasAll(['id', 'broadcastId', 'fromUid', 'toUid', 'kind', 'createdAtMs', 'createdAt']) &&
+        d.keys().hasOnly([
+          'id', 'broadcastId', 'fromUid', 'toUid', 'kind',
+          'sessionEpoch', 'senderRole', 'sdp', 'candidate', 'sdpMid', 'sdpMLineIndex',
+          'cameraEnabled', 'createdAtMs', 'createdAt', 'updatedAt'
+        ]) &&
+        d.fromUid is string && d.toUid is string &&
+        d.kind in ['offer', 'answer', 'ice', 'renegotiate', 'bye'] &&
+        (!('sdp' in d) || (d.sdp is string && d.sdp.size() <= 40000)) &&
+        (!('candidate' in d) || (d.candidate is string && d.candidate.size() <= 2000)) &&
+        d.createdAtMs is number && d.createdAtMs > 0 &&
+        d.createdAt is timestamp;
+    }
+
+    function isValidChallengeVote(inc, ex) {
+      let exVoters = ex.get('voterSelections', {});
+      let exVotes = ex.get('contestantVotes', {});
+      let voterDiff = inc.voterSelections.diff(exVoters);
+      let pick = inc.voterSelections[request.auth.uid];
+      return inc.voterSelections is map &&
+        voterDiff.addedKeys().hasOnly([request.auth.uid]) &&
+        voterDiff.addedKeys().hasAll([request.auth.uid]) &&
+        voterDiff.removedKeys().size() == 0 &&
+        pick in ex.contestantUids &&
+        inc.contestantVotes is map &&
+        inc.contestantVotes.diff(exVotes).affectedKeys().hasOnly([pick]) &&
+        inc.contestantVotes[pick] == exVotes.get(pick, 0) + 1;
     }
 
     function isValidLiveMusicChallenge(d) {
@@ -2710,7 +2740,7 @@ service cloud.firestore {
       match /comments/{commentId} {
         allow get, list: if canReadBroadcastParent(broadcastId);
 
-        allow create, update: if isAuthenticatedAccount() && isValidId(broadcastId) && isValidId(commentId) &&
+        allow create, update: if isAuthenticatedAccount() && isValidId(commentId) &&
           isValidLiveBroadcastComment(incoming()) && (
             (
               resource == null &&
@@ -2718,12 +2748,8 @@ service cloud.firestore {
               incoming().broadcastId == broadcastId &&
               incoming().senderId == request.auth.uid &&
               incoming().createdAt == request.time &&
-              exists(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)) &&
-              get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.status == 'live' &&
-              (!('blockedUserIds' in get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data) ||
-                !(request.auth.uid in get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.blockedUserIds)) &&
-              (!('mutedUserIds' in get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data) ||
-                !(request.auth.uid in get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.mutedUserIds))
+              canTapLiveBroadcast(broadcastId) &&
+              !(request.auth.uid in get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.get('mutedUserIds', []))
             ) || (
               resource != null &&
               incoming().id == existing().id &&
@@ -2737,7 +2763,7 @@ service cloud.firestore {
             )
           );
 
-        allow delete: if isAuthenticatedAccount() && isValidId(broadcastId) && isValidId(commentId) && (
+        allow delete: if isAuthenticatedAccount() && (
           isAdmin() ||
           existing().senderId == request.auth.uid ||
           isBroadcastArtist(broadcastId)
@@ -2748,28 +2774,26 @@ service cloud.firestore {
       match /viewers/{viewerId} {
         allow get, list: if canReadBroadcastParent(broadcastId);
 
-        allow create, update: if isAuthenticatedAccount() && isValidId(broadcastId) && isValidId(viewerId) &&
+        allow create, update: if isAuthenticatedAccount() && isValidId(viewerId) &&
           isOwner(viewerId) &&
           isValidLiveBroadcastViewer(incoming()) &&
           incoming().uid == request.auth.uid &&
           incoming().broadcastId == broadcastId &&
           incoming().updatedAt == request.time &&
-          exists(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)) &&
-          (!('blockedUserIds' in get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data) ||
-            !(request.auth.uid in get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.blockedUserIds));
+          !(request.auth.uid in get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.get('blockedUserIds', []));
 
-        allow delete: if isValidId(broadcastId) && isValidId(viewerId) && (
+        allow delete: if (
           isOwner(viewerId) ||
           isAdmin() ||
           (isAuthenticatedAccount() && isBroadcastArtist(broadcastId))
         );
       }
 
-      // Subcollection: On-Board Stage Guests (up to 3 invited or approved co-hosts)
+      // Subcollection: On-Board Stage Guests (unlimited invited or approved co-hosts)
       match /guests/{guestId} {
         allow get, list: if canReadBroadcastParent(broadcastId);
 
-        allow create: if isAuthenticatedAccount() && isValidId(guestId) && isValidLiveStageGuest(incoming()) &&
+        allow create: if isAuthenticatedAccount() && isValidLiveStageGuest(incoming()) &&
           incoming().uid == guestId && incoming().broadcastId == broadcastId && incoming().updatedAt == request.time && (
             isBroadcastArtist(broadcastId) ||
             (isOwner(guestId) && incoming().status == 'requested') ||
@@ -2781,6 +2805,7 @@ service cloud.firestore {
             isBroadcastArtist(broadcastId) ||
             isSuperAdminEmail() ||
             (isOwner(guestId) && incoming().status in ['requested', 'on_stage', 'left'] &&
+              (incoming().status != 'on_stage' || existing().status in ['invited', 'on_stage']) &&
               incoming().seatIndex == existing().seatIndex &&
               incoming().diff(existing()).affectedKeys().hasOnly(['status', 'cameraEnabled', 'micMuted', 'displayName', 'avatarUrl', 'updatedAt'])) ||
             (existingOrZero(incoming(), 'cheersCount') == existingOrZero(existing(), 'cheersCount') + 1 &&
@@ -2794,20 +2819,44 @@ service cloud.firestore {
         );
       }
 
-      // Subcollection: Live Music Challenges between 2 or 3 Stage Guests (Winner Takes Gift)
+      // Subcollection: Multi-Party WebRTC Signaling (Offers, Answers, ICE Candidates)
+      match /rtcSignals/{signalId} {
+        allow get, list: if isSignedIn() && (
+          resource == null ||
+          existing().toUid == request.auth.uid ||
+          existing().fromUid == request.auth.uid ||
+          isBroadcastArtist(broadcastId)
+        );
+
+        allow create: if isAuthenticatedAccount() &&
+          isValidLiveRtcSignal(incoming()) &&
+          incoming().id == signalId &&
+          incoming().broadcastId == broadcastId &&
+          incoming().fromUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          canTapLiveBroadcast(broadcastId);
+
+        allow update: if false;
+
+        allow delete: if isAuthenticatedAccount() && (
+          isOwner(existing().fromUid) ||
+          isOwner(existing().toUid) ||
+          isBroadcastArtist(broadcastId)
+        );
+      }
+
+      // Subcollection: Live Music Challenges between Stage Guests (Winner Takes Gift)
       match /challenges/{challengeId} {
         allow get, list: if canReadBroadcastParent(broadcastId);
 
-        allow create, update: if isAuthenticatedAccount() && isValidId(challengeId) && isValidLiveMusicChallenge(incoming()) &&
+        allow create, update: if isAuthenticatedAccount() && isValidLiveMusicChallenge(incoming()) &&
           incoming().updatedAt == request.time && (
             (
               resource == null &&
               incoming().id == challengeId && incoming().broadcastId == broadcastId &&
               incoming().creatorId == request.auth.uid && incoming().status == 'active' &&
-              incoming().createdAt == request.time && (
-                isBroadcastArtist(broadcastId) ||
-                isSuperAdminEmail()
-              )
+              incoming().createdAt == request.time &&
+              (isBroadcastArtist(broadcastId) || isSuperAdminEmail())
             ) || (
               resource != null &&
               incoming().id == existing().id && incoming().broadcastId == existing().broadcastId &&
@@ -2817,18 +2866,7 @@ service cloud.firestore {
                 (
                   existing().status == 'active' &&
                   incoming().diff(existing()).affectedKeys().hasOnly(['contestantVotes', 'voterSelections', 'updatedAt']) &&
-                  incoming().voterSelections is map &&
-                  incoming().voterSelections.diff(('voterSelections' in existing()) ? existing().voterSelections : {}).addedKeys().hasOnly([request.auth.uid]) &&
-                  incoming().voterSelections.diff(('voterSelections' in existing()) ? existing().voterSelections : {}).addedKeys().hasAll([request.auth.uid]) &&
-                  incoming().voterSelections.diff(('voterSelections' in existing()) ? existing().voterSelections : {}).removedKeys().size() == 0 &&
-                  request.auth.uid in incoming().voterSelections &&
-                  incoming().voterSelections[request.auth.uid] in existing().contestantUids &&
-                  incoming().contestantVotes is map &&
-                  incoming().contestantVotes.diff(('contestantVotes' in existing()) ? existing().contestantVotes : {}).affectedKeys().hasOnly([incoming().voterSelections[request.auth.uid]]) &&
-                  incoming().contestantVotes[incoming().voterSelections[request.auth.uid]] ==
-                    ((('contestantVotes' in existing()) && (incoming().voterSelections[request.auth.uid] in existing().contestantVotes))
-                      ? existing().contestantVotes[incoming().voterSelections[request.auth.uid]]
-                      : 0) + 1
+                  isValidChallengeVote(incoming(), existing())
                 )
               )
             )
@@ -2844,7 +2882,7 @@ service cloud.firestore {
       match /songRequests/{requestId} {
         allow get, list: if canReadBroadcastParent(broadcastId);
 
-        allow create: if isAuthenticatedAccount() && isValidId(requestId) && isValidLiveSongRequest(incoming()) &&
+        allow create: if isAuthenticatedAccount() && isValidLiveSongRequest(incoming()) &&
           incoming().id == requestId && incoming().broadcastId == broadcastId &&
           incoming().requesterUid == request.auth.uid && incoming().status == 'pending' &&
           incoming().createdAt == request.time && incoming().updatedAt == request.time;

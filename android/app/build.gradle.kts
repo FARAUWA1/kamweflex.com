@@ -318,6 +318,10 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:$cameraxVersion")
     implementation("androidx.camera:camera-view:$cameraxVersion")
 
+    // Native WebRTC (org.webrtc) for P2P fallback & LiveKit Android SFU (livekit.org.webrtc) for scalable Live TV
+    implementation("io.getstream:stream-webrtc-android:1.3.10")
+    implementation("io.livekit:livekit-android:2.23.5")
+
     // Shared Production Firebase (Auth, Named Firestore DB, Storage, FCM)
     implementation(platform("com.google.firebase:firebase-bom:33.5.1"))
     implementation("com.google.firebase:firebase-auth-ktx")

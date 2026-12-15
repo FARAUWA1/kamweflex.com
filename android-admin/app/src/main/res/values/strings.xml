@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Kamweflex Admin</string>
+    <string name="admin_alerts_channel">Kamweflex Admin Alerts</string>
+</resources>

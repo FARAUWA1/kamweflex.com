@@ -1,3 +1,4 @@
+import nodeCrypto from 'crypto';
 import type { Express, NextFunction, Request, Response } from 'express';
 import type { WebSocket } from 'ws';
 import type {
@@ -263,6 +264,70 @@ function sanitizeSafeId(raw: unknown, fallbackPrefix = 'id'): string {
     .replace(/[^a-zA-Z0-9_-]/g, '_')
     .slice(0, 120);
   return cleaned || `${fallbackPrefix}_${Date.now()}`;
+}
+
+function normalizeLiveKitUrl(raw: string | undefined): string {
+  let trimmed = String(raw || '').trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  if (trimmed.startsWith('https://')) trimmed = 'wss://' + trimmed.slice('https://'.length);
+  else if (trimmed.startsWith('http://')) trimmed = 'ws://' + trimmed.slice('http://'.length);
+  if (!trimmed.startsWith('wss://') && !trimmed.startsWith('ws://')) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (!parsed.hostname || (parsed.protocol !== 'wss:' && parsed.protocol !== 'ws:')) return '';
+    return parsed.toString().replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
+}
+
+function toBase64UrlString(input: Buffer | string): string {
+  const buf = typeof input === 'string' ? Buffer.from(input, 'utf8') : input;
+  return buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function signLiveKitAccessTokenNode(params: {
+  apiKey: string;
+  apiSecret: string;
+  identity: string;
+  name: string;
+  roomName: string;
+  canPublish: boolean;
+  canSubscribe: boolean;
+  role: string;
+  ttlSeconds?: number;
+}): { token: string; expiresAtMs: number } {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const ttl = Math.max(300, Math.min(21600, params.ttlSeconds ?? 14400));
+  const expSec = nowSec + ttl;
+  const header = toBase64UrlString(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  const payload = toBase64UrlString(
+    JSON.stringify({
+      iss: params.apiKey,
+      sub: params.identity,
+      name: params.name,
+      nbf: nowSec - 10,
+      exp: expSec,
+      metadata: JSON.stringify({
+        uid: params.identity,
+        role: params.role,
+      }),
+      video: {
+        roomJoin: true,
+        room: params.roomName,
+        canPublish: params.canPublish,
+        canSubscribe: params.canSubscribe,
+        canPublishData: true,
+        canUpdateOwnMetadata: true,
+      },
+    })
+  );
+  const unsigned = `${header}.${payload}`;
+  const signature = nodeCrypto.createHmac('sha256', params.apiSecret).update(unsigned).digest();
+  return {
+    token: `${unsigned}.${toBase64UrlString(signature)}`,
+    expiresAtMs: expSec * 1000,
+  };
 }
 
 export function registerLiveSyncRoutes(
@@ -914,6 +979,117 @@ export function registerLiveSyncRoutes(
       ok: true,
       iceServers,
       turnConfigured: rawTurnUrls.length > 0 && Boolean(turnUser && turnCred),
+    });
+  });
+
+  app.get(['/api/livekit/config', '/api/livekit/status'], (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const lkUrl = normalizeLiveKitUrl(process.env.LIVEKIT_URL);
+    const hasKey = Boolean(String(process.env.LIVEKIT_API_KEY || '').trim());
+    const hasSecret = Boolean(String(process.env.LIVEKIT_API_SECRET || '').trim());
+    const enabled = Boolean(lkUrl && hasKey && hasSecret);
+    res.json({
+      ok: true,
+      enabled,
+      configured: enabled,
+      url: enabled ? lkUrl : null,
+      hasUrl: Boolean(lkUrl),
+      hasApiKey: hasKey,
+      hasApiSecret: hasSecret,
+      provider: 'livekit',
+    });
+  });
+
+  app.post('/api/livekit/token', requireAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const caller = (req as Request & { verifiedCaller: VerifiedCaller }).verifiedCaller;
+    const lkUrl = normalizeLiveKitUrl(process.env.LIVEKIT_URL);
+    const lkKey = String(process.env.LIVEKIT_API_KEY || '').trim();
+    const lkSecret = String(process.env.LIVEKIT_API_SECRET || '').trim();
+    if (!lkUrl || !lkKey || !lkSecret) {
+      res.json({
+        ok: true,
+        enabled: false,
+        configured: false,
+        url: null,
+        token: null,
+        message: 'LiveKit environment variables are not configured; using peer-to-peer WebRTC fallback.',
+      });
+      return;
+    }
+
+    const broadcastId = String(req.body?.broadcastId || '').trim();
+    if (!/^[a-zA-Z0-9_-]{3,128}$/.test(broadcastId)) {
+      res.status(400).json({ ok: false, error: 'Valid broadcastId is required.' });
+      return;
+    }
+
+    const memSession = activeBroadcasts.get(broadcastId);
+    const [adminRole, fsBroadcast, fsGuest, fsUser] = await Promise.all([
+      resolveCallerRole(cfg, caller.uid, caller.email, caller.emailVerified, caller.rawToken),
+      memSession
+        ? Promise.resolve(null)
+        : fetchFirestoreDocument(cfg, ['liveBroadcasts', broadcastId], caller.rawToken),
+      fetchFirestoreDocument(cfg, ['liveBroadcasts', broadcastId, 'guests', caller.uid], caller.rawToken),
+      fetchFirestoreDocument(cfg, ['users', caller.uid], caller.rawToken),
+    ]);
+
+    const blockedIds = Array.isArray(memSession?.blockedUserIds)
+      ? memSession.blockedUserIds
+      : Array.isArray(fsBroadcast?.blockedUserIds)
+      ? fsBroadcast.blockedUserIds.map(String)
+      : [];
+    if (blockedIds.includes(caller.uid)) {
+      res.status(403).json({ ok: false, error: 'You are blocked from this live broadcast.' });
+      return;
+    }
+
+    const userStatus = String(fsUser?.status || 'active').toLowerCase();
+    if (!adminRole && userStatus !== 'active') {
+      res.status(403).json({ ok: false, error: 'Account is not active.' });
+      return;
+    }
+
+    const artistId = String(memSession?.artistId || fsBroadcast?.artistId || '');
+    const isHost = artistId === caller.uid;
+    const isOnStageGuest = String(fsGuest?.status || '').toLowerCase() === 'on_stage';
+    const isAdminUser = Boolean(adminRole);
+    const canPublish = Boolean(isHost || isOnStageGuest || isAdminUser);
+    const roleLabel = isHost ? 'host' : isOnStageGuest ? 'guest' : isAdminUser ? 'admin' : 'viewer';
+    const displayName =
+      String(
+        req.body?.participantName ||
+          fsUser?.stageName ||
+          fsUser?.displayName ||
+          caller.email.split('@')[0] ||
+          'Kamweflex User'
+      )
+        .trim()
+        .slice(0, 100) || 'Kamweflex User';
+
+    const roomName = `kamweflex_${broadcastId}`;
+    const signed = signLiveKitAccessTokenNode({
+      apiKey: lkKey,
+      apiSecret: lkSecret,
+      identity: caller.uid,
+      name: displayName,
+      roomName,
+      canPublish,
+      canSubscribe: true,
+      role: roleLabel,
+    });
+
+    res.json({
+      ok: true,
+      enabled: true,
+      configured: true,
+      url: lkUrl,
+      token: signed.token,
+      roomName,
+      identity: caller.uid,
+      canPublish,
+      role: roleLabel,
+      expiresAtMs: signed.expiresAtMs,
     });
   });
 

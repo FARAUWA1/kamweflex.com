@@ -46,6 +46,19 @@ data class DownloadAuthResult(
     val error: String = ""
 )
 
+data class LiveKitTokenResult(
+    val ok: Boolean,
+    val enabled: Boolean = false,
+    val url: String = "",
+    val token: String = "",
+    val roomName: String = "",
+    val identity: String = "",
+    val canPublish: Boolean = false,
+    val role: String = "viewer",
+    val expiresAtMs: Long = 0L,
+    val error: String = ""
+)
+
 class KamweflexApiClient(
     private val http: OkHttpClient = OkHttpClient.Builder()
         .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
@@ -618,7 +631,51 @@ class KamweflexApiClient(
         }
     }
 
+    suspend fun fetchLiveKitToken(
+        broadcastId: String,
+        participantName: String = ""
+    ): LiveKitTokenResult {
+        val cleanId = broadcastId.trim()
+        if (cleanId.isEmpty()) {
+            return LiveKitTokenResult(ok = false, enabled = false, error = "Invalid broadcast ID.")
+        }
+        val body = JSONObject().apply {
+            put("broadcastId", cleanId)
+            if (participantName.isNotBlank()) {
+                put("participantName", participantName.trim().take(115))
+            }
+        }
+        val resp = authorizedJsonPost("/api/livekit/token", body)
+            ?: return LiveKitTokenResult(ok = false, enabled = false, error = "LiveKit token request failed.")
+        return parseLiveKitTokenJson(resp.toString())
+    }
+
     companion object {
+        fun parseLiveKitTokenJson(rawJson: String): LiveKitTokenResult {
+            if (rawJson.isBlank()) {
+                return LiveKitTokenResult(ok = false, enabled = false, error = "Empty LiveKit response.")
+            }
+            val root = runCatching { JSONObject(rawJson) }.getOrNull()
+                ?: return LiveKitTokenResult(ok = false, enabled = false, error = "Invalid JSON response.")
+            val ok = root.optBoolean("ok", false)
+            val rawEnabled = root.optBoolean("enabled", false)
+            val url = root.optStringOrEmpty("url")
+            val token = root.optStringOrEmpty("token")
+            val enabled = ok && rawEnabled && url.isNotBlank() && token.isNotBlank()
+            return LiveKitTokenResult(
+                ok = ok,
+                enabled = enabled,
+                url = url,
+                token = token,
+                roomName = root.optStringOrEmpty("roomName"),
+                identity = root.optStringOrEmpty("identity"),
+                canPublish = root.optBoolean("canPublish", false),
+                role = root.optStringOrEmpty("role").ifBlank { "viewer" },
+                expiresAtMs = root.optLong("expiresAtMs", 0L),
+                error = root.optStringOrEmpty("error")
+            )
+        }
+
         fun parsePublicCatalogSnapshotJson(rawJson: String): PublicCatalogSnapshot? {
             if (rawJson.isBlank()) return null
             val root = runCatching { JSONObject(rawJson) }.getOrNull() ?: return null

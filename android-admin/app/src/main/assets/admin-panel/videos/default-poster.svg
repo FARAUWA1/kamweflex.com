@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" role="img" aria-label="Kamweflex HD Music Video">
+  <defs>
+    <linearGradient id="kfxVideoBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#09090b" />
+      <stop offset="50%" stop-color="#18181b" />
+      <stop offset="100%" stop-color="#083344" />
+    </linearGradient>
+  </defs>
+  <rect width="640" height="360" fill="url(#kfxVideoBg)" />
+  <circle cx="320" cy="165" r="52" fill="#F59E0B" opacity="0.92" />
+  <polygon points="306,141 306,189 348,165" fill="#09090b" />
+  <text x="320" y="268" text-anchor="middle" fill="#ffffff" font-family="Outfit, sans-serif" font-weight="700" font-size="24">KAMWEFLEX HD VIDEO</text>
+  <text x="320" y="296" text-anchor="middle" fill="#22d3ee" font-family="Plus Jakarta Sans, sans-serif" font-weight="600" font-size="14">OFFICIAL MUSIC VIDEO STREAM</text>
+</svg>

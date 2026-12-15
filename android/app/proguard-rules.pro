@@ -13,4 +13,11 @@
 -dontwarn io.grpc.**
 -dontwarn okio.**
 -dontwarn okhttp3.**
+-keep class org.webrtc.** { *; }
+-dontwarn org.webrtc.**
+-keep class livekit.org.webrtc.** { *; }
+-dontwarn livekit.org.webrtc.**
+-keep class io.livekit.android.** { *; }
+-dontwarn io.livekit.android.**
+-dontwarn kotlinx.serialization.**
 

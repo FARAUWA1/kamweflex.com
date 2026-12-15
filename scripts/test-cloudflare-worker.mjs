@@ -102,7 +102,19 @@ assert(
   "Private APK download endpoint must fail closed when the GitHub token is not configured."
 );
 
+const unauthAdminApkInfo = await fetch(base + "/api/admin/android-admin-apk/info");
+assert(
+  unauthAdminApkInfo.status === 401,
+  "Admin-only APK info endpoint must reject unauthenticated requests."
+);
+
+const unauthAdminApkDownload = await fetch(base + "/api/admin/android-admin-apk/download", { method: "GET", redirect: "manual" });
+assert(
+  unauthAdminApkDownload.status === 401,
+  "Admin-only APK download endpoint must reject unauthenticated requests."
+);
+
 const options = await fetch(base + "/api/paystack/config", { method: "OPTIONS", headers: { origin, "access-control-request-method": "GET" } });
 assert(options.status === 204 && options.headers.get("access-control-allow-origin") === origin, "CORS preflight failed.");
 
-console.log("Worker smoke tests passed: health, ping, app version, APK info/download, public catalog, Gemini/Spotify diagnostics, Paystack config/callback, signed webhook rejection, unauthenticated verification, unmigrated route, and CORS.");
+console.log("Worker smoke tests passed: health, ping, app version, APK info/download, admin-only APK auth guard, public catalog, Gemini/Spotify diagnostics, Paystack config/callback, signed webhook rejection, unauthenticated verification, unmigrated route, and CORS.");

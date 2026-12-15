@@ -919,7 +919,7 @@
     },
     "LiveStageGuest": {
       "title": "LiveStageGuest",
-      "description": "Up to 3 invited/on-board stage co-hosts or challengers in a music live broadcast.",
+      "description": "Invited/on-board stage co-hosts or challengers in a music live broadcast (unlimited stage boxes).",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -983,6 +983,29 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "broadcastId", "requesterUid", "requesterName", "trackTitle", "status", "createdAtMs", "createdAt", "updatedAt"]
+    },
+    "LiveRtcSignal": {
+      "title": "LiveRtcSignal",
+      "description": "Transient WebRTC SDP offer/answer and ICE candidate signaling packet between host, stage guests, and viewers.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "broadcastId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "fromUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "toUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "kind": { "type": "string", "enum": ["offer", "answer", "ice", "renegotiate", "bye"] },
+        "sessionEpoch": { "type": "number" },
+        "senderRole": { "type": "string", "enum": ["host", "guest", "viewer"] },
+        "sdp": { "type": "string", "minLength": 0, "maxLength": 40000 },
+        "candidate": { "type": "string", "minLength": 0, "maxLength": 2000 },
+        "sdpMid": { "type": "string", "minLength": 0, "maxLength": 64 },
+        "sdpMLineIndex": { "type": "number" },
+        "cameraEnabled": { "type": "boolean" },
+        "createdAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "broadcastId", "fromUid", "toUid", "kind", "createdAtMs", "createdAt"]
     },
     "BroadcastReport": {
       "title": "BroadcastReport",
@@ -1513,7 +1536,11 @@
     },
     "/liveBroadcasts/{broadcastId}/guests/{guestId}": {
       "schema": { "$ref": "#/entities/LiveStageGuest" },
-      "description": "Invited and active on-board guests (max 3 seats) inside a music live broadcast."
+      "description": "Invited and active on-board guests inside a music live broadcast (unlimited stage boxes)."
+    },
+    "/liveBroadcasts/{broadcastId}/rtcSignals/{signalId}": {
+      "schema": { "$ref": "#/entities/LiveRtcSignal" },
+      "description": "Multi-party WebRTC SDP/ICE signaling packets between host, stage guests, and viewers."
     },
     "/liveBroadcasts/{broadcastId}/challenges/{challengeId}": {
       "schema": { "$ref": "#/entities/LiveMusicChallenge" },

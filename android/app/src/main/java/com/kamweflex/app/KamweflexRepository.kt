@@ -157,6 +157,8 @@ class KamweflexRepository(
     private val broadcastNotifCache = mutableListOf<UserNotificationItem>()
     private val personalNotifCache = mutableListOf<UserNotificationItem>()
     private val notificationReadStateCache = mutableSetOf<String>()
+    private val globalEndedBroadcastsCache = mutableMapOf<String, LiveBroadcastSession>()
+    private val ownEndedBroadcastsCache = mutableMapOf<String, LiveBroadcastSession>()
     private val cachedThemePayload = mutableMapOf<String, Any>()
 
     private var activeBoundUid: String? = null
@@ -199,16 +201,32 @@ class KamweflexRepository(
         }
     }
 
+    private fun rebuildRecentLiveBroadcasts() {
+        val activeIds = _liveBroadcasts.value.map { it.id }.toSet()
+        val merged = LinkedHashMap<String, LiveBroadcastSession>()
+        globalEndedBroadcastsCache.values.forEach { b ->
+            if (b.id !in activeIds && b.status == "ended") merged[b.id] = b
+        }
+        ownEndedBroadcastsCache.values.forEach { b ->
+            if (b.id !in activeIds && b.status == "ended") merged[b.id] = b
+        }
+        _recentLiveBroadcasts.value = merged.values
+            .sortedByDescending { maxOf(it.endedAtMs, it.lastHeartbeatMs, it.startedAtMs) }
+            .take(50)
+    }
+
     fun start() {
         recentLiveExpiryJob?.cancel()
         recentLiveExpiryJob = scope.launch {
             while (true) {
-                delay(15_000L)
+                delay(60_000L)
                 val nowMs = System.currentTimeMillis()
+                val myUid = auth.currentUser?.uid.orEmpty()
                 val current = _recentLiveBroadcasts.value
                 val valid = current.filter { live ->
                     val endedAtMs = live.endedAtMs.takeIf { it > 0L } ?: live.startedAtMs
-                    endedAtMs > 0L && nowMs - endedAtMs in 0L..(24L * 60L * 60L * 1000L)
+                    (live.artistId == myUid && myUid.isNotBlank()) ||
+                        (endedAtMs > 0L && (nowMs - endedAtMs) <= (30L * 24L * 60L * 60L * 1000L))
                 }
                 if (valid.size != current.size) {
                     _recentLiveBroadcasts.value = valid
@@ -353,11 +371,8 @@ class KamweflexRepository(
                     )
                 }
                 if (list.isNotEmpty()) {
-                    val nowMs = System.currentTimeMillis()
-                    _recentLiveBroadcasts.value = list.filter { live ->
-                        val endedAtMs = live.endedAtMs.takeIf { it > 0L } ?: live.startedAtMs
-                        endedAtMs > 0L && nowMs - endedAtMs in 0L..(24L * 60L * 60L * 1000L)
-                    }
+                    list.forEach { globalEndedBroadcastsCache[it.id] = it }
+                    rebuildRecentLiveBroadcasts()
                 }
             }
             root.optJSONArray("socialPosts")?.let { arr ->
@@ -613,12 +628,13 @@ class KamweflexRepository(
             if (snap.liveBroadcasts.isNotEmpty() && (_liveBroadcasts.value.isEmpty() || forceRefresh)) {
                 _liveBroadcasts.value = snap.liveBroadcasts
             }
-            if (snap.recentLiveBroadcasts.isNotEmpty() && _recentLiveBroadcasts.value.isEmpty()) {
-                val nowMs = System.currentTimeMillis()
-                _recentLiveBroadcasts.value = snap.recentLiveBroadcasts.filter { live ->
-                    val endedAtMs = live.endedAtMs.takeIf { it > 0L } ?: live.startedAtMs
-                    endedAtMs > 0L && nowMs - endedAtMs in 0L..(24L * 60L * 60L * 1000L)
+            if (snap.recentLiveBroadcasts.isNotEmpty()) {
+                snap.recentLiveBroadcasts.forEach { live ->
+                    if (live.status == "ended") {
+                        globalEndedBroadcastsCache[live.id] = live
+                    }
                 }
+                rebuildRecentLiveBroadcasts()
             }
             if (snap.socialPosts.isNotEmpty() && _socialPosts.value.isEmpty()) {
                 _socialPosts.value = snap.socialPosts
@@ -814,17 +830,12 @@ class KamweflexRepository(
                     return@addSnapshotListener
                 }
                 if (snap == null) return@addSnapshotListener
-                val nowMs = System.currentTimeMillis()
-                val incomingEnded = snap.documents
+                globalEndedBroadcastsCache.clear()
+                snap.documents
                     .mapNotNull { parseLiveBroadcast(it) }
-                    .filter { broadcast ->
-                        val endedAtMs = broadcast.endedAtMs.takeIf { it > 0L } ?: broadcast.startedAtMs
-                        broadcast.status == "ended" && endedAtMs > 0L &&
-                            nowMs - endedAtMs in 0L..(24L * 60L * 60L * 1000L)
-                    }
-                    .sortedByDescending { if (it.endedAtMs > 0L) it.endedAtMs else it.startedAtMs }
-                    .distinctBy { it.id }
-                _recentLiveBroadcasts.value = incomingEnded
+                    .filter { it.status == "ended" }
+                    .forEach { b -> globalEndedBroadcastsCache[b.id] = b }
+                rebuildRecentLiveBroadcasts()
                 scheduleBootstrapCacheSave()
             }
 
@@ -1037,6 +1048,8 @@ class KamweflexRepository(
         ownTracksCache.clear()
         adminTracksCache.clear()
         adminLyricsCache.clear()
+        ownEndedBroadcastsCache.clear()
+        rebuildRecentLiveBroadcasts()
         rebuildMergedLyrics()
         notificationReadStateCache.clear()
         activeBoundUid = null
@@ -1236,6 +1249,21 @@ class KamweflexRepository(
                         createdAtMs = safeTimestampMs(d, "createdAt", System.currentTimeMillis())
                     )
                 }.sortedByDescending { it.createdAtMs }
+            }
+
+        userRegistrations += db.collection("liveBroadcasts")
+            .whereEqualTo("artistId", uid)
+            .limit(40)
+            .addSnapshotListener { snap, error ->
+                if (error != null || snap == null) return@addSnapshotListener
+                ownEndedBroadcastsCache.clear()
+                snap.documents.mapNotNull { parseLiveBroadcast(it) }.forEach { b ->
+                    if (b.status == "ended") {
+                        ownEndedBroadcastsCache[b.id] = b
+                    }
+                }
+                rebuildRecentLiveBroadcasts()
+                scheduleBootstrapCacheSave()
             }
 
         if (user.email.equals(SUPER_ADMIN_EMAIL, ignoreCase = true)) {
@@ -2536,7 +2564,7 @@ class KamweflexRepository(
         liveRoomGuestsReg = db.collection("liveBroadcasts")
             .document(broadcastId)
             .collection("guests")
-            .limit(40)
+            .limit(100)
             .addSnapshotListener { snap, _ ->
                 if (snap == null) return@addSnapshotListener
                 _activeBroadcastGuests.value = snap.documents.mapNotNull { d ->
@@ -2549,7 +2577,7 @@ class KamweflexRepository(
                         avatarUrl = resolveKamweflexUrl(d.getString("avatarUrl")),
                         role = d.getString("role") ?: "listener",
                         status = status,
-                        seatIndex = safeLong(d, "seatIndex", 1L).toInt().coerceIn(0, 3),
+                        seatIndex = safeLong(d, "seatIndex", 1L).toInt().coerceIn(0, 1000),
                         cameraEnabled = d.getBoolean("cameraEnabled") ?: true,
                         micMuted = d.getBoolean("micMuted") ?: false,
                         cheersCount = safeLong(d, "cheersCount", 0L),
@@ -2676,7 +2704,8 @@ class KamweflexRepository(
         title: String,
         category: String,
         description: String,
-        mode: String
+        mode: String,
+        cameraFacing: String = "front"
     ): Result<LiveBroadcastSession> {
         val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in to go live."))
         val prof = _currentProfile.value ?: return Result.failure(IllegalStateException("Profile loading."))
@@ -2693,6 +2722,7 @@ class KamweflexRepository(
         val cleanCategory = category.trim().ifBlank { "Music Showcase" }
         val cleanDesc = description.trim().take(500)
         val hasVideo = !mode.equals("audio", ignoreCase = true)
+        val safeFacing = if (cameraFacing == "back") "back" else "front"
         val payload = mutableMapOf<String, Any>(
             "id" to broadcastId,
             "roomId" to roomId,
@@ -2711,6 +2741,8 @@ class KamweflexRepository(
             "totalLikes" to 0,
             "hasVideo" to hasVideo,
             "hasAudio" to true,
+            "cameraFacing" to safeFacing,
+            "maxStageGuests" to 1000,
             "startedAtMs" to nowMs,
             "lastHeartbeatMs" to nowMs,
             "mutedUserIds" to emptyList<String>(),
@@ -2743,7 +2775,9 @@ class KamweflexRepository(
                 startedAtMs = nowMs,
                 lastHeartbeatMs = nowMs,
                 peakViewerCount = 1,
-                isLiveNow = true
+                isLiveNow = true,
+                cameraFacing = safeFacing,
+                maxStageGuests = 1000
             )
             _liveBroadcasts.value = (listOf(session) + _liveBroadcasts.value.filterNot { it.id == broadcastId })
             Result.success(session)
@@ -2826,8 +2860,11 @@ class KamweflexRepository(
                     guestsCount = guestsCount,
                     songRequestsCount = songRequestsCount
                 )
-                _recentLiveBroadcasts.value = (listOf(endedCopy) + _recentLiveBroadcasts.value.filterNot { it.id == broadcastId })
-                    .sortedByDescending { if (it.endedAtMs > 0L) it.endedAtMs else it.startedAtMs }
+                globalEndedBroadcastsCache[broadcastId] = endedCopy
+                if (endedCopy.artistId == auth.currentUser?.uid) {
+                    ownEndedBroadcastsCache[broadcastId] = endedCopy
+                }
+                rebuildRecentLiveBroadcasts()
                 scheduleBootstrapCacheSave()
             }
             Result.success(Unit)
@@ -2889,7 +2926,7 @@ class KamweflexRepository(
                 )
             }?.sortedByDescending { it.joinedAtMs } ?: emptyList()
 
-            val guestsSnap = runCatching { docRef.collection("guests").limit(40).get().await() }.getOrNull()
+            val guestsSnap = runCatching { docRef.collection("guests").limit(100).get().await() }.getOrNull()
             val guests = guestsSnap?.documents?.mapNotNull { d ->
                 val status = d.getString("status") ?: return@mapNotNull null
                 LiveStageGuest(
@@ -2899,7 +2936,7 @@ class KamweflexRepository(
                     avatarUrl = resolveKamweflexUrl(d.getString("avatarUrl")),
                     role = d.getString("role") ?: "listener",
                     status = status,
-                    seatIndex = safeLong(d, "seatIndex", 1L).toInt().coerceIn(0, 3),
+                    seatIndex = safeLong(d, "seatIndex", 1L).toInt().coerceIn(0, 1000),
                     cameraEnabled = d.getBoolean("cameraEnabled") ?: true,
                     micMuted = d.getBoolean("micMuted") ?: false,
                     cheersCount = safeLong(d, "cheersCount", 0L),
@@ -2999,9 +3036,12 @@ class KamweflexRepository(
                 endedReason = "",
                 durationSec = 0L,
                 viewerCount = 0,
+                lastHeartbeatMs = nowMs,
                 isLiveNow = true
             )
-            _recentLiveBroadcasts.value = _recentLiveBroadcasts.value.filterNot { it.id == broadcast.id }
+            globalEndedBroadcastsCache.remove(broadcast.id)
+            ownEndedBroadcastsCache.remove(broadcast.id)
+            rebuildRecentLiveBroadcasts()
             _liveBroadcasts.value = (listOf(resumed) + _liveBroadcasts.value.filterNot { it.id == broadcast.id })
                 .sortedByDescending { it.startedAtMs }
             scheduleBootstrapCacheSave()
@@ -3372,9 +3412,9 @@ class KamweflexRepository(
         val activeOnStage = _activeBroadcastGuests.value.filter { it.status == "on_stage" || it.status == "invited" }
         val existingGuest = activeOnStage.firstOrNull { it.uid == targetUid }
         val usedSeats = activeOnStage.map { it.seatIndex }.toSet()
-        val seatIndex = existingGuest?.seatIndex?.takeIf { it in 1..3 }
-            ?: (1..3).firstOrNull { it !in usedSeats }
-            ?: return Result.failure(IllegalStateException("Stage already has the maximum 3 on-board guests."))
+        val seatIndex = existingGuest?.seatIndex?.takeIf { it in 1..1000 }
+            ?: generateSequence(1) { it + 1 }.take(1000).firstOrNull { it !in usedSeats }
+            ?: 1000
         val nowMs = System.currentTimeMillis()
         val safeRole = targetRole.takeIf { it in listOf("listener", "artist", "admin") } ?: "listener"
         val payload = mutableMapOf<String, Any>(
@@ -5238,7 +5278,7 @@ class KamweflexRepository(
             nowPlayingStartedAtMs = safeLong(doc, "nowPlayingStartedAtMs", 0L),
             nowPlayingPaused = doc.getBoolean("nowPlayingPaused") ?: false,
             activeChallengeId = doc.getString("activeChallengeId") ?: "",
-            maxStageGuests = safeLong(doc, "maxStageGuests", 3L).toInt().coerceIn(1, 3),
+            maxStageGuests = safeLong(doc, "maxStageGuests", 1000L).toInt().coerceIn(1, 1000),
             durationSec = safeLong(doc, "durationSec", 0L),
             commentsCount = safeLong(doc, "commentsCount", 0L),
             challengesCount = safeLong(doc, "challengesCount", 0L),

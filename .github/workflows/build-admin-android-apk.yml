@@ -1,0 +1,178 @@
+name: Build Kamweflex Admin Android APK
+
+permissions:
+  contents: write
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - "android-admin/**"
+      - "admin-panel.html"
+      - "src/admin-main.tsx"
+      - "src/components/Admin*.tsx"
+      - "src/context/PlatformContext.tsx"
+      - "src/firebase.ts"
+      - "src/types.ts"
+      - "src/utils/apiUrl.ts"
+      - "src/utils/apkDownload.ts"
+      - "vite.admin.config.ts"
+      - "firebase-applet-config.json"
+      - "scripts/verify-admin-apk-isolation.mjs"
+      - ".github/workflows/build-admin-android-apk.yml"
+  pull_request:
+    paths:
+      - "android-admin/**"
+      - "admin-panel.html"
+      - "src/admin-main.tsx"
+      - "src/components/Admin*.tsx"
+      - "vite.admin.config.ts"
+      - "firebase-applet-config.json"
+      - "scripts/verify-admin-apk-isolation.mjs"
+      - ".github/workflows/build-admin-android-apk.yml"
+  workflow_dispatch:
+
+jobs:
+  build-admin-android:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify existing consumer APK locks are untouched
+        run: |
+          node scripts/verify-android-launcher-icon.mjs
+          node scripts/verify-visual-music-player-lock.mjs
+          node scripts/verify-native-app-view-lock.mjs
+
+      - name: Verify Kamweflex Admin APK isolation & Admin-only entry
+        run: node scripts/verify-admin-apk-isolation.mjs
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install web dependencies & bundle exact Admin Panel into APK assets
+        run: |
+          npm ci || npm install
+          npm run build:admin-apk-web
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools platforms;android-35 build-tools;35.0.0
+          accept-android-sdk-licenses: true
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Cache Android debug keystore for Kamweflex Admin APK
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: kamweflex-admin-android-debug-keystore-${{ runner.os }}-v1
+
+      - name: Run unit tests and build Kamweflex Admin APK
+        working-directory: android-admin
+        env:
+          ADMIN_ANDROID_KEYSTORE_BASE64: ${{ secrets.ADMIN_ANDROID_KEYSTORE_BASE64 }}
+          ADMIN_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ADMIN_ANDROID_KEYSTORE_PASSWORD }}
+          ADMIN_ANDROID_KEY_ALIAS: ${{ secrets.ADMIN_ANDROID_KEY_ALIAS }}
+          ADMIN_ANDROID_KEY_PASSWORD: ${{ secrets.ADMIN_ANDROID_KEY_PASSWORD }}
+        run: |
+          gradle :app:testDebugUnitTest -PKAMWEFLEX_MEDIA_BASE_URL=https://kamweflex-bf4ae.web.app --no-daemon
+          if [ -n "$ADMIN_ANDROID_KEYSTORE_BASE64" ] && [ -n "$ADMIN_ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ADMIN_ANDROID_KEY_ALIAS" ]; then
+            echo "$ADMIN_ANDROID_KEYSTORE_BASE64" | base64 --decode > /tmp/kamweflex-admin-release.jks
+            gradle :app:assembleRelease -PKAMWEFLEX_MEDIA_BASE_URL=https://kamweflex-bf4ae.web.app --no-daemon
+            UNSIGNED_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+            if [ -f "app/build/outputs/apk/release/app-release.apk" ]; then
+              cp app/build/outputs/apk/release/app-release.apk /tmp/Kamweflex-Admin.apk
+            else
+              "$ANDROID_SDK_ROOT/build-tools/35.0.0/zipalign" -p -f 4 "$UNSIGNED_APK" /tmp/kamweflex-admin-aligned.apk
+              "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner" sign \
+                --ks /tmp/kamweflex-admin-release.jks \
+                --ks-pass "pass:${ADMIN_ANDROID_KEYSTORE_PASSWORD}" \
+                --ks-key-alias "$ADMIN_ANDROID_KEY_ALIAS" \
+                --key-pass "pass:${ADMIN_ANDROID_KEY_PASSWORD:-$ADMIN_ANDROID_KEYSTORE_PASSWORD}" \
+                --out /tmp/Kamweflex-Admin.apk \
+                /tmp/kamweflex-admin-aligned.apk
+            fi
+          else
+            gradle :app:assembleDebug -PKAMWEFLEX_MEDIA_BASE_URL=https://kamweflex-bf4ae.web.app --no-daemon
+            cp app/build/outputs/apk/debug/app-debug.apk /tmp/Kamweflex-Admin.apk
+          fi
+
+      - name: Commit Kamweflex-Admin.apk and admin manifest to repository root without touching consumer APK
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+        run: |
+          BRANCH_NAME="${GITHUB_REF_NAME:-main}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3; do
+            git fetch origin "$BRANCH_NAME"
+            git checkout -B "$BRANCH_NAME" "origin/$BRANCH_NAME"
+            cp /tmp/Kamweflex-Admin.apk Kamweflex-Admin.apk
+            mkdir -p android-admin/release
+            node -e '
+              const fs = require("fs");
+              const crypto = require("crypto");
+              const buf = fs.readFileSync("Kamweflex-Admin.apk");
+              const gradle = fs.readFileSync("android-admin/app/build.gradle.kts", "utf8");
+              const vNameMatch = gradle.match(/versionName\s*=\s*"([^"]+)"/);
+              const vCodeMatch = gradle.match(/versionCode\s*=\s*(\d+)/);
+              const manifest = {
+                packageName: "com.kamweflex.admin",
+                fileName: "Kamweflex-Admin.apk",
+                versionName: vNameMatch ? vNameMatch[1] : "1.0.0",
+                versionCode: vCodeMatch ? Number(vCodeMatch[1]) : 100,
+                sizeBytes: buf.length,
+                sha256: crypto.createHash("sha256").update(buf).digest("hex"),
+                downloadPath: "/api/admin/android-admin-apk/download",
+                updatedAt: new Date().toISOString()
+              };
+              fs.writeFileSync("android-admin/release/admin-apk-manifest.json", JSON.stringify(manifest, null, 2) + "\n");
+            '
+            git add Kamweflex-Admin.apk android-admin/release/admin-apk-manifest.json
+            if git diff --cached --quiet; then
+              echo "Root Kamweflex-Admin.apk is already up to date."
+              break
+            fi
+            git commit -m "Publish Kamweflex-Admin.apk build ${GITHUB_RUN_NUMBER}"
+            if git push origin "$BRANCH_NAME"; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "Could not push Kamweflex-Admin.apk after 3 attempts."
+              exit 1
+            fi
+            echo "Branch updated concurrently; retrying..."
+          done
+
+      - name: Upload Kamweflex Admin APK build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kamweflex-admin-apk
+          path: /tmp/Kamweflex-Admin.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish permanent Kamweflex Admin APK GitHub Release download link (non-latest)
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: kamweflex-admin-latest
+          name: Kamweflex Admin APK (Latest)
+          files: /tmp/Kamweflex-Admin.apk
+          make_latest: false
+          generate_release_notes: false

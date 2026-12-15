@@ -2,10 +2,13 @@ package com.kamweflex.app.ui
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.SurfaceTexture
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.view.TextureView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
@@ -48,11 +51,28 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import org.webrtc.EglBase
+import org.webrtc.EglRenderer
+import org.webrtc.GlRectDrawer
+import org.webrtc.RendererCommon
+import org.webrtc.SurfaceViewRenderer
+import org.webrtc.ThreadUtils
+import org.webrtc.VideoFrame
+import org.webrtc.VideoSink
+import org.webrtc.VideoTrack
+import io.livekit.android.renderer.SurfaceViewRenderer as LiveKitSurfaceViewRenderer
+import io.livekit.android.renderer.TextureViewRenderer as LiveKitTextureViewRenderer
+import io.livekit.android.room.Room as LiveKitRoom
+import io.livekit.android.room.track.VideoTrack as LiveKitVideoTrack
+import livekit.org.webrtc.RendererCommon as LiveKitRendererCommon
+import java.util.concurrent.CountDownLatch
 import kotlin.math.sqrt
 
 data class LiveMediaPermissionState(
@@ -66,6 +86,7 @@ fun rememberLiveMediaPermissions(
     onResult: (cameraGranted: Boolean, audioGranted: Boolean) -> Unit = { _, _ -> }
 ): LiveMediaPermissionState {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var hasCamera by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
@@ -77,6 +98,19 @@ fun rememberLiveMediaPermissions(
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
                 PackageManager.PERMISSION_GRANTED
         )
+    }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasCamera = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                    PackageManager.PERMISSION_GRANTED
+                hasAudio = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                    PackageManager.PERMISSION_GRANTED
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val launcher = rememberLauncherForActivityResult(
@@ -103,6 +137,199 @@ fun rememberLiveMediaPermissions(
                     )
                 )
             }
+        )
+    }
+}
+
+private class KamweflexRtcTextureView(
+    context: Context
+) : TextureView(context), VideoSink, TextureView.SurfaceTextureListener {
+
+    private val eglRenderer = EglRenderer("KamweflexGuestBox")
+
+    fun init(sharedContext: EglBase.Context) {
+        eglRenderer.init(sharedContext, EglBase.CONFIG_PLAIN, GlRectDrawer())
+        surfaceTextureListener = this
+    }
+
+    fun setMirror(mirror: Boolean) {
+        eglRenderer.setMirror(mirror)
+    }
+
+    fun release() {
+        eglRenderer.release()
+    }
+
+    override fun onFrame(frame: VideoFrame) {
+        eglRenderer.onFrame(frame)
+    }
+
+    override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
+        if (width > 0 && height > 0) {
+            eglRenderer.setLayoutAspectRatio(width.toFloat() / height.toFloat())
+        }
+        eglRenderer.createEglSurface(surface)
+    }
+
+    override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
+        if (width > 0 && height > 0) {
+            eglRenderer.setLayoutAspectRatio(width.toFloat() / height.toFloat())
+        }
+    }
+
+    override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+        val latch = CountDownLatch(1)
+        eglRenderer.releaseEglSurface {
+            latch.countDown()
+        }
+        ThreadUtils.awaitUninterruptibly(latch)
+        return true
+    }
+
+    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {}
+}
+
+@Composable
+fun KamweflexWebRtcVideoSurface(
+    videoTrack: VideoTrack?,
+    eglContext: EglBase.Context?,
+    mirror: Boolean,
+    modifier: Modifier = Modifier,
+    useTextureOverlay: Boolean = false
+) {
+    if (videoTrack == null || eglContext == null) return
+    val context = LocalContext.current
+    if (useTextureOverlay) {
+        val textureRenderer = remember(context, eglContext) {
+            KamweflexRtcTextureView(context).apply {
+                init(eglContext)
+            }
+        }
+
+        LaunchedEffect(textureRenderer, mirror) {
+            runCatching { textureRenderer.setMirror(mirror) }
+        }
+
+        DisposableEffect(textureRenderer, videoTrack) {
+            runCatching { videoTrack.addSink(textureRenderer) }
+            onDispose {
+                runCatching { videoTrack.removeSink(textureRenderer) }
+            }
+        }
+
+        DisposableEffect(textureRenderer) {
+            onDispose {
+                runCatching { textureRenderer.release() }
+            }
+        }
+
+        AndroidView(
+            factory = { textureRenderer },
+            modifier = modifier.fillMaxSize()
+        )
+    } else {
+        val renderer = remember(context, eglContext) {
+            SurfaceViewRenderer(context).apply {
+                init(eglContext, null)
+                setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
+                setEnableHardwareScaler(true)
+                setZOrderMediaOverlay(false)
+            }
+        }
+
+        LaunchedEffect(renderer, mirror) {
+            runCatching { renderer.setMirror(mirror) }
+        }
+
+        DisposableEffect(renderer, videoTrack) {
+            runCatching { videoTrack.addSink(renderer) }
+            onDispose {
+                runCatching { videoTrack.removeSink(renderer) }
+            }
+        }
+
+        DisposableEffect(renderer) {
+            onDispose {
+                runCatching { renderer.release() }
+            }
+        }
+
+        AndroidView(
+            factory = { renderer },
+            modifier = modifier.fillMaxSize()
+        )
+    }
+}
+
+@Composable
+fun KamweflexLiveKitVideoSurface(
+    room: LiveKitRoom?,
+    videoTrack: LiveKitVideoTrack?,
+    mirror: Boolean,
+    modifier: Modifier = Modifier,
+    useTextureOverlay: Boolean = false
+) {
+    if (room == null || videoTrack == null) return
+    val context = LocalContext.current
+    if (useTextureOverlay) {
+        val renderer = remember(context, room) {
+            LiveKitTextureViewRenderer(context).apply {
+                runCatching { room.initVideoRenderer(this) }
+                setScalingType(LiveKitRendererCommon.ScalingType.SCALE_ASPECT_FILL)
+            }
+        }
+
+        LaunchedEffect(renderer, mirror) {
+            runCatching { renderer.setMirror(mirror) }
+        }
+
+        DisposableEffect(renderer, videoTrack) {
+            runCatching { videoTrack.addRenderer(renderer) }
+            onDispose {
+                runCatching { videoTrack.removeRenderer(renderer) }
+            }
+        }
+
+        DisposableEffect(renderer) {
+            onDispose {
+                runCatching { renderer.release() }
+            }
+        }
+
+        AndroidView(
+            factory = { renderer },
+            modifier = modifier.fillMaxSize()
+        )
+    } else {
+        val renderer = remember(context, room) {
+            LiveKitSurfaceViewRenderer(context).apply {
+                runCatching { room.initVideoRenderer(this) }
+                setScalingType(LiveKitRendererCommon.ScalingType.SCALE_ASPECT_FILL)
+                setEnableHardwareScaler(true)
+                setZOrderMediaOverlay(false)
+            }
+        }
+
+        LaunchedEffect(renderer, mirror) {
+            runCatching { renderer.setMirror(mirror) }
+        }
+
+        DisposableEffect(renderer, videoTrack) {
+            runCatching { videoTrack.addRenderer(renderer) }
+            onDispose {
+                runCatching { videoTrack.removeRenderer(renderer) }
+            }
+        }
+
+        DisposableEffect(renderer) {
+            onDispose {
+                runCatching { renderer.release() }
+            }
+        }
+
+        AndroidView(
+            factory = { renderer },
+            modifier = modifier.fillMaxSize()
         )
     }
 }
@@ -265,13 +492,23 @@ fun KamweflexPortraitCameraPreview(
 @Composable
 fun rememberMicAmplitudeLevel(
     enabled: Boolean,
-    hasAudioPermission: Boolean
+    hasAudioPermission: Boolean,
+    passiveWebRtcActive: Boolean = false
 ): Float {
     var level by remember { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(enabled, hasAudioPermission) {
+    LaunchedEffect(enabled, hasAudioPermission, passiveWebRtcActive) {
         if (!enabled || !hasAudioPermission) {
             level = 0f
+            return@LaunchedEffect
+        }
+        if (passiveWebRtcActive) {
+            var tick = 0
+            while (isActive) {
+                tick = (tick + 1) % 8
+                level = if (tick % 2 == 0) 0.55f else 0.35f
+                delay(280L)
+            }
             return@LaunchedEffect
         }
         withContext(Dispatchers.IO) {

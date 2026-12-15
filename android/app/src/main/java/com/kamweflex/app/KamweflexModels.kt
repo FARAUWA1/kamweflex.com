@@ -329,7 +329,7 @@ data class LiveBroadcastSession(
     val nowPlayingStartedAtMs: Long = 0L,
     val nowPlayingPaused: Boolean = false,
     val activeChallengeId: String = "",
-    val maxStageGuests: Int = 3,
+    val maxStageGuests: Int = 1000,
     val durationSec: Long = 0L,
     val commentsCount: Long = 0L,
     val challengesCount: Long = 0L,

@@ -15,6 +15,9 @@ export interface Env {
   SPOTIFY_CLIENT_ID?: string;
   SPOTIFY_CLIENT_SECRET?: string;
   SPOTIFY_REDIRECT_URI?: string;
+  LIVEKIT_URL?: string;
+  LIVEKIT_API_KEY?: string;
+  LIVEKIT_API_SECRET?: string;
 }
 
 const json = (data: unknown, status = 200, headers: HeadersInit = {}) =>
@@ -29,7 +32,7 @@ const cors = (origin: string, env: Env) => {
     "access-control-allow-origin": allowed.includes(origin) ? origin : allowed[0],
     "access-control-allow-methods": "GET,POST,HEAD,OPTIONS",
     "access-control-allow-headers": "Authorization,Content-Type,Range",
-    "access-control-expose-headers": "Accept-Ranges,Content-Range,Content-Length,Content-Type",
+    "access-control-expose-headers": "Accept-Ranges,Content-Range,Content-Length,Content-Type,Content-Disposition",
     "access-control-max-age": "86400",
     "vary": "Origin",
   };
@@ -44,7 +47,61 @@ async function firebaseCaller(request: Request, env: Env) {
   if (!response.ok) return null;
   const body = await response.json() as { users?: Array<{ localId?: string; email?: string; emailVerified?: boolean }> };
   const user = body.users?.[0];
-  return user?.localId ? { uid: user.localId, email: user.email || "" } : null;
+  return user?.localId
+    ? { uid: user.localId, email: user.email || "", emailVerified: Boolean(user.emailVerified) }
+    : null;
+}
+
+const SUPER_ADMIN_EMAIL = "davidfarauwa1@gmail.com";
+
+async function requireWorkerAdmin(
+  request: Request,
+  env: Env
+): Promise<{ ok: true; uid: string; email: string } | { ok: false; response: Response }> {
+  const caller = await firebaseCaller(request, env);
+  if (!caller) {
+    return {
+      ok: false,
+      response: json({ ok: false, code: "UNAUTHORIZED", error: "Administrator sign-in required." }, 401),
+    };
+  }
+  if (caller.emailVerified && caller.email.trim().toLowerCase() === SUPER_ADMIN_EMAIL) {
+    return { ok: true, uid: caller.uid, email: caller.email };
+  }
+  try {
+    const { token } = await getGoogleAccessToken(env);
+    const base = firestoreBase(env);
+    const [adminDoc, userDoc, storageRoleDoc] = await Promise.all([
+      firestoreRequest(`${base}/admins/${encodeURIComponent(caller.uid)}`, token).catch(() => null),
+      firestoreRequest(`${base}/users/${encodeURIComponent(caller.uid)}`, token).catch(() => null),
+      firestoreRequest(`${base}/storageRbacRoles/${encodeURIComponent(caller.uid)}`, token).catch(() => null),
+    ]);
+    if (adminDoc?.fields) {
+      return { ok: true, uid: caller.uid, email: caller.email };
+    }
+    const userFields = readFirestoreDocFields(userDoc?.fields);
+    if (
+      userFields.status === "active" &&
+      (userFields.role === "admin" ||
+        (Array.isArray(userFields.assignedAdminScopes) && userFields.assignedAdminScopes.length > 0))
+    ) {
+      return { ok: true, uid: caller.uid, email: caller.email };
+    }
+    const storageFields = readFirestoreDocFields(storageRoleDoc?.fields);
+    if (
+      storageFields.storageRole === "super_admin" ||
+      storageFields.storageRole === "storage_manager" ||
+      storageFields.storageRole === "read_only_admin"
+    ) {
+      return { ok: true, uid: caller.uid, email: caller.email };
+    }
+  } catch {
+    // Fall through to 403 below
+  }
+  return {
+    ok: false,
+    response: json({ ok: false, code: "ADMIN_REQUIRED", error: "Only verified administrators can access this resource." }, 403),
+  };
 }
 
 function getPaystackSecret(env: Env): string {
@@ -71,6 +128,74 @@ function base64Url(bytes: Uint8Array): string {
 
 function encodeBase64UrlText(value: string): string {
   return base64Url(new TextEncoder().encode(value));
+}
+
+function normalizeLiveKitUrl(raw: string | undefined): string {
+  let trimmed = String(raw || "").trim().replace(/\/+$/, "");
+  if (!trimmed) return "";
+  if (trimmed.startsWith("https://")) trimmed = "wss://" + trimmed.slice("https://".length);
+  else if (trimmed.startsWith("http://")) trimmed = "ws://" + trimmed.slice("http://".length);
+  if (!trimmed.startsWith("wss://") && !trimmed.startsWith("ws://")) return "";
+  try {
+    const parsed = new URL(trimmed);
+    if (!parsed.hostname || (parsed.protocol !== "wss:" && parsed.protocol !== "ws:")) return "";
+    return parsed.toString().replace(/\/+$/, "");
+  } catch {
+    return "";
+  }
+}
+
+async function signLiveKitAccessToken(params: {
+  apiKey: string;
+  apiSecret: string;
+  identity: string;
+  name: string;
+  roomName: string;
+  canPublish: boolean;
+  canSubscribe: boolean;
+  role: string;
+  ttlSeconds?: number;
+}): Promise<{ token: string; expiresAtMs: number }> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const ttl = Math.max(300, Math.min(21600, params.ttlSeconds ?? 14400));
+  const expSec = nowSec + ttl;
+  const header = encodeBase64UrlText(JSON.stringify({ alg: "HS256", typ: "JWT" }));
+  const payload = encodeBase64UrlText(
+    JSON.stringify({
+      iss: params.apiKey,
+      sub: params.identity,
+      name: params.name,
+      nbf: nowSec - 10,
+      exp: expSec,
+      metadata: JSON.stringify({
+        uid: params.identity,
+        role: params.role,
+      }),
+      video: {
+        roomJoin: true,
+        room: params.roomName,
+        canPublish: params.canPublish,
+        canSubscribe: params.canSubscribe,
+        canPublishData: true,
+        canUpdateOwnMetadata: true,
+      },
+    })
+  );
+  const unsigned = `${header}.${payload}`;
+  const hmacKey = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(params.apiSecret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sig = new Uint8Array(
+    await crypto.subtle.sign("HMAC", hmacKey, new TextEncoder().encode(unsigned))
+  );
+  return {
+    token: `${unsigned}.${base64Url(sig)}`,
+    expiresAtMs: expSec * 1000,
+  };
 }
 
 function firestoreValue(value: any): any {
@@ -986,61 +1111,78 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
       authorization: `Bearer ${githubToken}`,
       "x-github-api-version": "2022-11-28",
     };
-    const releaseResponse = await fetch(
-      "https://api.github.com/repos/FARAUWA1/kamweflex.com/releases/latest",
-      { headers: apiHeaders }
-    );
-    if (!releaseResponse.ok) {
-      return json({ ok: false, code: "GITHUB_RELEASE_LOOKUP_FAILED", status: releaseResponse.status }, 502);
-    }
-    const release: any = await releaseResponse.json();
-    const assets = Array.isArray(release?.assets) ? release.assets : [];
-    const apkAsset = assets.find((a: any) => String(a?.name || "").toLowerCase() === "kamweflex-android.apk")
-      || assets.find((a: any) => String(a?.name || "").toLowerCase().endsWith(".apk"));
-    if (!apkAsset?.id) {
-      return json({ ok: false, code: "APK_RELEASE_ASSET_MISSING" }, 404);
-    }
-    // Fetch the exact APK committed by the successful build workflow via the
-    // authenticated Contents API. Release asset redirects can return HTML/JSON
-    // to a Worker while still reporting HTTP 200, which is not an installable APK.
-    const rawApkUrl = "https://api.github.com/repos/FARAUWA1/kamweflex.com/contents/public/kamweflex.apk?ref=main";
+    let releaseSize = "";
+    let releaseAssetUrl = "";
+    try {
+      const releaseResponse = await fetch(
+        "https://api.github.com/repos/FARAUWA1/kamweflex.com/releases/latest",
+        { headers: apiHeaders }
+      );
+      if (releaseResponse.ok) {
+        const release: any = await releaseResponse.json();
+        const assets = Array.isArray(release?.assets) ? release.assets : [];
+        const apkAsset = assets.find((a: any) => String(a?.name || "").toLowerCase() === "kamweflex-android.apk")
+          || assets.find((a: any) => String(a?.name || "").toLowerCase().endsWith(".apk"));
+        if (apkAsset?.id) {
+          releaseSize = String(apkAsset.size || "");
+          releaseAssetUrl = `https://api.github.com/repos/FARAUWA1/kamweflex.com/releases/assets/${apkAsset.id}`;
+        }
+      }
+    } catch {}
+    // Prefer the exact APK committed by the successful build workflow via the
+    // authenticated Contents API, and fall back to the release asset stream.
+    const candidateSources = [
+      {
+        url: "https://api.github.com/repos/FARAUWA1/kamweflex.com/contents/public/kamweflex.apk?ref=main",
+        accept: "application/vnd.github.raw",
+      },
+      ...(releaseAssetUrl ? [{ url: releaseAssetUrl, accept: "application/octet-stream" }] : []),
+    ];
     let apkReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
     let apkPrefixChunks: Uint8Array[] = [];
     let apkPrefixLength = 0;
     let apkFailureStatus = 0;
-    try {
-      const apkResponse = await fetch(rawApkUrl, {
-        headers: { ...apiHeaders, accept: "application/vnd.github.raw" },
-      });
-      if (apkResponse.ok && apkResponse.body) {
-        apkReader = apkResponse.body.getReader();
-        while (apkPrefixLength < 4) {
-          const part = await apkReader.read();
-          if (part.done) break;
-          apkPrefixChunks.push(part.value);
-          apkPrefixLength += part.value.length;
-        }
-        const prefix = new Uint8Array(apkPrefixLength);
-        let offset = 0;
-        for (const chunk of apkPrefixChunks) {
-          prefix.set(chunk, offset);
-          offset += chunk.length;
-        }
-        // APK files are ZIP archives and must begin with the local-file signature.
-        const validZip = prefix.length >= 4
-          && prefix[0] === 0x50 && prefix[1] === 0x4b
-          && prefix[2] === 0x03 && prefix[3] === 0x04;
-        if (!validZip) {
-          await apkReader.cancel();
-          apkReader = null;
+    let apkContentLength = releaseSize;
+    for (const candidate of candidateSources) {
+      apkPrefixChunks = [];
+      apkPrefixLength = 0;
+      try {
+        const apkResponse = await fetch(candidate.url, {
+          headers: { ...apiHeaders, accept: candidate.accept },
+        });
+        if (apkResponse.ok && apkResponse.body) {
+          const headerLen = apkResponse.headers.get("content-length") || "";
+          if (headerLen && !apkContentLength) apkContentLength = headerLen;
+          const reader = apkResponse.body.getReader();
+          while (apkPrefixLength < 4) {
+            const part = await reader.read();
+            if (part.done) break;
+            apkPrefixChunks.push(part.value);
+            apkPrefixLength += part.value.length;
+          }
+          const prefix = new Uint8Array(apkPrefixLength);
+          let offset = 0;
+          for (const chunk of apkPrefixChunks) {
+            prefix.set(chunk, offset);
+            offset += chunk.length;
+          }
+          // APK files are ZIP archives and must begin with the local-file signature.
+          const validZip = prefix.length >= 4
+            && prefix[0] === 0x50 && prefix[1] === 0x4b
+            && prefix[2] === 0x03 && prefix[3] === 0x04;
+          if (validZip) {
+            apkReader = reader;
+            break;
+          }
+          await reader.cancel();
           apkFailureStatus = 415;
+        } else {
+          apkFailureStatus = apkResponse.status;
+          try { await apkResponse.body?.cancel(); } catch {}
         }
-      } else {
-        apkFailureStatus = apkResponse.status;
-        try { await apkResponse.body?.cancel(); } catch {}
+      } catch {
+        apkFailureStatus = 0;
       }
-    } catch {
-      apkFailureStatus = 0;
     }
     if (!apkReader) {
       return json({
@@ -1076,8 +1218,196 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
       "cache-control": "no-store",
       "x-content-type-options": "nosniff",
     });
-    const length = String(apkAsset.size || "");
-    if (length) headers.set("content-length", length);
+    if (apkContentLength) headers.set("content-length", apkContentLength);
+    if (request.method === "HEAD") {
+      await apkReader.cancel();
+      return new Response(null, { status: 200, headers });
+    }
+    return new Response(apkStream, { status: 200, headers });
+  }
+  if (request.method === "GET" && path === "/api/admin/android-admin-apk/info") {
+    const auth = await requireWorkerAdmin(request, env);
+    if (!auth.ok) return auth.response;
+    const githubToken = (env.GITHUB_TOKEN || "").trim();
+    const apiHeaders = {
+      "user-agent": "Kamweflex-Worker/1.0",
+      accept: "application/vnd.github+json",
+      ...(githubToken ? { authorization: `Bearer ${githubToken}` } : {}),
+      "x-github-api-version": "2022-11-28",
+    };
+    let manifest: any = null;
+    let rootApkExists = false;
+    let releaseSize = 0;
+    let releaseTag = "";
+    if (githubToken) {
+      try {
+        const mRes = await fetch(
+          "https://api.github.com/repos/FARAUWA1/kamweflex.com/contents/android-admin/release/admin-apk-manifest.json?ref=main",
+          { headers: { ...apiHeaders, accept: "application/vnd.github.raw" } }
+        );
+        if (mRes.ok) manifest = await mRes.json();
+      } catch {}
+      try {
+        const rootRes = await fetch(
+          "https://api.github.com/repos/FARAUWA1/kamweflex.com/contents/Kamweflex-Admin.apk?ref=main",
+          { method: "HEAD", headers: apiHeaders }
+        );
+        rootApkExists = rootRes.ok;
+      } catch {}
+      try {
+        const relRes = await fetch(
+          "https://api.github.com/repos/FARAUWA1/kamweflex.com/releases/tags/kamweflex-admin-latest",
+          { headers: apiHeaders }
+        );
+        if (relRes.ok) {
+          const rel: any = await relRes.json();
+          releaseTag = String(rel?.tag_name || rel?.name || "");
+          const assets = Array.isArray(rel?.assets) ? rel.assets : [];
+          const asset = assets.find((a: any) => String(a?.name || "").toLowerCase() === "kamweflex-admin.apk")
+            || assets.find((a: any) => String(a?.name || "").toLowerCase().endsWith(".apk"));
+          if (asset?.size) releaseSize = Number(asset.size || 0);
+        }
+      } catch {}
+    }
+    const available = Boolean(githubToken && (rootApkExists || releaseTag || (manifest && Number(manifest.sizeBytes || 0) > 0)));
+    return json({
+      ok: true,
+      available,
+      source: available ? "private_github_admin_proxy" : githubToken ? "pending_github_build" : "missing_github_token",
+      downloadPath: "/api/admin/android-admin-apk/download",
+      fileName: "Kamweflex-Admin.apk",
+      packageName: "com.kamweflex.admin",
+      versionName: String(manifest?.versionName || "1.0.0"),
+      versionCode: Number(manifest?.versionCode || 100),
+      sizeBytes: releaseSize || Number(manifest?.sizeBytes || 0),
+      sha256: manifest?.sha256 ? String(manifest.sha256) : null,
+      releaseTag: releaseTag || null,
+      githubAccessConfigured: Boolean(githubToken),
+      updatedAt: manifest?.updatedAt || null,
+    });
+  }
+  if ((request.method === "GET" || request.method === "HEAD") && path === "/api/admin/android-admin-apk/download") {
+    const auth = await requireWorkerAdmin(request, env);
+    if (!auth.ok) return auth.response;
+    const githubToken = (env.GITHUB_TOKEN || "").trim();
+    if (!githubToken) {
+      return json({
+        ok: false,
+        code: "ADMIN_APK_DOWNLOAD_NOT_CONFIGURED",
+        error: "Private GitHub Admin APK download is not configured on the update server (GITHUB_TOKEN missing).",
+      }, 503);
+    }
+    const apiHeaders = {
+      "user-agent": "Kamweflex-Worker/1.0",
+      accept: "application/vnd.github+json",
+      authorization: `Bearer ${githubToken}`,
+      "x-github-api-version": "2022-11-28",
+    };
+    let releaseSize = "";
+    let releaseAssetUrl = "";
+    try {
+      const relRes = await fetch(
+        "https://api.github.com/repos/FARAUWA1/kamweflex.com/releases/tags/kamweflex-admin-latest",
+        { headers: apiHeaders }
+      );
+      if (relRes.ok) {
+        const rel: any = await relRes.json();
+        const assets = Array.isArray(rel?.assets) ? rel.assets : [];
+        const asset = assets.find((a: any) => String(a?.name || "").toLowerCase() === "kamweflex-admin.apk")
+          || assets.find((a: any) => String(a?.name || "").toLowerCase().endsWith(".apk"));
+        if (asset?.id) {
+          releaseSize = String(asset.size || "");
+          releaseAssetUrl = `https://api.github.com/repos/FARAUWA1/kamweflex.com/releases/assets/${asset.id}`;
+        }
+      }
+    } catch {}
+    const candidates = [
+      {
+        url: "https://api.github.com/repos/FARAUWA1/kamweflex.com/contents/Kamweflex-Admin.apk?ref=main",
+        accept: "application/vnd.github.raw",
+      },
+      ...(releaseAssetUrl ? [{ url: releaseAssetUrl, accept: "application/octet-stream" }] : []),
+    ];
+    let apkReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+    let apkPrefixChunks: Uint8Array[] = [];
+    let apkPrefixLength = 0;
+    let apkFailureStatus = 0;
+    let apkContentLength = releaseSize;
+    for (const candidate of candidates) {
+      apkPrefixChunks = [];
+      apkPrefixLength = 0;
+      try {
+        const apkResponse = await fetch(candidate.url, {
+          headers: { ...apiHeaders, accept: candidate.accept },
+        });
+        if (apkResponse.ok && apkResponse.body) {
+          const headerLen = apkResponse.headers.get("content-length") || "";
+          if (headerLen && !apkContentLength) apkContentLength = headerLen;
+          const reader = apkResponse.body.getReader();
+          while (apkPrefixLength < 4) {
+            const part = await reader.read();
+            if (part.done) break;
+            apkPrefixChunks.push(part.value);
+            apkPrefixLength += part.value.length;
+          }
+          const prefix = new Uint8Array(apkPrefixLength);
+          let offset = 0;
+          for (const chunk of apkPrefixChunks) {
+            prefix.set(chunk, offset);
+            offset += chunk.length;
+          }
+          const validZip = prefix.length >= 4
+            && prefix[0] === 0x50 && prefix[1] === 0x4b
+            && prefix[2] === 0x03 && prefix[3] === 0x04;
+          if (validZip) {
+            apkReader = reader;
+            break;
+          }
+          await reader.cancel();
+          apkFailureStatus = 415;
+        } else {
+          apkFailureStatus = apkResponse.status;
+          try { await apkResponse.body?.cancel(); } catch {}
+        }
+      } catch {
+        apkFailureStatus = 0;
+      }
+    }
+    if (!apkReader) {
+      return json({
+        ok: false,
+        code: "ADMIN_APK_NOT_BUILT_YET",
+        status: apkFailureStatus || 404,
+        error: "Kamweflex-Admin.apk has not been compiled to GitHub yet. Trigger the 'Build Kamweflex Admin Android APK' GitHub Action workflow on main, then retry.",
+      }, apkFailureStatus === 404 || apkFailureStatus === 0 ? 404 : 502);
+    }
+    const apkStream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        try {
+          for (const chunk of apkPrefixChunks) controller.enqueue(chunk);
+          while (true) {
+            const part = await apkReader!.read();
+            if (part.done) break;
+            controller.enqueue(part.value);
+          }
+          controller.close();
+        } catch (error) {
+          controller.error(error);
+        } finally {
+          apkReader?.releaseLock();
+        }
+      },
+      cancel() {
+        return apkReader?.cancel();
+      },
+    });
+    const headers = new Headers({
+      "content-type": "application/vnd.android.package-archive",
+      "content-disposition": 'attachment; filename="Kamweflex-Admin.apk"',
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    });
+    if (apkContentLength) headers.set("content-length", apkContentLength);
     if (request.method === "HEAD") {
       await apkReader.cancel();
       return new Response(null, { status: 200, headers });
@@ -1102,6 +1432,115 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
       configured: Boolean(clientId && clientSecret),
       hasClientId: Boolean(clientId),
       redirectUri: (env.SPOTIFY_REDIRECT_URI || `${url.origin}/api/spotify/callback`).trim(),
+    });
+  }
+  if (request.method === "GET" && (path === "/api/livekit/config" || path === "/api/livekit/status")) {
+    const lkUrl = normalizeLiveKitUrl(env.LIVEKIT_URL);
+    const hasKey = Boolean((env.LIVEKIT_API_KEY || "").trim());
+    const hasSecret = Boolean((env.LIVEKIT_API_SECRET || "").trim());
+    const enabled = Boolean(lkUrl && hasKey && hasSecret);
+    return json({
+      ok: true,
+      enabled,
+      configured: enabled,
+      url: enabled ? lkUrl : null,
+      hasUrl: Boolean(lkUrl),
+      hasApiKey: hasKey,
+      hasApiSecret: hasSecret,
+      provider: "livekit",
+    });
+  }
+  if (request.method === "POST" && path === "/api/livekit/token") {
+    const caller = await firebaseCaller(request, env);
+    if (!caller) {
+      return json({ ok: false, code: "UNAUTHORIZED", error: "Authentication required." }, 401);
+    }
+    const lkUrl = normalizeLiveKitUrl(env.LIVEKIT_URL);
+    const lkKey = (env.LIVEKIT_API_KEY || "").trim();
+    const lkSecret = (env.LIVEKIT_API_SECRET || "").trim();
+    if (!lkUrl || !lkKey || !lkSecret) {
+      return json({
+        ok: true,
+        enabled: false,
+        configured: false,
+        url: null,
+        token: null,
+        message: "LiveKit environment variables are not configured; using peer-to-peer WebRTC fallback.",
+      });
+    }
+    const body = await request.json().catch(() => ({})) as Record<string, any>;
+    const broadcastId = String(body.broadcastId || "").trim();
+    if (!/^[a-zA-Z0-9_-]{3,128}$/.test(broadcastId)) {
+      return json({ ok: false, code: "INVALID_BROADCAST_ID", error: "Valid broadcastId is required." }, 400);
+    }
+    let isHost = false;
+    let isAdminUser = Boolean(
+      caller.emailVerified && caller.email.trim().toLowerCase() === SUPER_ADMIN_EMAIL
+    );
+    let isOnStageGuest = false;
+    let displayName = String(body.participantName || "").trim().slice(0, 100);
+    try {
+      const { token: fsToken } = await getGoogleAccessToken(env);
+      const base = firestoreBase(env);
+      const [bcastDoc, guestDoc, userDoc, adminDoc] = await Promise.all([
+        firestoreRequest(`${base}/liveBroadcasts/${encodeURIComponent(broadcastId)}`, fsToken).catch(() => null),
+        firestoreRequest(`${base}/liveBroadcasts/${encodeURIComponent(broadcastId)}/guests/${encodeURIComponent(caller.uid)}`, fsToken).catch(() => null),
+        firestoreRequest(`${base}/users/${encodeURIComponent(caller.uid)}`, fsToken).catch(() => null),
+        isAdminUser
+          ? Promise.resolve(null)
+          : firestoreRequest(`${base}/admins/${encodeURIComponent(caller.uid)}`, fsToken).catch(() => null),
+      ]);
+      const bFields = readFirestoreDocFields(bcastDoc?.fields);
+      const gFields = readFirestoreDocFields(guestDoc?.fields);
+      const uFields = readFirestoreDocFields(userDoc?.fields);
+      const blockedIds = Array.isArray(bFields.blockedUserIds) ? bFields.blockedUserIds.map(String) : [];
+      if (blockedIds.includes(caller.uid)) {
+        return json({ ok: false, code: "BLOCKED_FROM_BROADCAST", error: "You are blocked from this live broadcast." }, 403);
+      }
+      if (String(uFields.status || "active").toLowerCase() !== "active") {
+        return json({ ok: false, code: "ACCOUNT_SUSPENDED", error: "Account is not active." }, 403);
+      }
+      if (adminDoc?.fields) isAdminUser = true;
+      if (
+        String(uFields.status || "").toLowerCase() === "active" &&
+        (uFields.role === "admin" || (Array.isArray(uFields.assignedAdminScopes) && uFields.assignedAdminScopes.length > 0))
+      ) {
+        isAdminUser = true;
+      }
+      isHost = String(bFields.artistId || "") === caller.uid;
+      isOnStageGuest = String(gFields.status || "").toLowerCase() === "on_stage";
+      if (!displayName) {
+        displayName = String(uFields.stageName || uFields.displayName || caller.email.split("@")[0] || "Kamweflex User").trim().slice(0, 100);
+      }
+    } catch {
+      if (!displayName) {
+        displayName = String(caller.email.split("@")[0] || "Kamweflex User").trim().slice(0, 100);
+      }
+    }
+    const canPublish = Boolean(isHost || isOnStageGuest || isAdminUser);
+    const roleLabel = isHost ? "host" : isOnStageGuest ? "guest" : isAdminUser ? "admin" : "viewer";
+    const roomName = `kamweflex_${broadcastId}`;
+    const signed = await signLiveKitAccessToken({
+      apiKey: lkKey,
+      apiSecret: lkSecret,
+      identity: caller.uid,
+      name: displayName || "Kamweflex User",
+      roomName,
+      canPublish,
+      canSubscribe: true,
+      role: roleLabel,
+    });
+    return json({
+      ok: true,
+      enabled: true,
+      configured: true,
+      url: lkUrl,
+      token: signed.token,
+      roomName,
+      identity: caller.uid,
+      canPublish,
+      role: roleLabel,
+      expiresAtMs: signed.expiresAtMs,
     });
   }
 

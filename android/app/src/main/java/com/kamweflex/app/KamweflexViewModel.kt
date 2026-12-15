@@ -10,6 +10,7 @@ import coil.Coil
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.google.firebase.auth.UserProfileChangeRequest
+import com.kamweflex.app.live.KamweflexLiveRtcManager
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -19,6 +20,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
@@ -41,6 +43,23 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     val repository = KamweflexRepository(application, realtimeSync, apiClient)
     val paymentEngine = KamweflexPaymentEngine(apiClient, repository)
     val appUpdater = KamweflexAppUpdater(application)
+    val liveRtcManager = KamweflexLiveRtcManager(
+        application,
+        KamweflexFirebase.db,
+        liveKitTokenFetcher = { broadcastId ->
+            val profName = repository.currentProfile.value?.let { p ->
+                p.stageName.ifBlank { p.displayName }
+            }.orEmpty().ifBlank { repository.currentUser.value?.displayName.orEmpty() }
+            apiClient.fetchLiveKitToken(broadcastId, profName)
+        }
+    )
+    val rtcEglContext = liveRtcManager.eglContext
+    val rtcLocalVideoTrack = liveRtcManager.localVideoTrack
+    val rtcRemoteVideoTracks = liveRtcManager.remoteVideoTracks
+    val liveKitRoom = liveRtcManager.liveKitRoom
+    val liveKitLocalVideoTrack = liveRtcManager.liveKitLocalVideoTrack
+    val liveKitRemoteVideoTracks = liveRtcManager.liveKitRemoteVideoTracks
+    val rtcPeerConnectionState = liveRtcManager.peerConnectionState
 
     val currentUser = repository.currentUser
     val currentProfile = repository.currentProfile
@@ -175,6 +194,10 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     private var updateDownloadJob: Job? = null
     private var awaitingInstallPermissionApk: Pair<AppUpdateInfo, File>? = null
     private var lastPrefetchedCoverSignature: String = ""
+    private var tapEventsAttachedForId: String? = null
+    private val _guestUseFrontCamera = MutableStateFlow(true)
+    val guestUseFrontCamera: StateFlow<Boolean> = _guestUseFrontCamera.asStateFlow()
+    private val _rtcMediaSyncTick = MutableStateFlow(0L)
 
     init {
         KamweflexPlaybackBus.connect(application)
@@ -226,6 +249,63 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             delay(2600L)
             checkForAppUpdate(silent = true)
+        }
+
+        viewModelScope.launch {
+            combine(
+                _selectedBroadcastId,
+                liveBroadcasts,
+                currentUser,
+                activeBroadcastGuests,
+                activeBroadcastViewers,
+                _guestUseFrontCamera,
+                _rtcMediaSyncTick
+            ) { values ->
+                @Suppress("UNCHECKED_CAST")
+                val broadcastId = values[0] as String?
+                @Suppress("UNCHECKED_CAST")
+                val broadcasts = values[1] as List<LiveBroadcastSession>
+                val user = values[2] as com.google.firebase.auth.FirebaseUser?
+                @Suppress("UNCHECKED_CAST")
+                val guests = values[3] as List<LiveStageGuest>
+                @Suppress("UNCHECKED_CAST")
+                val viewers = values[4] as List<LiveBroadcastViewer>
+                val guestFront = values[5] as Boolean
+
+                val room = if (broadcastId.isNullOrBlank()) null else broadcasts.firstOrNull { it.id == broadcastId }
+                val uid = user?.uid
+                if (broadcastId.isNullOrBlank() || room == null || uid.isNullOrBlank()) {
+                    tapEventsAttachedForId = null
+                    liveRtcManager.leaveSession()
+                } else {
+                    val isHost = room.artistId == uid
+                    if (isHost && tapEventsAttachedForId != broadcastId) {
+                        tapEventsAttachedForId = broadcastId
+                        repository.observeBroadcastTapEvents(broadcastId)
+                    }
+                    val onStageGuests = guests.filter { it.status == "on_stage" }
+                    val selfGuest = onStageGuests.firstOrNull { it.uid == uid }
+                    val isPublisher = isHost || selfGuest != null
+                    val camEnabled = if (isHost) room.mode != "audio" else (selfGuest?.cameraEnabled == true)
+                    val micEnabled = if (isHost) room.hasAudio else (selfGuest?.micMuted == false)
+                    val useFront = if (isHost) room.cameraFacing != "back" else guestFront
+                    val broadcasterUids = buildSet {
+                        if (room.artistId.isNotBlank()) add(room.artistId)
+                        onStageGuests.forEach { if (it.uid.isNotBlank()) add(it.uid) }
+                    }
+                    val viewerUids = viewers.mapNotNull { it.uid.takeIf { id -> id.isNotBlank() } }.toSet()
+                    liveRtcManager.syncSession(
+                        broadcastId = broadcastId,
+                        currentUid = uid,
+                        isPublisher = isPublisher,
+                        cameraEnabled = camEnabled,
+                        micEnabled = micEnabled,
+                        useFrontCamera = useFront,
+                        broadcasterUids = broadcasterUids,
+                        viewerUids = viewerUids
+                    )
+                }
+            }.collectLatest { }
         }
 
         viewModelScope.launch {
@@ -495,12 +575,22 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
             }
         }
         _selectedBroadcastId.value = null
+        tapEventsAttachedForId = null
+        liveRtcManager.leaveSession()
         repository.observeBroadcastComments("")
         repository.observeBroadcastViewers("")
         repository.observeBroadcastTapEvents("")
         repository.observeBroadcastGuests("")
         repository.observeBroadcastChallenges("")
         repository.observeBroadcastSongRequests("")
+    }
+
+    fun toggleGuestCameraFacing() {
+        _guestUseFrontCamera.value = !_guestUseFrontCamera.value
+    }
+
+    fun notifyLiveMediaPermissionsChanged() {
+        _rtcMediaSyncTick.value += 1L
     }
 
     fun startNativeLiveBroadcast(
@@ -512,12 +602,9 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         onDone: (Boolean, String?) -> Unit
     ) {
         viewModelScope.launch {
-            val res = repository.startNativeLiveBroadcast(title, category, description, mode)
+            val res = repository.startNativeLiveBroadcast(title, category, description, mode, cameraFacing)
             if (res.isSuccess) {
                 val session = res.getOrNull()!!
-                if (cameraFacing == "back") {
-                    repository.updateLiveMediaControls(session.id, cameraFacing = "back")
-                }
                 joinLiveBroadcast(session.id)
                 pushToast("Live broadcast started!", ToastTone.SUCCESS)
                 onDone(true, null)
@@ -2005,5 +2092,10 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
             awaitingInstallPermissionApk = null
             installReadyApk(pending.first, pending.second)
         }
+    }
+
+    override fun onCleared() {
+        liveRtcManager.leaveSession()
+        super.onCleared()
     }
 }

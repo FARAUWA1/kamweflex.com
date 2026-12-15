@@ -232,3 +232,164 @@ export async function downloadAndroidApkFile(
   triggerAnchor(normalizedUrl);
   return 'anchor';
 }
+
+export interface AdminApkServerInfo {
+  ok?: boolean;
+  available?: boolean;
+  source?: string;
+  downloadPath?: string;
+  fileName?: string;
+  packageName?: string;
+  sizeBytes?: number;
+  updatedAt?: string | null;
+  versionName?: string;
+  versionCode?: number;
+  sha256?: string | null;
+  releaseTag?: string | null;
+  githubAccessConfigured?: boolean;
+}
+
+export type AdminApkDownloadOutcome =
+  | 'downloaded'
+  | 'unauthorized'
+  | 'not_built'
+  | 'error';
+
+/**
+ * Fetches metadata for the Admin-only Kamweflex-Admin.apk using the caller's Firebase ID token.
+ * Returns null if the caller is unauthenticated or not a verified administrator.
+ */
+export async function fetchAdminApkInfo(
+  getAuthHeaders: (extra?: Record<string, string>) => Promise<Record<string, string>>
+): Promise<AdminApkServerInfo | null> {
+  try {
+    const headers = await getAuthHeaders();
+    if (!headers.Authorization) return null;
+    const response = await fetch(resolveApiUrl('/api/admin/android-admin-apk/info'), {
+      method: 'GET',
+      headers,
+      cache: 'no-store',
+    });
+    const contentType = (response.headers.get('content-type') || '').toLowerCase();
+    if (!response.ok || contentType.includes('text/html')) {
+      return null;
+    }
+    const data = (await response.json()) as AdminApkServerInfo;
+    if (data && data.ok) {
+      return {
+        ...data,
+        downloadPath: data.downloadPath || '/api/admin/android-admin-apk/download',
+        fileName: data.fileName || 'Kamweflex-Admin.apk',
+        packageName: data.packageName || 'com.kamweflex.admin',
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export interface AdminApkDownloadResult {
+  outcome: AdminApkDownloadOutcome;
+  code?: string;
+  message?: string;
+  status?: number;
+}
+
+/**
+ * Downloads Kamweflex-Admin.apk strictly with an authenticated Admin Firebase Bearer token
+ * and returns granular diagnostic info if the download is unavailable.
+ */
+export async function downloadAdminOnlyApkDetailed(
+  getAuthHeaders: (extra?: Record<string, string>) => Promise<Record<string, string>>,
+  fileName = 'Kamweflex-Admin.apk'
+): Promise<AdminApkDownloadResult> {
+  if (typeof document === 'undefined' || typeof window === 'undefined') {
+    return { outcome: 'error', message: 'Browser environment required.' };
+  }
+  try {
+    const headers = await getAuthHeaders();
+    if (!headers.Authorization) {
+      return { outcome: 'unauthorized', code: 'UNAUTHORIZED', message: 'Administrator sign-in required.' };
+    }
+    const endpoint = resolveApiUrl('/api/admin/android-admin-apk/download');
+    const response = await fetch(endpoint, {
+      method: 'GET',
+      headers,
+      cache: 'no-store',
+    });
+    if (response.status === 401 || response.status === 403) {
+      const errBody = (await response.json().catch(() => null)) as { code?: string; error?: string } | null;
+      return {
+        outcome: 'unauthorized',
+        status: response.status,
+        code: errBody?.code,
+        message: errBody?.error,
+      };
+    }
+    const contentType = (response.headers.get('content-type') || '').toLowerCase();
+    if (
+      !response.ok ||
+      contentType.includes('text/html') ||
+      contentType.includes('application/json')
+    ) {
+      const errBody = contentType.includes('application/json')
+        ? ((await response.json().catch(() => null)) as { code?: string; error?: string; message?: string } | null)
+        : null;
+      const errMsg = errBody?.error || errBody?.message;
+      if (response.status === 501) {
+        return {
+          outcome: 'error',
+          status: 501,
+          code: errBody?.code || 'ROUTE_NOT_MIGRATED',
+          message: 'Update server needs redeployment (Cloudflare Worker missing Admin APK route). Push to GitHub to run Deploy KamweFlex Cloudflare API Worker.',
+        };
+      }
+      if (response.status === 404 || response.status === 502 || response.status === 503) {
+        return {
+          outcome: 'not_built',
+          status: response.status,
+          code: errBody?.code,
+          message: errMsg,
+        };
+      }
+      return { outcome: 'error', status: response.status, code: errBody?.code, message: errMsg };
+    }
+    const rawBlob = await response.blob();
+    if (rawBlob.size <= 1024) {
+      return { outcome: 'not_built', message: 'Empty Admin APK payload returned.' };
+    }
+    const apkBlob =
+      rawBlob.type === 'application/vnd.android.package-archive'
+        ? rawBlob
+        : new Blob([rawBlob], { type: 'application/vnd.android.package-archive' });
+    const blobUrl = URL.createObjectURL(apkBlob);
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.download = fileName;
+    link.rel = 'noopener noreferrer';
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    window.setTimeout(() => {
+      link.remove();
+      URL.revokeObjectURL(blobUrl);
+    }, 60_000);
+    return { outcome: 'downloaded' };
+  } catch (err: any) {
+    return { outcome: 'error', message: err?.message || 'Network request failed.' };
+  }
+}
+
+/**
+ * Downloads Kamweflex-Admin.apk strictly with an authenticated Admin Firebase Bearer token.
+ * Never exposes or redirects to any unauthenticated public URL.
+ */
+export async function downloadAdminOnlyApkFile(
+  getAuthHeaders: (extra?: Record<string, string>) => Promise<Record<string, string>>,
+  fileName = 'Kamweflex-Admin.apk'
+): Promise<AdminApkDownloadOutcome> {
+  const result = await downloadAdminOnlyApkDetailed(getAuthHeaders, fileName);
+  return result.outcome;
+}
+

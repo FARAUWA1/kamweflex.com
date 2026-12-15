@@ -13718,6 +13718,224 @@ Live Public State: ${JSON.stringify({
     }
   );
 
+  // Strictly Admin-Only Kamweflex Admin App (com.kamweflex.admin) Metadata, Download & Upload
+  const readAdminApkReleaseManifest = (): {
+    versionName: string;
+    versionCode: number;
+    sizeBytes: number;
+    sha256: string | null;
+    updatedAt: string | null;
+  } => {
+    try {
+      const manifestPath = path.join(process.cwd(), 'android-admin', 'release', 'admin-apk-manifest.json');
+      if (fs.existsSync(manifestPath)) {
+        const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+        return {
+          versionName: String(parsed?.versionName || '1.0.0'),
+          versionCode: Number(parsed?.versionCode || 100),
+          sizeBytes: Number(parsed?.sizeBytes || 0),
+          sha256: parsed?.sha256 ? String(parsed.sha256) : null,
+          updatedAt: parsed?.updatedAt ? String(parsed.updatedAt) : null,
+        };
+      }
+    } catch {
+      // Fallback cleanly to default admin APK version
+    }
+    return {
+      versionName: '1.0.0',
+      versionCode: 100,
+      sizeBytes: 0,
+      sha256: null,
+      updatedAt: null,
+    };
+  };
+
+  const resolveLocalAdminApkBinary = (): {
+    filePath: string;
+    sizeBytes: number;
+    updatedAt: string;
+    source: string;
+  } | null => {
+    const candidates: Array<{ filePath: string; source: string }> = [
+      { filePath: path.join(uploadsDir, 'kamweflex-admin.apk'), source: 'admin_uploaded_apk' },
+      { filePath: path.join(process.cwd(), 'Kamweflex-Admin.apk'), source: 'repo_root_apk' },
+      {
+        filePath: path.join(process.cwd(), 'android-admin', 'app', 'build', 'outputs', 'apk', 'release', 'app-release.apk'),
+        source: 'local_gradle_release_apk',
+      },
+      {
+        filePath: path.join(process.cwd(), 'android-admin', 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk'),
+        source: 'local_gradle_debug_apk',
+      },
+    ];
+    for (const candidate of candidates) {
+      try {
+        if (fs.existsSync(candidate.filePath)) {
+          const stat = fs.statSync(candidate.filePath);
+          if (stat.isFile() && stat.size > 1024) {
+            return {
+              filePath: candidate.filePath,
+              sizeBytes: stat.size,
+              updatedAt: stat.mtime.toISOString(),
+              source: candidate.source,
+            };
+          }
+        }
+      } catch {
+        // Ignore unreadable candidate path
+      }
+    }
+    return null;
+  };
+
+  app.get('/api/admin/android-admin-apk/info', requireStorageAdmin, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const localAdminApk = resolveLocalAdminApkBinary();
+    const manifest = readAdminApkReleaseManifest();
+    const githubToken = String(process.env.GITHUB_TOKEN || '').trim();
+    res.json({
+      ok: true,
+      available: Boolean(localAdminApk || githubToken),
+      source: localAdminApk?.source || (githubToken ? 'private_github_proxy' : 'pending_github_build'),
+      downloadPath: '/api/admin/android-admin-apk/download',
+      fileName: 'Kamweflex-Admin.apk',
+      packageName: 'com.kamweflex.admin',
+      versionName: manifest.versionName,
+      versionCode: manifest.versionCode,
+      sizeBytes: localAdminApk?.sizeBytes || manifest.sizeBytes || 0,
+      updatedAt: localAdminApk?.updatedAt || manifest.updatedAt || null,
+      sha256: manifest.sha256,
+      githubAccessConfigured: Boolean(githubToken),
+    });
+  });
+
+  const handleAdminApkDownload = async (req: express.Request, res: express.Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const localAdminApk = resolveLocalAdminApkBinary();
+    if (localAdminApk) {
+      res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+      res.setHeader('Content-Disposition', 'attachment; filename="Kamweflex-Admin.apk"');
+      res.setHeader('Content-Length', String(localAdminApk.sizeBytes));
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      if (req.method === 'HEAD') {
+        return res.status(200).end();
+      }
+      return res.sendFile(localAdminApk.filePath);
+    }
+
+    const githubToken = String(process.env.GITHUB_TOKEN || '').trim();
+    if (githubToken) {
+      const ghApiHeaders = {
+        'user-agent': 'Kamweflex-Express/1.0',
+        accept: 'application/vnd.github+json',
+        authorization: `Bearer ${githubToken}`,
+        'x-github-api-version': '2022-11-28',
+      };
+      let releaseAssetUrl = '';
+      try {
+        const relRes = await fetch(
+          'https://api.github.com/repos/FARAUWA1/kamweflex.com/releases/tags/kamweflex-admin-latest',
+          { headers: ghApiHeaders }
+        );
+        if (relRes.ok) {
+          const rel: any = await relRes.json();
+          const assets = Array.isArray(rel?.assets) ? rel.assets : [];
+          const asset =
+            assets.find((a: any) => String(a?.name || '').toLowerCase() === 'kamweflex-admin.apk') ||
+            assets.find((a: any) => String(a?.name || '').toLowerCase().endsWith('.apk'));
+          if (asset?.id) {
+            releaseAssetUrl = `https://api.github.com/repos/FARAUWA1/kamweflex.com/releases/assets/${asset.id}`;
+          }
+        }
+      } catch {
+        // Ignore release lookup error; still try repo contents path
+      }
+      const candidates = [
+        {
+          url: 'https://api.github.com/repos/FARAUWA1/kamweflex.com/contents/Kamweflex-Admin.apk?ref=main',
+          accept: 'application/vnd.github.raw',
+        },
+        ...(releaseAssetUrl ? [{ url: releaseAssetUrl, accept: 'application/octet-stream' }] : []),
+      ];
+      for (const candidate of candidates) {
+        try {
+          const ghRes = await fetch(candidate.url, {
+            headers: {
+              ...ghApiHeaders,
+              accept: candidate.accept,
+            },
+          });
+          if (ghRes.ok) {
+            const buf = Buffer.from(await ghRes.arrayBuffer());
+            const validZip = buf.length >= 4 && buf[0] === 0x50 && buf[1] === 0x4b && buf[2] === 0x03 && buf[3] === 0x04;
+            if (validZip) {
+              res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+              res.setHeader('Content-Disposition', 'attachment; filename="Kamweflex-Admin.apk"');
+              res.setHeader('Content-Length', String(buf.length));
+              res.setHeader('X-Content-Type-Options', 'nosniff');
+              if (req.method === 'HEAD') {
+                return res.status(200).end();
+              }
+              return res.status(200).send(buf);
+            }
+          }
+        } catch {
+          // Try next candidate
+        }
+      }
+    }
+
+    return res.status(404).json({
+      ok: false,
+      code: 'ADMIN_APK_NOT_BUILT_YET',
+      error:
+        'Kamweflex-Admin.apk is not built on this server yet. Push to GitHub to run Build Kamweflex Admin Android APK, or upload the compiled APK in Master Controls.',
+    });
+  };
+
+  app.get('/api/admin/android-admin-apk/download', requireStorageAdmin, handleAdminApkDownload);
+  app.head('/api/admin/android-admin-apk/download', requireStorageAdmin, handleAdminApkDownload);
+
+  app.post(
+    '/api/admin/android-admin-apk/upload',
+    requireStorageAdmin,
+    apkUpload.single('apk'),
+    (req, res) => {
+      if (serverless) {
+        if (req.file?.path) {
+          fs.unlink(req.file.path, () => undefined);
+        }
+        return res.status(400).json({
+          ok: false,
+          error: 'Direct disk APK upload is unavailable in serverless runtime. Run Build Kamweflex Admin Android APK on GitHub.',
+        });
+      }
+      if (!req.file?.path) {
+        return res.status(400).json({ ok: false, error: 'Missing .apk file in form-data field "apk".' });
+      }
+      const destPath = path.join(uploadsDir, 'kamweflex-admin.apk');
+      try {
+        if (fs.existsSync(destPath)) {
+          fs.unlinkSync(destPath);
+        }
+        fs.renameSync(req.file.path, destPath);
+        const stat = fs.statSync(destPath);
+        return res.json({
+          ok: true,
+          downloadPath: '/api/admin/android-admin-apk/download',
+          sizeBytes: stat.size,
+          fileName: 'Kamweflex-Admin.apk',
+        });
+      } catch (err: any) {
+        return res.status(500).json({
+          ok: false,
+          error: err?.message || 'Failed to save uploaded Admin APK binary.',
+        });
+      }
+    }
+  );
+
   // Health & Ping Endpoint (used by Theme & Branding "Test Ping" button and WS capability check)
   app.get('/api/ping', (_req, res) => {
     res.json({

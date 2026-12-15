@@ -1,0 +1,1266 @@
+package com.kamweflex.app.live
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import androidx.core.content.ContextCompat
+import com.google.firebase.firestore.DocumentChange
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.ListenerRegistration
+import com.kamweflex.app.KamweflexLogger
+import com.kamweflex.app.LiveKitTokenResult
+import io.livekit.android.LiveKit
+import io.livekit.android.RoomOptions
+import io.livekit.android.events.RoomEvent
+import io.livekit.android.events.collect
+import io.livekit.android.room.Room as LiveKitRoom
+import io.livekit.android.room.track.CameraPosition
+import io.livekit.android.room.track.LocalVideoTrack
+import io.livekit.android.room.track.LocalVideoTrackOptions
+import io.livekit.android.room.track.Track as LiveKitTrack
+import io.livekit.android.room.track.VideoTrack as LiveKitVideoTrack
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.webrtc.AudioSource
+import org.webrtc.AudioTrack
+import org.webrtc.Camera1Enumerator
+import org.webrtc.Camera2Enumerator
+import org.webrtc.CameraEnumerator
+import org.webrtc.CameraVideoCapturer
+import org.webrtc.DataChannel
+import org.webrtc.DefaultVideoDecoderFactory
+import org.webrtc.DefaultVideoEncoderFactory
+import org.webrtc.EglBase
+import org.webrtc.IceCandidate
+import org.webrtc.MediaConstraints
+import org.webrtc.MediaStream
+import org.webrtc.MediaStreamTrack
+import org.webrtc.PeerConnection
+import org.webrtc.PeerConnectionFactory
+import org.webrtc.RtpReceiver
+import org.webrtc.RtpTransceiver
+import org.webrtc.SdpObserver
+import org.webrtc.SessionDescription
+import org.webrtc.SurfaceTextureHelper
+import org.webrtc.VideoSource
+import org.webrtc.VideoTrack
+import org.webrtc.audio.JavaAudioDeviceModule
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+
+/**
+ * Pure native multi-party WebRTC engine (`org.webrtc.*`) for Kamweflex Live TV.
+ *
+ * Responsibilities:
+ * - Host + every `on_stage` guest publish local audio & portrait video when enabled.
+ * - Host + every `on_stage` guest receive each other's live video/audio streams.
+ * - Audience viewers receive live video/audio streams from the host AND all on-stage guests.
+ * - Coordinates SDP offers/answers & ICE candidates through Firestore `/liveBroadcasts/{id}/rtcSignals/{signalId}`.
+ */
+class KamweflexLiveRtcManager(
+    context: Context,
+    private val firestore: FirebaseFirestore,
+    private val liveKitTokenFetcher: (suspend (broadcastId: String) -> LiveKitTokenResult)? = null
+) {
+    private val appContext = context.applicationContext
+    private val executor = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val lkScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lkMediaMutex = Mutex()
+
+    private var eglBase: EglBase? = null
+    private var factory: PeerConnectionFactory? = null
+    private var surfaceTextureHelper: SurfaceTextureHelper? = null
+    private var cameraCapturer: CameraVideoCapturer? = null
+    private var videoSource: VideoSource? = null
+    private var localVideoTrackObj: VideoTrack? = null
+    private var audioSource: AudioSource? = null
+    private var localAudioTrackObj: AudioTrack? = null
+
+    private var activeBroadcastId: String? = null
+    private var activeUserId: String? = null
+    private var activeIsPublisher: Boolean = false
+    private var activeCameraEnabled: Boolean = false
+    private var activeMicEnabled: Boolean = false
+    private var activeUseFrontCamera: Boolean = true
+    private var activeBroadcasterUids: Set<String> = emptySet()
+    private var activeViewerUids: Set<String> = emptySet()
+    private var capturerRunning: Boolean = false
+    private var capturerFront: Boolean = true
+    private var sessionEpoch: Long = 0L
+
+    private var signalListener: ListenerRegistration? = null
+    private var previousAudioMode: Int? = null
+    private var previousSpeakerphone: Boolean? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
+
+    private var lkConnectJob: Job? = null
+    private var lkEventsJob: Job? = null
+    private var lkMediaSyncJob: Job? = null
+    private var lkActiveRoom: LiveKitRoom? = null
+    private var lkModeActive: Boolean = false
+    private var lkDeciding: Boolean = false
+    private var lkCanPublish: Boolean = false
+    private var lkAppliedFrontCamera: Boolean = true
+    private var lkAppliedCameraEnabled: Boolean = false
+
+    private data class PeerEntry(
+        val remoteUid: String,
+        val pc: PeerConnection,
+        val asPublisher: Boolean,
+        var makingOffer: Boolean = false,
+        var ignoreOffer: Boolean = false,
+        var offerSent: Boolean = false,
+        var remoteDescSet: Boolean = false,
+        val pendingRemoteIce: MutableList<IceCandidate> = mutableListOf()
+    )
+
+    private val peers = ConcurrentHashMap<String, PeerEntry>()
+    private val handledSignalIds = HashSet<String>()
+    private val createdSignalIds = ConcurrentHashMap.newKeySet<String>()
+
+    private val _eglContext = MutableStateFlow<EglBase.Context?>(null)
+    val eglContext: StateFlow<EglBase.Context?> = _eglContext.asStateFlow()
+
+    private val _localVideoTrack = MutableStateFlow<VideoTrack?>(null)
+    val localVideoTrack: StateFlow<VideoTrack?> = _localVideoTrack.asStateFlow()
+
+    private val _remoteVideoTracks = MutableStateFlow<Map<String, VideoTrack>>(emptyMap())
+    val remoteVideoTracks: StateFlow<Map<String, VideoTrack>> = _remoteVideoTracks.asStateFlow()
+
+    private val _liveKitRoom = MutableStateFlow<LiveKitRoom?>(null)
+    val liveKitRoom: StateFlow<LiveKitRoom?> = _liveKitRoom.asStateFlow()
+
+    private val _liveKitLocalVideoTrack = MutableStateFlow<LiveKitVideoTrack?>(null)
+    val liveKitLocalVideoTrack: StateFlow<LiveKitVideoTrack?> = _liveKitLocalVideoTrack.asStateFlow()
+
+    private val _liveKitRemoteVideoTracks = MutableStateFlow<Map<String, LiveKitVideoTrack>>(emptyMap())
+    val liveKitRemoteVideoTracks: StateFlow<Map<String, LiveKitVideoTrack>> = _liveKitRemoteVideoTracks.asStateFlow()
+
+    private val _peerConnectionState = MutableStateFlow("idle")
+    val peerConnectionState: StateFlow<String> = _peerConnectionState.asStateFlow()
+
+    private val iceServers = listOf(
+        PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
+        PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer(),
+        PeerConnection.IceServer.builder("stun:stun2.l.google.com:19302").createIceServer(),
+        PeerConnection.IceServer.builder("stun:stun3.l.google.com:19302").createIceServer()
+    )
+
+    fun syncSession(
+        broadcastId: String?,
+        currentUid: String?,
+        isPublisher: Boolean,
+        cameraEnabled: Boolean,
+        micEnabled: Boolean,
+        useFrontCamera: Boolean,
+        broadcasterUids: Set<String>,
+        viewerUids: Set<String>
+    ) {
+        executor.execute {
+            runCatching {
+                val cleanBroadcastId = broadcastId?.trim()?.takeIf { it.isNotEmpty() }
+                val cleanUid = currentUid?.trim()?.takeIf { it.isNotEmpty() }
+                if (cleanBroadcastId == null || cleanUid == null) {
+                    teardownInternal()
+                    return@execute
+                }
+
+                val sessionChanged = activeBroadcastId != cleanBroadcastId || activeUserId != cleanUid
+                val roleChanged = activeIsPublisher != isPublisher
+
+                if (sessionChanged) {
+                    teardownInternal()
+                    activeBroadcastId = cleanBroadcastId
+                    activeUserId = cleanUid
+                    sessionEpoch = System.currentTimeMillis()
+                    activeIsPublisher = isPublisher
+                    activeCameraEnabled = cameraEnabled && isPublisher
+                    activeMicEnabled = micEnabled && isPublisher
+                    activeUseFrontCamera = useFrontCamera
+                    activeBroadcasterUids = broadcasterUids.filter { it.isNotBlank() && it != cleanUid }.toSet()
+                    activeViewerUids = viewerUids.filter { it.isNotBlank() && it != cleanUid && it !in activeBroadcasterUids }.toSet()
+
+                    configureAudioRouting(true)
+
+                    if (liveKitTokenFetcher != null) {
+                        lkDeciding = true
+                        _peerConnectionState.value = "connecting"
+                        startLiveKitConnectAsync(cleanBroadcastId, cleanUid, sessionEpoch)
+                        return@execute
+                    } else {
+                        startP2PSessionOnExecutor(cleanBroadcastId, cleanUid)
+                        return@execute
+                    }
+                }
+
+                activeCameraEnabled = cameraEnabled && isPublisher
+                activeMicEnabled = micEnabled && isPublisher
+                activeUseFrontCamera = useFrontCamera
+                activeBroadcasterUids = broadcasterUids.filter { it.isNotBlank() && it != cleanUid }.toSet()
+                activeViewerUids = viewerUids.filter { it.isNotBlank() && it != cleanUid && it !in activeBroadcasterUids }.toSet()
+
+                if (lkDeciding) {
+                    if (roleChanged) activeIsPublisher = isPublisher
+                    return@execute
+                }
+
+                if (lkModeActive) {
+                    if (roleChanged) {
+                        activeIsPublisher = isPublisher
+                        if (isPublisher && !lkCanPublish && liveKitTokenFetcher != null) {
+                            teardownLiveKitOnly()
+                            lkDeciding = true
+                            _peerConnectionState.value = "connecting"
+                            startLiveKitConnectAsync(cleanBroadcastId, cleanUid, sessionEpoch)
+                            return@execute
+                        }
+                    }
+                    scheduleLiveKitMediaSync()
+                    return@execute
+                }
+
+                if (roleChanged) {
+                    clearAllPeers()
+                    activeIsPublisher = isPublisher
+                    if (isPublisher) {
+                        ensurePublisherTracks()
+                    } else {
+                        releasePublisherCapturerOnly()
+                        releasePublisherTracks()
+                    }
+                }
+
+                if (isPublisher) {
+                    updateLocalPublisherMedia(
+                        wantCamera = activeCameraEnabled,
+                        wantMic = activeMicEnabled,
+                        wantFront = activeUseFrontCamera
+                    )
+                }
+
+                reconcilePeers(cleanBroadcastId, cleanUid)
+            }.onFailure { err ->
+                KamweflexLogger.warn("LiveRtc syncSession failed", err)
+            }
+        }
+    }
+
+    private fun startP2PSessionOnExecutor(broadcastId: String, uid: String) {
+        if (activeBroadcastId != broadcastId || activeUserId != uid || lkModeActive) return
+        ensureFactoryInitialized()
+        attachSignalListener(broadcastId, uid)
+        if (activeIsPublisher) {
+            ensurePublisherTracks()
+            updateLocalPublisherMedia(
+                wantCamera = activeCameraEnabled,
+                wantMic = activeMicEnabled,
+                wantFront = activeUseFrontCamera
+            )
+        }
+        reconcilePeers(broadcastId, uid)
+    }
+
+    private fun startLiveKitConnectAsync(
+        broadcastId: String,
+        uid: String,
+        epoch: Long
+    ) {
+        val fetcher = liveKitTokenFetcher ?: return
+        lkConnectJob?.cancel()
+        lkConnectJob = lkScope.launch {
+            val tokenRes = runCatching { fetcher(broadcastId) }.getOrNull()
+            if (sessionEpoch != epoch || activeBroadcastId != broadcastId || activeUserId != uid) {
+                return@launch
+            }
+            if (tokenRes == null || !tokenRes.enabled || tokenRes.url.isBlank() || tokenRes.token.isBlank()) {
+                executor.execute {
+                    if (sessionEpoch == epoch && activeBroadcastId == broadcastId && activeUserId == uid) {
+                        lkDeciding = false
+                        lkModeActive = false
+                        startP2PSessionOnExecutor(broadcastId, uid)
+                    }
+                }
+                return@launch
+            }
+
+            var createdRoom: LiveKitRoom? = null
+            val connected = runCatching {
+                val initFacingFront = activeUseFrontCamera
+                val room = LiveKit.create(
+                    appContext = appContext,
+                    options = RoomOptions(
+                        adaptiveStream = true,
+                        dynacast = true,
+                        videoTrackCaptureDefaults = LocalVideoTrackOptions(
+                            position = if (initFacingFront) CameraPosition.FRONT else CameraPosition.BACK
+                        )
+                    )
+                )
+                createdRoom = room
+                lkEventsJob?.cancel()
+                lkEventsJob = lkScope.launch {
+                    room.events.collect { event ->
+                        if (sessionEpoch != epoch || lkActiveRoom !== room) return@collect
+                        when (event) {
+                            is RoomEvent.TrackSubscribed -> {
+                                val track = event.track
+                                val identity = event.participant.identity?.value?.trim().orEmpty()
+                                if (track is LiveKitVideoTrack && identity.isNotBlank()) {
+                                    val next = _liveKitRemoteVideoTracks.value.toMutableMap()
+                                    next[identity] = track
+                                    _liveKitRemoteVideoTracks.value = next
+                                }
+                            }
+                            is RoomEvent.TrackUnsubscribed -> {
+                                val track = event.track
+                                val identity = event.participant.identity?.value?.trim().orEmpty()
+                                if (track is LiveKitVideoTrack && identity.isNotBlank()) {
+                                    val next = _liveKitRemoteVideoTracks.value.toMutableMap()
+                                    next.remove(identity)
+                                    _liveKitRemoteVideoTracks.value = next
+                                }
+                            }
+                            is RoomEvent.ParticipantDisconnected -> {
+                                val identity = event.participant.identity?.value?.trim().orEmpty()
+                                if (identity.isNotBlank()) {
+                                    val next = _liveKitRemoteVideoTracks.value.toMutableMap()
+                                    next.remove(identity)
+                                    _liveKitRemoteVideoTracks.value = next
+                                }
+                            }
+                            is RoomEvent.LocalTrackPublished -> {
+                                val track = event.publication.track
+                                if (track is LiveKitVideoTrack) {
+                                    _liveKitLocalVideoTrack.value = track
+                                }
+                            }
+                            is RoomEvent.LocalTrackUnpublished -> {
+                                if (event.publication.track is LiveKitVideoTrack) {
+                                    _liveKitLocalVideoTrack.value = null
+                                }
+                            }
+                            is RoomEvent.Reconnecting -> {
+                                _peerConnectionState.value = "reconnecting"
+                            }
+                            is RoomEvent.Reconnected -> {
+                                _peerConnectionState.value = "connected"
+                            }
+                            is RoomEvent.Disconnected -> {
+                                if (lkActiveRoom === room) {
+                                    _peerConnectionState.value = "waiting"
+                                }
+                            }
+                            else -> Unit
+                        }
+                    }
+                }
+
+                room.connect(tokenRes.url, tokenRes.token)
+                true
+            }.onFailure { err ->
+                KamweflexLogger.warn("LiveKit room connect failed, using P2P WebRTC fallback", err)
+            }.getOrDefault(false)
+
+            if (!connected || sessionEpoch != epoch || activeBroadcastId != broadcastId || activeUserId != uid) {
+                runCatching { createdRoom?.disconnect() }
+                runCatching { createdRoom?.release() }
+                if (!connected && sessionEpoch == epoch && activeBroadcastId == broadcastId && activeUserId == uid) {
+                    executor.execute {
+                        if (sessionEpoch == epoch && activeBroadcastId == broadcastId && activeUserId == uid) {
+                            lkDeciding = false
+                            lkModeActive = false
+                            startP2PSessionOnExecutor(broadcastId, uid)
+                        }
+                    }
+                }
+                return@launch
+            }
+
+            val room = createdRoom ?: return@launch
+            val existingRemote = HashMap<String, LiveKitVideoTrack>()
+            room.remoteParticipants.values.forEach { participant ->
+                val identity = participant.identity?.value?.trim().orEmpty()
+                if (identity.isNotBlank()) {
+                    val vTrack = participant.getTrackPublication(LiveKitTrack.Source.CAMERA)?.track as? LiveKitVideoTrack
+                    if (vTrack != null) {
+                        existingRemote[identity] = vTrack
+                    }
+                }
+            }
+
+            executor.execute {
+                if (sessionEpoch != epoch || activeBroadcastId != broadcastId || activeUserId != uid) {
+                    runCatching { room.disconnect() }
+                    runCatching { room.release() }
+                    return@execute
+                }
+                lkDeciding = false
+                lkModeActive = true
+                lkCanPublish = tokenRes.canPublish
+                lkActiveRoom = room
+                lkAppliedFrontCamera = activeUseFrontCamera
+                lkAppliedCameraEnabled = false
+                _liveKitRoom.value = room
+                _liveKitRemoteVideoTracks.value = existingRemote
+                _peerConnectionState.value = "connected"
+                scheduleLiveKitMediaSync()
+            }
+        }
+    }
+
+    private fun scheduleLiveKitMediaSync() {
+        val room = lkActiveRoom ?: return
+        val epoch = sessionEpoch
+        val wantPublish = activeIsPublisher && lkCanPublish
+        val wantCam = wantPublish && activeCameraEnabled && hasCameraPermission()
+        val wantMic = wantPublish && activeMicEnabled && hasAudioPermission()
+        val wantFront = activeUseFrontCamera
+
+        lkMediaSyncJob?.cancel()
+        lkMediaSyncJob = lkScope.launch {
+            lkMediaMutex.withLock {
+                if (sessionEpoch != epoch || lkActiveRoom !== room) return@withLock
+                runCatching {
+                    room.localParticipant.setMicrophoneEnabled(wantMic)
+                }.onFailure { err ->
+                    KamweflexLogger.warn("LiveKit setMicrophoneEnabled($wantMic) notice", err)
+                }
+
+                runCatching {
+                    val wasEnabled = lkAppliedCameraEnabled
+                    room.localParticipant.setCameraEnabled(wantCam)
+                    lkAppliedCameraEnabled = wantCam
+                    val localCamTrack = room.localParticipant
+                        .getTrackPublication(LiveKitTrack.Source.CAMERA)
+                        ?.track as? LocalVideoTrack
+                    if (wantCam) {
+                        _liveKitLocalVideoTrack.value = localCamTrack
+                        if (localCamTrack != null && (wasEnabled && lkAppliedFrontCamera != wantFront || !wasEnabled && !wantFront)) {
+                            localCamTrack.switchCamera(
+                                position = if (wantFront) CameraPosition.FRONT else CameraPosition.BACK
+                            )
+                        }
+                        lkAppliedFrontCamera = wantFront
+                    } else {
+                        _liveKitLocalVideoTrack.value = null
+                    }
+                }.onFailure { err ->
+                    KamweflexLogger.warn("LiveKit setCameraEnabled($wantCam) notice", err)
+                }
+            }
+        }
+    }
+
+    private fun teardownLiveKitOnly() {
+        lkConnectJob?.cancel()
+        lkConnectJob = null
+        lkEventsJob?.cancel()
+        lkEventsJob = null
+        lkMediaSyncJob?.cancel()
+        lkMediaSyncJob = null
+        lkDeciding = false
+        lkModeActive = false
+        lkCanPublish = false
+        lkAppliedCameraEnabled = false
+        _liveKitLocalVideoTrack.value = null
+        _liveKitRemoteVideoTracks.value = emptyMap()
+        _liveKitRoom.value = null
+        val room = lkActiveRoom
+        lkActiveRoom = null
+        if (room != null) {
+            runCatching { room.disconnect() }
+            runCatching { room.release() }
+        }
+    }
+
+    fun leaveSession() {
+        executor.execute {
+            runCatching { teardownInternal() }
+        }
+    }
+
+    private fun ensureFactoryInitialized() {
+        if (factory != null && eglBase != null) return
+        PeerConnectionFactory.initialize(
+            PeerConnectionFactory.InitializationOptions.builder(appContext)
+                .setEnableInternalTracer(false)
+                .createInitializationOptions()
+        )
+        val createdEgl = EglBase.create()
+        eglBase = createdEgl
+        _eglContext.value = createdEgl.eglBaseContext
+
+        val audioModule = JavaAudioDeviceModule.builder(appContext)
+            .setUseHardwareAcousticEchoCanceler(true)
+            .setUseHardwareNoiseSuppressor(true)
+            .createAudioDeviceModule()
+
+        val encoderFactory = DefaultVideoEncoderFactory(
+            createdEgl.eglBaseContext,
+            true,
+            true
+        )
+        val decoderFactory = DefaultVideoDecoderFactory(createdEgl.eglBaseContext)
+
+        factory = PeerConnectionFactory.builder()
+            .setAudioDeviceModule(audioModule)
+            .setVideoEncoderFactory(encoderFactory)
+            .setVideoDecoderFactory(decoderFactory)
+            .createPeerConnectionFactory()
+
+        audioModule.release()
+    }
+
+    private fun hasCameraPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(appContext, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun hasAudioPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun ensurePublisherTracks() {
+        val pcFactory = factory ?: return
+        if (videoSource == null) {
+            videoSource = pcFactory.createVideoSource(false)
+        }
+        if (localVideoTrackObj == null && videoSource != null) {
+            val uid = activeUserId ?: "local"
+            val track = pcFactory.createVideoTrack("kf_v_$uid", videoSource)
+            track.setEnabled(false)
+            localVideoTrackObj = track
+            _localVideoTrack.value = track
+        }
+        if (audioSource == null) {
+            val audioConstraints = MediaConstraints().apply {
+                mandatory.add(MediaConstraints.KeyValuePair("googEchoCancellation", "true"))
+                mandatory.add(MediaConstraints.KeyValuePair("googAutoGainControl", "true"))
+                mandatory.add(MediaConstraints.KeyValuePair("googNoiseSuppression", "true"))
+                mandatory.add(MediaConstraints.KeyValuePair("googHighpassFilter", "true"))
+            }
+            audioSource = pcFactory.createAudioSource(audioConstraints)
+        }
+        if (localAudioTrackObj == null && audioSource != null) {
+            val uid = activeUserId ?: "local"
+            val track = pcFactory.createAudioTrack("kf_a_$uid", audioSource)
+            track.setEnabled(false)
+            localAudioTrackObj = track
+        }
+    }
+
+    private fun updateLocalPublisherMedia(
+        wantCamera: Boolean,
+        wantMic: Boolean,
+        wantFront: Boolean
+    ) {
+        val micPerm = hasAudioPermission()
+        localAudioTrackObj?.setEnabled(wantMic && micPerm)
+
+        val camPerm = hasCameraPermission()
+        val shouldCapture = wantCamera && camPerm
+        localVideoTrackObj?.setEnabled(shouldCapture)
+
+        if (shouldCapture) {
+            if (!capturerRunning) {
+                startCameraCapturer(wantFront)
+            } else if (capturerFront != wantFront) {
+                capturerFront = wantFront
+                cameraCapturer?.switchCamera(
+                    object : CameraVideoCapturer.CameraSwitchHandler {
+                        override fun onCameraSwitchDone(isFront: Boolean) {
+                            capturerFront = isFront
+                        }
+
+                        override fun onCameraSwitchError(errorDescription: String?) {
+                            KamweflexLogger.warn("WebRTC switchCamera failed: $errorDescription", null)
+                        }
+                    }
+                )
+            }
+        } else {
+            releasePublisherCapturerOnly()
+        }
+    }
+
+    private fun startCameraCapturer(preferFront: Boolean) {
+        val egl = eglBase ?: return
+        val vSource = videoSource ?: return
+        releasePublisherCapturerOnly()
+
+        val enumerator: CameraEnumerator = if (Camera2Enumerator.isSupported(appContext)) {
+            Camera2Enumerator(appContext)
+        } else {
+            Camera1Enumerator(true)
+        }
+        val deviceNames = enumerator.deviceNames
+        var chosenDevice = deviceNames.firstOrNull { name ->
+            if (preferFront) enumerator.isFrontFacing(name) else enumerator.isBackFacing(name)
+        }
+        if (chosenDevice == null) {
+            chosenDevice = deviceNames.firstOrNull()
+        }
+        if (chosenDevice == null) {
+            KamweflexLogger.warn("No camera device available for WebRTC live capture", null)
+            return
+        }
+
+        val capturer = enumerator.createCapturer(chosenDevice, null) ?: return
+        val texHelper = SurfaceTextureHelper.create("KamweflexRtcCapture", egl.eglBaseContext)
+        surfaceTextureHelper = texHelper
+        cameraCapturer = capturer
+        capturer.initialize(texHelper, appContext, vSource.capturerObserver)
+        capturer.startCapture(720, 1280, 24)
+        capturerRunning = true
+        capturerFront = enumerator.isFrontFacing(chosenDevice)
+    }
+
+    private fun releasePublisherCapturerOnly() {
+        capturerRunning = false
+        runCatching { cameraCapturer?.stopCapture() }
+        runCatching { cameraCapturer?.dispose() }
+        cameraCapturer = null
+        runCatching { surfaceTextureHelper?.dispose() }
+        surfaceTextureHelper = null
+    }
+
+    private fun releasePublisherTracks() {
+        _localVideoTrack.value = null
+        runCatching { localVideoTrackObj?.setEnabled(false) }
+        runCatching { localVideoTrackObj?.dispose() }
+        localVideoTrackObj = null
+        runCatching { videoSource?.dispose() }
+        videoSource = null
+        runCatching { localAudioTrackObj?.setEnabled(false) }
+        runCatching { localAudioTrackObj?.dispose() }
+        localAudioTrackObj = null
+        runCatching { audioSource?.dispose() }
+        audioSource = null
+    }
+
+    private fun reconcilePeers(broadcastId: String, myUid: String) {
+        val targetUids = if (activeIsPublisher) {
+            activeBroadcasterUids + activeViewerUids
+        } else {
+            activeBroadcasterUids
+        }
+
+        // Remove stale peer connections
+        val toRemove = peers.keys.filter { it !in targetUids }
+        toRemove.forEach { uid ->
+            removePeer(uid)
+        }
+
+        // Create missing peer connections and initiate offers where we are the deterministic initiator
+        targetUids.forEach { remoteUid ->
+            val existing = peers[remoteUid]
+            val entry = existing ?: createPeer(broadcastId, myUid, remoteUid) ?: return@forEach
+            if (!entry.offerSent && shouldInitiateOffer(myUid, remoteUid)) {
+                entry.offerSent = true
+                createAndSendOffer(broadcastId, myUid, entry)
+            }
+        }
+
+        updateAggregateConnectionState()
+    }
+
+    private fun shouldInitiateOffer(myUid: String, remoteUid: String): Boolean {
+        val remoteIsBroadcaster = remoteUid in activeBroadcasterUids
+        val remoteIsViewerOnly = !remoteIsBroadcaster
+        return when {
+            // Audience viewer always initiates RECV_ONLY offer to each broadcaster for fastest join
+            !activeIsPublisher && remoteIsBroadcaster -> true
+            // Broadcaster waits for viewer offer, unless two broadcasters connect: larger UID initiates
+            activeIsPublisher && remoteIsBroadcaster -> myUid > remoteUid
+            // Broadcaster waits for viewer to initiate
+            activeIsPublisher && remoteIsViewerOnly -> false
+            else -> false
+        }
+    }
+
+    private fun isPolitePeer(myUid: String, remoteUid: String): Boolean {
+        return myUid < remoteUid
+    }
+
+    private fun createPeer(
+        broadcastId: String,
+        myUid: String,
+        remoteUid: String
+    ): PeerEntry? {
+        val pcFactory = factory ?: return null
+        val rtcConfig = PeerConnection.RTCConfiguration(iceServers).apply {
+            sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+            continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
+            bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
+            rtcpMuxPolicy = PeerConnection.RtcpMuxPolicy.REQUIRE
+        }
+
+        var entryRef: PeerEntry? = null
+        val observer = object : PeerConnection.Observer {
+            override fun onSignalingChange(state: PeerConnection.SignalingState?) {}
+
+            override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) {
+                executor.execute {
+                    if (state == PeerConnection.IceConnectionState.FAILED) {
+                        val current = entryRef ?: return@execute
+                        if (shouldInitiateOffer(myUid, remoteUid)) {
+                            current.offerSent = true
+                            createAndSendOffer(broadcastId, myUid, current, iceRestart = true)
+                        }
+                    }
+                    updateAggregateConnectionState()
+                }
+            }
+
+            override fun onConnectionChange(newState: PeerConnection.PeerConnectionState?) {
+                executor.execute {
+                    updateAggregateConnectionState()
+                }
+            }
+
+            override fun onIceConnectionReceivingChange(receiving: Boolean) {}
+
+            override fun onIceGatheringChange(state: PeerConnection.IceGatheringState?) {}
+
+            override fun onIceCandidate(candidate: IceCandidate?) {
+                candidate ?: return
+                executor.execute {
+                    sendSignal(
+                        broadcastId = broadcastId,
+                        fromUid = myUid,
+                        toUid = remoteUid,
+                        kind = "ice",
+                        candidate = candidate
+                    )
+                }
+            }
+
+            override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>?) {}
+
+            override fun onAddStream(stream: MediaStream?) {
+                val track = stream?.videoTracks?.firstOrNull() ?: return
+                executor.execute {
+                    setRemoteVideoTrack(remoteUid, track)
+                }
+            }
+
+            override fun onRemoveStream(stream: MediaStream?) {
+                executor.execute {
+                    removeRemoteVideoTrack(remoteUid)
+                }
+            }
+
+            override fun onTrack(transceiver: RtpTransceiver?) {
+                val track = transceiver?.receiver?.track()
+                if (track is VideoTrack) {
+                    executor.execute {
+                        setRemoteVideoTrack(remoteUid, track)
+                    }
+                }
+            }
+
+            override fun onAddTrack(receiver: RtpReceiver?, mediaStreams: Array<out MediaStream>?) {
+                val track = receiver?.track()
+                if (track is VideoTrack) {
+                    executor.execute {
+                        setRemoteVideoTrack(remoteUid, track)
+                    }
+                }
+            }
+
+            override fun onDataChannel(dc: DataChannel?) {}
+
+            override fun onRenegotiationNeeded() {}
+        }
+
+        val pc = pcFactory.createPeerConnection(rtcConfig, observer) ?: return null
+        val entry = PeerEntry(
+            remoteUid = remoteUid,
+            pc = pc,
+            asPublisher = activeIsPublisher
+        )
+        entryRef = entry
+
+        if (activeIsPublisher) {
+            val streamIds = listOf("kf_stage_$myUid")
+            localAudioTrackObj?.let { track ->
+                pc.addTrack(track, streamIds)
+            }
+            localVideoTrackObj?.let { track ->
+                pc.addTrack(track, streamIds)
+            }
+        } else {
+            pc.addTransceiver(
+                MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO,
+                RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY)
+            )
+            pc.addTransceiver(
+                MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO,
+                RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY)
+            )
+        }
+
+        peers[remoteUid] = entry
+        return entry
+    }
+
+    private fun createAndSendOffer(
+        broadcastId: String,
+        myUid: String,
+        entry: PeerEntry,
+        iceRestart: Boolean = false
+    ) {
+        val constraints = MediaConstraints().apply {
+            mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "true"))
+            mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", "true"))
+            if (iceRestart) {
+                mandatory.add(MediaConstraints.KeyValuePair("IceRestart", "true"))
+            }
+        }
+        entry.makingOffer = true
+        entry.pc.createOffer(
+            object : SdpObserver {
+                override fun onCreateSuccess(sdp: SessionDescription?) {
+                    executor.execute {
+                        if (sdp == null) {
+                            entry.makingOffer = false
+                            return@execute
+                        }
+                        entry.pc.setLocalDescription(
+                            object : SdpObserver {
+                                override fun onSetSuccess() {
+                                    executor.execute {
+                                        entry.makingOffer = false
+                                        sendSignal(
+                                            broadcastId = broadcastId,
+                                            fromUid = myUid,
+                                            toUid = entry.remoteUid,
+                                            kind = "offer",
+                                            sdp = sdp
+                                        )
+                                    }
+                                }
+
+                                override fun onSetFailure(error: String?) {
+                                    executor.execute {
+                                        entry.makingOffer = false
+                                        KamweflexLogger.warn("WebRTC setLocalDescription(offer) failed: $error", null)
+                                    }
+                                }
+
+                                override fun onCreateSuccess(p0: SessionDescription?) {}
+                                override fun onCreateFailure(p0: String?) {}
+                            },
+                            sdp
+                        )
+                    }
+                }
+
+                override fun onCreateFailure(error: String?) {
+                    executor.execute {
+                        entry.makingOffer = false
+                        KamweflexLogger.warn("WebRTC createOffer failed: $error", null)
+                    }
+                }
+
+                override fun onSetSuccess() {}
+                override fun onSetFailure(p0: String?) {}
+            },
+            constraints
+        )
+    }
+
+    private fun handleIncomingSignal(
+        broadcastId: String,
+        myUid: String,
+        signalId: String,
+        data: Map<String, Any?>
+    ) {
+        val fromUid = data["fromUid"]?.toString()?.trim().orEmpty()
+        val toUid = data["toUid"]?.toString()?.trim().orEmpty()
+        val kind = data["kind"]?.toString()?.trim().orEmpty()
+        val sdpStr = data["sdp"]?.toString().orEmpty()
+        val candidateStr = data["candidate"]?.toString().orEmpty()
+        val sdpMid = data["sdpMid"]?.toString().orEmpty()
+        val sdpMLineIndex = (data["sdpMLineIndex"] as? Number)?.toInt() ?: 0
+
+        if (fromUid.isBlank() || fromUid == myUid || toUid != myUid) return
+        if (activeBroadcastId != broadcastId) return
+
+        when (kind) {
+            "bye" -> {
+                removePeer(fromUid)
+                deleteSignalDoc(broadcastId, signalId)
+                return
+            }
+            "offer" -> {
+                if (sdpStr.isBlank()) {
+                    deleteSignalDoc(broadcastId, signalId)
+                    return
+                }
+                val isExpectedPeer = fromUid in activeBroadcasterUids || fromUid in activeViewerUids || activeIsPublisher
+                if (!isExpectedPeer) {
+                    deleteSignalDoc(broadcastId, signalId)
+                    return
+                }
+                val entry = peers[fromUid] ?: createPeer(broadcastId, myUid, fromUid) ?: return
+                val collision = entry.makingOffer || entry.pc.signalingState() != PeerConnection.SignalingState.STABLE
+                val polite = isPolitePeer(myUid, fromUid)
+                if (collision && !polite) {
+                    entry.ignoreOffer = true
+                    deleteSignalDoc(broadcastId, signalId)
+                    return
+                }
+                entry.ignoreOffer = false
+                val remoteOffer = SessionDescription(SessionDescription.Type.OFFER, sdpStr)
+                entry.pc.setRemoteDescription(
+                    object : SdpObserver {
+                        override fun onSetSuccess() {
+                            executor.execute {
+                                entry.remoteDescSet = true
+                                flushPendingIce(entry)
+                                val answerConstraints = MediaConstraints().apply {
+                                    mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "true"))
+                                    mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", "true"))
+                                }
+                                entry.pc.createAnswer(
+                                    object : SdpObserver {
+                                        override fun onCreateSuccess(answer: SessionDescription?) {
+                                            executor.execute {
+                                                if (answer == null) return@execute
+                                                entry.pc.setLocalDescription(
+                                                    object : SdpObserver {
+                                                        override fun onSetSuccess() {
+                                                            executor.execute {
+                                                                sendSignal(
+                                                                    broadcastId = broadcastId,
+                                                                    fromUid = myUid,
+                                                                    toUid = fromUid,
+                                                                    kind = "answer",
+                                                                    sdp = answer
+                                                                )
+                                                                deleteSignalDoc(broadcastId, signalId)
+                                                            }
+                                                        }
+
+                                                        override fun onSetFailure(error: String?) {
+                                                            KamweflexLogger.warn("WebRTC setLocalDescription(answer) failed: $error", null)
+                                                        }
+
+                                                        override fun onCreateSuccess(p0: SessionDescription?) {}
+                                                        override fun onCreateFailure(p0: String?) {}
+                                                    },
+                                                    answer
+                                                )
+                                            }
+                                        }
+
+                                        override fun onCreateFailure(error: String?) {
+                                            KamweflexLogger.warn("WebRTC createAnswer failed: $error", null)
+                                        }
+
+                                        override fun onSetSuccess() {}
+                                        override fun onSetFailure(p0: String?) {}
+                                    },
+                                    answerConstraints
+                                )
+                            }
+                        }
+
+                        override fun onSetFailure(error: String?) {
+                            KamweflexLogger.warn("WebRTC setRemoteDescription(offer) failed: $error", null)
+                            deleteSignalDoc(broadcastId, signalId)
+                        }
+
+                        override fun onCreateSuccess(p0: SessionDescription?) {}
+                        override fun onCreateFailure(p0: String?) {}
+                    },
+                    remoteOffer
+                )
+            }
+            "answer" -> {
+                val entry = peers[fromUid]
+                if (entry == null || sdpStr.isBlank()) {
+                    deleteSignalDoc(broadcastId, signalId)
+                    return
+                }
+                val remoteAnswer = SessionDescription(SessionDescription.Type.ANSWER, sdpStr)
+                entry.pc.setRemoteDescription(
+                    object : SdpObserver {
+                        override fun onSetSuccess() {
+                            executor.execute {
+                                entry.remoteDescSet = true
+                                flushPendingIce(entry)
+                                deleteSignalDoc(broadcastId, signalId)
+                                updateAggregateConnectionState()
+                            }
+                        }
+
+                        override fun onSetFailure(error: String?) {
+                            KamweflexLogger.warn("WebRTC setRemoteDescription(answer) failed: $error", null)
+                            deleteSignalDoc(broadcastId, signalId)
+                        }
+
+                        override fun onCreateSuccess(p0: SessionDescription?) {}
+                        override fun onCreateFailure(p0: String?) {}
+                    },
+                    remoteAnswer
+                )
+            }
+            "ice" -> {
+                val entry = peers[fromUid]
+                if (entry == null || candidateStr.isBlank()) {
+                    deleteSignalDoc(broadcastId, signalId)
+                    return
+                }
+                val ice = IceCandidate(sdpMid, sdpMLineIndex, candidateStr)
+                if (entry.remoteDescSet) {
+                    runCatching { entry.pc.addIceCandidate(ice) }
+                } else {
+                    entry.pendingRemoteIce.add(ice)
+                }
+                deleteSignalDoc(broadcastId, signalId)
+            }
+            "renegotiate" -> {
+                deleteSignalDoc(broadcastId, signalId)
+                val entry = peers[fromUid] ?: return
+                if (shouldInitiateOffer(myUid, fromUid)) {
+                    entry.offerSent = true
+                    createAndSendOffer(broadcastId, myUid, entry, iceRestart = false)
+                }
+            }
+        }
+    }
+
+    private fun flushPendingIce(entry: PeerEntry) {
+        if (entry.pendingRemoteIce.isEmpty()) return
+        val queued = entry.pendingRemoteIce.toList()
+        entry.pendingRemoteIce.clear()
+        queued.forEach { ice ->
+            runCatching { entry.pc.addIceCandidate(ice) }
+        }
+    }
+
+    private fun attachSignalListener(broadcastId: String, myUid: String) {
+        signalListener?.remove()
+        handledSignalIds.clear()
+        signalListener = firestore.collection("liveBroadcasts")
+            .document(broadcastId)
+            .collection("rtcSignals")
+            .whereEqualTo("toUid", myUid)
+            .addSnapshotListener { snap, err ->
+                if (err != null) {
+                    KamweflexLogger.warn("rtcSignals listener warning", err)
+                    return@addSnapshotListener
+                }
+                if (snap == null) return@addSnapshotListener
+                val changes = snap.documentChanges
+                if (changes.isEmpty()) return@addSnapshotListener
+                executor.execute {
+                    changes.forEach { change ->
+                        if (change.type == DocumentChange.Type.ADDED || change.type == DocumentChange.Type.MODIFIED) {
+                            val id = change.document.id
+                            if (handledSignalIds.add(id)) {
+                                handleIncomingSignal(broadcastId, myUid, id, change.document.data)
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    private fun sendSignal(
+        broadcastId: String,
+        fromUid: String,
+        toUid: String,
+        kind: String,
+        sdp: SessionDescription? = null,
+        candidate: IceCandidate? = null
+    ) {
+        val id = "sig_${UUID.randomUUID().toString().replace("-", "").take(22)}"
+        val role = if (!activeIsPublisher) {
+            "viewer"
+        } else {
+            "host"
+        }
+        val payload = hashMapOf<String, Any>(
+            "id" to id,
+            "broadcastId" to broadcastId,
+            "fromUid" to fromUid,
+            "toUid" to toUid,
+            "kind" to kind,
+            "sessionEpoch" to sessionEpoch,
+            "senderRole" to role,
+            "cameraEnabled" to activeCameraEnabled,
+            "createdAtMs" to System.currentTimeMillis(),
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        if (sdp != null) {
+            payload["sdp"] = sdp.description.take(39500)
+        }
+        if (candidate != null) {
+            payload["candidate"] = candidate.sdp.take(1950)
+            payload["sdpMid"] = candidate.sdpMid.orEmpty().take(64)
+            payload["sdpMLineIndex"] = candidate.sdpMLineIndex.coerceIn(0, 32)
+        }
+        createdSignalIds.add(id)
+        firestore.collection("liveBroadcasts")
+            .document(broadcastId)
+            .collection("rtcSignals")
+            .document(id)
+            .set(payload)
+            .addOnFailureListener { e ->
+                KamweflexLogger.warn("Failed sending rtcSignal ($kind)", e)
+            }
+    }
+
+    private fun deleteSignalDoc(broadcastId: String, signalId: String) {
+        firestore.collection("liveBroadcasts")
+            .document(broadcastId)
+            .collection("rtcSignals")
+            .document(signalId)
+            .delete()
+    }
+
+    private fun setRemoteVideoTrack(remoteUid: String, track: VideoTrack) {
+        track.setEnabled(true)
+        val current = _remoteVideoTracks.value.toMutableMap()
+        current[remoteUid] = track
+        _remoteVideoTracks.value = current
+    }
+
+    private fun removeRemoteVideoTrack(remoteUid: String) {
+        if (!_remoteVideoTracks.value.containsKey(remoteUid)) return
+        val current = _remoteVideoTracks.value.toMutableMap()
+        current.remove(remoteUid)
+        _remoteVideoTracks.value = current
+    }
+
+    private fun removePeer(remoteUid: String) {
+        val entry = peers.remove(remoteUid) ?: return
+        removeRemoteVideoTrack(remoteUid)
+        runCatching { entry.pc.close() }
+        runCatching { entry.pc.dispose() }
+    }
+
+    private fun clearAllPeers() {
+        val ids = peers.keys.toList()
+        ids.forEach { removePeer(it) }
+        _remoteVideoTracks.value = emptyMap()
+    }
+
+    private fun updateAggregateConnectionState() {
+        val entries = peers.values.toList()
+        _peerConnectionState.value = when {
+            activeBroadcastId == null -> "idle"
+            entries.any {
+                val ice = it.pc.iceConnectionState()
+                ice == PeerConnection.IceConnectionState.CONNECTED ||
+                    ice == PeerConnection.IceConnectionState.COMPLETED
+            } -> "connected"
+            entries.isNotEmpty() -> "connecting"
+            activeIsPublisher -> "hosting"
+            else -> "waiting"
+        }
+    }
+
+    private fun configureAudioRouting(active: Boolean) {
+        mainHandler.post {
+            runCatching {
+                val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return@runCatching
+                if (active) {
+                    if (previousAudioMode == null) {
+                        previousAudioMode = audioManager.mode
+                    }
+                    if (previousSpeakerphone == null) {
+                        @Suppress("DEPRECATION")
+                        previousSpeakerphone = audioManager.isSpeakerphoneOn
+                    }
+                    audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+                    @Suppress("DEPRECATION")
+                    audioManager.isSpeakerphoneOn = true
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                            .setAudioAttributes(
+                                AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                    .build()
+                            )
+                            .build()
+                        audioFocusRequest = req
+                        audioManager.requestAudioFocus(req)
+                    }
+                } else {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        audioFocusRequest?.let { req ->
+                            audioManager.abandonAudioFocusRequest(req)
+                        }
+                        audioFocusRequest = null
+                    }
+                    previousAudioMode?.let { mode ->
+                        audioManager.mode = mode
+                    }
+                    previousSpeakerphone?.let { sp ->
+                        @Suppress("DEPRECATION")
+                        audioManager.isSpeakerphoneOn = sp
+                    }
+                    previousAudioMode = null
+                    previousSpeakerphone = null
+                }
+            }
+        }
+    }
+
+    private fun teardownInternal() {
+        teardownLiveKitOnly()
+        val prevBroadcastId = activeBroadcastId
+        val prevSignalIds = createdSignalIds.toList()
+        createdSignalIds.clear()
+        handledSignalIds.clear()
+
+        signalListener?.remove()
+        signalListener = null
+
+        clearAllPeers()
+        releasePublisherCapturerOnly()
+        releasePublisherTracks()
+
+        if (prevBroadcastId != null && prevSignalIds.isNotEmpty()) {
+            prevSignalIds.takeLast(60).forEach { sigId ->
+                deleteSignalDoc(prevBroadcastId, sigId)
+            }
+        }
+
+        activeBroadcastId = null
+        activeUserId = null
+        activeIsPublisher = false
+        activeCameraEnabled = false
+        activeMicEnabled = false
+        activeBroadcasterUids = emptySet()
+        activeViewerUids = emptySet()
+        _remoteVideoTracks.value = emptyMap()
+        _localVideoTrack.value = null
+        _peerConnectionState.value = "idle"
+        configureAudioRouting(false)
+    }
+}

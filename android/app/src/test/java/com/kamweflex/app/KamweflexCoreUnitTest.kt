@@ -281,6 +281,13 @@ class KamweflexCoreUnitTest {
 
     @Test
     fun musicLiveStageChallengeAndRequestModels_preserveContracts() {
+        val broadcast = LiveBroadcastSession(
+            id = "live_music_1",
+            artistId = "artist_1",
+            status = "live"
+        )
+        assertEquals(1000, broadcast.maxStageGuests)
+
         val guest = LiveStageGuest(
             uid = "fan_1",
             broadcastId = "live_music_1",
@@ -296,6 +303,18 @@ class KamweflexCoreUnitTest {
         assertFalse(guest.micMuted)
         assertTrue(guest.cameraEnabled)
         assertEquals(15L, guest.cheersCount)
+
+        val eighthGuest = LiveStageGuest(
+            uid = "fan_8",
+            broadcastId = "live_music_1",
+            displayName = "Musa",
+            seatIndex = 8,
+            status = "on_stage",
+            micMuted = false,
+            cameraEnabled = true
+        )
+        assertEquals(8, eighthGuest.seatIndex)
+        assertEquals("on_stage", eighthGuest.status)
 
         val challenge = LiveMusicChallenge(
             id = "ch_1",
@@ -610,5 +629,53 @@ class KamweflexCoreUnitTest {
         } finally {
             KamweflexRuntimeConfig.updateMediaBaseUrl(originalMedia)
         }
+    }
+
+    @Test
+    fun liveKitTokenParser_validatesEnabledTokenAndUnconfiguredFallback() {
+        val enabledJson = """
+            {
+              "ok": true,
+              "enabled": true,
+              "url": "wss://kamweflex.livekit.cloud",
+              "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1MSJ9.sig",
+              "roomName": "kamweflex_live_bcast1",
+              "identity": "u1",
+              "canPublish": true,
+              "role": "host",
+              "expiresAtMs": 1800000000000
+            }
+        """.trimIndent()
+        val parsed = KamweflexApiClient.parseLiveKitTokenJson(enabledJson)
+        assertTrue(parsed.ok)
+        assertTrue(parsed.enabled)
+        assertEquals("wss://kamweflex.livekit.cloud", parsed.url)
+        assertEquals("kamweflex_live_bcast1", parsed.roomName)
+        assertEquals("u1", parsed.identity)
+        assertTrue(parsed.canPublish)
+        assertEquals("host", parsed.role)
+
+        val fallbackJson = """
+            {
+              "ok": true,
+              "enabled": false,
+              "provider": "livekit"
+            }
+        """.trimIndent()
+        val fallback = KamweflexApiClient.parseLiveKitTokenJson(fallbackJson)
+        assertTrue(fallback.ok)
+        assertFalse(fallback.enabled)
+        assertEquals("", fallback.token)
+
+        val missingUrlJson = """
+            {
+              "ok": true,
+              "enabled": true,
+              "url": "",
+              "token": "abc.def.ghi"
+            }
+        """.trimIndent()
+        val invalid = KamweflexApiClient.parseLiveKitTokenJson(missingUrlJson)
+        assertFalse(invalid.enabled)
     }
 }

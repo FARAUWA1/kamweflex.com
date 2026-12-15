@@ -10,4 +10,8 @@ android/.gradle/
 android/build/
 android/app/build/
 android/local.properties
+android-admin/.gradle/
+android-admin/build/
+android-admin/app/build/
+android-admin/local.properties
 *.jks

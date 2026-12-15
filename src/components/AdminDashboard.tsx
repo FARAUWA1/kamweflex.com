@@ -63,8 +63,11 @@ import { MUSIC_STYLES_LIST } from '../constants/seedData';
 import { extractItemEpochMs, usePlatform } from '../context/PlatformContext';
 import { resolveApiUrl } from '../utils/apiUrl';
 import {
+  AdminApkServerInfo,
   AndroidApkServerInfo,
+  downloadAdminOnlyApkDetailed,
   downloadAndroidApkFile,
+  fetchAdminApkInfo,
   fetchAndroidApkInfo,
   formatApkSizeMb,
   isExplicitExternalApkUrl,
@@ -233,7 +236,15 @@ const MASTER_CONTROL_META: Array<{
   },
 ];
 
-export const AdminDashboard: React.FC = () => {
+export interface AdminDashboardProps {
+  adminOnlyMode?: boolean;
+  onAdminSignOut?: () => void;
+}
+
+export const AdminDashboard: React.FC<AdminDashboardProps> = ({
+  adminOnlyMode = false,
+  onAdminSignOut,
+}) => {
   const {
     firebaseUser,
     authReady,
@@ -423,6 +434,9 @@ export const AdminDashboard: React.FC = () => {
   const [savingApkSettings, setSavingApkSettings] = useState(false);
   const [uploadingApkBinary, setUploadingApkBinary] = useState(false);
   const [liveApkInfo, setLiveApkInfo] = useState<AndroidApkServerInfo | null>(null);
+  const [liveAdminApkInfo, setLiveAdminApkInfo] = useState<AdminApkServerInfo | null>(null);
+  const [downloadingAdminApk, setDownloadingAdminApk] = useState(false);
+  const [uploadingAdminApkBinary, setUploadingAdminApkBinary] = useState(false);
 
   useEffect(() => {
     setApkUrlInput(masterControls.androidApkUrl || '/kamweflex.apk');
@@ -436,10 +450,44 @@ export const AdminDashboard: React.FC = () => {
         if (active && data) setLiveApkInfo(data);
       })
       .catch(() => undefined);
+    if (isAdmin) {
+      fetchAdminApkInfo(getFirebaseAuthHeaders)
+        .then((data) => {
+          if (active && data) setLiveAdminApkInfo(data);
+        })
+        .catch(() => undefined);
+    }
     return () => {
       active = false;
     };
-  }, []);
+  }, [isAdmin]);
+
+  const handleDownloadAdminOnlyApk = async () => {
+    if (!isAdmin || downloadingAdminApk) return;
+    setDownloadingAdminApk(true);
+    pushToast('Verifying administrator session & preparing Kamweflex-Admin.apk...', 'info');
+    try {
+      const result = await downloadAdminOnlyApkDetailed(getFirebaseAuthHeaders, 'Kamweflex-Admin.apk');
+      if (result.outcome === 'downloaded') {
+        pushToast('Downloading Kamweflex-Admin.apk (Admins Only)!', 'success');
+      } else if (result.outcome === 'unauthorized') {
+        pushToast(
+          result.message || 'Administrator verification required to download Kamweflex-Admin.apk.',
+          'error'
+        );
+      } else if (result.outcome === 'not_built') {
+        pushToast(
+          result.message ||
+            'Kamweflex-Admin.apk is waiting for GitHub Actions compilation (or upload .apk below in Master Controls).',
+          'warning'
+        );
+      } else {
+        pushToast(result.message || 'Could not download Kamweflex-Admin.apk right now.', 'error');
+      }
+    } finally {
+      setDownloadingAdminApk(false);
+    }
+  };
 
   // Artist Media Repair Approval Queue states (Review proposed files + optional KM Coin deduction)
   const [repairQueueView, setRepairQueueView] = useState<'pending' | 'history'>('pending');
@@ -1338,14 +1386,25 @@ export const AdminDashboard: React.FC = () => {
           <p className="text-xs sm:text-sm text-zinc-500">
             Your account does not have permission to view the Kamweflex Control Dashboard.
           </p>
-          <button
-            type="button"
-            onClick={() => setActivePage(ActivePageView.HOME)}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-extrabold cursor-pointer"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            <span>Return to Home Feed</span>
-          </button>
+          {adminOnlyMode ? (
+            <button
+              type="button"
+              onClick={() => onAdminSignOut?.()}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-extrabold cursor-pointer"
+            >
+              <Lock className="w-4 h-4" />
+              <span>Sign Out &amp; Switch Account</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setActivePage(ActivePageView.HOME)}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-extrabold cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Return to Home Feed</span>
+            </button>
+          )}
         </div>
       </div>
     );
@@ -1886,12 +1945,34 @@ export const AdminDashboard: React.FC = () => {
 
             <button
               type="button"
-              onClick={() => setActivePage(ActivePageView.HOME)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-extrabold shadow-lg shadow-orange-600/25 transition cursor-pointer"
+              onClick={() => void handleDownloadAdminOnlyApk()}
+              disabled={downloadingAdminApk}
+              title="Download Kamweflex Admin Android APK (Admins Only)"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1DB954]/15 hover:bg-[#1DB954]/25 border border-[#1DB954]/45 text-[#1DB954] text-xs font-extrabold transition cursor-pointer disabled:opacity-60"
             >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Back to Music</span>
+              <Download className={`w-3.5 h-3.5 ${downloadingAdminApk ? 'animate-bounce' : ''}`} />
+              <span>{downloadingAdminApk ? 'Preparing APK...' : 'Admin APK'}</span>
             </button>
+
+            {adminOnlyMode ? (
+              <button
+                type="button"
+                onClick={() => onAdminSignOut?.()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-zinc-800 hover:bg-red-600/90 border border-zinc-700 hover:border-red-500 text-white text-xs font-extrabold shadow-lg transition cursor-pointer"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                <span>Sign Out</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setActivePage(ActivePageView.HOME)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-extrabold shadow-lg shadow-orange-600/25 transition cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Back to Music</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -2284,7 +2365,10 @@ export const AdminDashboard: React.FC = () => {
                             {artistUser && (
                               <button
                                 type="button"
-                                onClick={() => openArtistDashboard(artistUser.uid)}
+                                onClick={() => {
+                                  if (adminOnlyMode) openEditUserModal(artistUser);
+                                  else openArtistDashboard(artistUser.uid);
+                                }}
                                 className="px-3 py-1.5 rounded-xl bg-zinc-200/80 dark:bg-zinc-800 hover:bg-zinc-300 dark:hover:bg-zinc-700 text-xs font-bold cursor-pointer"
                               >
                                 Inspect Artist
@@ -4765,6 +4849,103 @@ export const AdminDashboard: React.FC = () => {
             </div>
           </div>
 
+          {/* Dedicated Admin-Only Android App (Kamweflex Admin APK) Panel */}
+          <div className="kf-surface rounded-3xl p-5 sm:p-6 border border-orange-500/35 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base sm:text-lg font-extrabold flex items-center gap-2">
+                  <ShieldCheck className="w-5 h-5 text-orange-500" />
+                  <span>Kamweflex Admin App (APK — Admins Only)</span>
+                </h2>
+                <p className="text-xs text-zinc-500 mt-1">
+                  Isolated Android admin panel app (<code>com.kamweflex.admin</code>). Protected by Firebase Administrator authentication so listeners, artists, and public visitors cannot access or download it
+                  {liveAdminApkInfo?.available
+                    ? ` (Ready: v${liveAdminApkInfo.versionName || '1.0.0'}${
+                        formatApkSizeMb(liveAdminApkInfo.sizeBytes)
+                          ? ` • ${formatApkSizeMb(liveAdminApkInfo.sizeBytes)}`
+                          : ''
+                      }).`
+                    : ' (Push to GitHub Actions to compile Kamweflex-Admin.apk, or upload the compiled binary below).'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleDownloadAdminOnlyApk()}
+                disabled={downloadingAdminApk}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-extrabold shadow-lg shadow-orange-600/20 cursor-pointer disabled:opacity-60"
+              >
+                <Download className={`w-3.5 h-3.5 ${downloadingAdminApk ? 'animate-bounce' : ''}`} />
+                <span>{downloadingAdminApk ? 'Downloading Admin APK...' : 'Download Kamweflex-Admin.apk'}</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="p-3 rounded-2xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                  Admin-Authenticated Endpoint
+                </div>
+                <div className="mt-1 font-mono text-[11px] text-emerald-600 dark:text-emerald-400 break-all">
+                  {resolveApiUrl('/api/admin/android-admin-apk/download')}
+                </div>
+              </div>
+              <div className="p-3 rounded-2xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                  Build &amp; Access Status
+                </div>
+                <div className="mt-1 font-bold">
+                  {liveAdminApkInfo?.available
+                    ? `Verified Admin Package v${liveAdminApkInfo.versionName || '1.0.0'}`
+                    : 'Awaiting GitHub Build / Manual Admin Upload'}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <label className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-zinc-900 dark:bg-zinc-800 hover:bg-zinc-800 text-white text-xs font-extrabold cursor-pointer">
+                <Upload className="w-3.5 h-3.5" />
+                <span>
+                  {uploadingAdminApkBinary
+                    ? 'Uploading Admin APK...'
+                    : 'Upload Compiled Kamweflex-Admin.apk to Server'}
+                </span>
+                <input
+                  type="file"
+                  accept=".apk,application/vnd.android.package-archive"
+                  className="hidden"
+                  disabled={uploadingAdminApkBinary}
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    setUploadingAdminApkBinary(true);
+                    try {
+                      const headers = await getFirebaseAuthHeaders();
+                      const form = new FormData();
+                      form.append('apk', file);
+                      const resp = await fetch(resolveApiUrl('/api/admin/android-admin-apk/upload'), {
+                        method: 'POST',
+                        headers,
+                        body: form,
+                      });
+                      const json = await resp.json().catch(() => ({}));
+                      if (!resp.ok || !json.ok) {
+                        pushToast(json.error || 'Could not upload Admin APK binary.', 'error');
+                      } else {
+                        const refreshed = await fetchAdminApkInfo(getFirebaseAuthHeaders).catch(() => null);
+                        if (refreshed) setLiveAdminApkInfo(refreshed);
+                        pushToast('Uploaded Kamweflex-Admin.apk! Verified admins can now download it.', 'success');
+                      }
+                    } catch (err: any) {
+                      pushToast(err?.message || 'Admin APK upload failed.', 'error');
+                    } finally {
+                      setUploadingAdminApkBinary(false);
+                    }
+                  }}
+                />
+              </label>
+            </div>
+          </div>
+
           {/* Android & Web Push Notification Broadcast Studio (Event-Driven FCM + Service Worker) */}
           <form
             onSubmit={async (e) => {
@@ -6775,11 +6956,14 @@ export const AdminDashboard: React.FC = () => {
 
                     <button
                       type="button"
-                      onClick={() => openArtistDashboard(artist.uid)}
+                      onClick={() => {
+                        if (adminOnlyMode) openEditUserModal(artist);
+                        else openArtistDashboard(artist.uid);
+                      }}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-zinc-950 text-xs font-extrabold cursor-pointer"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
-                      <span>View Artist Dashboard</span>
+                      <span>{adminOnlyMode ? 'Manage Artist' : 'View Artist Dashboard'}</span>
                     </button>
 
                     <button
@@ -7951,11 +8135,14 @@ export const AdminDashboard: React.FC = () => {
 
                       <button
                         type="button"
-                        onClick={() => openArtistDashboard(u.uid)}
+                        onClick={() => {
+                          if (adminOnlyMode) openEditUserModal(u);
+                          else openArtistDashboard(u.uid);
+                        }}
                         className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-zinc-950 text-xs font-extrabold cursor-pointer"
                       >
                         <ExternalLink className="w-3.5 h-3.5" />
-                        <span>View Dashboard</span>
+                        <span>{adminOnlyMode ? 'Manage User' : 'View Dashboard'}</span>
                       </button>
 
                       <button

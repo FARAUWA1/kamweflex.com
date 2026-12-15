@@ -1,6 +1,12 @@
 name: Deploy KamweFlex Cloudflare API Worker
 
 on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - "src/worker/**"
+      - "wrangler.toml"
+      - ".github/workflows/cloudflare-worker-deploy.yml"
   workflow_dispatch:
 
 permissions:

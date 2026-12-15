@@ -21,6 +21,12 @@ function stripApkFromHostingDistPlugin(): Plugin {
     name: 'strip-apk-from-hosting-dist',
     closeBundle() {
       scrubDir(outDir);
+      if (fs.existsSync(outDir)) {
+        fs.writeFileSync(
+          path.join(outDir, 'admin-panel-manifest.json'),
+          JSON.stringify({adminOnly: true, entry: '/admin-panel.html'}, null, 2) + '\n',
+        );
+      }
     },
   };
 }
@@ -41,6 +47,10 @@ export default defineConfig({
       assetsInlineLimit: 4096,
       chunkSizeWarningLimit: 900,
       rolldownOptions: {
+        input: {
+          main: path.resolve(import.meta.dirname, 'index.html'),
+          admin: path.resolve(import.meta.dirname, 'admin-panel.html'),
+        },
         output: {
           codeSplitting: {
             groups: [
