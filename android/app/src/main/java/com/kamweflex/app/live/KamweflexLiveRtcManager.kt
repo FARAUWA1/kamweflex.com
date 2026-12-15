@@ -345,14 +345,19 @@ class KamweflexLiveRtcManager(
                                     _liveKitRemoteVideoTracks.value = next
                                 }
                             }
-                            is RoomEvent.LocalTrackPublished -> {
-                                val track = event.publication.track
-                                if (track is LiveKitVideoTrack) {
-                                    _liveKitLocalVideoTrack.value = track
+                            is RoomEvent.TrackPublished -> {
+                                if (event.participant.identity == room.localParticipant.identity) {
+                                    val track = event.publication.track
+                                    if (track is LiveKitVideoTrack) {
+                                        _liveKitLocalVideoTrack.value = track
+                                    }
                                 }
                             }
-                            is RoomEvent.LocalTrackUnpublished -> {
-                                if (event.publication.track is LiveKitVideoTrack) {
+                            is RoomEvent.TrackUnpublished -> {
+                                if (event.participant.identity == room.localParticipant.identity &&
+                                    (event.publication.track is LiveKitVideoTrack ||
+                                        event.publication.kind == LiveKitTrack.Kind.VIDEO)
+                                ) {
                                     _liveKitLocalVideoTrack.value = null
                                 }
                             }
