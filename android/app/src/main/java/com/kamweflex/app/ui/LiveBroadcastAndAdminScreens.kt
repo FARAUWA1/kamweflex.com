@@ -3128,7 +3128,12 @@ fun LiveTvScreen(
                             Button(
                                 enabled = !goLiveSubmitting,
                                 onClick = {
-                                    if (myRecentShow.mode != "audio" && !mediaPermissions.hasCamera) mediaPermissions.requestPermissions()
+                                    // Resume only after camera permission has been granted; the
+                                    // permission result arrives asynchronously after this click.
+                                    if (myRecentShow.mode != "audio" && !mediaPermissions.hasCamera) {
+                                        mediaPermissions.requestPermissions()
+                                        return@Button
+                                    }
                                     goLiveSubmitting = true
                                     userExitedStage = false
                                     vm.resumeNativeLiveBroadcast(myRecentShow) { resumed ->
