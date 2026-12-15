@@ -17,6 +17,8 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // LiveKit's transitive audio-switch dependency is published through JitPack.
+        maven { url = uri("https://jitpack.io") }
     }
 }
 
