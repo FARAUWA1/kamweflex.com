@@ -1,14 +1,14 @@
 {
   "versionName": "2.5.6",
-  "versionCode": 291,
+  "versionCode": 294,
   "binaryBuildPending": false,
-  "builtAtUtc": "2026-12-15T19:48:59.682Z",
+  "builtAtUtc": "2026-12-15T20:19:27.998Z",
   "binaryIntegrity": {
     "fileName": "Kamweflex-v2.5.6-signed.apk",
     "compiledVersionName": "2.5.6",
-    "compiledVersionCode": 291,
-    "sizeBytes": 98339449,
-    "sha256": "f5bb13442141d0a94663bf5dcdf463ebdb24f71ff66f79e2f939b14e9a5a6397"
+    "compiledVersionCode": 294,
+    "sizeBytes": 98355833,
+    "sha256": "2cb9d95a585a58cf4b67336310f512d2d87fcf6d8da2ef65121273deb2cd70ca"
   },
   "apkLocations": {
     "githubLatestRelease": "https://github.com/FARAUWA1/kamweflex.com/releases/latest/download/Kamweflex-Android.apk"
