@@ -590,6 +590,12 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         _guestUseFrontCamera.value = !_guestUseFrontCamera.value
     }
 
+    fun onAppForegrounded() {
+        // Re-check permission state and explicitly ask the RTC manager to reacquire capture.
+        notifyLiveMediaPermissionsChanged()
+        liveRtcManager.onAppForegrounded()
+    }
+
     fun notifyLiveMediaPermissionsChanged() {
         _rtcMediaSyncTick.value += 1L
     }
@@ -603,14 +609,32 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         onDone: (Boolean, String?) -> Unit
     ) {
         viewModelScope.launch {
-            val res = repository.startNativeLiveBroadcast(title, category, description, mode, cameraFacing)
-            if (res.isSuccess) {
-                val session = res.getOrNull()!!
-                joinLiveBroadcast(session.id)
-                pushToast("Live broadcast started!", ToastTone.SUCCESS)
-                onDone(true, null)
-            } else {
-                val msg = KamweflexFirebase.sanitizeErrorMessage(res.exceptionOrNull()?.message, "Could not start live room.")
+            try {
+                val res = repository.startNativeLiveBroadcast(title, category, description, mode, cameraFacing)
+                if (res.isSuccess) {
+                    val session = res.getOrNull()
+                    if (session == null) {
+                        val msg = "The live room was created but its session details were missing. Please refresh and try again."
+                        pushToast(msg, ToastTone.ERROR)
+                        onDone(false, msg)
+                        return@launch
+                    }
+                    joinLiveBroadcast(session.id)
+                    pushToast("Live broadcast started!", ToastTone.SUCCESS)
+                    onDone(true, null)
+                } else {
+                    val msg = KamweflexFirebase.sanitizeErrorMessage(
+                        res.exceptionOrNull()?.message,
+                        "Could not start live room."
+                    )
+                    pushToast(msg, ToastTone.ERROR)
+                    onDone(false, msg)
+                }
+            } catch (error: Exception) {
+                val msg = KamweflexFirebase.sanitizeErrorMessage(
+                    error.message,
+                    "Could not start live room. Please try again."
+                )
                 pushToast(msg, ToastTone.ERROR)
                 onDone(false, msg)
             }
@@ -637,16 +661,27 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun resumeNativeLiveBroadcast(broadcast: LiveBroadcastSession, onDone: (Boolean) -> Unit = {}) {
         viewModelScope.launch {
-            val res = repository.resumeNativeLiveBroadcast(broadcast)
-            if (res.isSuccess) {
-                joinLiveBroadcast(broadcast.id)
-                pushToast("Your previous live session has resumed.", ToastTone.SUCCESS)
-                onDone(true)
-            } else {
+            try {
+                val res = repository.resumeNativeLiveBroadcast(broadcast)
+                if (res.isSuccess) {
+                    joinLiveBroadcast(broadcast.id)
+                    pushToast("Your previous live session has resumed.", ToastTone.SUCCESS)
+                    onDone(true)
+                } else {
+                    pushToast(
+                        KamweflexFirebase.sanitizeErrorMessage(
+                            res.exceptionOrNull()?.message,
+                            "Could not resume this live session."
+                        ),
+                        ToastTone.ERROR
+                    )
+                    onDone(false)
+                }
+            } catch (error: Exception) {
                 pushToast(
                     KamweflexFirebase.sanitizeErrorMessage(
-                        res.exceptionOrNull()?.message,
-                        "Could not resume this live session."
+                        error.message,
+                        "Could not resume this live session. Please try again."
                     ),
                     ToastTone.ERROR
                 )

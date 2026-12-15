@@ -502,6 +502,67 @@ class KamweflexLiveRtcManager(
         }
     }
 
+    /** Reacquire camera resources when Android returns the app to the foreground. */
+    fun onAppForegrounded() {
+        executor.execute {
+            val broadcastId = activeBroadcastId ?: return@execute
+            val uid = activeUserId ?: return@execute
+            if (!activeIsPublisher) return@execute
+
+            if (lkModeActive) {
+                val room = lkActiveRoom ?: return@execute
+                val epoch = sessionEpoch
+                lkMediaSyncJob?.cancel()
+                lkMediaSyncJob = lkScope.launch {
+                    lkMediaMutex.withLock {
+                        if (sessionEpoch != epoch || lkActiveRoom !== room) return@withLock
+                        // Force a fresh camera capture; setCameraEnabled(true) alone may be a no-op
+                        // if Android interrupted the existing capturer while the app was backgrounded.
+                        runCatching { room.localParticipant.setCameraEnabled(false) }
+                            .onFailure { KamweflexLogger.warn("LiveKit foreground camera release notice", it) }
+                        lkAppliedCameraEnabled = false
+                        _liveKitLocalVideoTrack.value = null
+                        val wantCam = activeCameraEnabled && hasCameraPermission() && lkCanPublish
+                        if (wantCam && sessionEpoch == epoch && lkActiveRoom === room) {
+                            runCatching {
+                                room.localParticipant.setCameraEnabled(true)
+                                val track = room.localParticipant
+                                    .getTrackPublication(LiveKitTrack.Source.CAMERA)
+                                    ?.track as? LocalVideoTrack
+                                _liveKitLocalVideoTrack.value = track
+                                lkAppliedCameraEnabled = true
+                                if (track != null && !activeUseFrontCamera) {
+                                    track.switchCamera(position = CameraPosition.BACK)
+                                }
+                                lkAppliedFrontCamera = activeUseFrontCamera
+                            }.onFailure { err ->
+                                KamweflexLogger.warn("LiveKit foreground camera restart failed", err)
+                                mainHandler.post {
+                                    _peerConnectionState.value = "camera-retry-needed"
+                                }
+                            }
+                        }
+                        runCatching {
+                            room.localParticipant.setMicrophoneEnabled(activeMicEnabled && hasAudioPermission() && lkCanPublish)
+                        }.onFailure { KamweflexLogger.warn("LiveKit foreground microphone sync notice", it) }
+                    }
+                }
+                return@execute
+            }
+
+            if (activeBroadcastId != broadcastId || activeUserId != uid) return@execute
+            // Recreate the capturer instead of trusting a CameraX/WebRTC capturer that may have
+            // been stopped by Android while another app was in the foreground.
+            releasePublisherCapturerOnly()
+            updateLocalPublisherMedia(
+                wantCamera = activeCameraEnabled,
+                wantMic = activeMicEnabled,
+                wantFront = activeUseFrontCamera
+            )
+            reconcilePeers(broadcastId, uid)
+        }
+    }
+
     fun leaveSession() {
         executor.execute {
             runCatching { teardownInternal() }

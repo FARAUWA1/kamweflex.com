@@ -215,7 +215,6 @@ fun LiveTvScreen(
 
     var categoryTab by remember { mutableStateOf("For You") }
     var commentDraft by remember { mutableStateOf("") }
-    var commentSending by remember { mutableStateOf(false) }
     var showGiftDrawer by remember { mutableStateOf(false) }
     var selectedGiftCategory by remember { mutableStateOf("All") }
     var selectedGiftRecipientUid by remember(selectedBroadcastId) { mutableStateOf("") }
@@ -1458,20 +1457,19 @@ fun LiveTvScreen(
 
                     // Bottom Sleek Comment Pill Bar
                     val submitComment: () -> Unit = submit@{
-                        if (commentSending) return@submit
                         val txt = commentDraft.trim()
                         if (txt.isEmpty()) return@submit
                         if (vm.currentUser.value == null) {
                             vm.openAuthModal(true)
                             return@submit
                         }
-                        commentSending = true
+
+                        // Clear the composer immediately and send in the background so the
+                        // send button never blocks on a spinner while the network responds.
+                        commentDraft = ""
                         scope.launch {
                             val res = vm.repository.sendLiveComment(room, txt)
-                            commentSending = false
-                            if (res.isSuccess) {
-                                commentDraft = ""
-                            } else {
+                            if (res.isFailure) {
                                 vm.pushToast(
                                     KamweflexFirebase.sanitizeErrorMessage(
                                         res.exceptionOrNull()?.message,
@@ -1509,7 +1507,10 @@ fun LiveTvScreen(
                         if (!isHost && myGuest == null) {
                             IconButton(
                                 onClick = {
-                                    mediaPermissions.requestPermissions()
+                                    if (!mediaPermissions.hasCamera || !mediaPermissions.hasAudio) {
+                                        mediaPermissions.requestPermissions()
+                                        return@IconButton
+                                    }
                                     vm.requestToJoinStage(room.id)
                                 },
                                 modifier = Modifier.size(36.dp)
@@ -1525,29 +1526,21 @@ fun LiveTvScreen(
                         }
                         IconButton(
                             onClick = { submitComment() },
-                            enabled = commentDraft.isNotBlank() && !commentSending,
+                            enabled = commentDraft.isNotBlank(),
                             modifier = Modifier
                                 .size(42.dp)
                                 .clip(CircleShape)
                                 .background(
-                                    if (commentDraft.isNotBlank() && !commentSending) palette.primaryAccent
+                                    if (commentDraft.isNotBlank()) palette.primaryAccent
                                     else Color(0x33FFFFFF)
                                 )
                         ) {
-                            if (commentSending) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    color = Color.White,
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                Icon(
-                                    Icons.AutoMirrored.Filled.Send,
-                                    contentDescription = "Send",
-                                    tint = if (commentDraft.isNotBlank()) Color.Black else Color.White,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
+                            Icon(
+                                Icons.AutoMirrored.Filled.Send,
+                                contentDescription = "Send",
+                                tint = if (commentDraft.isNotBlank()) Color.Black else Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
                 }
@@ -1791,7 +1784,10 @@ fun LiveTvScreen(
                             if (myGuest?.status == "invited") {
                                 Button(
                                     onClick = {
-                                        mediaPermissions.requestPermissions()
+                                        if (!mediaPermissions.hasCamera || !mediaPermissions.hasAudio) {
+                                            mediaPermissions.requestPermissions()
+                                            return@Button
+                                        }
                                         vm.acceptStageInvite(activeRoom.id, currentUid)
                                         showStageBoardSheet = false
                                     },
@@ -1811,7 +1807,10 @@ fun LiveTvScreen(
                                 Button(
                                     enabled = myGuest?.status != "requested",
                                     onClick = {
-                                        mediaPermissions.requestPermissions()
+                                        if (!mediaPermissions.hasCamera || !mediaPermissions.hasAudio) {
+                                            mediaPermissions.requestPermissions()
+                                            return@Button
+                                        }
                                         vm.requestToJoinStage(activeRoom.id)
                                     },
                                     colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
@@ -3072,8 +3071,12 @@ fun LiveTvScreen(
                         Button(
                             enabled = !goLiveSubmitting,
                             onClick = {
+                                // Do not start a video broadcast until Android has granted camera
+                                // permission. Permission prompts are asynchronous; starting the
+                                // broadcast in the same click can leave the camera uninitialized.
                                 if (goLiveMode == "video" && !mediaPermissions.hasCamera) {
                                     mediaPermissions.requestPermissions()
+                                    return@Button
                                 }
                                 goLiveSubmitting = true
                                 userExitedStage = false
@@ -3124,7 +3127,12 @@ fun LiveTvScreen(
                             Button(
                                 enabled = !goLiveSubmitting,
                                 onClick = {
-                                    if (myRecentShow.mode != "audio" && !mediaPermissions.hasCamera) mediaPermissions.requestPermissions()
+                                    // Resume only after camera permission has been granted; the
+                                    // permission result arrives asynchronously after this click.
+                                    if (myRecentShow.mode != "audio" && !mediaPermissions.hasCamera) {
+                                        mediaPermissions.requestPermissions()
+                                        return@Button
+                                    }
                                     goLiveSubmitting = true
                                     userExitedStage = false
                                     vm.resumeNativeLiveBroadcast(myRecentShow) { resumed ->
