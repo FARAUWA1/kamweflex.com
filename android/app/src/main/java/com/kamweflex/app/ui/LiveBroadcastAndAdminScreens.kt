@@ -215,7 +215,6 @@ fun LiveTvScreen(
 
     var categoryTab by remember { mutableStateOf("For You") }
     var commentDraft by remember { mutableStateOf("") }
-    var commentSending by remember { mutableStateOf(false) }
     var showGiftDrawer by remember { mutableStateOf(false) }
     var selectedGiftCategory by remember { mutableStateOf("All") }
     var selectedGiftRecipientUid by remember(selectedBroadcastId) { mutableStateOf("") }
