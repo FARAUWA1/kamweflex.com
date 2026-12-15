@@ -3072,8 +3072,12 @@ fun LiveTvScreen(
                         Button(
                             enabled = !goLiveSubmitting,
                             onClick = {
+                                // Do not start a video broadcast until Android has granted camera
+                                // permission. Permission prompts are asynchronous; starting the
+                                // broadcast in the same click can leave the camera uninitialized.
                                 if (goLiveMode == "video" && !mediaPermissions.hasCamera) {
                                     mediaPermissions.requestPermissions()
+                                    return@Button
                                 }
                                 goLiveSubmitting = true
                                 userExitedStage = false
