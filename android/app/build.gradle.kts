@@ -54,6 +54,11 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
+        // Ship only Android phone ABIs. Dropping x86 emulator libraries reduces the
+        // install APK size while retaining both 64-bit and 32-bit ARM phone support.
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
         buildConfigField("String", "KAMWEFLEX_API_URL", "\"$kamweflexApiUrl\"")
         buildConfigField("String", "KAMWEFLEX_MEDIA_BASE_URL", "\"$kamweflexMediaBaseUrl\"")
         buildConfigField("String", "FIREBASE_PROJECT_ID", "\"${cfgStr("projectId", "kamweflex-bf4ae")}\"")
