@@ -373,6 +373,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     override fun onCleared() {
+        liveRtcManager.leaveSession()
         repository.stop()
         realtimeSync.stop()
         super.onCleared()
@@ -2094,8 +2095,4 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    override fun onCleared() {
-        liveRtcManager.leaveSession()
-        super.onCleared()
-    }
 }
