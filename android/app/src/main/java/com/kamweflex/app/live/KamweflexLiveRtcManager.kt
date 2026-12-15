@@ -24,6 +24,7 @@ import io.livekit.android.room.Room as LiveKitRoom
 import io.livekit.android.room.track.CameraPosition
 import io.livekit.android.room.track.LocalVideoTrack
 import io.livekit.android.room.track.LocalVideoTrackOptions
+import io.livekit.android.room.track.VideoPreset43
 import io.livekit.android.room.track.Track as LiveKitTrack
 import io.livekit.android.room.track.VideoTrack as LiveKitVideoTrack
 import kotlinx.coroutines.CoroutineScope
@@ -309,7 +310,13 @@ class KamweflexLiveRtcManager(
                         adaptiveStream = true,
                         dynacast = true,
                         videoTrackCaptureDefaults = LocalVideoTrackOptions(
-                            position = if (initFacingFront) CameraPosition.FRONT else CameraPosition.BACK
+                            position = if (initFacingFront) CameraPosition.FRONT else CameraPosition.BACK,
+                            // Capture the camera's wider 4:3 sensor field and avoid LiveKit's
+                            // default center-crop into 16:9, which makes faces look too close.
+                            // The portrait UI remains unchanged; renderers fit the full frame.
+                            captureParams = VideoPreset43.H720.capture.copy(
+                                adaptOutputToDimensions = false
+                            )
                         )
                     )
                 )
@@ -633,7 +640,9 @@ class KamweflexLiveRtcManager(
         surfaceTextureHelper = texHelper
         cameraCapturer = capturer
         capturer.initialize(texHelper, appContext, vSource.capturerObserver)
-        capturer.startCapture(720, 1280, 24)
+        // Request a wider 3:4 portrait sensor frame instead of 9:16 capture,
+        // which can force center-cropping and make the host appear zoomed in.
+        capturer.startCapture(720, 960, 24)
         capturerRunning = true
         capturerFront = enumerator.isFrontFacing(chosenDevice)
     }
