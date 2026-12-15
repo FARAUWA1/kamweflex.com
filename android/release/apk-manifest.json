@@ -1,93 +1,16 @@
 {
-  "appName": "Kamweflex",
-  "applicationId": "com.kamweflex.app",
-  "versionName": "2.5.1",
-  "versionCode": 283,
-  "minSdk": 24,
-  "targetSdk": 35,
-  "compileSdk": 35,
-  "architecture": "pure-kotlin-jetpack-compose-media3-exoplayer-no-webview",
-  "apiBaseUrl": "https://kamweflex-backend.kamweflex.workers.dev",
-  "firebase": {
-    "configFile": "firebase-applet-config.json",
-    "projectId": "kamweflex-bf4ae",
-    "firestoreDatabaseId": "ai-studio-kamweflex-3a1b0c5d-6a53-4e4c-9e4b-8a971949c167",
-    "storageBucket": "kamweflex-bf4ae.firebasestorage.app"
+  "versionName": "2.5.6",
+  "versionCode": 285,
+  "binaryBuildPending": false,
+  "builtAtUtc": "2026-12-15T17:59:51.389Z",
+  "binaryIntegrity": {
+    "fileName": "Kamweflex-v2.5.6-debug.apk",
+    "compiledVersionName": "2.5.6",
+    "compiledVersionCode": 285,
+    "sizeBytes": 122346698,
+    "sha256": "58a7eff90c3ddb092e7a42fba8114af70e7b344027d8ee7db19e71597e9cc236"
   },
   "apkLocations": {
-    "websitePublicDownload": "public/kamweflex.apk",
-    "cloudflareApkInfo": "public/apk-info.json",
-    "aiLocatorRelease": "android/release/Kamweflex-v2.5.3-signed.apk",
-    "previousSignedRelease": "android/release/Kamweflex-v2.5.0-signed.apk",
-    "gradleReleaseOutput": "android/app/build/outputs/apk/release/app-release.apk",
-    "webEndpoints": [
-      "/kamweflex.apk",
-      "/apk-info.json",
-      "/api/android-apk/download",
-      "/api/android-apk/info"
-    ],
     "githubLatestRelease": "https://github.com/FARAUWA1/kamweflex.com/releases/latest/download/Kamweflex-Android.apk"
-  },
-  "binaryBuildPending": false,
-  "binaryIntegrity": {
-    "fileName": "Kamweflex-v2.5.1-debug.apk",
-    "compiledVersionName": "2.5.1",
-    "compiledVersionCode": 283,
-    "sizeBytes": 122346698,
-    "sha256": "af56abde54106fdb74c45715b7d8780b5974f1ce4f0cc536bc4e7aca03c6a027",
-    "zipAligned": true,
-    "r8Minified": true,
-    "resourceShrinking": true,
-    "signatureSchemes": {
-      "v2": true,
-      "v3": true
-    },
-    "signingCertificate": {
-      "dn": "CN=Kamweflex, OU=Mobile Engineering, O=Kamweflex, L=Lagos, ST=Lagos, C=NG",
-      "algorithm": "RSA-2048 (SHA256withRSA)",
-      "certSha256": "65ad57d5aec36a8b8ce5d6bc5d9a744b9713affd7339e69d37371a951770c780",
-      "publicKeySha256": "3f3243d8479604133021ceeb019cd9a56c382984976a04c968c308f262586395"
-    }
-  },
-  "editableSourceEntryPoints": {
-    "manifest": "android/app/src/main/AndroidManifest.xml",
-    "gradleApp": "android/app/build.gradle.kts",
-    "proguard": "android/app/proguard-rules.pro",
-    "designSystem": "DESIGN_SYSTEM.md",
-    "aiHandoff": "CHATGPT_DESIGN_HANDOFF.md",
-    "kotlinCore": [
-      "android/app/src/main/java/com/kamweflex/app/KamweflexApp.kt",
-      "android/app/src/main/java/com/kamweflex/app/MainActivity.kt",
-      "android/app/src/main/java/com/kamweflex/app/KamweflexFirebase.kt",
-      "android/app/src/main/java/com/kamweflex/app/KamweflexModels.kt",
-      "android/app/src/main/java/com/kamweflex/app/KamweflexApiClient.kt",
-      "android/app/src/main/java/com/kamweflex/app/KamweflexRepository.kt",
-      "android/app/src/main/java/com/kamweflex/app/KamweflexViewModel.kt",
-      "android/app/src/main/java/com/kamweflex/app/KamweflexPaymentEngine.kt",
-      "android/app/src/main/java/com/kamweflex/app/KamweflexPlaybackBus.kt",
-      "android/app/src/main/java/com/kamweflex/app/KamweflexPlaybackService.kt",
-      "android/app/src/main/java/com/kamweflex/app/KamweflexMediaCache.kt",
-      "android/app/src/main/java/com/kamweflex/app/KamweflexMediaVault.kt",
-      "android/app/src/main/java/com/kamweflex/app/KamweflexRealtimeSync.kt",
-      "android/app/src/main/java/com/kamweflex/app/KamweflexFirebaseMessagingService.kt",
-      "android/app/src/main/java/com/kamweflex/app/KamweflexAppUpdater.kt",
-      "android/app/src/main/java/com/kamweflex/app/KamweflexUpdateWorker.kt"
-    ],
-    "composeScreens": [
-      "android/app/src/main/java/com/kamweflex/app/ui/KamweflexTheme.kt",
-      "android/app/src/main/java/com/kamweflex/app/ui/KamweflexAppRoot.kt",
-      "android/app/src/main/java/com/kamweflex/app/ui/KamweflexCommonUi.kt",
-      "android/app/src/main/java/com/kamweflex/app/ui/HomeAndBrowseScreens.kt",
-      "android/app/src/main/java/com/kamweflex/app/ui/MediaAndArtistScreens.kt",
-      "android/app/src/main/java/com/kamweflex/app/ui/ArtistStudioScreen.kt",
-      "android/app/src/main/java/com/kamweflex/app/ui/KamweflexPlayerCompose.kt",
-      "android/app/src/main/java/com/kamweflex/app/ui/LiveBroadcastAndAdminScreens.kt",
-      "android/app/src/main/java/com/kamweflex/app/ui/LiveStageCameraComponents.kt",
-      "android/app/src/main/java/com/kamweflex/app/ui/ProfileAndAuthScreens.kt"
-    ],
-    "unitTests": [
-      "android/app/src/test/java/com/kamweflex/app/KamweflexCoreUnitTest.kt"
-    ]
-  },
-  "builtAtUtc": "2026-12-15T17:59:47.723Z"
-}\n
+  }
+}
