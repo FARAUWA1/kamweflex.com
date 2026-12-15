@@ -101,8 +101,6 @@ jobs:
 
       - name: Update APK download manifest without committing the binary
         if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
-        env:
-          BUILT_SIGNED_RELEASE: ${{ env.BUILT_SIGNED_RELEASE }}
         run: |
           set -euo pipefail
           BRANCH_NAME="${GITHUB_REF_NAME:-main}"
