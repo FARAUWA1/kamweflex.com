@@ -997,6 +997,33 @@ object KamweflexMediaVault {
         override fun intercept(chain: Interceptor.Chain): Response {
             val request = chain.request()
             val rawUrl = request.url.toString()
+            val storageRoutePrefix = "/api/firebase-storage/"
+            val encodedPath = request.url.encodedPath
+            if (encodedPath.startsWith(storageRoutePrefix)) {
+                val storagePath = android.net.Uri.decode(encodedPath.removePrefix(storageRoutePrefix))
+                    .trim().trimStart('/')
+                if (storagePath.isNotBlank()) {
+                    val downloadUrl = runCatching {
+                        runBlocking {
+                            withTimeoutOrNull(8_000L) {
+                                KamweflexFirebase.storage.reference.child(storagePath).downloadUrl.await().toString()
+                            }
+                        }
+                    }.getOrNull()
+                    if (!downloadUrl.isNullOrBlank()) {
+                        return chain.proceed(request.newBuilder().url(downloadUrl).build())
+                    }
+                    android.util.Log.w("KamweflexVault", "Could not resolve Firebase Storage path for media playback.")
+                }
+                return Response.Builder()
+                    .request(request)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(404)
+                    .message("Firebase Storage media not available")
+                    .body(ByteArray(0).toResponseBody(null))
+                    .build()
+            }
+
             val vaultId = extractVaultMediaId(rawUrl, null)
                 ?: return chain.proceed(request)
 
