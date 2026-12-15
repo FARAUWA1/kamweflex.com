@@ -12233,9 +12233,9 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const msgId = sanitizeId(`sgift_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
       const giftNaira = coinsToNaira(cleanCoins, coinEconomy.nairaPerCoin);
       const giftNairaLabel = formatNairaFromCoins(cleanCoins, coinEconomy.nairaPerCoin);
-      const commissionPct = targetBroadcastId
-        ? Math.min(50, Math.max(0, Number(coinEconomy.liveGiftCommissionPercent ?? 10)))
-        : 0;
+      // Live gifts always use the requested fixed 10% platform commission.
+      // Do not trust a stale previously saved economy setting for this transfer.
+      const commissionPct = targetBroadcastId ? 10 : 0;
       const commissionCoins = Number(((cleanCoins * commissionPct) / 100).toFixed(2));
       const netCreatorCoins = Math.max(0, Number((cleanCoins - commissionCoins).toFixed(2)));
       const resolvedSvgKey = giftItem?.svgKey || resolveGiftVisualKey(giftItem?.id, giftItem?.name);
