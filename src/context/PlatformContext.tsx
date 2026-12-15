@@ -12234,36 +12234,29 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const giftNaira = coinsToNaira(cleanCoins, coinEconomy.nairaPerCoin);
       const giftNairaLabel = formatNairaFromCoins(cleanCoins, coinEconomy.nairaPerCoin);
       const commissionPct = targetBroadcastId
-        ? Math.min(50, Math.max(0, Number(coinEconomy.liveGiftCommissionPercent ?? 15)))
+        ? Math.min(50, Math.max(0, Number(coinEconomy.liveGiftCommissionPercent ?? 10)))
         : 0;
       const commissionCoins = Number(((cleanCoins * commissionPct) / 100).toFixed(2));
       const netCreatorCoins = Math.max(0, Number((cleanCoins - commissionCoins).toFixed(2)));
       const resolvedSvgKey = giftItem?.svgKey || resolveGiftVisualKey(giftItem?.id, giftItem?.name);
 
       try {
-        try {
-          const authHdrs = await getFirebaseAuthHeaders();
-          const valRes = await fetch(resolveApiUrl('/api/live-rooms/gifts/validate'), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', ...authHdrs },
-            body: JSON.stringify({
-              idempotencyKey,
-              recipientUid,
-              giftId: giftItem?.id,
-              coins: cleanCoins,
-              broadcastId: targetBroadcastId || undefined,
-              commissionPercent: commissionPct,
-            }),
-          });
-          if (!valRes.ok) {
-            const valErr = await valRes.json().catch(() => ({}));
-            throw new Error(String(valErr.error || 'GIFT_VALIDATION_FAILED'));
-          }
-        } catch (vErr) {
-          const msg = vErr instanceof Error ? vErr.message : '';
-          if (msg === 'Duplicate gift request blocked.' || msg === 'GIFT_VALIDATION_FAILED') {
-            throw vErr;
-          }
+        const authHdrs = await getFirebaseAuthHeaders();
+        const valRes = await fetch(resolveApiUrl('/api/live-rooms/gifts/validate'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHdrs },
+          body: JSON.stringify({
+            idempotencyKey,
+            recipientUid,
+            giftId: giftItem?.id,
+            coins: cleanCoins,
+            broadcastId: targetBroadcastId || undefined,
+            commissionPercent: commissionPct,
+          }),
+        });
+        if (!valRes.ok) {
+          const valErr = await valRes.json().catch(() => ({}));
+          throw new Error(String(valErr.error || 'GIFT_VALIDATION_FAILED'));
         }
 
         let nextSenderBalance = currentProfile.kmCoins;
@@ -12768,7 +12761,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                     Number(snap.totalGiftsCoins || 1)) *
                     100
                 )
-              : Number(coinEconomy?.liveGiftCommissionPercent ?? 15),
+              : Number(coinEconomy?.liveGiftCommissionPercent ?? 10),
           endedAtMs: Date.now(),
         });
       }
@@ -17670,7 +17663,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         videoDownloadArtistShareCoins: Math.max(0, Number(next.videoDownloadArtistShareCoins ?? 60)),
         minWithdrawalCoins: Math.max(1, Number(next.minWithdrawalCoins ?? 100)),
         minSyncGiftCoins: Math.max(1, Number(next.minSyncGiftCoins ?? 1)),
-        liveGiftCommissionPercent: Math.min(50, Math.max(0, Number(next.liveGiftCommissionPercent ?? 15))),
+        liveGiftCommissionPercent: Math.min(50, Math.max(0, Number(next.liveGiftCommissionPercent ?? 10))),
       };
       if (sanitized.premiumStreamArtistShareCoins > sanitized.premiumStreamTotalCoins) {
         sanitized.premiumStreamArtistShareCoins = sanitized.premiumStreamTotalCoins;
