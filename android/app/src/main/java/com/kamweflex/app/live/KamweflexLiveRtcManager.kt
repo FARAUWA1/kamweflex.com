@@ -313,9 +313,12 @@ class KamweflexLiveRtcManager(
                         dynacast = true,
                         videoTrackCaptureDefaults = LocalVideoTrackOptions(
                             position = if (initFacingFront) CameraPosition.FRONT else CameraPosition.BACK,
-                            // Capture the camera's wider 4:3 sensor field and avoid LiveKit's
-                            // default center-crop into 16:9, which makes faces look too close.
-                            // The portrait UI remains unchanged; renderers fit the full frame.
+                            // Explicitly request the widest physical camera lens exposed by Android
+                            // for this facing. This prevents LiveKit from silently picking a tighter
+                            // default lens on multi-camera phones.
+                            deviceId = widestCameraId(initFacingFront),
+                            // Keep a 4:3 capture and disable output adaptation so LiveKit does not
+                            // center-crop the source into a tighter 16:9 frame.
                             captureParams = VideoPreset43.H720.capture.copy(
                                 adaptOutputToDimensions = false
                             )
@@ -534,7 +537,7 @@ class KamweflexLiveRtcManager(
                                 _liveKitLocalVideoTrack.value = track
                                 lkAppliedCameraEnabled = true
                                 if (track != null && !activeUseFrontCamera) {
-                                    track.switchCamera(position = CameraPosition.BACK)
+                                    track.switchCamera(deviceId = widestCameraId(false), position = CameraPosition.BACK)
                                 }
                                 lkAppliedFrontCamera = activeUseFrontCamera
                             }.onFailure { err ->
@@ -687,13 +690,14 @@ class KamweflexLiveRtcManager(
             Camera1Enumerator(true)
         }
         val deviceNames = enumerator.deviceNames
-        // Prefer the widest available physical lens for the requested facing. Some phones
-        // expose multiple front/back cameras (including wide-angle lenses) to Camera2.
-        // If camera metadata is unavailable, fall back to WebRTC's normal facing selection.
         val matchingFacing = deviceNames.filter { name ->
             if (preferFront) enumerator.isFrontFacing(name) else enumerator.isBackFacing(name)
         }
-        var chosenDevice = matchingFacing.maxByOrNull { cameraWideAngleScore(it, preferFront) }
+        val wideId = widestCameraId(preferFront)
+        var chosenDevice = matchingFacing.firstOrNull { name ->
+            Regex("Camera\\s+(\\d+)", RegexOption.IGNORE_CASE)
+                .find(name)?.groupValues?.getOrNull(1) == wideId
+        } ?: matchingFacing.maxByOrNull { cameraWideAngleScore(it, preferFront) }
             ?: deviceNames.firstOrNull()
 
         if (chosenDevice == null) {
@@ -714,10 +718,33 @@ class KamweflexLiveRtcManager(
     }
 
     /**
-     * Returns a relative wide-angle score for a WebRTC Camera2 device name.
-     * Larger sensor width / focal length means a wider horizontal field of view.
-     * Non-Camera2 names safely score zero so legacy camera selection still works.
+     * Select the camera with the widest horizontal field of view for the requested facing.
+     * On phones with a multi-camera front or rear array this prefers the shortest focal length.
+     * Returns null when Android does not expose usable camera metadata; LiveKit/WebRTC then
+     * falls back to its standard camera selection.
      */
+    private fun widestCameraId(preferFront: Boolean): String? {
+        return runCatching {
+            val manager = appContext.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            manager.cameraIdList.mapNotNull { id ->
+                val characteristics = manager.getCameraCharacteristics(id)
+                val facing = characteristics.get(CameraCharacteristics.LENS_FACING)
+                val isWantedFacing = if (preferFront) {
+                    facing == CameraCharacteristics.LENS_FACING_FRONT
+                } else {
+                    facing == CameraCharacteristics.LENS_FACING_BACK
+                }
+                if (!isWantedFacing) return@mapNotNull null
+                val sensor = characteristics.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+                    ?: return@mapNotNull null
+                val focalLength = characteristics.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+                    ?.minOrNull() ?: return@mapNotNull null
+                val score = sensor.width.toDouble() / focalLength.toDouble()
+                id to score
+            }.maxByOrNull { it.second }?.first
+        }.getOrNull()
+    }
+
     private fun cameraWideAngleScore(name: String, preferFront: Boolean): Double {
         if (name.contains("ultra", ignoreCase = true) || name.contains("wide", ignoreCase = true)) {
             return 1000.0
