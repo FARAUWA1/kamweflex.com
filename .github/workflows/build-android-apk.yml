@@ -94,11 +94,19 @@ jobs:
             fi
             echo "BUILT_SIGNED_RELEASE=true" >> "$GITHUB_ENV"
           else
-            # Keep the existing cached Android debug signing identity for in-place updates,
-            # but build the optimized release variant (R8 + resource shrinking) to reduce APK size.
+            # If no release keystore is configured, create a persistent fallback key on the first run.
+            # The actions/cache step above saves this file after a successful job so later builds reuse it.
+            # IMPORTANT: this new key cannot update an older install signed with a different certificate.
+            mkdir -p "$HOME/.android"
             if [ ! -f "$HOME/.android/debug.keystore" ]; then
-              echo "ERROR: Cached Android debug keystore is missing; refusing to generate a new signing identity that could block app updates."
-              exit 1
+              echo "::warning::No cached Android signing key exists. Generating a new persistent fallback key. This APK may not update an older installation signed with a different key."
+              keytool -genkeypair -v \
+                -keystore "$HOME/.android/debug.keystore" \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -dname "CN=Android Debug,O=Android,C=US" \
+                -keyalg RSA -keysize 2048 -validity 10000
             fi
             gradle :app:assembleRelease -PKAMWEFLEX_API_BASE_URL=https://kamweflex-backend.kamweflex.workers.dev -PKAMWEFLEX_MEDIA_BASE_URL=https://kamweflex-bf4ae.web.app --no-daemon
             UNSIGNED_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
