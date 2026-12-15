@@ -730,7 +730,17 @@ fun resolveKamweflexUrl(rawUrl: String?, storagePath: String? = null): String {
         return "${KamweflexRuntimeConfig.apiBaseUrl.trimEnd('/')}/api/media/$vaultId"
     }
     val clean = rawUrl?.trim().orEmpty()
-    if (clean.isEmpty()) return ""
+    if (clean.isEmpty()) {
+        val path = storagePath?.trim().orEmpty()
+        if (path.isEmpty()) return ""
+        if (path.startsWith("https://", ignoreCase = true) || path.startsWith("http://", ignoreCase = true)) return path
+        val bucketPrefix = Regex("^gs://[^/]+/")
+        val relativePath = path.replace(bucketPrefix, "").trimStart('/')
+        if (relativePath.isEmpty()) return ""
+        // A synthetic URL is resolved by VaultMediaInterceptor through Firebase Storage SDK.
+        // This supports records that store only storagePath rather than a download URL.
+        return "${KamweflexRuntimeConfig.apiBaseUrl.trimEnd('/')}/api/firebase-storage/${android.net.Uri.encode(relativePath, "/")}" 
+    }
     return when {
         clean.startsWith("https://", ignoreCase = true) ||
             clean.startsWith("http://", ignoreCase = true) ||
