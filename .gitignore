@@ -15,3 +15,7 @@ android-admin/build/
 android-admin/app/build/
 android-admin/local.properties
 *.jks
+
+# Android APK binaries are distributed as GitHub Release assets, not Git commits.
+public/kamweflex.apk
+android/release/*.apk
