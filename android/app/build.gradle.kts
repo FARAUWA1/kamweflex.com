@@ -100,6 +100,11 @@ android {
     }
 
     packaging {
+        // Compress native .so libraries inside the APK to reduce the download size.
+        // Android extracts them at install time, so native functionality is preserved.
+        jniLibs {
+            useLegacyPackaging = true
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
