@@ -471,6 +471,7 @@ class KamweflexLiveRtcManager(
                         _liveKitLocalVideoTrack.value = localCamTrack
                         if (localCamTrack != null && (wasEnabled && lkAppliedFrontCamera != wantFront || !wasEnabled && !wantFront)) {
                             localCamTrack.switchCamera(
+                                deviceId = widestCameraId(wantFront),
                                 position = if (wantFront) CameraPosition.FRONT else CameraPosition.BACK
                             )
                         }
