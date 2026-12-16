@@ -53,7 +53,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.CardGiftcard
@@ -250,7 +249,7 @@ fun LiveTvScreen(
     // Native Portrait Wide-Camera & TikTok Stage Look State
     var wideFramingEnabled by remember { mutableStateOf(true) }
     var selfieMirrorEnabled by remember { mutableStateOf(true) }
-    var liveStageZoomScale by remember { mutableFloatStateOf(0.88f) }
+    var liveStageZoomScale by remember { mutableFloatStateOf(0.80f) }
     var liveStageFilter by remember { mutableStateOf("Natural") }
     var stageGiftGoalCoins by remember(selectedBroadcastId) { mutableIntStateOf(500) }
     var preLiveWideFit by remember { mutableStateOf(true) }
@@ -1579,22 +1578,8 @@ fun LiveTvScreen(
                                             if (isHost) vm.toggleHostCameraFacing(room)
                                             else vm.toggleGuestCameraFacing()
                                         }
-                                        StageQuickControlPill(
-                                            icon = Icons.Default.AspectRatio,
-                                            label = if (wideFramingEnabled) "Wide 3:4" else "Fill",
-                                            active = wideFramingEnabled,
-                                            activeColor = palette.primaryAccent
-                                        ) {
-                                            wideFramingEnabled = !wideFramingEnabled
-                                        }
-                                        StageQuickControlIconButton(
-                                            icon = Icons.Default.Tune,
-                                            label = "Camera framing and looks",
-                                            active = showCameraToolsModal,
-                                            activeColor = palette.secondaryAccent
-                                        ) {
-                                            showCameraToolsModal = true
-                                        }
+                                        // Camera framing controls are intentionally hidden from the live-stage overlay.
+                                        // Keep the wide, uncropped capture mode enabled automatically.
                                     }
                                     if (!isHost) {
                                         StageQuickControlPill(
@@ -3524,23 +3509,6 @@ fun LiveTvScreen(
                                     .padding(8.dp),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .background(if (preLiveWideFit) palette.primaryAccent else Color(0xB8000000))
-                                        .clickable {
-                                            preLiveWideFit = !preLiveWideFit
-                                            wideFramingEnabled = preLiveWideFit
-                                        }
-                                        .padding(horizontal = 9.dp, vertical = 5.dp)
-                                ) {
-                                    Text(
-                                        text = if (preLiveWideFit) "Wide 3:4" else "Fill",
-                                        color = if (preLiveWideFit) Color.Black else Color.White,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 10.sp
-                                    )
-                                }
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(50))
