@@ -24,6 +24,71 @@ type ExtendedCapabilities = MediaTrackCapabilities & {
 const PORTRAIT_9_16 = 9 / 16;
 const PORTRAIT_3_4 = 3 / 4;
 
+export interface VideoTrackZoomCapabilities {
+  supported: boolean;
+  min: number;
+  max: number;
+  step: number;
+  current: number;
+}
+
+const DEFAULT_ZOOM_CAPABILITIES: VideoTrackZoomCapabilities = {
+  supported: false,
+  min: 1,
+  max: 1,
+  step: 0.1,
+  current: 1,
+};
+
+export function getVideoTrackZoomCapabilities(
+  track: MediaStreamTrack | null | undefined
+): VideoTrackZoomCapabilities {
+  if (!track || track.kind !== 'video') return { ...DEFAULT_ZOOM_CAPABILITIES };
+  try {
+    const caps = (typeof track.getCapabilities === 'function'
+      ? track.getCapabilities()
+      : {}) as ExtendedCapabilities;
+    const zoom = caps.zoom;
+    if (!zoom || typeof zoom.min !== 'number' || typeof zoom.max !== 'number') {
+      return { ...DEFAULT_ZOOM_CAPABILITIES };
+    }
+    const settings = track.getSettings() as MediaTrackSettings & { zoom?: number };
+    const min = zoom.min;
+    const max = Math.max(min, zoom.max);
+    const current = typeof settings.zoom === 'number'
+      ? Math.min(max, Math.max(min, settings.zoom))
+      : min;
+    return {
+      supported: max > min,
+      min,
+      max,
+      step: typeof zoom.step === 'number' && zoom.step > 0 ? zoom.step : 0.1,
+      current,
+    };
+  } catch {
+    return { ...DEFAULT_ZOOM_CAPABILITIES };
+  }
+}
+
+export async function setVideoTrackZoom(
+  track: MediaStreamTrack | null | undefined,
+  requestedZoom: number
+): Promise<void> {
+  if (!track || track.kind !== 'video' || !Number.isFinite(requestedZoom)) return;
+  try {
+    const caps = getVideoTrackZoomCapabilities(track);
+    if (!caps.supported) return;
+    const zoom = Math.min(caps.max, Math.max(caps.min, requestedZoom));
+    await track.applyConstraints({
+      advanced: [{ zoom } as MediaTrackConstraintSet],
+    }).catch(async () => {
+      await track.applyConstraints({ advanced: [{ zoom } as MediaTrackConstraintSet] });
+    });
+  } catch {
+    // Unsupported zoom controls should not interrupt the live stream.
+  }
+}
+
 export async function applyWideFieldOfViewToVideoTrack(
   track: MediaStreamTrack | null | undefined
 ): Promise<void> {
