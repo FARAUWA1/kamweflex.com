@@ -1472,7 +1472,6 @@ fun LiveTvScreen(
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .imePadding()
                         .padding(start = 10.dp, end = 10.dp, bottom = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -1708,6 +1707,14 @@ fun LiveTvScreen(
                         }
                     }
 
+                    // Keep the reaction strip and composer together above the IME.
+                    // The camera controls, chat feed, and action rail remain anchored to the live stage.
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .imePadding(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                     // Quick TikTok Live Reaction Bar
                     Row(
                         modifier = Modifier
@@ -1822,6 +1829,7 @@ fun LiveTvScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                         }
+                    }
                     }
                 }
 
