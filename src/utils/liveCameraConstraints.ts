@@ -36,8 +36,8 @@ export async function applyWideFieldOfViewToVideoTrack(
     if (caps?.zoom && typeof caps.zoom.min === 'number' && Number.isFinite(caps.zoom.min)) {
       const minZoom = caps.zoom.min;
       const maxZoom = typeof caps.zoom.max === 'number' ? caps.zoom.max : minZoom;
-      // Pick the widest field of view supported (clamp >= 0.55 to avoid extreme barrel distortion)
-      const targetZoom = minZoom <= 1 ? Math.max(minZoom, 0.55) : minZoom;
+      // Use the device's minimum supported zoom ratio: that is the widest field of view available.
+      const targetZoom = minZoom;
       if (targetZoom <= maxZoom) {
         advancedConstraints.push({ zoom: targetZoom });
       }

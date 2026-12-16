@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   BarChart2,
@@ -15,7 +15,6 @@ import {
   Radio,
   Settings,
   Shield,
-  Smartphone,
   Upload,
   Users,
   Video,
@@ -25,16 +24,6 @@ import { BRAND_LOGO_URL } from '../firebase';
 import { usePlatform } from '../context/PlatformContext';
 import { ActivePageView, ArtistSectionTab, formatNairaFromCoins } from '../types';
 import { ResilientImage } from './ResilientImage';
-import {
-  AndroidApkServerInfo,
-  downloadAndroidApkFile,
-  fetchAndroidApkInfo,
-  formatApkSizeMb,
-  isExplicitExternalApkUrl,
-  isLocalApkPath,
-  isRunningInsideIframe,
-  resolveDashboardApkUrl,
-} from '../utils/apkDownload';
 
 function formatCompactCount(val: number): string {
   if (val >= 1_000_000) return `${(val / 1_000_000).toFixed(1)}M`;
@@ -53,7 +42,6 @@ export const UserProfileView: React.FC = () => {
     offlineTracks,
     recentlyPlayedIds,
     coinEconomy,
-    masterControls,
     setActivePage,
     setShowAuthModal,
     setShowProfileModal,
@@ -67,19 +55,6 @@ export const UserProfileView: React.FC = () => {
     playPlaylist,
     pushToast,
   } = usePlatform();
-
-  const [profileApkInfo, setProfileApkInfo] = useState<AndroidApkServerInfo | null>(null);
-  useEffect(() => {
-    let active = true;
-    fetchAndroidApkInfo()
-      .then((data) => {
-        if (active && data) setProfileApkInfo(data);
-      })
-      .catch(() => undefined);
-    return () => {
-      active = false;
-    };
-  }, []);
 
   const displayName =
     currentProfile?.stageName ||
@@ -336,75 +311,6 @@ export const UserProfileView: React.FC = () => {
             {firebaseUser ? 'Wallet & Paystack' : 'Sign In'}
           </button>
         </section>
-
-        {/* Native Android App (APK) Download Card */}
-        {(() => {
-          const apkHref = resolveDashboardApkUrl(masterControls.androidApkUrl, profileApkInfo);
-          const hasExplicitExternal = isExplicitExternalApkUrl(masterControls.androidApkUrl);
-          const usesLocalApk = isLocalApkPath(apkHref);
-          const apkVersion = String(
-            (hasExplicitExternal ? masterControls.androidApkVersion : profileApkInfo?.compiledVersionName || profileApkInfo?.versionName) ||
-              profileApkInfo?.compiledVersionName ||
-              profileApkInfo?.versionName ||
-              masterControls.androidApkVersion ||
-              '2.5.5'
-          ).trim();
-          const apkReady = Boolean(apkHref) && (hasExplicitExternal || profileApkInfo?.available !== false);
-          const sizeMb = formatApkSizeMb(profileApkInfo?.sizeBytes);
-          return (
-            <section className="rounded-2xl bg-white dark:bg-[#181818] border border-[#1DB954]/35 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-11 h-11 rounded-2xl bg-[#1DB954]/15 border border-[#1DB954]/40 text-[#15803D] dark:text-[#1DB954] flex items-center justify-center shrink-0">
-                  <Smartphone className="w-5 h-5" />
-                </div>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-xs sm:text-sm font-extrabold text-zinc-900 dark:text-white">
-                      Kamweflex Android App (APK)
-                    </span>
-                    <span className="px-2 py-0.5 rounded-full bg-[#1DB954]/20 text-[#15803D] dark:text-[#1DB954] text-[10px] font-extrabold uppercase">
-                      v{apkVersion}{sizeMb ? ` • ${sizeMb}` : ''}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-zinc-500 dark:text-[#B3B3B3] truncate">
-                    Official Android app synced with your wallet &amp; library
-                  </p>
-                </div>
-              </div>
-
-              <a
-                href={apkReady ? apkHref : '#apk-unavailable'}
-                download={apkReady ? 'Kamweflex-Android.apk' : undefined}
-                onClick={async (e) => {
-                  if (!apkReady) {
-                    e.preventDefault();
-                    pushToast(
-                      'APK binary is hosted separately from Firebase Hosting. Ask an admin to link the release URL or download via the backend server.',
-                      'warning'
-                    );
-                    return;
-                  }
-                  if (isRunningInsideIframe() || usesLocalApk) {
-                    e.preventDefault();
-                    pushToast('Preparing signed Kamweflex-Android.apk download...', 'info');
-                    const result = await downloadAndroidApkFile(apkHref, 'Kamweflex-Android.apk');
-                    if (result === 'unavailable') {
-                      pushToast('APK binary is not hosted on this static domain yet.', 'warning');
-                    } else {
-                      pushToast('Downloading Kamweflex-Android.apk!', 'success');
-                    }
-                  } else {
-                    pushToast('Downloading Kamweflex-Android.apk...', 'success');
-                  }
-                }}
-                className="min-h-[40px] px-4 py-2 rounded-full bg-[#1DB954] hover:bg-[#1ED760] text-[#050505] text-xs font-extrabold inline-flex items-center gap-1.5 shadow-sm cursor-pointer whitespace-nowrap transition"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Download APK</span>
-              </a>
-            </section>
-          );
-        })()}
 
         {/* Quick Platform Tools & Destinations */}
         <section className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">

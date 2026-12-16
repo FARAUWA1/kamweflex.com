@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import {
   ArrowUp,
   BookOpen,
@@ -6,17 +6,11 @@ import {
   Info,
   Mail,
   ShieldCheck,
-  Smartphone,
 } from 'lucide-react';
 import { BRAND_LOGO_URL } from '../firebase';
 import { ResilientImage } from './ResilientImage';
 import { usePlatform } from '../context/PlatformContext';
 import { ActivePageView, ArtistSectionTab } from '../types';
-import {
-  AndroidApkServerInfo,
-  fetchAndroidApkInfo,
-  OFFICIAL_GITHUB_RELEASE_APK_URL,
-} from '../utils/apkDownload';
 
 export const Footer: React.FC = () => {
   const {
@@ -26,27 +20,9 @@ export const Footer: React.FC = () => {
     openArtistDashboard,
     openHelpDoc,
     themeSettings,
-    masterControls,
     wsConnected,
   } = usePlatform();
 
-  const [apkInfo, setApkInfo] = useState<AndroidApkServerInfo | null>(null);
-  useEffect(() => {
-    let active = true;
-    fetchAndroidApkInfo()
-      .then((data) => {
-        if (active && data) setApkInfo(data);
-      })
-      .catch(() => undefined);
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const footerApkUrl = OFFICIAL_GITHUB_RELEASE_APK_URL;
-  const footerApkVersion = String(
-    apkInfo?.compiledVersionName || apkInfo?.versionName || masterControls.androidApkVersion || '2.5.5'
-  ).trim();
   const isOnyx = themeSettings.footerStyle === 'deep_onyx';
 
   return (
@@ -165,17 +141,6 @@ export const Footer: React.FC = () => {
                   <ArrowUp className="w-4 h-4" />
                   <span>Back to Top of Page</span>
                 </button>
-              </li>
-              <li>
-                <a
-                  href={footerApkUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 font-extrabold text-[#15803D] dark:text-[#1DB954] hover:underline cursor-pointer"
-                >
-                  <Smartphone className="w-4 h-4 shrink-0" />
-                  <span>Download Latest Android App (APK v{footerApkVersion})</span>
-                </a>
               </li>
             </ul>
           </div>
