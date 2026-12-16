@@ -249,11 +249,11 @@ fun LiveTvScreen(
     // Native Portrait Wide-Camera & TikTok Stage Look State
     var wideFramingEnabled by remember { mutableStateOf(true) }
     var selfieMirrorEnabled by remember { mutableStateOf(true) }
-    var liveStageZoomScale by remember { mutableFloatStateOf(0.70f) }
+    var liveStageZoomScale by remember { mutableFloatStateOf(1.30f) }
     var liveStageFilter by remember { mutableStateOf("Natural") }
     var stageGiftGoalCoins by remember(selectedBroadcastId) { mutableIntStateOf(500) }
     var preLiveWideFit by remember { mutableStateOf(true) }
-    var preLiveZoomMultiplier by remember { mutableFloatStateOf(0.50f) }
+    var preLiveZoomMultiplier by remember { mutableFloatStateOf(1.30f) }
 
     // Go Live form state
     var goLiveTitle by remember { mutableStateOf("") }
