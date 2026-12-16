@@ -28,8 +28,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.getBottom
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -267,7 +265,7 @@ fun LiveTvScreen(
     var goLiveFacing by remember { mutableStateOf("front") }
     var goLiveSubmitting by remember { mutableStateOf(false) }
     var goLiveCategoryExpanded by remember { mutableStateOf(false) }
-    val isKeyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val isKeyboardVisible = false
 
     // Challenge builder state
     var chalTitle by remember { mutableStateOf("") }
