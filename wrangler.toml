@@ -1,4 +1,5 @@
 name = "kamweflex-backend"
+workers_dev = true
 main = "src/worker/index.ts"
 compatibility_date = "2026-12-11"
 
