@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   BarChart2,
@@ -55,19 +55,6 @@ export const UserProfileView: React.FC = () => {
     playPlaylist,
     pushToast,
   } = usePlatform();
-
-  const [profileApkInfo, setProfileApkInfo] = useState<AndroidApkServerInfo | null>(null);
-  useEffect(() => {
-    let active = true;
-    fetchAndroidApkInfo()
-      .then((data) => {
-        if (active && data) setProfileApkInfo(data);
-      })
-      .catch(() => undefined);
-    return () => {
-      active = false;
-    };
-  }, []);
 
   const displayName =
     currentProfile?.stageName ||
