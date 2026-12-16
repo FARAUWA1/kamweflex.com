@@ -2803,7 +2803,7 @@ fun LiveTvScreen(
                             }
                         }
 
-                        if (onStageGuests.isEmpty()) {
+                        if (guests.none { it.status == "on_stage" }) {
                             Text("Stage Field Scale", color = palette.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                                 listOf(0.84f to "0.8x Wide", 1.0f to "1.0x Full", 1.15f to "1.15x", 1.3f to "1.3x").forEach { (scaleVal, lbl) ->
