@@ -249,11 +249,11 @@ fun LiveTvScreen(
     // Native Portrait Wide-Camera & TikTok Stage Look State
     var wideFramingEnabled by remember { mutableStateOf(true) }
     var selfieMirrorEnabled by remember { mutableStateOf(true) }
-    var liveStageZoomScale by remember { mutableFloatStateOf(0.80f) }
+    var liveStageZoomScale by remember { mutableFloatStateOf(0.70f) }
     var liveStageFilter by remember { mutableStateOf("Natural") }
     var stageGiftGoalCoins by remember(selectedBroadcastId) { mutableIntStateOf(500) }
     var preLiveWideFit by remember { mutableStateOf(true) }
-    var preLiveZoomMultiplier by remember { mutableFloatStateOf(0.75f) }
+    var preLiveZoomMultiplier by remember { mutableFloatStateOf(0.50f) }
 
     // Go Live form state
     var goLiveTitle by remember { mutableStateOf("") }
@@ -3544,17 +3544,7 @@ fun LiveTvScreen(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
-                                Text(
-                                    text = if (preLiveZoomMultiplier <= 0.85f) "0.75x" else "1.0x",
-                                    color = palette.secondaryAccent,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    modifier = Modifier
-                                        .clickable {
-                                            preLiveZoomMultiplier = if (preLiveZoomMultiplier <= 0.85f) 1.0f else 0.75f
-                                        }
-                                        .padding(start = 8.dp)
-                                )
+                                // Keep zoom/framing controls hidden; CameraX selects the widest supported lens.
                             }
                         }
                     }
