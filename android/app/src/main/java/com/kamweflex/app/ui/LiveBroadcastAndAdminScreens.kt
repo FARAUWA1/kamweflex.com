@@ -28,6 +28,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.getBottom
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -87,6 +89,8 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -262,6 +266,8 @@ fun LiveTvScreen(
     var goLiveMode by remember { mutableStateOf("video") }
     var goLiveFacing by remember { mutableStateOf("front") }
     var goLiveSubmitting by remember { mutableStateOf(false) }
+    var goLiveCategoryExpanded by remember { mutableStateOf(false) }
+    val isKeyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
     // Challenge builder state
     var chalTitle by remember { mutableStateOf("") }
@@ -1472,6 +1478,7 @@ fun LiveTvScreen(
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .navigationBarsPadding()
+                        .imePadding()
                         .padding(start = 10.dp, end = 10.dp, bottom = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -1598,7 +1605,7 @@ fun LiveTvScreen(
                                 verticalArrangement = Arrangement.spacedBy(5.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 68.dp, max = 152.dp)
+                                    .heightIn(min = if (isKeyboardVisible) 0.dp else 68.dp, max = if (isKeyboardVisible) 36.dp else 152.dp)
                             ) {
                                 if (comments.isEmpty()) {
                                     item {
@@ -1710,9 +1717,7 @@ fun LiveTvScreen(
                     // Keep the reaction strip and composer together above the IME.
                     // The camera controls, chat feed, and action rail remain anchored to the live stage.
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .imePadding(),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                     // Quick TikTok Live Reaction Bar
@@ -3492,71 +3497,6 @@ fun LiveTvScreen(
                         }
                     }
 
-                    if (goLiveMode == "video") {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(3f / 4f)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Color.Black)
-                                .border(1.5.dp, palette.primaryAccent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
-                        ) {
-                            KamweflexPortraitCameraPreview(
-                                useFrontCamera = goLiveFacing == "front",
-                                enabled = !goLiveSubmitting && goLiveMode == "video",
-                                hasCameraPermission = mediaPermissions.hasCamera,
-                                onRequestPermission = mediaPermissions.requestPermissions,
-                                wideFit = preLiveWideFit,
-                                zoomMultiplier = preLiveZoomMultiplier,
-                                mirrorPreview = goLiveFacing == "front" && selfieMirrorEnabled,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .background(Color(0xB8000000))
-                                        .clickable {
-                                            goLiveFacing = if (goLiveFacing == "front") "back" else "front"
-                                        }
-                                        .padding(horizontal = 9.dp, vertical = 5.dp)
-                                ) {
-                                    Text(
-                                        text = if (goLiveFacing == "front") "Front" else "Back",
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 10.sp
-                                    )
-                                }
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .fillMaxWidth()
-                                    .background(Color(0x9E000000))
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Wide Selfie View · Head, shoulders & background",
-                                    color = Color.White,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                // Keep zoom/framing controls hidden; CameraX selects the widest supported lens.
-                            }
-                        }
-                    }
-
                     Text("Or Start a New Live", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     OutlinedTextField(
                         value = goLiveTitle,
@@ -3565,13 +3505,49 @@ fun LiveTvScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    OutlinedTextField(
-                        value = goLiveCategory,
-                        onValueChange = { goLiveCategory = it },
-                        label = { Text("Category (e.g. Freestyle, Acoustic, Studio)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(
+                            value = goLiveCategory,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Category") },
+                            trailingIcon = { Text("▾", color = palette.textMuted) },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { goLiveCategoryExpanded = true }
+                        )
+                        DropdownMenu(
+                            expanded = goLiveCategoryExpanded,
+                            onDismissRequest = { goLiveCategoryExpanded = false },
+                            modifier = Modifier
+                                .fillMaxWidth(0.88f)
+                                .background(palette.surface)
+                        ) {
+                            listOf(
+                                "Music Showcase",
+                                "Acoustic",
+                                "DJ Set",
+                                "Freestyle",
+                                "Behind the Scenes",
+                                "Chat & Q&A"
+                            ).forEach { category ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            category,
+                                            color = if (goLiveCategory == category) palette.primaryAccent else palette.textPrimary,
+                                            fontWeight = if (goLiveCategory == category) FontWeight.ExtraBold else FontWeight.Medium
+                                        )
+                                    },
+                                    onClick = {
+                                        goLiveCategory = category
+                                        goLiveCategoryExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
                     OutlinedTextField(
                         value = goLiveDesc,
                         onValueChange = { goLiveDesc = it },
