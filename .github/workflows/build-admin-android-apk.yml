@@ -56,7 +56,7 @@ jobs:
 
       - name: Install web dependencies & bundle exact Admin Panel into APK assets
         run: |
-          npm ci || npm install
+          npm install --legacy-peer-deps
           npm run build:admin-apk-web
 
       - name: Set up JDK 17
