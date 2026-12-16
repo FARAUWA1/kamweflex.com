@@ -569,8 +569,8 @@ fun KamweflexPortraitCameraPreview(
         val zState = cam.cameraInfo.zoomState.value ?: return@LaunchedEffect
         val minZ = zState.minZoomRatio
         val maxZ = zState.maxZoomRatio.coerceAtLeast(minZ)
-        val baseWide = minZ
-        val target = (baseWide * zoomMultiplier).coerceIn(minZ, maxZ)
+        // Treat zoomMultiplier as an absolute CameraX zoom ratio (for example 1.3x).
+        val target = zoomMultiplier.coerceIn(minZ, maxZ)
         runCatching { cam.cameraControl.setZoomRatio(target) }
     }
 
@@ -629,8 +629,8 @@ fun KamweflexPortraitCameraPreview(
                     boundCameraRef = boundCamera
                     val minZoom = boundCamera.cameraInfo.zoomState.value?.minZoomRatio ?: 1f
                     val maxZoom = boundCamera.cameraInfo.zoomState.value?.maxZoomRatio ?: minZoom
-                    val widestZoom = minZoom
-                    val desiredZoom = (widestZoom * zoomMultiplier).coerceIn(minZoom, maxZoom.coerceAtLeast(minZoom))
+                    // Start at the requested absolute zoom ratio, bounded by hardware capability.
+                    val desiredZoom = zoomMultiplier.coerceIn(minZoom, maxZoom.coerceAtLeast(minZoom))
                     runCatching { boundCamera.cameraControl.setZoomRatio(desiredZoom) }
                     cameraError = null
                 }.onFailure { err ->
