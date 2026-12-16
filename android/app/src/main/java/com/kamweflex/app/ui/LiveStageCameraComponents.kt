@@ -11,17 +11,32 @@ import android.media.MediaRecorder
 import android.view.TextureView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import androidx.annotation.OptIn
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -44,6 +59,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -73,6 +89,8 @@ import io.livekit.android.room.Room as LiveKitRoom
 import io.livekit.android.room.track.VideoTrack as LiveKitVideoTrack
 import livekit.org.webrtc.RendererCommon as LiveKitRendererCommon
 import java.util.concurrent.CountDownLatch
+import kotlin.math.atan2
+import kotlin.math.hypot
 import kotlin.math.sqrt
 
 data class LiveMediaPermissionState(
@@ -142,10 +160,14 @@ fun rememberLiveMediaPermissions(
 }
 
 private class KamweflexRtcTextureView(
-    context: Context
+    context: Context,
+    private val onFrameAspectRatioChanged: ((Float) -> Unit)? = null
 ) : TextureView(context), VideoSink, TextureView.SurfaceTextureListener {
 
     private val eglRenderer = EglRenderer("KamweflexGuestBox")
+    private val uiHandler = Handler(Looper.getMainLooper())
+    @Volatile
+    private var lastAspect: Float = 0.75f
 
     fun init(sharedContext: EglBase.Context) {
         eglRenderer.init(sharedContext, EglBase.CONFIG_PLAIN, GlRectDrawer())
@@ -161,6 +183,18 @@ private class KamweflexRtcTextureView(
     }
 
     override fun onFrame(frame: VideoFrame) {
+        val rw = frame.rotatedWidth
+        val rh = frame.rotatedHeight
+        if (rw > 0 && rh > 0) {
+            val aspect = (rw.toFloat() / rh.toFloat()).coerceIn(0.35f, 2.5f)
+            if (kotlin.math.abs(aspect - lastAspect) > 0.02f) {
+                lastAspect = aspect
+                val cb = onFrameAspectRatioChanged
+                if (cb != null) {
+                    uiHandler.post { cb(aspect) }
+                }
+            }
+        }
         eglRenderer.onFrame(frame)
     }
 
@@ -195,13 +229,17 @@ fun KamweflexWebRtcVideoSurface(
     eglContext: EglBase.Context?,
     mirror: Boolean,
     modifier: Modifier = Modifier,
-    useTextureOverlay: Boolean = false
+    useTextureOverlay: Boolean = true,
+    wideFit: Boolean = true
 ) {
     if (videoTrack == null || eglContext == null) return
     val context = LocalContext.current
     if (useTextureOverlay) {
+        var frameAspect by remember(videoTrack) { mutableFloatStateOf(0.75f) }
         val textureRenderer = remember(context, eglContext) {
-            KamweflexRtcTextureView(context).apply {
+            KamweflexRtcTextureView(context) { nextAspect ->
+                frameAspect = nextAspect
+            }.apply {
                 init(eglContext)
             }
         }
@@ -223,15 +261,41 @@ fun KamweflexWebRtcVideoSurface(
             }
         }
 
-        AndroidView(
-            factory = { textureRenderer },
-            modifier = modifier.fillMaxSize()
-        )
+        BoxWithConstraints(
+            modifier = modifier
+                .fillMaxSize()
+                .background(Color.Black)
+        ) {
+            val safeAspect = frameAspect.coerceIn(0.4f, 2.2f)
+            val containerAspect = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else safeAspect
+            val viewModifier = if (wideFit) {
+                if (containerAspect > safeAspect) {
+                    Modifier
+                        .align(Alignment.Center)
+                        .fillMaxHeight()
+                        .aspectRatio(safeAspect, matchHeightConstraintsFirst = true)
+                } else {
+                    Modifier
+                        .align(Alignment.Center)
+                        .fillMaxWidth()
+                        .aspectRatio(safeAspect, matchHeightConstraintsFirst = false)
+                }
+            } else {
+                Modifier.fillMaxSize()
+            }
+            AndroidView(
+                factory = { textureRenderer },
+                modifier = viewModifier
+            )
+        }
     } else {
         val renderer = remember(context, eglContext) {
             SurfaceViewRenderer(context).apply {
                 init(eglContext, null)
-                setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
+                setScalingType(
+                    if (wideFit) RendererCommon.ScalingType.SCALE_ASPECT_FIT
+                    else RendererCommon.ScalingType.SCALE_ASPECT_FILL
+                )
                 setEnableHardwareScaler(true)
                 setZOrderMediaOverlay(false)
             }
@@ -239,6 +303,16 @@ fun KamweflexWebRtcVideoSurface(
 
         LaunchedEffect(renderer, mirror) {
             runCatching { renderer.setMirror(mirror) }
+        }
+
+        LaunchedEffect(renderer, wideFit) {
+            runCatching {
+                renderer.setScalingType(
+                    if (wideFit) RendererCommon.ScalingType.SCALE_ASPECT_FIT
+                    else RendererCommon.ScalingType.SCALE_ASPECT_FILL
+                )
+                renderer.requestLayout()
+            }
         }
 
         DisposableEffect(renderer, videoTrack) {
@@ -267,7 +341,8 @@ fun KamweflexLiveKitVideoSurface(
     videoTrack: LiveKitVideoTrack?,
     mirror: Boolean,
     modifier: Modifier = Modifier,
-    useTextureOverlay: Boolean = false
+    useTextureOverlay: Boolean = true,
+    wideFit: Boolean = true
 ) {
     if (room == null || videoTrack == null) return
     val context = LocalContext.current
@@ -275,12 +350,25 @@ fun KamweflexLiveKitVideoSurface(
         val renderer = remember(context, room) {
             LiveKitTextureViewRenderer(context).apply {
                 runCatching { room.initVideoRenderer(this) }
-                setScalingType(LiveKitRendererCommon.ScalingType.SCALE_ASPECT_FIT)
+                setScalingType(
+                    if (wideFit) LiveKitRendererCommon.ScalingType.SCALE_ASPECT_FIT
+                    else LiveKitRendererCommon.ScalingType.SCALE_ASPECT_FILL
+                )
             }
         }
 
         LaunchedEffect(renderer, mirror) {
             runCatching { renderer.setMirror(mirror) }
+        }
+
+        LaunchedEffect(renderer, wideFit) {
+            runCatching {
+                renderer.setScalingType(
+                    if (wideFit) LiveKitRendererCommon.ScalingType.SCALE_ASPECT_FIT
+                    else LiveKitRendererCommon.ScalingType.SCALE_ASPECT_FILL
+                )
+                renderer.requestLayout()
+            }
         }
 
         DisposableEffect(renderer, videoTrack) {
@@ -304,7 +392,10 @@ fun KamweflexLiveKitVideoSurface(
         val renderer = remember(context, room) {
             LiveKitSurfaceViewRenderer(context).apply {
                 runCatching { room.initVideoRenderer(this) }
-                setScalingType(LiveKitRendererCommon.ScalingType.SCALE_ASPECT_FIT)
+                setScalingType(
+                    if (wideFit) LiveKitRendererCommon.ScalingType.SCALE_ASPECT_FIT
+                    else LiveKitRendererCommon.ScalingType.SCALE_ASPECT_FILL
+                )
                 setEnableHardwareScaler(true)
                 setZOrderMediaOverlay(false)
             }
@@ -312,6 +403,16 @@ fun KamweflexLiveKitVideoSurface(
 
         LaunchedEffect(renderer, mirror) {
             runCatching { renderer.setMirror(mirror) }
+        }
+
+        LaunchedEffect(renderer, wideFit) {
+            runCatching {
+                renderer.setScalingType(
+                    if (wideFit) LiveKitRendererCommon.ScalingType.SCALE_ASPECT_FIT
+                    else LiveKitRendererCommon.ScalingType.SCALE_ASPECT_FILL
+                )
+                renderer.requestLayout()
+            }
         }
 
         DisposableEffect(renderer, videoTrack) {
@@ -334,6 +435,47 @@ fun KamweflexLiveKitVideoSurface(
     }
 }
 
+private fun selectWidestCameraXId(context: Context, preferFront: Boolean): String? {
+    return runCatching {
+        val camMgr = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+            ?: return@runCatching null
+        val desiredFacing = if (preferFront) {
+            CameraCharacteristics.LENS_FACING_FRONT
+        } else {
+            CameraCharacteristics.LENS_FACING_BACK
+        }
+        val ids = camMgr.cameraIdList.filter { id ->
+            runCatching {
+                camMgr.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == desiredFacing
+            }.getOrDefault(false)
+        }
+        if (ids.size <= 1) return@runCatching ids.firstOrNull()
+        var bestId = ids.first()
+        var bestFov = -1.0
+        for (id in ids) {
+            val chars = camMgr.getCameraCharacteristics(id)
+            val sensorSize = chars.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+            val focal = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.minOrNull()?.takeIf { it > 0f }
+            if (sensorSize != null && focal != null) {
+                val diag = hypot(sensorSize.width.toDouble(), sensorSize.height.toDouble())
+                val rawFov = 2.0 * atan2(diag, 2.0 * focal.toDouble())
+                val minZoom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)?.lower?.toDouble()?.coerceIn(0.4, 1.0) ?: 1.0
+                } else {
+                    1.0
+                }
+                val eff = rawFov / minZoom
+                if (eff > bestFov) {
+                    bestFov = eff
+                    bestId = id
+                }
+            }
+        }
+        bestId
+    }.getOrNull()
+}
+
+@OptIn(ExperimentalCamera2Interop::class)
 @Composable
 fun KamweflexPortraitCameraPreview(
     useFrontCamera: Boolean,
@@ -341,12 +483,16 @@ fun KamweflexPortraitCameraPreview(
     hasCameraPermission: Boolean,
     onRequestPermission: () -> Unit,
     modifier: Modifier = Modifier,
-    compactTile: Boolean = false
+    compactTile: Boolean = false,
+    wideFit: Boolean = true,
+    zoomMultiplier: Float = 1.0f,
+    mirrorPreview: Boolean = false
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val palette = LocalKamweflexColors.current
     var cameraError by remember { mutableStateOf<String?>(null) }
+    var boundCameraRef by remember { mutableStateOf<Camera?>(null) }
 
     if (!enabled) {
         return
@@ -404,9 +550,28 @@ fun KamweflexPortraitCameraPreview(
 
     val previewView = remember(context) {
         PreviewView(context).apply {
-            scaleType = PreviewView.ScaleType.FIT_CENTER
+            scaleType = if (wideFit) PreviewView.ScaleType.FIT_CENTER else PreviewView.ScaleType.FILL_CENTER
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
         }
+    }
+
+    LaunchedEffect(previewView, wideFit) {
+        previewView.scaleType = if (wideFit) {
+            PreviewView.ScaleType.FIT_CENTER
+        } else {
+            PreviewView.ScaleType.FILL_CENTER
+        }
+        previewView.requestLayout()
+    }
+
+    LaunchedEffect(boundCameraRef, zoomMultiplier) {
+        val cam = boundCameraRef ?: return@LaunchedEffect
+        val zState = cam.cameraInfo.zoomState.value ?: return@LaunchedEffect
+        val minZ = zState.minZoomRatio.coerceAtLeast(0.5f)
+        val maxZ = zState.maxZoomRatio.coerceAtLeast(minZ)
+        val baseWide = if (zState.minZoomRatio < 1f) minZ else 1f
+        val target = (baseWide * zoomMultiplier).coerceIn(minZ, maxZ)
+        runCatching { cam.cameraControl.setZoomRatio(target) }
     }
 
     DisposableEffect(lifecycleOwner, useFrontCamera, enabled, hasCameraPermission) {
@@ -420,12 +585,26 @@ fun KamweflexPortraitCameraPreview(
                 runCatching {
                     val provider = future.get()
                     activeProvider = provider
+                    val preferredId = selectWidestCameraXId(context, useFrontCamera)
+                    val widestSelector = preferredId?.let { targetId ->
+                        runCatching {
+                            CameraSelector.Builder()
+                                .addCameraFilter { infos ->
+                                    val match = infos.filter {
+                                        Camera2CameraInfo.from(it).cameraId == targetId
+                                    }
+                                    match.ifEmpty { infos }
+                                }
+                                .build()
+                        }.getOrNull()
+                    }
                     val preferredSelector = if (useFrontCamera) {
                         CameraSelector.DEFAULT_FRONT_CAMERA
                     } else {
                         CameraSelector.DEFAULT_BACK_CAMERA
                     }
                     val finalSelector = when {
+                        widestSelector != null && provider.hasCamera(widestSelector) -> widestSelector
                         provider.hasCamera(preferredSelector) -> preferredSelector
                         provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) -> CameraSelector.DEFAULT_FRONT_CAMERA
                         provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) -> CameraSelector.DEFAULT_BACK_CAMERA
@@ -435,14 +614,24 @@ fun KamweflexPortraitCameraPreview(
                         cameraError = "No live camera sensor detected on this device."
                         return@runCatching
                     }
-                    val preview = Preview.Builder().build().also {
-                        it.surfaceProvider = previewView.surfaceProvider
-                    }
-                    // Only release this composable's own preview. unbindAll() can tear down
-                    // another live/camera screen and leave the next session with a dead camera.
+                    val wideResolutionSelector = ResolutionSelector.Builder()
+                        .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                        .build()
+                    val preview = Preview.Builder()
+                        .setResolutionSelector(wideResolutionSelector)
+                        .build()
+                        .also {
+                            it.surfaceProvider = previewView.surfaceProvider
+                        }
                     activePreview?.let { oldPreview -> runCatching { provider.unbind(oldPreview) } }
                     activePreview = preview
-                    provider.bindToLifecycle(lifecycleOwner, finalSelector, preview)
+                    val boundCamera = provider.bindToLifecycle(lifecycleOwner, finalSelector, preview)
+                    boundCameraRef = boundCamera
+                    val minZoom = boundCamera.cameraInfo.zoomState.value?.minZoomRatio ?: 1f
+                    val maxZoom = boundCamera.cameraInfo.zoomState.value?.maxZoomRatio ?: minZoom
+                    val widestZoom = if (minZoom < 1f) minZoom.coerceAtLeast(0.5f) else 1f
+                    val desiredZoom = (widestZoom * zoomMultiplier).coerceIn(minZoom.coerceAtLeast(0.5f), maxZoom.coerceAtLeast(1f))
+                    runCatching { boundCamera.cameraControl.setZoomRatio(desiredZoom) }
                     cameraError = null
                 }.onFailure { err ->
                     cameraError = err.localizedMessage ?: "Camera preview paused"
@@ -453,16 +642,21 @@ fun KamweflexPortraitCameraPreview(
 
         onDispose {
             disposed = true
+            boundCameraRef = null
             val previewToRelease = activePreview
             activePreview = null
             if (previewToRelease != null) runCatching { activeProvider?.unbind(previewToRelease) }
         }
     }
 
-    Box(modifier = modifier) {
+    Box(modifier = modifier.background(Color.Black)) {
         AndroidView(
             factory = { previewView },
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = if (mirrorPreview) -1f else 1f
+                }
         )
         if (cameraError != null && !compactTile) {
             Box(

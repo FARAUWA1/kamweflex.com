@@ -71,13 +71,6 @@ export function resolveDashboardApkUrl(
   if (serverInfo?.available === false) {
     return hasExternalFallback ? String(serverInfo?.externalUrl).trim() : '';
   }
-  if (
-    hasExternalFallback &&
-    (!custom || isLocalApkPath(custom)) &&
-    (serverInfo?.source === 'external_url' || Boolean(serverInfo?.binaryBuildPending))
-  ) {
-    return String(serverInfo?.externalUrl).trim();
-  }
   if (custom && custom.startsWith('/')) {
     return resolveApiUrl(custom);
   }
@@ -85,10 +78,14 @@ export function resolveDashboardApkUrl(
   if (preferredPath) {
     return preferredPath.startsWith('/') ? resolveApiUrl(preferredPath) : preferredPath;
   }
+  const apiPath = serverInfo?.apiDownloadPath?.trim();
+  if (apiPath && apiPath.startsWith('/')) {
+    return resolveApiUrl(apiPath);
+  }
   if (hasExternalFallback) {
     return String(serverInfo?.externalUrl).trim();
   }
-  return serverInfo ? resolveApiUrl('/kamweflex.apk') : OFFICIAL_GITHUB_RELEASE_APK_URL;
+  return serverInfo ? resolveApiUrl('/api/android-apk/download') : OFFICIAL_GITHUB_RELEASE_APK_URL;
 }
 
 export function formatApkSizeMb(sizeBytes?: number | null): string {

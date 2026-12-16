@@ -59,6 +59,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     val liveKitRoom = liveRtcManager.liveKitRoom
     val liveKitLocalVideoTrack = liveRtcManager.liveKitLocalVideoTrack
     val liveKitRemoteVideoTracks = liveRtcManager.liveKitRemoteVideoTracks
+    val liveKitModeActive = liveRtcManager.liveKitModeActive
     val rtcPeerConnectionState = liveRtcManager.peerConnectionState
 
     val currentUser = repository.currentUser

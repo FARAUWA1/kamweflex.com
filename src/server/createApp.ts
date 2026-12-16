@@ -9,6 +9,7 @@ import http from 'http';
 import multer from 'multer';
 import nodeOs from 'os';
 import path from 'path';
+import { Readable } from 'node:stream';
 import zlib from 'zlib';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import type { WebSocket, WebSocketServer as WsServerType } from 'ws';
@@ -13585,7 +13586,7 @@ Live Public State: ${JSON.stringify({
               candidate.includes('app-release.apk') ||
               candidate.includes('app-debug.apk') ||
               candidate === versionSignedApk;
-            // Skip stale public/kamweflex.apk if manifest already points to a different compiled binary size (e.g. old 5.5MB v2.5.0 vs 29MB v2.5.3+)
+            // Skip stale local APK if manifest already points to a different compiled binary size (e.g. old 5.5MB v2.5.0 vs 93.8MB v2.5.6)
             if (
               !isExplicitOverride &&
               manifest.sizeBytes > 0 &&
@@ -13608,14 +13609,43 @@ Live Public State: ${JSON.stringify({
     return null;
   };
 
+  const resolveExternalApkTargetUrl = (): string => {
+    const rawExternal = String(process.env.ANDROID_APK_URL || '').trim();
+    if (!isSafeExternalHttpUrl(rawExternal)) {
+      return OFFICIAL_GITHUB_RELEASE_APK_URL;
+    }
+    try {
+      const parsed = new URL(rawExternal);
+      const appHost = (() => {
+        try {
+          return process.env.APP_URL ? new URL(process.env.APP_URL).hostname.toLowerCase() : '';
+        } catch {
+          return '';
+        }
+      })();
+      const host = parsed.hostname.toLowerCase();
+      const pathname = parsed.pathname.toLowerCase();
+      const pointsToSelfRoute =
+        pathname.endsWith('/kamweflex.apk') || pathname.endsWith('/api/android-apk/download');
+      const isContainerHost =
+        host === 'localhost' ||
+        host === '127.0.0.1' ||
+        (Boolean(appHost) && host === appHost) ||
+        host.endsWith('.run.app');
+      if (pointsToSelfRoute && isContainerHost) {
+        return OFFICIAL_GITHUB_RELEASE_APK_URL;
+      }
+      return rawExternal;
+    } catch {
+      return OFFICIAL_GITHUB_RELEASE_APK_URL;
+    }
+  };
+
   app.get('/api/android-apk/info', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const localApk = resolveLocalApkBinary();
     const manifest = readApkReleaseManifest();
-    const rawExternal = String(process.env.ANDROID_APK_URL || '').trim();
-    const externalUrl = isSafeExternalHttpUrl(rawExternal)
-      ? rawExternal
-      : OFFICIAL_GITHUB_RELEASE_APK_URL;
+    const externalUrl = resolveExternalApkTargetUrl();
     const available = Boolean(localApk || externalUrl || serverless);
     const versionSignedName = `Kamweflex-v${manifest.versionName}-signed.apk`;
     const usesUploadedOverride = Boolean(
@@ -13630,12 +13660,14 @@ Live Public State: ${JSON.stringify({
       available,
       source: localApk
         ? 'local_apk'
-        : externalUrl
-          ? 'external_url'
-          : serverless
-            ? 'static_cdn_apk'
-            : 'source_pending_build',
-      downloadPath: '/kamweflex.apk',
+        : externalUrl === OFFICIAL_GITHUB_RELEASE_APK_URL
+          ? 'github_release_proxy'
+          : externalUrl
+            ? 'external_url'
+            : serverless
+              ? 'static_cdn_apk'
+              : 'source_pending_build',
+      downloadPath: '/api/android-apk/download',
       apiDownloadPath: '/api/android-apk/download',
       externalUrl,
       fileName: 'Kamweflex-Android.apk',
@@ -13651,7 +13683,7 @@ Live Public State: ${JSON.stringify({
     });
   });
 
-  const handleAndroidApkDownload = (req: express.Request, res: express.Response) => {
+  const handleAndroidApkDownload = async (req: express.Request, res: express.Response) => {
     res.setHeader('Cache-Control', 'no-store');
     const localApk = resolveLocalApkBinary();
     if (localApk) {
@@ -13665,14 +13697,49 @@ Live Public State: ${JSON.stringify({
       }
       return res.sendFile(localApk.filePath);
     }
-    const rawExternal = String(process.env.ANDROID_APK_URL || '').trim();
-    if (isSafeExternalHttpUrl(rawExternal)) {
-      return res.redirect(302, rawExternal);
+    const targetUrl = resolveExternalApkTargetUrl();
+    if (serverless && targetUrl === OFFICIAL_GITHUB_RELEASE_APK_URL && req.path !== '/kamweflex.apk') {
+      return res.redirect(302, targetUrl);
     }
-    if (serverless && req.path !== '/kamweflex.apk') {
-      return res.redirect(302, '/kamweflex.apk');
+    try {
+      const upstream = await fetch(targetUrl, {
+        method: req.method === 'HEAD' ? 'HEAD' : 'GET',
+        redirect: 'follow',
+        headers: { 'user-agent': 'Kamweflex-Express/1.0' },
+      });
+      const upContentType = (upstream.headers.get('content-type') || '').toLowerCase();
+      const contentLen = upstream.headers.get('content-length');
+      const parsedLen = Number(contentLen || 0);
+      const isHtmlOrJson =
+        upContentType.includes('text/html') || upContentType.includes('application/json');
+      const isTooSmall = Number.isFinite(parsedLen) && parsedLen > 0 && parsedLen < 1024 * 1024;
+      if (upstream.ok && !isHtmlOrJson && !isTooSmall) {
+        res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+        res.setHeader('Content-Disposition', 'attachment; filename="Kamweflex-Android.apk"');
+        if (contentLen) res.setHeader('Content-Length', contentLen);
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        if (req.method === 'HEAD') {
+          await upstream.body?.cancel().catch(() => undefined);
+          return res.status(200).end();
+        }
+        if (upstream.body) {
+          const nodeStream = Readable.fromWeb(upstream.body as any);
+          nodeStream.on('error', () => {
+            if (!res.headersSent) res.status(502).end();
+            else res.destroy();
+          });
+          req.on('close', () => {
+            if (!res.writableEnded) nodeStream.destroy();
+          });
+          return nodeStream.pipe(res);
+        }
+      } else {
+        await upstream.body?.cancel().catch(() => undefined);
+      }
+    } catch {
+      // Fall back to direct GitHub Release redirect if upstream proxy fails
     }
-    return res.redirect(302, OFFICIAL_GITHUB_RELEASE_APK_URL);
+    return res.redirect(302, targetUrl);
   };
 
   app.get('/kamweflex.apk', handleAndroidApkDownload);

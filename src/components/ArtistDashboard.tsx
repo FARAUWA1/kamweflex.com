@@ -923,7 +923,7 @@ export const ArtistDashboard: React.FC = () => {
               apkInfo?.compiledVersionName ||
               apkInfo?.versionName ||
               masterControls.androidApkVersion ||
-              '2.5.5'
+              '2.5.6'
           ).trim();
           const apkReady = Boolean(apkHref) && (hasExplicitExternal || apkInfo?.available !== false);
           const sizeMb = formatApkSizeMb(apkInfo?.sizeBytes);

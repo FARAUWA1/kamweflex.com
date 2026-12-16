@@ -3,12 +3,16 @@ package com.kamweflex.app.live
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import kotlin.math.atan2
+import kotlin.math.hypot
 import androidx.core.content.ContextCompat
 import com.google.firebase.firestore.DocumentChange
 import com.google.firebase.firestore.FieldValue
@@ -120,6 +124,8 @@ class KamweflexLiveRtcManager(
     private var lkCanPublish: Boolean = false
     private var lkAppliedFrontCamera: Boolean = true
     private var lkAppliedCameraEnabled: Boolean = false
+    private var lkUpgradeAttempts: Int = 0
+    private var lastLkUpgradeAttemptMs: Long = 0L
 
     private data class PeerEntry(
         val remoteUid: String,
@@ -153,6 +159,9 @@ class KamweflexLiveRtcManager(
 
     private val _liveKitRemoteVideoTracks = MutableStateFlow<Map<String, LiveKitVideoTrack>>(emptyMap())
     val liveKitRemoteVideoTracks: StateFlow<Map<String, LiveKitVideoTrack>> = _liveKitRemoteVideoTracks.asStateFlow()
+
+    private val _liveKitModeActive = MutableStateFlow(false)
+    val liveKitModeActive: StateFlow<Boolean> = _liveKitModeActive.asStateFlow()
 
     private val _peerConnectionState = MutableStateFlow("idle")
     val peerConnectionState: StateFlow<String> = _peerConnectionState.asStateFlow()
@@ -225,13 +234,22 @@ class KamweflexLiveRtcManager(
                 if (lkModeActive) {
                     if (roleChanged) {
                         activeIsPublisher = isPublisher
-                        if (isPublisher && !lkCanPublish && liveKitTokenFetcher != null) {
-                            teardownLiveKitOnly()
-                            lkDeciding = true
-                            _peerConnectionState.value = "connecting"
-                            startLiveKitConnectAsync(cleanBroadcastId, cleanUid, sessionEpoch)
-                            return@execute
+                        if (!isPublisher) {
+                            lkUpgradeAttempts = 0
+                            lastLkUpgradeAttemptMs = 0L
                         }
+                    }
+                    val nowMs = System.currentTimeMillis()
+                    if (activeIsPublisher && !lkCanPublish && liveKitTokenFetcher != null &&
+                        lkUpgradeAttempts < 4 && (nowMs - lastLkUpgradeAttemptMs) >= 1600L
+                    ) {
+                        lkUpgradeAttempts += 1
+                        lastLkUpgradeAttemptMs = nowMs
+                        teardownLiveKitOnly()
+                        lkDeciding = true
+                        _peerConnectionState.value = "connecting"
+                        startLiveKitConnectAsync(cleanBroadcastId, cleanUid, sessionEpoch)
+                        return@execute
                     }
                     scheduleLiveKitMediaSync()
                     return@execute
@@ -286,7 +304,16 @@ class KamweflexLiveRtcManager(
         val fetcher = liveKitTokenFetcher ?: return
         lkConnectJob?.cancel()
         lkConnectJob = lkScope.launch {
-            val tokenRes = runCatching { fetcher(broadcastId) }.getOrNull()
+            var tokenRes = runCatching { fetcher(broadcastId) }.getOrNull()
+            // Retry briefly if guest status promotion to on_stage hasn't replicated to Worker token mint yet
+            val retryDelays = longArrayOf(500L, 900L, 1300L)
+            for (waitMs in retryDelays) {
+                if (tokenRes == null || !tokenRes.enabled || !activeIsPublisher || tokenRes.canPublish) break
+                kotlinx.coroutines.delay(waitMs)
+                if (sessionEpoch != epoch || activeBroadcastId != broadcastId || activeUserId != uid) break
+                val retried = runCatching { fetcher(broadcastId) }.getOrNull()
+                if (retried != null) tokenRes = retried
+            }
             if (sessionEpoch != epoch || activeBroadcastId != broadcastId || activeUserId != uid) {
                 return@launch
             }
@@ -295,6 +322,7 @@ class KamweflexLiveRtcManager(
                     if (sessionEpoch == epoch && activeBroadcastId == broadcastId && activeUserId == uid) {
                         lkDeciding = false
                         lkModeActive = false
+                        _liveKitModeActive.value = false
                         startP2PSessionOnExecutor(broadcastId, uid)
                     }
                 }
@@ -304,16 +332,17 @@ class KamweflexLiveRtcManager(
             var createdRoom: LiveKitRoom? = null
             val connected = runCatching {
                 val initFacingFront = activeUseFrontCamera
+                val widestCameraId = selectWidestCamera2DeviceId(initFacingFront)
                 val room = LiveKit.create(
                     appContext = appContext,
                     options = RoomOptions(
                         adaptiveStream = true,
                         dynacast = true,
                         videoTrackCaptureDefaults = LocalVideoTrackOptions(
+                            deviceId = widestCameraId,
                             position = if (initFacingFront) CameraPosition.FRONT else CameraPosition.BACK,
                             // Capture the camera's wider 4:3 sensor field and avoid LiveKit's
                             // default center-crop into 16:9, which makes faces look too close.
-                            // The portrait UI remains unchanged; renderers fit the full frame.
                             captureParams = VideoPreset43.H720.capture.copy(
                                 adaptOutputToDimensions = false
                             )
@@ -321,6 +350,8 @@ class KamweflexLiveRtcManager(
                     )
                 )
                 createdRoom = room
+                lkActiveRoom = room
+                _liveKitRoom.value = room
                 lkEventsJob?.cancel()
                 lkEventsJob = lkScope.launch {
                     room.events.collect { event ->
@@ -368,6 +399,27 @@ class KamweflexLiveRtcManager(
                                     _liveKitLocalVideoTrack.value = null
                                 }
                             }
+                            is RoomEvent.TrackUnmuted -> {
+                                val pubTrack = event.publication.track
+                                val identity = event.participant.identity?.value?.trim().orEmpty()
+                                if (pubTrack is LiveKitVideoTrack && identity.isNotBlank() && event.participant.identity != room.localParticipant.identity) {
+                                    val next = _liveKitRemoteVideoTracks.value.toMutableMap()
+                                    next[identity] = pubTrack
+                                    _liveKitRemoteVideoTracks.value = next
+                                }
+                            }
+                            is RoomEvent.TrackMuted -> {
+                                if (event.participant.identity != room.localParticipant.identity &&
+                                    event.publication.kind == LiveKitTrack.Kind.VIDEO
+                                ) {
+                                    val identity = event.participant.identity?.value?.trim().orEmpty()
+                                    if (identity.isNotBlank()) {
+                                        val next = _liveKitRemoteVideoTracks.value.toMutableMap()
+                                        next.remove(identity)
+                                        _liveKitRemoteVideoTracks.value = next
+                                    }
+                                }
+                            }
                             is RoomEvent.Reconnecting -> {
                                 _peerConnectionState.value = "reconnecting"
                             }
@@ -391,6 +443,10 @@ class KamweflexLiveRtcManager(
             }.getOrDefault(false)
 
             if (!connected || sessionEpoch != epoch || activeBroadcastId != broadcastId || activeUserId != uid) {
+                if (lkActiveRoom === createdRoom) {
+                    lkActiveRoom = null
+                    _liveKitRoom.value = null
+                }
                 runCatching { createdRoom?.disconnect() }
                 runCatching { createdRoom?.release() }
                 if (!connected && sessionEpoch == epoch && activeBroadcastId == broadcastId && activeUserId == uid) {
@@ -398,6 +454,7 @@ class KamweflexLiveRtcManager(
                         if (sessionEpoch == epoch && activeBroadcastId == broadcastId && activeUserId == uid) {
                             lkDeciding = false
                             lkModeActive = false
+                            _liveKitModeActive.value = false
                             startP2PSessionOnExecutor(broadcastId, uid)
                         }
                     }
@@ -410,7 +467,8 @@ class KamweflexLiveRtcManager(
             room.remoteParticipants.values.forEach { participant ->
                 val identity = participant.identity?.value?.trim().orEmpty()
                 if (identity.isNotBlank()) {
-                    val vTrack = participant.getTrackPublication(LiveKitTrack.Source.CAMERA)?.track as? LiveKitVideoTrack
+                    val vTrack = (participant.getTrackPublication(LiveKitTrack.Source.CAMERA)?.track as? LiveKitVideoTrack)
+                        ?: participant.videoTrackPublications.firstOrNull { (pub, trk) -> !pub.muted && trk is LiveKitVideoTrack }?.second as? LiveKitVideoTrack
                     if (vTrack != null) {
                         existingRemote[identity] = vTrack
                     }
@@ -419,13 +477,21 @@ class KamweflexLiveRtcManager(
 
             executor.execute {
                 if (sessionEpoch != epoch || activeBroadcastId != broadcastId || activeUserId != uid) {
+                    if (lkActiveRoom === room) {
+                        lkActiveRoom = null
+                        _liveKitRoom.value = null
+                    }
                     runCatching { room.disconnect() }
                     runCatching { room.release() }
                     return@execute
                 }
                 lkDeciding = false
                 lkModeActive = true
+                _liveKitModeActive.value = true
                 lkCanPublish = tokenRes.canPublish
+                if (lkCanPublish) {
+                    lkUpgradeAttempts = 0
+                }
                 lkActiveRoom = room
                 lkAppliedFrontCamera = activeUseFrontCamera
                 lkAppliedCameraEnabled = false
@@ -466,6 +532,7 @@ class KamweflexLiveRtcManager(
                         _liveKitLocalVideoTrack.value = localCamTrack
                         if (localCamTrack != null && (wasEnabled && lkAppliedFrontCamera != wantFront || !wasEnabled && !wantFront)) {
                             localCamTrack.switchCamera(
+                                deviceId = selectWidestCamera2DeviceId(wantFront),
                                 position = if (wantFront) CameraPosition.FRONT else CameraPosition.BACK
                             )
                         }
@@ -489,6 +556,7 @@ class KamweflexLiveRtcManager(
         lkMediaSyncJob = null
         lkDeciding = false
         lkModeActive = false
+        _liveKitModeActive.value = false
         lkCanPublish = false
         lkAppliedCameraEnabled = false
         _liveKitLocalVideoTrack.value = null
@@ -532,7 +600,10 @@ class KamweflexLiveRtcManager(
                                 _liveKitLocalVideoTrack.value = track
                                 lkAppliedCameraEnabled = true
                                 if (track != null && !activeUseFrontCamera) {
-                                    track.switchCamera(position = CameraPosition.BACK)
+                                    track.switchCamera(
+                                        deviceId = selectWidestCamera2DeviceId(false),
+                                        position = CameraPosition.BACK
+                                    )
                                 }
                                 lkAppliedFrontCamera = activeUseFrontCamera
                             }.onFailure { err ->
@@ -653,25 +724,116 @@ class KamweflexLiveRtcManager(
         localVideoTrackObj?.setEnabled(shouldCapture)
 
         if (shouldCapture) {
-            if (!capturerRunning) {
+            if (!capturerRunning || capturerFront != wantFront) {
                 startCameraCapturer(wantFront)
-            } else if (capturerFront != wantFront) {
-                capturerFront = wantFront
-                cameraCapturer?.switchCamera(
-                    object : CameraVideoCapturer.CameraSwitchHandler {
-                        override fun onCameraSwitchDone(isFront: Boolean) {
-                            capturerFront = isFront
-                        }
-
-                        override fun onCameraSwitchError(errorDescription: String?) {
-                            KamweflexLogger.warn("WebRTC switchCamera failed: $errorDescription", null)
-                        }
-                    }
-                )
             }
         } else {
             releasePublisherCapturerOnly()
         }
+    }
+
+    private fun selectWidestCamera2DeviceId(preferFront: Boolean): String? {
+        return runCatching {
+            val camMgr = appContext.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+                ?: return@runCatching null
+            val desiredFacing = if (preferFront) {
+                CameraCharacteristics.LENS_FACING_FRONT
+            } else {
+                CameraCharacteristics.LENS_FACING_BACK
+            }
+            val ids = camMgr.cameraIdList.filter { id ->
+                runCatching {
+                    camMgr.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == desiredFacing
+                }.getOrDefault(false)
+            }
+            if (ids.isEmpty()) return@runCatching camMgr.cameraIdList.firstOrNull()
+            if (ids.size == 1) return@runCatching ids.first()
+
+            var bestId = ids.first()
+            var bestEffectiveFov = -1.0
+            for (id in ids) {
+                val chars = camMgr.getCameraCharacteristics(id)
+                val sensorSize = chars.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+                val focalLengths = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+                val focal = focalLengths?.minOrNull()?.takeIf { it > 0f }
+                if (sensorSize != null && focal != null) {
+                    val diagMm = hypot(sensorSize.width.toDouble(), sensorSize.height.toDouble())
+                    val rawFov = 2.0 * atan2(diagMm, 2.0 * focal.toDouble())
+                    val minZoomRatio = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)?.lower?.toDouble()?.coerceIn(0.4, 1.0) ?: 1.0
+                    } else {
+                        1.0
+                    }
+                    val effectiveFov = rawFov / minZoomRatio
+                    if (effectiveFov > bestEffectiveFov) {
+                        bestEffectiveFov = effectiveFov
+                        bestId = id
+                    }
+                }
+            }
+            bestId
+        }.getOrNull()
+    }
+
+    private fun selectWidestCameraDevice(
+        enumerator: CameraEnumerator,
+        preferFront: Boolean
+    ): String? {
+        val candidates = enumerator.deviceNames.filter { name ->
+            if (preferFront) enumerator.isFrontFacing(name) else enumerator.isBackFacing(name)
+        }
+        if (candidates.isEmpty()) return enumerator.deviceNames.firstOrNull()
+        val preferredCam2Id = selectWidestCamera2DeviceId(preferFront)
+        if (preferredCam2Id != null && candidates.contains(preferredCam2Id)) {
+            return preferredCam2Id
+        }
+        if (candidates.size == 1) return candidates.first()
+
+        return runCatching {
+            val camMgr = appContext.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+                ?: return@runCatching candidates.first()
+            var bestName = candidates.first()
+            var bestFovRad = -1.0
+            for (name in candidates) {
+                val chars = camMgr.getCameraCharacteristics(name)
+                val sensorSize = chars.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+                val focalLengths = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+                val focal = focalLengths?.minOrNull()?.takeIf { it > 0f }
+                if (sensorSize != null && focal != null) {
+                    val diagOrWidth = hypot(sensorSize.width.toDouble(), sensorSize.height.toDouble())
+                    val rawFov = 2.0 * atan2(diagOrWidth, 2.0 * focal.toDouble())
+                    val minZoomRatio = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)?.lower?.toDouble()?.coerceIn(0.4, 1.0) ?: 1.0
+                    } else {
+                        1.0
+                    }
+                    val fov = rawFov / minZoomRatio
+                    if (fov > bestFovRad) {
+                        bestFovRad = fov
+                        bestName = name
+                    }
+                }
+            }
+            bestName
+        }.getOrElse { candidates.first() }
+    }
+
+    private fun selectWide43CaptureSize(
+        enumerator: CameraEnumerator,
+        deviceName: String
+    ): Pair<Int, Int> {
+        val formats = runCatching { enumerator.getSupportedFormats(deviceName) }.getOrNull().orEmpty()
+        // Android Camera2 lists landscape sensor sizes (e.g., 960x720, 1280x960) and automatically
+        // delivers upright portrait frames using sensor orientation metadata. Choosing a native 4:3
+        // sensor format prevents driver center-cropping from 16:9 or zooming into the face.
+        val fourByThree = formats.filter { fmt ->
+            fmt.width >= 640 && fmt.height >= 480 &&
+                kotlin.math.abs((fmt.width.toDouble() / fmt.height.toDouble()) - (4.0 / 3.0)) < 0.08
+        }
+        val chosen = fourByThree
+            .sortedBy { kotlin.math.abs(it.width - 960) + kotlin.math.abs(it.height - 720) }
+            .firstOrNull()
+        return if (chosen != null) Pair(chosen.width, chosen.height) else Pair(960, 720)
     }
 
     private fun startCameraCapturer(preferFront: Boolean) {
@@ -684,13 +846,7 @@ class KamweflexLiveRtcManager(
         } else {
             Camera1Enumerator(true)
         }
-        val deviceNames = enumerator.deviceNames
-        var chosenDevice = deviceNames.firstOrNull { name ->
-            if (preferFront) enumerator.isFrontFacing(name) else enumerator.isBackFacing(name)
-        }
-        if (chosenDevice == null) {
-            chosenDevice = deviceNames.firstOrNull()
-        }
+        val chosenDevice = selectWidestCameraDevice(enumerator, preferFront)
         if (chosenDevice == null) {
             KamweflexLogger.warn("No camera device available for WebRTC live capture", null)
             return
@@ -701,9 +857,8 @@ class KamweflexLiveRtcManager(
         surfaceTextureHelper = texHelper
         cameraCapturer = capturer
         capturer.initialize(texHelper, appContext, vSource.capturerObserver)
-        // Request a wider 3:4 portrait sensor frame instead of 9:16 capture,
-        // which can force center-cropping and make the host appear zoomed in.
-        capturer.startCapture(720, 960, 24)
+        val (capW, capH) = selectWide43CaptureSize(enumerator, chosenDevice)
+        capturer.startCapture(capW, capH, 24)
         capturerRunning = true
         capturerFront = enumerator.isFrontFacing(chosenDevice)
     }
@@ -747,7 +902,12 @@ class KamweflexLiveRtcManager(
         // Create missing peer connections and initiate offers where we are the deterministic initiator
         targetUids.forEach { remoteUid ->
             val existing = peers[remoteUid]
-            val entry = existing ?: createPeer(broadcastId, myUid, remoteUid) ?: return@forEach
+            val entry = if (existing != null && existing.asPublisher == activeIsPublisher) {
+                existing
+            } else {
+                if (existing != null) removePeer(remoteUid)
+                createPeer(broadcastId, myUid, remoteUid) ?: return@forEach
+            }
             if (!entry.offerSent && shouldInitiateOffer(myUid, remoteUid)) {
                 entry.offerSent = true
                 createAndSendOffer(broadcastId, myUid, entry)
@@ -831,6 +991,9 @@ class KamweflexLiveRtcManager(
             override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>?) {}
 
             override fun onAddStream(stream: MediaStream?) {
+                stream?.audioTracks?.forEach { audioTrack ->
+                    runCatching { audioTrack.setEnabled(true) }
+                }
                 val track = stream?.videoTracks?.firstOrNull() ?: return
                 executor.execute {
                     setRemoteVideoTrack(remoteUid, track)
@@ -845,7 +1008,9 @@ class KamweflexLiveRtcManager(
 
             override fun onTrack(transceiver: RtpTransceiver?) {
                 val track = transceiver?.receiver?.track()
-                if (track is VideoTrack) {
+                if (track is AudioTrack) {
+                    runCatching { track.setEnabled(true) }
+                } else if (track is VideoTrack) {
                     executor.execute {
                         setRemoteVideoTrack(remoteUid, track)
                     }
@@ -854,7 +1019,9 @@ class KamweflexLiveRtcManager(
 
             override fun onAddTrack(receiver: RtpReceiver?, mediaStreams: Array<out MediaStream>?) {
                 val track = receiver?.track()
-                if (track is VideoTrack) {
+                if (track is AudioTrack) {
+                    runCatching { track.setEnabled(true) }
+                } else if (track is VideoTrack) {
                     executor.execute {
                         setRemoteVideoTrack(remoteUid, track)
                     }
@@ -1010,6 +1177,7 @@ class KamweflexLiveRtcManager(
                     object : SdpObserver {
                         override fun onSetSuccess() {
                             executor.execute {
+                                entry.makingOffer = false
                                 entry.remoteDescSet = true
                                 flushPendingIce(entry)
                                 val answerConstraints = MediaConstraints().apply {
@@ -1333,6 +1501,9 @@ class KamweflexLiveRtcManager(
         activeMicEnabled = false
         activeBroadcasterUids = emptySet()
         activeViewerUids = emptySet()
+        lkUpgradeAttempts = 0
+        lastLkUpgradeAttemptMs = 0L
+        _liveKitModeActive.value = false
         _remoteVideoTracks.value = emptyMap()
         _localVideoTrack.value = null
         _peerConnectionState.value = "idle"

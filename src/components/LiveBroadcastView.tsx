@@ -1,21 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  collection, doc, limit, onSnapshot, orderBy, query, runTransaction, serverTimestamp,
-} from 'firebase/firestore';
-import { db } from '../firebase';
-import {
   ArrowLeft,
   Ban,
   Camera,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
   Coins,
+  Crown,
+  Disc3,
   Eye,
   Filter,
   Flag,
   Gift,
+  Hand,
   Heart,
   History,
   Loader2,
@@ -27,15 +27,19 @@ import {
   Minimize2,
   MoreHorizontal,
   Music2,
+  Pause,
   Pin,
   PinOff,
+  Play,
   Radio,
   RefreshCw,
   Send,
   Share2,
   ShieldAlert,
+  Sliders,
   Sparkles,
   SwitchCamera,
+  Swords,
   Trophy,
   UserCheck,
   UserPlus,
@@ -57,7 +61,12 @@ import {
 } from './LiveGiftVisuals';
 import { useRegisterBackOverlay } from '../utils/backNavigation';
 import { filterActiveLiveBroadcasts } from '../utils/liveBroadcastFilter';
-import { acquireWidePortraitCameraStream } from '../utils/liveCameraConstraints';
+import {
+  acquireWidePortraitCameraStream,
+  getVideoTrackZoomCapabilities,
+  setVideoTrackZoom,
+  type VideoTrackZoomCapabilities,
+} from '../utils/liveCameraConstraints';
 import {
   ActivePageView,
   GiftCatalogItem,
@@ -66,6 +75,7 @@ import {
   LiveBroadcastCategory,
   LiveBroadcastComment,
   LiveBroadcastSession,
+  LiveMusicChallengeSummaryRecord,
   formatNairaFromCoins,
 } from '../types';
 
@@ -94,20 +104,70 @@ const REPORT_REASONS = [
   'Other Safety Concern',
 ];
 
-interface LiveMusicChallengeRecord {
-  id: string;
-  broadcastId: string;
-  title: string;
-  category: string;
-  status: string;
-  giftName: string;
-  giftEmoji: string;
-  prizeCoins: number;
-  contestantUids: string[];
-  contestantNames: string[];
-  contestantVotes: Record<string, number>;
-  voterSelections: Record<string, string>;
-}
+const STAGE_VIDEO_FILTERS = [
+  { id: 'natural', label: 'Natural', className: '' },
+  { id: 'warm', label: 'Warm Stage', className: 'brightness-105 contrast-105 saturate-125 sepia-[0.14]' },
+  { id: 'studio', label: 'Studio Crisp', className: 'brightness-105 contrast-125 saturate-110' },
+  { id: 'golden', label: 'Golden Hour', className: 'brightness-110 contrast-105 saturate-150 sepia-[0.22]' },
+] as const;
+
+type StageVideoFilterId = (typeof STAGE_VIDEO_FILTERS)[number]['id'];
+
+const CHALLENGE_CATEGORIES: Array<
+  'Freestyle' | 'Vocal Duel' | 'Beat Battle' | 'Acoustic Cover' | 'Lyric Clash'
+> = ['Freestyle', 'Vocal Duel', 'Beat Battle', 'Acoustic Cover', 'Lyric Clash'];
+
+const StageParticipantVideo = React.memo(function StageParticipantVideo({
+  stream,
+  muted,
+  wideMode,
+  mirror,
+  filterClassName,
+  hiddenVideo,
+  onAutoplayBlocked,
+}: {
+  stream: MediaStream | null;
+  muted: boolean;
+  wideMode: boolean;
+  mirror?: boolean;
+  filterClassName?: string;
+  hiddenVideo?: boolean;
+  onAutoplayBlocked?: () => void;
+}) {
+  const vidRef = useRef<HTMLVideoElement | null>(null);
+
+  useEffect(() => {
+    const el = vidRef.current;
+    if (!el) return;
+    if (el.srcObject !== stream) {
+      el.srcObject = stream;
+    }
+    el.muted = muted;
+    if (stream) {
+      el.play().catch(() => {
+        if (!muted) {
+          el.muted = true;
+          onAutoplayBlocked?.();
+          el.play().catch(() => {});
+        }
+      });
+    }
+  }, [stream, muted, onAutoplayBlocked]);
+
+  return (
+    <video
+      ref={vidRef}
+      autoPlay
+      playsInline
+      muted={muted}
+      className={`w-full h-full transition-opacity duration-200 ${
+        wideMode ? 'object-contain' : 'object-cover'
+      } ${mirror ? '-scale-x-100' : ''} ${filterClassName || ''} ${
+        hiddenVideo ? 'opacity-0 pointer-events-none' : 'opacity-100'
+      }`}
+    />
+  );
+});
 
 type LiveFeedTab = 'for_you' | 'following' | 'popular' | 'recent';
 
@@ -187,9 +247,15 @@ export const LiveBroadcastView: React.FC = () => {
     inactiveLiveBroadcasts,
     activeLiveBroadcast,
     isBroadcastingLive,
+    isLiveKitTransportActive,
     broadcastConnectionStatus,
     localBroadcastStream,
     remoteBroadcastStream,
+    remoteBroadcastStreams,
+    liveStageGuests,
+    liveSongRequests,
+    liveChallenges,
+    currentUserOnStage,
     broadcastQuality,
     broadcastDurationSec,
     broadcastMicMuted,
@@ -208,6 +274,7 @@ export const LiveBroadcastView: React.FC = () => {
     followingIds,
     toggleFollowUser,
     startLiveBroadcast,
+    resumeLiveBroadcast,
     endLiveBroadcast,
     joinLiveBroadcastStream,
     leaveLiveBroadcastStream,
@@ -218,6 +285,21 @@ export const LiveBroadcastView: React.FC = () => {
     pinBroadcastComment,
     moderateBroadcastViewer,
     sendBroadcastReaction,
+    requestToJoinStage,
+    inviteOrApproveStageGuest,
+    acceptStageInvite,
+    leaveStageSeat,
+    toggleStageGuestMedia,
+    removeStageGuest,
+    cheerStageGuest,
+    submitLiveSongRequest,
+    updateLiveSongRequestStatus,
+    setLiveStageTrack,
+    toggleLiveStageTrackPause,
+    createLiveMusicChallenge,
+    voteInLiveMusicChallenge,
+    awardLiveMusicChallengeWinner,
+    cancelLiveMusicChallenge,
     loadRecentLiveActivityRecap,
     reportLiveBroadcast,
     giftSyncRoomCoins,
@@ -254,9 +336,20 @@ export const LiveBroadcastView: React.FC = () => {
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewPermissionError, setPreviewPermissionError] = useState<string | null>(null);
   const [startingLive, setStartingLive] = useState(false);
+  const [resumingLiveId, setResumingLiveId] = useState<string | null>(null);
   // Default 'wide' uses uncropped portrait framing (object-contain inside 9:16 portrait stage)
   // so full head & shoulders remain visible even at close phone range.
   const [wideFramingMode, setWideFramingMode] = useState<'wide' | 'fill'>('wide');
+  const [cameraZoomCaps, setCameraZoomCaps] = useState<VideoTrackZoomCapabilities>({
+    supported: false,
+    min: 1,
+    max: 1,
+    step: 0.1,
+    current: 1,
+  });
+  const [cameraZoomRatio, setCameraZoomRatio] = useState(1);
+  const [stageFilterId, setStageFilterId] = useState<StageVideoFilterId>('natural');
+  const [mirrorLocalVideo, setMirrorLocalVideo] = useState(true);
 
   // Viewer stage & interactive sheets state
   const [viewerAudioMuted, setViewerAudioMuted] = useState(false);
@@ -264,7 +357,13 @@ export const LiveBroadcastView: React.FC = () => {
   const [commentInput, setCommentInput] = useState('');
   const [sendingComment, setSendingComment] = useState(false);
   const [showViewersSheet, setShowViewersSheet] = useState(false);
+  const [showStageBoardSheet, setShowStageBoardSheet] = useState(false);
+  const [showMusicDeckSheet, setShowMusicDeckSheet] = useState(false);
+  const [showChallengeSheet, setShowChallengeSheet] = useState(false);
+  const [showCameraToolsSheet, setShowCameraToolsSheet] = useState(false);
   const [showGiftDrawer, setShowGiftDrawer] = useState(false);
+  const [giftRecipient, setGiftRecipient] = useState<{ uid: string; name: string } | null>(null);
+  const [liveGiftGoalCoins, setLiveGiftGoalCoins] = useState(5000);
   const [giftCategoryFilter, setGiftCategoryFilter] = useState<'All' | GiftCategory>('All');
   const [sendingGiftId, setSendingGiftId] = useState<string | null>(null);
   const [selectedComment, setSelectedComment] = useState<LiveBroadcastComment | null>(null);
@@ -280,8 +379,18 @@ export const LiveBroadcastView: React.FC = () => {
   const [submittingReport, setSubmittingReport] = useState(false);
   const [stageTapHearts, setStageTapHearts] = useState<StageFloatingHeart[]>([]);
   const stagePointerDownRef = useRef<{ x: number; y: number } | null>(null);
-  const [activeChallenges, setActiveChallenges] = useState<LiveMusicChallengeRecord[]>([]);
   const [votingChallengeId, setVotingChallengeId] = useState<string | null>(null);
+  const [challengeTitleInput, setChallengeTitleInput] = useState('');
+  const [challengeCategoryInput, setChallengeCategoryInput] = useState<
+    'Freestyle' | 'Vocal Duel' | 'Beat Battle' | 'Acoustic Cover' | 'Lyric Clash'
+  >('Freestyle');
+  const [challengePrizeGiftId, setChallengePrizeGiftId] = useState('');
+  const [challengeSelectedUids, setChallengeSelectedUids] = useState<string[]>([]);
+  const [creatingChallenge, setCreatingChallenge] = useState(false);
+  const [musicDeckSearch, setMusicDeckSearch] = useState('');
+  const [songRequestTitleInput, setSongRequestTitleInput] = useState('');
+  const [songRequestArtistInput, setSongRequestArtistInput] = useState('');
+  const [submittingSongRequest, setSubmittingSongRequest] = useState(false);
   const [recentRecapTarget, setRecentRecapTarget] = useState<LiveBroadcastSession | null>(null);
   const [recentRecapData, setRecentRecapData] = useState<LiveBroadcastActivityRecap | null>(null);
   const [recentRecapLoading, setRecentRecapLoading] = useState(false);
@@ -352,9 +461,8 @@ export const LiveBroadcastView: React.FC = () => {
 
   const feedContainerRef = useRef<HTMLDivElement | null>(null);
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
-  const localStageVideoRef = useRef<HTMLVideoElement | null>(null);
-  const remoteStageVideoRef = useRef<HTMLVideoElement | null>(null);
   const commentsFeedRef = useRef<HTMLDivElement | null>(null);
+  const stageBackingAudioRef = useRef<HTMLAudioElement | null>(null);
 
   const canBroadcastLive = Boolean(isAdmin || currentProfile?.role === 'artist');
 
@@ -399,6 +507,24 @@ export const LiveBroadcastView: React.FC = () => {
       );
   }, [inactiveLiveBroadcasts, blockedCreatorIds, selectedCategory]);
 
+  // Most recent resumable broadcast owned by the current artist (or admin)
+  const latestHostRecentBroadcast = useMemo(() => {
+    if (!currentProfile?.uid) return null;
+    return (
+      inactiveLiveBroadcasts
+        .filter(
+          (b) =>
+            (b.artistId === currentProfile.uid || isAdmin) &&
+            b.endedReason !== 'ended_by_admin'
+        )
+        .slice()
+        .sort(
+          (a, b) =>
+            (b.endedAtMs || b.startedAtMs || 0) - (a.endedAtMs || a.startedAtMs || 0)
+        )[0] || null
+    );
+  }, [inactiveLiveBroadcasts, currentProfile?.uid, isAdmin]);
+
   // Refresh live broadcasts snapshot cleanly whenever entering Live TV feed
   useEffect(() => {
     void refreshLiveSessions();
@@ -416,70 +542,96 @@ export const LiveBroadcastView: React.FC = () => {
   const currentFeedStream = feedStreams[activeFeedIndex] || null;
   const stageStream = isBroadcastingLive ? activeLiveBroadcast : activeLiveBroadcast || currentFeedStream;
 
-  useEffect(() => {
-    const broadcastId = stageStream?.id;
-    if (!broadcastId) {
-      setActiveChallenges([]);
-      return;
-    }
-    const challengesQuery = query(
-      collection(db, 'liveBroadcasts', broadcastId, 'challenges'),
-      orderBy('createdAtMs', 'desc'),
-      limit(8)
-    );
-    return onSnapshot(challengesQuery, (snapshot) => {
-      const records = snapshot.docs.map((challengeDoc) => {
-        const data = challengeDoc.data();
-        const votesRaw = data.contestantVotes && typeof data.contestantVotes === 'object' ? data.contestantVotes as Record<string, unknown> : {};
-        const selectionsRaw = data.voterSelections && typeof data.voterSelections === 'object' ? data.voterSelections as Record<string, unknown> : {};
-        return {
-          id: challengeDoc.id,
-          broadcastId,
-          title: String(data.title || 'Live Music Challenge'),
-          category: String(data.category || 'Freestyle'),
-          status: String(data.status || 'active'),
-          giftName: String(data.giftName || 'Live Gift'),
-          giftEmoji: String(data.giftEmoji || '🎁'),
-          prizeCoins: Math.max(0, Number(data.prizeCoins || 0)),
-          contestantUids: Array.isArray(data.contestantUids) ? data.contestantUids.map(String) : [],
-          contestantNames: Array.isArray(data.contestantNames) ? data.contestantNames.map(String) : [],
-          contestantVotes: Object.fromEntries(Object.entries(votesRaw).map(([uid, votes]) => [uid, Math.max(0, Number(votes) || 0)])),
-          voterSelections: Object.fromEntries(Object.entries(selectionsRaw).map(([uid, contestantUid]) => [uid, String(contestantUid)])),
-        } satisfies LiveMusicChallengeRecord;
-      });
-      setActiveChallenges(records.filter((challenge) => challenge.status === 'active'));
-    }, () => setActiveChallenges([]));
-  }, [stageStream?.id]);
+  const activeStageFilterClass = useMemo(
+    () => STAGE_VIDEO_FILTERS.find((f) => f.id === stageFilterId)?.className || '',
+    [stageFilterId]
+  );
 
-  const handleVoteInLiveChallenge = useCallback(async (challenge: LiveMusicChallengeRecord, contestantUid: string) => {
-    if (!firebaseUser) {
-      setShowAuthModal(true);
+  const onStageGuests = useMemo(
+    () =>
+      liveStageGuests
+        .filter((g) => g.status === 'on_stage')
+        .slice()
+        .sort((a, b) => (a.seatIndex || 0) - (b.seatIndex || 0) || a.joinedAtMs - b.joinedAtMs),
+    [liveStageGuests]
+  );
+  const requestedStageGuests = useMemo(
+    () => liveStageGuests.filter((g) => g.status === 'requested'),
+    [liveStageGuests]
+  );
+  const invitedStageGuests = useMemo(
+    () => liveStageGuests.filter((g) => g.status === 'invited'),
+    [liveStageGuests]
+  );
+  const myStageGuest = useMemo(
+    () => (firebaseUser ? liveStageGuests.find((g) => g.uid === firebaseUser.uid) || null : null),
+    [liveStageGuests, firebaseUser]
+  );
+
+  const activeChallenges = useMemo(
+    () => liveChallenges.filter((c) => c.status === 'active'),
+    [liveChallenges]
+  );
+  const latestCompletedChallenge = useMemo(
+    () => liveChallenges.find((c) => c.status === 'completed' && Boolean(c.winnerName)) || null,
+    [liveChallenges]
+  );
+
+  const stageChallengeCandidates = useMemo(() => {
+    const map = new Map<string, string>();
+    if (stageStream?.artistId) {
+      map.set(stageStream.artistId, stageStream.artistName);
+    }
+    onStageGuests.forEach((g) => {
+      if (g.uid) map.set(g.uid, g.displayName);
+    });
+    broadcastViewers.forEach((v) => {
+      if (v.uid && !map.has(v.uid)) map.set(v.uid, v.displayName);
+    });
+    return Array.from(map.entries()).map(([uid, displayName]) => ({ uid, displayName }));
+  }, [stageStream?.artistId, stageStream?.artistName, onStageGuests, broadcastViewers]);
+
+  const handleVoteInLiveChallenge = useCallback(
+    async (challenge: LiveMusicChallengeSummaryRecord, contestantUid: string) => {
+      if (!firebaseUser) {
+        setShowAuthModal(true);
+        return;
+      }
+      if (challenge.status !== 'active' || challenge.voterSelections?.[firebaseUser.uid]) return;
+      setVotingChallengeId(challenge.id);
+      try {
+        await voteInLiveMusicChallenge(challenge.id, contestantUid);
+      } finally {
+        setVotingChallengeId(null);
+      }
+    },
+    [firebaseUser, setShowAuthModal, voteInLiveMusicChallenge]
+  );
+
+  // Sync stage backing audio track for active listeners/host
+  const stageBackingAudioUrl = useMemo(() => {
+    if (!stageStream?.nowPlayingTrackId) return '';
+    return tracks.find((t) => t.id === stageStream.nowPlayingTrackId)?.audioUrl || '';
+  }, [stageStream?.nowPlayingTrackId, tracks]);
+
+  useEffect(() => {
+    const audioEl = stageBackingAudioRef.current;
+    if (!audioEl) return;
+    if (!stageBackingAudioUrl || !stageStream || viewerAudioMuted) {
+      audioEl.pause();
+      if (!stageBackingAudioUrl) audioEl.removeAttribute('src');
       return;
     }
-    if (challenge.status !== 'active' || challenge.voterSelections[firebaseUser.uid]) return;
-    setVotingChallengeId(challenge.id);
-    try {
-      const challengeRef = doc(db, 'liveBroadcasts', challenge.broadcastId, 'challenges', challenge.id);
-      await runTransaction(db, async (transaction) => {
-        const snapshot = await transaction.get(challengeRef);
-        if (!snapshot.exists() || snapshot.get('status') !== 'active') throw new Error('This challenge is no longer active.');
-        const data = snapshot.data();
-        const selections = { ...((data.voterSelections || {}) as Record<string, string>) };
-        if (selections[firebaseUser.uid]) throw new Error('You have already raised your hand for this challenge.');
-        const contestantUids = Array.isArray(data.contestantUids) ? data.contestantUids.map(String) : [];
-        if (!contestantUids.includes(contestantUid)) throw new Error('This person is not a contestant in this challenge.');
-        const votes = { ...((data.contestantVotes || {}) as Record<string, number>) };
-        votes[contestantUid] = Math.max(0, Number(votes[contestantUid] || 0)) + 1;
-        selections[firebaseUser.uid] = contestantUid;
-        transaction.update(challengeRef, { contestantVotes: votes, voterSelections: selections, updatedAt: serverTimestamp() });
-      });
-      pushToast('Your challenge vote has been counted.', 'success');
-    } catch (error) {
-      pushToast(error instanceof Error ? error.message : 'Could not submit your vote.', 'warning');
-    } finally {
-      setVotingChallengeId(null);
+    if (audioEl.src !== stageBackingAudioUrl) {
+      audioEl.src = stageBackingAudioUrl;
     }
-  }, [firebaseUser, pushToast, setShowAuthModal]);
+    audioEl.volume = 0.55;
+    if (stageStream.nowPlayingPaused) {
+      audioEl.pause();
+    } else {
+      audioEl.play().catch(() => {});
+    }
+  }, [stageBackingAudioUrl, stageStream, viewerAudioMuted]);
 
   const isHostOrAdminOnStage = Boolean(
     stageStream &&
@@ -676,8 +828,14 @@ export const LiveBroadcastView: React.FC = () => {
         });
         setPreviewStream(stream);
 
+        const vidTrack = stream.getVideoTracks()[0];
+        const caps = getVideoTrackZoomCapabilities(vidTrack);
+        setCameraZoomCaps(caps);
+        setCameraZoomRatio(caps.current);
+
         const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
-        const cams = devices.filter((d) => d.kind === 'videoinput');        const mics = devices.filter((d) => d.kind === 'audioinput');
+        const cams = devices.filter((d) => d.kind === 'videoinput');
+        const mics = devices.filter((d) => d.kind === 'audioinput');
         setVideoDevices(cams);
         setAudioDevices(mics);
         if (!vidId && cams[0]?.deviceId) setSelectedVideoDeviceId(cams[0].deviceId);
@@ -696,41 +854,35 @@ export const LiveBroadcastView: React.FC = () => {
     [selectedVideoDeviceId, selectedAudioDeviceId, studioFacingMode, stopPreviewStream]
   );
 
-  // Attach MediaStreams to video elements cleanly
+  // Keep hardware zoom capabilities synced whenever local broadcast stream swaps (e.g. camera flip)
+  useEffect(() => {
+    const activeStream = isBroadcastingLive || currentUserOnStage ? localBroadcastStream : previewStream;
+    const vidTrack = activeStream?.getVideoTracks()[0];
+    if (!vidTrack) return;
+    const caps = getVideoTrackZoomCapabilities(vidTrack);
+    setCameraZoomCaps(caps);
+    setCameraZoomRatio(caps.current);
+  }, [localBroadcastStream, previewStream, isBroadcastingLive, currentUserOnStage]);
+
+  const handleAdjustCameraZoom = useCallback(
+    async (nextZoom: number) => {
+      setCameraZoomRatio(nextZoom);
+      const activeStream = isBroadcastingLive || currentUserOnStage ? localBroadcastStream : previewStream;
+      const vidTrack = activeStream?.getVideoTracks()[0];
+      if (vidTrack) {
+        await setVideoTrackZoom(vidTrack, nextZoom);
+      }
+    },
+    [isBroadcastingLive, currentUserOnStage, localBroadcastStream, previewStream]
+  );
+
+  // Attach preview stream cleanly to studio preview video element
   useEffect(() => {
     if (previewVideoRef.current) {
       previewVideoRef.current.srcObject = previewStream;
       if (previewStream) previewVideoRef.current.play().catch(() => {});
     }
   }, [previewStream, studioOpen]);
-
-  useEffect(() => {
-    if (localStageVideoRef.current) {
-      localStageVideoRef.current.srcObject = localBroadcastStream;
-      if (localBroadcastStream) localStageVideoRef.current.play().catch(() => {});
-    }
-  }, [localBroadcastStream, activeLiveBroadcast?.id, broadcastCameraOff]);
-
-  useEffect(() => {
-    const vid = remoteStageVideoRef.current;
-    if (!vid) return;
-    vid.srcObject = remoteBroadcastStream;
-    vid.muted = viewerAudioMuted;
-    if (remoteBroadcastStream) {
-      vid
-        .play()
-        .then(() => {
-          if (!viewerAudioMuted) setNeedsTapToUnmute(false);
-        })
-        .catch(() => {
-          // Browsers often block unmuted autoplay until tapped -> mute stream and show Tap to Unmute pill
-          vid.muted = true;
-          setViewerAudioMuted(true);
-          setNeedsTapToUnmute(true);
-          vid.play().catch(() => {});
-        });
-    }
-  }, [remoteBroadcastStream, activeLiveBroadcast?.id, viewerAudioMuted]);
 
   useEffect(() => {
     if (commentsFeedRef.current) {
@@ -767,15 +919,24 @@ export const LiveBroadcastView: React.FC = () => {
 
   // Register back overlays cleanly
   useRegisterBackOverlay('broadcast_summary_modal', Boolean(lastBroadcastSummary), clearLastBroadcastSummary, 95);
-  useRegisterBackOverlay('broadcast_recent_activity_modal', Boolean(recentRecapTarget), () => {
-    setRecentRecapTarget(null);
-    setRecentRecapData(null);
-  }, 91);
+  useRegisterBackOverlay(
+    'broadcast_recent_activity_modal',
+    Boolean(recentRecapTarget),
+    () => {
+      setRecentRecapTarget(null);
+      setRecentRecapData(null);
+    },
+    91
+  );
   useRegisterBackOverlay('broadcast_report_sheet', Boolean(reportTarget), () => setReportTarget(null), 92);
   useRegisterBackOverlay('broadcast_more_sheet', Boolean(moreActionsBroadcast), () => setMoreActionsBroadcast(null), 90);
   useRegisterBackOverlay('broadcast_profile_sheet', Boolean(profileSheetBroadcast), () => setProfileSheetBroadcast(null), 89);
   useRegisterBackOverlay('broadcast_comment_actions', Boolean(selectedComment), () => setSelectedComment(null), 88);
   useRegisterBackOverlay('broadcast_gift_drawer', showGiftDrawer, () => setShowGiftDrawer(false), 85);
+  useRegisterBackOverlay('broadcast_stage_board_sheet', showStageBoardSheet, () => setShowStageBoardSheet(false), 84);
+  useRegisterBackOverlay('broadcast_music_deck_sheet', showMusicDeckSheet, () => setShowMusicDeckSheet(false), 84);
+  useRegisterBackOverlay('broadcast_challenge_sheet', showChallengeSheet, () => setShowChallengeSheet(false), 84);
+  useRegisterBackOverlay('broadcast_camera_tools_sheet', showCameraToolsSheet, () => setShowCameraToolsSheet(false), 84);
   useRegisterBackOverlay('broadcast_viewers_sheet', showViewersSheet, () => setShowViewersSheet(false), 84);
   useRegisterBackOverlay(
     'broadcast_prelive_studio',
@@ -853,6 +1014,102 @@ export const LiveBroadcastView: React.FC = () => {
     }
   };
 
+  const handleResumeRecentLive = async (recent: LiveBroadcastSession) => {
+    if (startingLive || resumingLiveId) return;
+    if (!firebaseUser) {
+      setShowAuthModal(true);
+      return;
+    }
+    setResumingLiveId(recent.id);
+    try {
+      const existing = previewStream;
+      setPreviewStream(null);
+      const resumed = await resumeLiveBroadcast(recent, {
+        videoDeviceId: selectedVideoDeviceId || undefined,
+        audioDeviceId: selectedAudioDeviceId || undefined,
+        facingMode: studioFacingMode,
+        existingStream: existing,
+      });
+      if (resumed) {
+        setStudioOpen(false);
+        setStudioTitle('');
+        setStudioDescription('');
+      }
+    } finally {
+      setResumingLiveId(null);
+    }
+  };
+
+  const handleOpenGiftDrawerFor = useCallback(
+    (recipient?: { uid: string; name: string }) => {
+      if (!firebaseUser) {
+        setShowAuthModal(true);
+        return;
+      }
+      if (recipient) {
+        setGiftRecipient(recipient);
+      } else if (stageStream) {
+        setGiftRecipient({ uid: stageStream.artistId, name: stageStream.artistName });
+      }
+      setShowGiftDrawer(true);
+    },
+    [firebaseUser, setShowAuthModal, stageStream]
+  );
+
+  const handleSubmitSongRequestForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submittingSongRequest || !songRequestTitleInput.trim()) return;
+    if (!firebaseUser) {
+      setShowAuthModal(true);
+      return;
+    }
+    setSubmittingSongRequest(true);
+    try {
+      const ok = await submitLiveSongRequest({
+        trackTitle: songRequestTitleInput.trim(),
+        artistName: songRequestArtistInput.trim() || undefined,
+      });
+      if (ok) {
+        setSongRequestTitleInput('');
+        setSongRequestArtistInput('');
+      }
+    } finally {
+      setSubmittingSongRequest(false);
+    }
+  };
+
+  const handleLaunchLiveChallenge = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (creatingChallenge || !stageStream) return;
+    const allGifts = KAMWEFLEX_DEFAULT_GIFTS.concat(giftCatalog);
+    const chosenGift =
+      allGifts.find((g) => g.id === challengePrizeGiftId) ||
+      effectiveGiftCatalog[0] ||
+      KAMWEFLEX_DEFAULT_GIFTS[0];
+    const cleanTitle = challengeTitleInput.trim() || `${challengeCategoryInput} Showdown`;
+    const candidates = stageChallengeCandidates.filter((c) => challengeSelectedUids.includes(c.uid));
+    if (candidates.length < 2 || candidates.length > 3) {
+      pushToast('Pick 2 or 3 contestants to launch a Live Music Challenge.', 'warning');
+      return;
+    }
+    setCreatingChallenge(true);
+    try {
+      const ok = await createLiveMusicChallenge({
+        title: cleanTitle,
+        category: challengeCategoryInput,
+        gift: chosenGift,
+        contestantUids: candidates.map((c) => c.uid),
+        contestantNames: candidates.map((c) => c.displayName),
+      });
+      if (ok) {
+        setChallengeTitleInput('');
+        setChallengeSelectedUids([]);
+      }
+    } finally {
+      setCreatingChallenge(false);
+    }
+  };
+
   const handleShareBroadcast = async (b: LiveBroadcastSession) => {
     const shareUrl = `${window.location.origin}/?page=live_broadcast&broadcast=${encodeURIComponent(b.id)}`;
     if (navigator.share) {
@@ -926,8 +1183,10 @@ export const LiveBroadcastView: React.FC = () => {
       setShowAuthModal(true);
       return;
     }
-    if (targetStream.artistId === currentProfile.uid) {
-      pushToast('Creators cannot send paid gifts to their own broadcast.', 'warning');
+    const resolvedRecipientUid = giftRecipient?.uid || targetStream.artistId;
+    const resolvedRecipientName = giftRecipient?.name || targetStream.artistName;
+    if (resolvedRecipientUid === currentProfile.uid) {
+      pushToast('Creators cannot send paid gifts to themselves.', 'warning');
       return;
     }
     if ((currentProfile.kmCoins ?? 0) < gift.priceCoins) {
@@ -945,7 +1204,7 @@ export const LiveBroadcastView: React.FC = () => {
       message: `Confirm spending ${gift.priceCoins.toLocaleString()} KM Coins (${formatNairaFromCoins(
         gift.priceCoins,
         coinEconomy.nairaPerCoin
-      )}) to gift ${gift.name} to ${targetStream.artistName} during this live broadcast.`,
+      )}) to gift ${gift.name} to ${resolvedRecipientName} during this live broadcast.`,
       confirmLabel: `Send ${gift.priceCoins.toLocaleString()} Coins`,
       cancelLabel: 'Cancel',
       tone: 'warning',
@@ -955,8 +1214,8 @@ export const LiveBroadcastView: React.FC = () => {
     setSendingGiftId(gift.id);
     try {
       const ok = await giftSyncRoomCoins(
-        targetStream.artistId,
-        targetStream.artistName,
+        resolvedRecipientUid,
+        resolvedRecipientName,
         gift.priceCoins,
         gift,
         targetStream.id
@@ -1006,6 +1265,1455 @@ export const LiveBroadcastView: React.FC = () => {
     };
   }, [profileSheetBroadcast, users, tracks]);
 
+  const approvedBackingTracks = useMemo(() => {
+    const q = musicDeckSearch.trim().toLowerCase();
+    return tracks
+      .filter(
+        (t) =>
+          t.status === 'approved' &&
+          t.mediaType !== 'video' &&
+          Boolean(t.audioUrl || t.processedAudioUrl || t.originalAudioUrl)
+      )
+      .filter(
+        (t) =>
+          !q ||
+          t.title.toLowerCase().includes(q) ||
+          t.artistName.toLowerCase().includes(q)
+      )
+      .slice(0, 18);
+  }, [tracks, musicDeckSearch]);
+
+  const handleAutoplayAudioBlocked = useCallback(() => {
+    setViewerAudioMuted(true);
+    setNeedsTapToUnmute(true);
+  }, []);
+
+  const renderLiveChallengeFloatingPill = (stream: LiveBroadcastSession) => {
+    const primaryChallenge = activeChallenges[0] || null;
+    if (primaryChallenge) {
+      const totalVotes = primaryChallenge.contestantUids.reduce(
+        (acc, uid) => acc + (primaryChallenge.contestantVotes[uid] || 0),
+        0
+      );
+      const mySelection = firebaseUser
+        ? primaryChallenge.voterSelections?.[firebaseUser.uid]
+        : '';
+      return (
+        <div
+          data-live-interactive="true"
+          className="mx-3 mt-1.5 rounded-2xl bg-black/75 backdrop-blur-md border border-[#FFD000]/50 p-2.5 space-y-2 shadow-xl"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setShowChallengeSheet(true)}
+              className="flex items-center gap-1.5 min-w-0 text-left cursor-pointer"
+            >
+              <Swords className="w-3.5 h-3.5 text-[#FFD000] shrink-0" />
+              <span className="text-[11px] font-extrabold text-white truncate">
+                {primaryChallenge.title}
+              </span>
+            </button>
+            <span className="text-[10px] font-mono-num font-extrabold text-[#FFD000] shrink-0">
+              {primaryChallenge.giftEmoji} {primaryChallenge.prizeCoins.toLocaleString()}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            {primaryChallenge.contestantUids.slice(0, 2).map((uid, idx) => {
+              const name = primaryChallenge.contestantNames[idx] || 'Contestant';
+              const votes = primaryChallenge.contestantVotes[uid] || 0;
+              const pct = totalVotes > 0 ? Math.round((votes / totalVotes) * 100) : 50;
+              const selected = mySelection === uid;
+              return (
+                <button
+                  key={uid}
+                  type="button"
+                  disabled={!firebaseUser || Boolean(mySelection) || votingChallengeId === primaryChallenge.id}
+                  onClick={() => void handleVoteInLiveChallenge(primaryChallenge, uid)}
+                  className={`min-h-[36px] px-2.5 py-1.5 rounded-xl border text-left transition cursor-pointer disabled:opacity-75 ${
+                    selected
+                      ? 'border-[#1DB954] bg-[#1DB954]/20'
+                      : 'border-white/15 bg-white/5 hover:border-[#FFD000]/60'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1 text-[10px] font-extrabold text-white">
+                    <span className="truncate">{name}</span>
+                    <span className="font-mono-num text-[#FFD000] shrink-0">{votes}</span>
+                  </div>
+                  <div className="mt-1 h-1.5 rounded-full bg-white/15 overflow-hidden">
+                    <div
+                      className={`h-full transition-all ${
+                        idx === 0 ? 'bg-[#1DB954]' : 'bg-[#FFD000]'
+                      }`}
+                      style={{ width: `${Math.max(8, pct)}%` }}
+                    />
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      );
+    }
+    if (latestCompletedChallenge?.winnerName) {
+      return (
+        <button
+          type="button"
+          onClick={() => setShowChallengeSheet(true)}
+          data-live-interactive="true"
+          className="mx-3 mt-1.5 px-3 py-1.5 rounded-full bg-black/75 backdrop-blur-md border border-[#FFD000]/45 text-[11px] font-extrabold text-[#FFD000] flex items-center justify-center gap-1.5 shadow-lg cursor-pointer"
+        >
+          <Crown className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">
+            Challenge Winner: {latestCompletedChallenge.winnerName} ·{' '}
+            {latestCompletedChallenge.giftEmoji} {stream.artistName}
+          </span>
+        </button>
+      );
+    }
+    return null;
+  };
+
+  const renderStageParticipantsCanvas = (stream: LiveBroadcastSession, isHostStage: boolean) => {
+    const totalBoxes = 1 + onStageGuests.length;
+    const hostStream = isHostStage
+      ? localBroadcastStream
+      : remoteBroadcastStreams[stream.artistId] || remoteBroadcastStream;
+    const hostCameraOn =
+      (isHostStage ? !broadcastCameraOff : stream.hasVideo !== false) &&
+      Boolean(hostStream?.getVideoTracks().some((t) => t.enabled));
+
+    if (onStageGuests.length === 0) {
+      return (
+        <div className="absolute inset-0 bg-black flex items-center justify-center">
+          {hostStream ? (
+            <>
+              <StageParticipantVideo
+                stream={hostStream}
+                muted={isHostStage ? true : viewerAudioMuted}
+                wideMode={wideFramingMode === 'wide'}
+                mirror={isHostStage && broadcastFacingMode === 'user' && mirrorLocalVideo}
+                filterClassName={isHostStage ? activeStageFilterClass : ''}
+                hiddenVideo={!hostCameraOn}
+                onAutoplayBlocked={!isHostStage ? handleAutoplayAudioBlocked : undefined}
+              />
+              {!hostCameraOn && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center text-center p-6 space-y-3 bg-gradient-to-b from-[#1e1e1e] via-[#121212] to-black">
+                  <ResilientImage
+                    src={stream.artistAvatarUrl}
+                    kind="avatar"
+                    alt={stream.artistName}
+                    className="w-24 h-24 rounded-full object-cover border-2 border-[#1DB954] shadow-2xl"
+                  />
+                  <div className="text-sm font-extrabold text-white">
+                    {isHostStage && broadcastCameraOff
+                      ? 'Camera Paused — Audio Live'
+                      : `${stream.artistName} · Audio Stage Live`}
+                  </div>
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="flex flex-col items-center text-center p-6 space-y-3">
+              <div className="w-24 h-24 rounded-full p-0.5 bg-gradient-to-tr from-[#1DB954] to-[#FFD000] shadow-2xl">
+                <ResilientImage
+                  src={stream.artistAvatarUrl}
+                  kind="avatar"
+                  alt={stream.artistName}
+                  className="w-full h-full rounded-full object-cover bg-[#121212]"
+                />
+              </div>
+              <div className="text-sm font-extrabold text-white">
+                {isHostStage
+                  ? broadcastCameraOff
+                    ? 'Camera Paused — Audio Live'
+                    : 'Live Broadcast Active'
+                  : broadcastConnectionStatus === 'failed'
+                  ? 'Live signal interrupted'
+                  : broadcastConnectionStatus === 'reconnecting'
+                  ? 'Reconnecting to live stream...'
+                  : `Tuning into ${stream.artistName}...`}
+              </div>
+              {!isHostStage && broadcastConnectionStatus === 'failed' && (
+                <button
+                  type="button"
+                  onClick={handleRetryConnection}
+                  className="min-h-[44px] px-4 py-2 rounded-full bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                  <span>Retry Connection</span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    const gridClass =
+      totalBoxes === 2
+        ? 'grid-cols-1 grid-rows-2'
+        : totalBoxes <= 4
+        ? 'grid-cols-2 grid-rows-2'
+        : 'grid-cols-2 auto-rows-[minmax(145px,1fr)] overflow-y-auto';
+
+    return (
+      <div
+        className={`absolute inset-0 bg-[#0A0A0A] pt-24 pb-44 px-2 grid ${gridClass} gap-2`}
+      >
+        {/* Host Box */}
+        <div className="relative rounded-2xl overflow-hidden bg-zinc-950 border border-[#1DB954]/55 shadow-lg">
+          {hostStream && (
+            <StageParticipantVideo
+              stream={hostStream}
+              muted={isHostStage ? true : viewerAudioMuted}
+              wideMode={wideFramingMode === 'wide'}
+              mirror={isHostStage && broadcastFacingMode === 'user' && mirrorLocalVideo}
+              filterClassName={isHostStage ? activeStageFilterClass : ''}
+              hiddenVideo={!hostCameraOn}
+              onAutoplayBlocked={!isHostStage ? handleAutoplayAudioBlocked : undefined}
+            />
+          )}
+          {!hostCameraOn && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center bg-gradient-to-b from-zinc-900 to-black p-2 text-center">
+              <ResilientImage
+                src={stream.artistAvatarUrl}
+                kind="avatar"
+                alt={stream.artistName}
+                className="w-14 h-14 rounded-full object-cover border-2 border-[#1DB954]"
+              />
+              <span className="mt-1.5 text-[11px] font-extrabold text-zinc-200 truncate max-w-full">
+                {stream.artistName}
+              </span>
+            </div>
+          )}
+          <div className="absolute top-2 left-2 right-2 flex items-center justify-between gap-1 pointer-events-none">
+            <span className="px-2 py-0.5 rounded-full bg-black/70 border border-[#1DB954]/50 text-[10px] font-extrabold text-white truncate max-w-[78%]">
+              HOST · {stream.artistName}
+            </span>
+            {((isHostStage && broadcastMicMuted) || stream.hasAudio === false) && (
+              <span className="w-6 h-6 rounded-full bg-rose-600/90 text-white flex items-center justify-center shrink-0">
+                <MicOff className="w-3 h-3" />
+              </span>
+            )}
+          </div>
+          {!isHostStage && currentProfile?.uid !== stream.artistId && (
+            <button
+              type="button"
+              data-live-interactive="true"
+              onClick={() => handleOpenGiftDrawerFor({ uid: stream.artistId, name: stream.artistName })}
+              aria-label={`Gift ${stream.artistName}`}
+              className="absolute bottom-2 right-2 min-h-[30px] px-2.5 py-1 rounded-full bg-[#FFD000] text-black text-[10px] font-extrabold inline-flex items-center gap-1 shadow cursor-pointer"
+            >
+              <Gift className="w-3 h-3" />
+              <span>Gift</span>
+            </button>
+          )}
+        </div>
+
+        {/* Unlimited Co-Host Stage Boxes */}
+        {onStageGuests.map((guest, guestIdx) => {
+          const isSelfGuest = guest.uid === currentProfile?.uid;
+          const guestStream = isSelfGuest
+            ? localBroadcastStream
+            : remoteBroadcastStreams[guest.uid] || null;
+          const guestCamOn =
+            guest.cameraEnabled !== false &&
+            (!isSelfGuest || !broadcastCameraOff) &&
+            Boolean(guestStream?.getVideoTracks().some((t) => t.enabled));
+          const guestMuted = isSelfGuest ? broadcastMicMuted : Boolean(guest.micMuted);
+
+          return (
+            <div
+              key={guest.uid}
+              className={`relative rounded-2xl overflow-hidden bg-zinc-950 border shadow-lg ${
+                isSelfGuest ? 'border-[#FFD000]/75' : 'border-white/20'
+              }`}
+            >
+              {guestStream && (
+                <StageParticipantVideo
+                  stream={guestStream}
+                  muted={isSelfGuest || viewerAudioMuted}
+                  wideMode={wideFramingMode === 'wide'}
+                  mirror={isSelfGuest && broadcastFacingMode === 'user' && mirrorLocalVideo}
+                  filterClassName={isSelfGuest ? activeStageFilterClass : ''}
+                  hiddenVideo={!guestCamOn}
+                  onAutoplayBlocked={!isSelfGuest ? handleAutoplayAudioBlocked : undefined}
+                />
+              )}
+              {!guestCamOn && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center bg-gradient-to-b from-zinc-900 to-black p-2 text-center">
+                  <ResilientImage
+                    src={guest.avatarUrl}
+                    kind="avatar"
+                    alt={guest.displayName}
+                    className="w-14 h-14 rounded-full object-cover border-2 border-cyan-400"
+                  />
+                  <span className="mt-1.5 text-[11px] font-extrabold text-zinc-200 truncate max-w-full">
+                    {guest.displayName}
+                  </span>
+                  <span className="text-[9px] text-zinc-400">
+                    {guestStream ? 'Camera Off' : 'Connecting cam...'}
+                  </span>
+                </div>
+              )}
+
+              <div className="absolute top-2 left-2 right-2 flex items-center justify-between gap-1 pointer-events-none">
+                <span className="px-2 py-0.5 rounded-full bg-black/70 border border-white/20 text-[10px] font-extrabold text-white truncate max-w-[78%]">
+                  #{guestIdx + 1} · {guest.displayName}
+                  {isSelfGuest ? ' (You)' : ''}
+                </span>
+                {guestMuted && (
+                  <span className="w-6 h-6 rounded-full bg-rose-600/90 text-white flex items-center justify-center shrink-0">
+                    <MicOff className="w-3 h-3" />
+                  </span>
+                )}
+              </div>
+
+              <div
+                data-live-interactive="true"
+                className="absolute bottom-2 inset-x-2 flex items-center justify-between gap-1"
+              >
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => void cheerStageGuest(guest.uid)}
+                    className="min-h-[28px] px-2 py-0.5 rounded-full bg-black/70 hover:bg-black border border-white/20 text-[10px] font-extrabold text-[#FFD000] cursor-pointer"
+                  >
+                    👏 {guest.cheersCount || 0}
+                  </button>
+                  {!isSelfGuest && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleOpenGiftDrawerFor({ uid: guest.uid, name: guest.displayName })
+                      }
+                      aria-label={`Gift ${guest.displayName}`}
+                      className="min-h-[28px] px-2 py-0.5 rounded-full bg-[#FFD000] text-black text-[10px] font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Gift className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+
+                {(isHostOrAdminOnStage || isSelfGuest) && (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        isSelfGuest
+                          ? toggleBroadcastMic()
+                          : void toggleStageGuestMedia(guest.uid, 'micMuted', !guestMuted)
+                      }
+                      aria-label={guestMuted ? 'Unmute Co-Host' : 'Mute Co-Host'}
+                      className={`w-7 h-7 rounded-full flex items-center justify-center cursor-pointer ${
+                        guestMuted
+                          ? 'bg-rose-600 text-white'
+                          : 'bg-black/75 border border-white/20 text-emerald-300'
+                      }`}
+                    >
+                      {guestMuted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        isSelfGuest
+                          ? toggleBroadcastCamera()
+                          : void toggleStageGuestMedia(
+                              guest.uid,
+                              'cameraEnabled',
+                              guest.cameraEnabled === false
+                            )
+                      }
+                      aria-label="Toggle Co-Host Camera"
+                      className="w-7 h-7 rounded-full bg-black/75 border border-white/20 text-cyan-300 flex items-center justify-center cursor-pointer"
+                    >
+                      {guest.cameraEnabled === false ? (
+                        <VideoOff className="w-3.5 h-3.5 text-amber-300" />
+                      ) : (
+                        <Video className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        isSelfGuest ? void leaveStageSeat() : void removeStageGuest(guest.uid)
+                      }
+                      aria-label={isSelfGuest ? 'Step Off Stage' : 'Remove from Stage'}
+                      className="w-7 h-7 rounded-full bg-rose-600/90 text-white flex items-center justify-center cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
+  const renderSharedStageDrawers = () => {
+    const activeGiftRecipients: Array<{ uid: string; name: string; role: string }> = stageStream
+      ? [
+          { uid: stageStream.artistId, name: stageStream.artistName, role: 'Host' },
+          ...onStageGuests
+            .filter((g) => g.uid !== stageStream.artistId)
+            .map((g) => ({ uid: g.uid, name: g.displayName, role: 'Co-Host' })),
+        ]
+      : [];
+    const currentGiftCoins = stageStream?.totalGiftsCoins || 0;
+    const giftGoalPct = Math.min(
+      100,
+      Math.round((currentGiftCoins / Math.max(1, liveGiftGoalCoins)) * 100)
+    );
+
+    return (
+      <>
+        <audio ref={stageBackingAudioRef} preload="none" className="hidden" />
+
+        {/* Viewer List & Moderation Sheet */}
+        {showViewersSheet && stageStream && (
+          <div
+            onClick={() => setShowViewersSheet(false)}
+            className="fixed inset-0 z-[80] bg-black/75 backdrop-blur-xs flex items-end justify-center p-0 sm:p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="kfx-sheet-slide-up w-full max-w-md max-h-[75dvh] rounded-t-3xl sm:rounded-3xl bg-zinc-950 border border-white/15 p-5 flex flex-col space-y-3 text-white"
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Users className="w-4 h-4 text-cyan-400" />
+                  <h3 className="text-sm font-extrabold">
+                    Live Viewers (
+                    {stageStream.id === activeLiveBroadcast?.id
+                      ? broadcastViewers.length.toLocaleString()
+                      : stageStream.viewerCount.toLocaleString()}
+                    )
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowViewersSheet(false)}
+                  className="min-h-[40px] min-w-[40px] rounded-full bg-zinc-900 flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="flex-1 overflow-y-auto space-y-2 pr-1">
+                {broadcastViewers.length === 0 ? (
+                  <div className="py-8 text-center text-xs text-zinc-400">
+                    Signed-in viewers watching right now appear here.
+                  </div>
+                ) : (
+                  broadcastViewers.map((viewer) => {
+                    const isMuted = stageStream.mutedUserIds?.includes(viewer.uid);
+                    const isBlocked = stageStream.blockedUserIds?.includes(viewer.uid);
+                    const isSelfOrHost =
+                      viewer.uid === currentProfile?.uid || viewer.uid === stageStream.artistId;
+                    const alreadyGuest = liveStageGuests.some(
+                      (g) => g.uid === viewer.uid && (g.status === 'on_stage' || g.status === 'invited')
+                    );
+                    return (
+                      <div
+                        key={viewer.uid}
+                        className="p-2.5 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-between gap-2"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <ResilientImage
+                            src={viewer.avatarUrl}
+                            kind="avatar"
+                            alt={viewer.displayName}
+                            className="w-9 h-9 rounded-full object-cover shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <div className="text-xs font-extrabold truncate">{viewer.displayName}</div>
+                            <div className="text-[10px] text-zinc-400 uppercase">
+                              {viewer.role}
+                              {isMuted ? ' · Muted' : ''}
+                              {isBlocked ? ' · Blocked' : ''}
+                            </div>
+                          </div>
+                        </div>
+                        {isHostOrAdminOnStage && !isSelfOrHost && (
+                          <div className="flex items-center gap-1 shrink-0">
+                            {!alreadyGuest && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void inviteOrApproveStageGuest({
+                                    uid: viewer.uid,
+                                    displayName: viewer.displayName,
+                                    avatarUrl: viewer.avatarUrl,
+                                    role: viewer.role,
+                                    mode: 'invite',
+                                  })
+                                }
+                                className="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#1DB954] text-black text-[10px] font-extrabold cursor-pointer"
+                              >
+                                Stage
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void moderateBroadcastViewer(
+                                  isMuted ? 'unmute' : 'mute',
+                                  viewer.uid,
+                                  viewer.displayName
+                                )
+                              }
+                              className="min-h-[32px] px-2 py-1 rounded-lg bg-zinc-800 text-[10px] font-extrabold cursor-pointer"
+                            >
+                              {isMuted ? 'Unmute' : 'Mute'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void moderateBroadcastViewer(
+                                  isBlocked ? 'unblock' : 'block',
+                                  viewer.uid,
+                                  viewer.displayName
+                                )
+                              }
+                              className="min-h-[32px] px-2 py-1 rounded-lg bg-rose-600/85 text-[10px] font-extrabold cursor-pointer"
+                            >
+                              {isBlocked ? 'Unblock' : 'Block'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Co-Host Stage Board Sheet (Unlimited Guests) */}
+        {showStageBoardSheet && stageStream && (
+          <div
+            onClick={() => setShowStageBoardSheet(false)}
+            className="fixed inset-0 z-[82] bg-black/75 backdrop-blur-xs flex items-end justify-center p-0 sm:p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="kfx-sheet-slide-up w-full max-w-md max-h-[82dvh] rounded-t-3xl sm:rounded-3xl bg-[#181818] border border-[#282828] p-5 flex flex-col space-y-3 text-white"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-extrabold flex items-center gap-2">
+                    <Users className="w-4 h-4 text-[#1DB954]" />
+                    <span>Co-Host Stage ({onStageGuests.length} On Stage)</span>
+                  </h3>
+                  <p className="text-[11px] text-zinc-400">
+                    Unlimited multi-cam guests · LiveKit {isLiveKitTransportActive ? 'Active' : 'P2P'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowStageBoardSheet(false)}
+                  className="min-h-[40px] min-w-[40px] rounded-full bg-[#242424] flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto space-y-3 pr-1">
+                {requestedStageGuests.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-[10px] font-black uppercase tracking-wider text-[#FFD000]">
+                      Stage Seat Requests ({requestedStageGuests.length})
+                    </div>
+                    {requestedStageGuests.map((reqGuest) => (
+                      <div
+                        key={reqGuest.uid}
+                        className="p-2.5 rounded-2xl bg-[#242424] border border-[#FFD000]/35 flex items-center justify-between gap-2"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <ResilientImage
+                            src={reqGuest.avatarUrl}
+                            kind="avatar"
+                            alt={reqGuest.displayName}
+                            className="w-8 h-8 rounded-full object-cover shrink-0"
+                          />
+                          <div className="text-xs font-extrabold truncate">
+                            {reqGuest.displayName}
+                          </div>
+                        </div>
+                        {isHostOrAdminOnStage && (
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void inviteOrApproveStageGuest({
+                                  uid: reqGuest.uid,
+                                  displayName: reqGuest.displayName,
+                                  avatarUrl: reqGuest.avatarUrl,
+                                  role: reqGuest.role,
+                                  mode: 'approve',
+                                })
+                              }
+                              className="min-h-[34px] px-3 py-1 rounded-xl bg-[#1DB954] text-black text-[11px] font-extrabold cursor-pointer"
+                            >
+                              Add to Stage
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void removeStageGuest(reqGuest.uid)}
+                              className="min-h-[34px] px-2.5 py-1 rounded-xl bg-zinc-800 text-zinc-300 text-[11px] font-bold cursor-pointer"
+                            >
+                              Decline
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <div className="text-[10px] font-black uppercase tracking-wider text-[#1DB954]">
+                    Active Stage Boxes ({onStageGuests.length})
+                  </div>
+                  {onStageGuests.length === 0 ? (
+                    <div className="p-3 rounded-2xl bg-[#242424] border border-[#2f2f2f] text-xs text-zinc-400">
+                      No co-hosts are on stage yet. {isHostOrAdminOnStage ? 'Invite any viewer below!' : 'Tap Request Stage Seat to join on camera.'}
+                    </div>
+                  ) : (
+                    onStageGuests.map((guest) => {
+                      const isSelf = guest.uid === currentProfile?.uid;
+                      return (
+                        <div
+                          key={guest.uid}
+                          className="p-2.5 rounded-2xl bg-[#242424] border border-[#333] flex items-center justify-between gap-2"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <ResilientImage
+                              src={guest.avatarUrl}
+                              kind="avatar"
+                              alt={guest.displayName}
+                              className="w-8 h-8 rounded-full object-cover shrink-0 border border-cyan-400"
+                            />
+                            <div className="min-w-0">
+                              <div className="text-xs font-extrabold truncate">
+                                {guest.displayName} {isSelf ? '(You)' : ''}
+                              </div>
+                              <div className="text-[10px] text-zinc-400">
+                                {guest.cameraEnabled === false ? 'Cam Off' : 'Cam On'} ·{' '}
+                                {guest.micMuted ? 'Muted' : 'Mic Live'} · 👏 {guest.cheersCount || 0}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            {(isHostOrAdminOnStage || isSelf) && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  isSelf ? void leaveStageSeat() : void removeStageGuest(guest.uid)
+                                }
+                                className="min-h-[34px] px-2.5 py-1 rounded-xl bg-rose-600 text-white text-[11px] font-extrabold cursor-pointer"
+                              >
+                                {isSelf ? 'Leave' : 'Remove'}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                {isHostOrAdminOnStage && broadcastViewers.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-[10px] font-black uppercase tracking-wider text-cyan-300">
+                      Invite Viewers to Stage
+                    </div>
+                    {broadcastViewers
+                      .filter(
+                        (v) =>
+                          v.uid !== stageStream.artistId &&
+                          !onStageGuests.some((g) => g.uid === v.uid) &&
+                          !invitedStageGuests.some((g) => g.uid === v.uid)
+                      )
+                      .map((viewer) => (
+                        <div
+                          key={viewer.uid}
+                          className="p-2.5 rounded-2xl bg-[#202020] border border-[#2f2f2f] flex items-center justify-between gap-2"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <ResilientImage
+                              src={viewer.avatarUrl}
+                              kind="avatar"
+                              alt={viewer.displayName}
+                              className="w-8 h-8 rounded-full object-cover shrink-0"
+                            />
+                            <span className="text-xs font-extrabold truncate">
+                              {viewer.displayName}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void inviteOrApproveStageGuest({
+                                uid: viewer.uid,
+                                displayName: viewer.displayName,
+                                avatarUrl: viewer.avatarUrl,
+                                role: viewer.role,
+                                mode: 'invite',
+                              })
+                            }
+                            className="min-h-[34px] px-3 py-1 rounded-xl bg-[#1DB954] text-black text-[11px] font-extrabold cursor-pointer"
+                          >
+                            Invite to Stage
+                          </button>
+                        </div>
+                      ))}
+                  </div>
+                )}
+              </div>
+
+              {!isHostOrAdminOnStage && (
+                <div className="pt-2 border-t border-white/10">
+                  {currentUserOnStage ? (
+                    <button
+                      type="button"
+                      onClick={() => void leaveStageSeat()}
+                      className="w-full min-h-[44px] rounded-xl bg-rose-600 text-white text-xs font-extrabold cursor-pointer"
+                    >
+                      Step Off Stage
+                    </button>
+                  ) : myStageGuest?.status === 'invited' ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void acceptStageInvite();
+                        setShowStageBoardSheet(false);
+                      }}
+                      className="kfx-neon-btn w-full min-h-[44px] rounded-xl bg-gradient-to-r from-[#1DB954] to-[#1ED760] text-black text-xs font-extrabold cursor-pointer"
+                    >
+                      Accept Invite &amp; Turn On Camera
+                    </button>
+                  ) : myStageGuest?.status === 'requested' ? (
+                    <button
+                      type="button"
+                      onClick={() => void leaveStageSeat()}
+                      className="w-full min-h-[44px] rounded-xl bg-zinc-800 text-zinc-200 text-xs font-extrabold cursor-pointer"
+                    >
+                      Stage Request Sent (Tap to Cancel)
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!firebaseUser) {
+                          setShowAuthModal(true);
+                          return;
+                        }
+                        void requestToJoinStage();
+                      }}
+                      className="kfx-neon-btn w-full min-h-[44px] rounded-xl bg-gradient-to-r from-[#1DB954] to-[#1ED760] text-black text-xs font-extrabold cursor-pointer"
+                    >
+                      Request Co-Host Stage Box
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Music Backing Deck & Song Requests Sheet */}
+        {showMusicDeckSheet && stageStream && (
+          <div
+            onClick={() => setShowMusicDeckSheet(false)}
+            className="fixed inset-0 z-[82] bg-black/75 backdrop-blur-xs flex items-end justify-center p-0 sm:p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="kfx-sheet-slide-up w-full max-w-md max-h-[84dvh] rounded-t-3xl sm:rounded-3xl bg-[#181818] border border-[#282828] p-5 flex flex-col space-y-3 text-white"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Disc3 className="w-4 h-4 text-[#1DB954]" />
+                  <h3 className="text-sm font-extrabold">Music Deck &amp; Song Requests</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowMusicDeckSheet(false)}
+                  className="min-h-[40px] min-w-[40px] rounded-full bg-[#242424] flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {stageStream.nowPlayingTrackTitle && (
+                <div className="p-3 rounded-2xl bg-[#242424] border border-[#1DB954]/45 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[10px] font-black uppercase text-[#1DB954]">
+                      Now Playing on Stage
+                    </div>
+                    <div className="text-xs font-extrabold truncate">
+                      {stageStream.nowPlayingTrackTitle}
+                    </div>
+                    {stageStream.nowPlayingArtistName && (
+                      <div className="text-[11px] text-zinc-400 truncate">
+                        {stageStream.nowPlayingArtistName}
+                      </div>
+                    )}
+                  </div>
+                  {isHostOrAdminOnStage && (
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void toggleLiveStageTrackPause(!Boolean(stageStream.nowPlayingPaused))
+                        }
+                        className="min-h-[36px] px-3 py-1 rounded-xl bg-[#1DB954] text-black text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        {stageStream.nowPlayingPaused ? (
+                          <Play className="w-3.5 h-3.5 fill-current" />
+                        ) : (
+                          <Pause className="w-3.5 h-3.5 fill-current" />
+                        )}
+                        <span>{stageStream.nowPlayingPaused ? 'Resume' : 'Pause'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void setLiveStageTrack(null)}
+                        className="min-h-[36px] px-2.5 py-1 rounded-xl bg-zinc-800 text-zinc-200 text-xs font-bold cursor-pointer"
+                      >
+                        Stop
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="flex-1 overflow-y-auto space-y-3 pr-1">
+                {!isHostOrAdminOnStage && (
+                  <form
+                    onSubmit={handleSubmitSongRequestForm}
+                    className="p-3 rounded-2xl bg-[#222] border border-[#333] space-y-2"
+                  >
+                    <div className="text-xs font-extrabold text-[#FFD000]">
+                      Request a Song for {stageStream.artistName}
+                    </div>
+                    <input
+                      type="text"
+                      required
+                      maxLength={120}
+                      value={songRequestTitleInput}
+                      onChange={(e) => setSongRequestTitleInput(e.target.value)}
+                      placeholder="Song title..."
+                      className="w-full min-h-[40px] px-3 py-1.5 rounded-xl bg-black/50 border border-white/15 text-xs text-white"
+                    />
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        maxLength={80}
+                        value={songRequestArtistInput}
+                        onChange={(e) => setSongRequestArtistInput(e.target.value)}
+                        placeholder="Artist (optional)"
+                        className="flex-1 min-h-[40px] px-3 py-1.5 rounded-xl bg-black/50 border border-white/15 text-xs text-white"
+                      />
+                      <button
+                        type="submit"
+                        disabled={submittingSongRequest || !songRequestTitleInput.trim()}
+                        className="kfx-neon-btn min-h-[40px] px-4 py-1.5 rounded-xl bg-gradient-to-r from-[#1DB954] to-[#1ED760] text-black text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                      >
+                        {submittingSongRequest ? 'Sending...' : 'Request'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {liveSongRequests.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-[10px] font-black uppercase tracking-wider text-zinc-400">
+                      Audience Song Requests ({liveSongRequests.length})
+                    </div>
+                    {liveSongRequests.map((reqItem) => {
+                      const matchedTrack =
+                        (reqItem.trackId && tracks.find((t) => t.id === reqItem.trackId)) ||
+                        tracks.find(
+                          (t) =>
+                            t.status === 'approved' &&
+                            t.title.toLowerCase() ===
+                              (reqItem.trackTitle || reqItem.songTitle || '').toLowerCase()
+                        );
+                      return (
+                        <div
+                          key={reqItem.id}
+                          className="p-2.5 rounded-2xl bg-[#222] border border-[#303030] flex items-center justify-between gap-2 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-extrabold truncate">
+                              {reqItem.trackTitle || reqItem.songTitle}
+                            </div>
+                            <div className="text-[10px] text-zinc-400 truncate">
+                              By {reqItem.requesterName} · {reqItem.status}
+                            </div>
+                          </div>
+                          {isHostOrAdminOnStage && (
+                            <div className="flex items-center gap-1 shrink-0">
+                              {matchedTrack && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    void setLiveStageTrack(matchedTrack);
+                                    void updateLiveSongRequestStatus(reqItem.id, 'played');
+                                  }}
+                                  className="min-h-[30px] px-2.5 py-1 rounded-lg bg-[#1DB954] text-black text-[10px] font-extrabold cursor-pointer"
+                                >
+                                  Play
+                                </button>
+                              )}
+                              {reqItem.status === 'pending' && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void updateLiveSongRequestStatus(reqItem.id, 'queued')
+                                  }
+                                  className="min-h-[30px] px-2 py-1 rounded-lg bg-zinc-800 text-zinc-200 text-[10px] font-bold cursor-pointer"
+                                >
+                                  Queue
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void updateLiveSongRequestStatus(reqItem.id, 'declined')
+                                }
+                                className="min-h-[30px] px-2 py-1 rounded-lg bg-rose-600/80 text-white text-[10px] font-bold cursor-pointer"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {isHostOrAdminOnStage && (
+                  <div className="space-y-2">
+                    <div className="text-[10px] font-black uppercase tracking-wider text-[#1DB954]">
+                      Pick Stage Backing Track
+                    </div>
+                    <input
+                      type="text"
+                      value={musicDeckSearch}
+                      onChange={(e) => setMusicDeckSearch(e.target.value)}
+                      placeholder="Search tracks on Kamweflex..."
+                      className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-black/50 border border-white/15 text-xs text-white"
+                    />
+                    <div className="space-y-1.5">
+                      {approvedBackingTracks.map((tr) => {
+                        const playing = stageStream.nowPlayingTrackId === tr.id;
+                        return (
+                          <button
+                            key={tr.id}
+                            type="button"
+                            onClick={() => void setLiveStageTrack(tr)}
+                            className={`w-full p-2.5 rounded-2xl border text-left flex items-center justify-between gap-2 cursor-pointer ${
+                              playing
+                                ? 'bg-[#1DB954]/20 border-[#1DB954]'
+                                : 'bg-[#222] border-[#303030] hover:border-[#1DB954]/50'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-extrabold truncate">{tr.title}</div>
+                              <div className="text-[10px] text-zinc-400 truncate">{tr.artistName}</div>
+                            </div>
+                            <span className="text-[10px] font-extrabold text-[#1DB954] shrink-0">
+                              {playing ? 'Playing' : 'Play'}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Live Music Challenge / Battle Sheet */}
+        {showChallengeSheet && stageStream && (
+          <div
+            onClick={() => setShowChallengeSheet(false)}
+            className="fixed inset-0 z-[82] bg-black/75 backdrop-blur-xs flex items-end justify-center p-0 sm:p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="kfx-sheet-slide-up w-full max-w-md max-h-[85dvh] rounded-t-3xl sm:rounded-3xl bg-[#181818] border border-[#282828] p-5 flex flex-col space-y-3 text-white"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Swords className="w-4 h-4 text-[#FFD000]" />
+                  <h3 className="text-sm font-extrabold">Live Music Challenges</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowChallengeSheet(false)}
+                  className="min-h-[40px] min-w-[40px] rounded-full bg-[#242424] flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto space-y-3 pr-1">
+                {activeChallenges.map((challenge) => {
+                  const mySelection = firebaseUser
+                    ? challenge.voterSelections?.[firebaseUser.uid]
+                    : '';
+                  return (
+                    <div
+                      key={challenge.id}
+                      className="rounded-2xl bg-[#242424] border border-[#FFD000]/45 p-3 space-y-2.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-extrabold text-white">{challenge.title}</div>
+                          <div className="text-[10px] text-zinc-400">
+                            {challenge.category} · Prize: {challenge.giftEmoji} {challenge.giftName} (
+                            {challenge.prizeCoins.toLocaleString()} KM Coins)
+                          </div>
+                        </div>
+                        {isHostOrAdminOnStage && (
+                          <button
+                            type="button"
+                            onClick={() => void cancelLiveMusicChallenge(challenge.id)}
+                            className="min-h-[28px] px-2 py-0.5 rounded-lg bg-zinc-800 text-rose-300 text-[10px] font-bold cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="space-y-1.5">
+                        {challenge.contestantUids.map((uid, idx) => {
+                          const name = challenge.contestantNames[idx] || 'Contestant';
+                          const votes = challenge.contestantVotes[uid] || 0;
+                          const selected = mySelection === uid;
+                          return (
+                            <div
+                              key={uid}
+                              className="p-2 rounded-xl bg-black/40 border border-white/10 flex items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0">
+                                <div className="text-xs font-extrabold truncate">{name}</div>
+                                <div className="text-[10px] font-mono-num text-[#FFD000]">
+                                  {votes.toLocaleString()} votes
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={
+                                    !firebaseUser ||
+                                    Boolean(mySelection) ||
+                                    votingChallengeId === challenge.id
+                                  }
+                                  onClick={() => void handleVoteInLiveChallenge(challenge, uid)}
+                                  className={`min-h-[32px] px-2.5 py-1 rounded-lg text-[10px] font-extrabold inline-flex items-center gap-1 cursor-pointer disabled:opacity-55 ${
+                                    selected
+                                      ? 'bg-[#1DB954] text-black'
+                                      : 'bg-white/10 hover:bg-white/20 text-white'
+                                  }`}
+                                >
+                                  <Hand className="w-3 h-3" />
+                                  <span>{selected ? 'Voted' : 'Vote'}</span>
+                                </button>
+                                {isHostOrAdminOnStage && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void awardLiveMusicChallengeWinner(challenge.id, uid)
+                                    }
+                                    className="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#FFD000] text-black text-[10px] font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <Crown className="w-3 h-3" />
+                                    <span>Crown</span>
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {isHostOrAdminOnStage && (
+                  <form
+                    onSubmit={handleLaunchLiveChallenge}
+                    className="rounded-2xl bg-[#202020] border border-[#333] p-3 space-y-2.5"
+                  >
+                    <div className="text-xs font-extrabold text-[#1DB954]">
+                      Launch New Battle / Challenge
+                    </div>
+                    <input
+                      type="text"
+                      maxLength={80}
+                      value={challengeTitleInput}
+                      onChange={(e) => setChallengeTitleInput(e.target.value)}
+                      placeholder="Battle title (e.g. 60-Sec Freestyle Clash)"
+                      className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-black/50 border border-white/15 text-xs text-white"
+                    />
+                    <div className="grid grid-cols-2 gap-2">
+                      <select
+                        value={challengeCategoryInput}
+                        onChange={(e) =>
+                          setChallengeCategoryInput(
+                            e.target.value as (typeof CHALLENGE_CATEGORIES)[number]
+                          )
+                        }
+                        className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-black/50 border border-white/15 text-xs text-white"
+                      >
+                        {CHALLENGE_CATEGORIES.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                      </select>
+                      <select
+                        value={challengePrizeGiftId || effectiveGiftCatalog[0]?.id || ''}
+                        onChange={(e) => setChallengePrizeGiftId(e.target.value)}
+                        className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-black/50 border border-white/15 text-xs text-white"
+                      >
+                        {effectiveGiftCatalog.slice(0, 12).map((g) => (
+                          <option key={g.id} value={g.id}>
+                            {g.iconEmoji} {g.name} ({g.priceCoins})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <div className="text-[10px] font-bold text-zinc-400 mb-1">
+                        Select 2–3 Contestants ({challengeSelectedUids.length}/3):
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {stageChallengeCandidates.map((cand) => {
+                          const picked = challengeSelectedUids.includes(cand.uid);
+                          return (
+                            <button
+                              key={cand.uid}
+                              type="button"
+                              onClick={() =>
+                                setChallengeSelectedUids((prev) =>
+                                  prev.includes(cand.uid)
+                                    ? prev.filter((id) => id !== cand.uid)
+                                    : prev.length >= 3
+                                    ? prev
+                                    : [...prev, cand.uid]
+                                )
+                              }
+                              className={`min-h-[30px] px-2.5 py-1 rounded-full text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
+                                picked
+                                  ? 'bg-[#FFD000] text-black'
+                                  : 'bg-zinc-900 border border-zinc-700 text-zinc-200'
+                              }`}
+                            >
+                              {picked && <Check className="w-3 h-3" />}
+                              <span>{cand.displayName}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={creatingChallenge || challengeSelectedUids.length < 2}
+                      className="kfx-warm-btn w-full min-h-[42px] rounded-xl bg-gradient-to-r from-[#FFD000] to-[#FFA42B] text-black text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                    >
+                      {creatingChallenge ? 'Launching Battle...' : 'Start Live Battle'}
+                    </button>
+                  </form>
+                )}
+
+                {!isHostOrAdminOnStage && activeChallenges.length === 0 && (
+                  <div className="py-8 text-center text-xs text-zinc-400">
+                    No active battle right now. When the host launches a music challenge, live voting appears here.
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Host & On-Stage Camera Filter, Wide Framing & FOV Zoom Tools Sheet */}
+        {showCameraToolsSheet && (
+          <div
+            onClick={() => setShowCameraToolsSheet(false)}
+            className="fixed inset-0 z-[82] bg-black/75 backdrop-blur-xs flex items-end justify-center p-0 sm:p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="kfx-sheet-slide-up w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-[#181818] border border-[#282828] p-5 space-y-4 text-white"
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Sliders className="w-4 h-4 text-[#1DB954]" />
+                  <h3 className="text-sm font-extrabold">Camera Framing &amp; Stage Filters</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowCameraToolsSheet(false)}
+                  className="min-h-[40px] min-w-[40px] rounded-full bg-[#242424] flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {cameraZoomCaps.supported && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs font-bold">
+                    <span>Camera Wide Field-of-View Zoom</span>
+                    <span className="font-mono-num text-[#1DB954]">
+                      {cameraZoomRatio.toFixed(1)}x
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={cameraZoomCaps.min}
+                    max={cameraZoomCaps.max}
+                    step={cameraZoomCaps.step}
+                    value={cameraZoomRatio}
+                    onChange={(e) => void handleAdjustCameraZoom(Number(e.target.value))}
+                    className="w-full accent-[#1DB954] cursor-pointer"
+                  />
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <div className="text-xs font-bold text-zinc-300">Portrait Framing &amp; Mirror</div>
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setWideFramingMode((p) => (p === 'wide' ? 'fill' : 'wide'))}
+                    className={`min-h-[40px] px-2.5 py-1.5 rounded-xl border text-[11px] font-extrabold cursor-pointer ${
+                      wideFramingMode === 'wide'
+                        ? 'bg-[#1DB954]/20 border-[#1DB954] text-[#1DB954]'
+                        : 'bg-[#242424] border-[#333] text-white'
+                    }`}
+                  >
+                    {wideFramingMode === 'wide' ? 'Wide 3:4 Fit' : 'Zoom Fill'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMirrorLocalVideo((v) => !v)}
+                    className={`min-h-[40px] px-2.5 py-1.5 rounded-xl border text-[11px] font-extrabold cursor-pointer ${
+                      mirrorLocalVideo
+                        ? 'bg-[#1DB954]/20 border-[#1DB954] text-[#1DB954]'
+                        : 'bg-[#242424] border-[#333] text-white'
+                    }`}
+                  >
+                    {mirrorLocalVideo ? 'Selfie Mirror' : 'Unmirrored'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void flipLiveBroadcastCamera()}
+                    className="min-h-[40px] px-2.5 py-1.5 rounded-xl bg-[#242424] border border-[#333] text-[11px] font-extrabold cursor-pointer"
+                  >
+                    Flip Cam
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="text-xs font-bold text-zinc-300">Stage Color Look</div>
+                <div className="grid grid-cols-2 gap-2">
+                  {STAGE_VIDEO_FILTERS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => setStageFilterId(preset.id)}
+                      className={`min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-extrabold cursor-pointer ${
+                        stageFilterId === preset.id
+                          ? 'bg-[#1DB954] border-[#1DB954] text-black'
+                          : 'bg-[#242424] border-[#333] text-zinc-200'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Two-Way Virtual Gift Drawer + Live Gift Goal */}
+        {showGiftDrawer && stageStream && (
+          <div
+            onClick={() => setShowGiftDrawer(false)}
+            className="fixed inset-0 z-[82] bg-black/75 backdrop-blur-xs flex items-end justify-center p-0 sm:p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="kfx-sheet-slide-up w-full max-w-md max-h-[84dvh] rounded-t-3xl sm:rounded-3xl bg-[#181818] border border-[#282828] p-5 flex flex-col space-y-3 text-white"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-sm font-extrabold text-white flex items-center gap-2">
+                    <Gift className="w-4 h-4 text-[#FFD000]" />
+                    <span>Gift {giftRecipient?.name || stageStream.artistName}</span>
+                  </div>
+                  <div className="text-[11px] text-[#B3B3B3]">
+                    Gifts over 300 KM Coins trigger a full-stage celebration
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowGiftDrawer(false)}
+                  className="min-h-[40px] min-w-[40px] rounded-full bg-[#242424] flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {activeGiftRecipients.length > 1 && (
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                  {activeGiftRecipients.map((rec) => {
+                    const active = (giftRecipient?.uid || stageStream.artistId) === rec.uid;
+                    return (
+                      <button
+                        key={rec.uid}
+                        type="button"
+                        onClick={() => setGiftRecipient({ uid: rec.uid, name: rec.name })}
+                        className={`min-h-[32px] px-3 py-1 rounded-full text-[11px] font-extrabold whitespace-nowrap shrink-0 cursor-pointer ${
+                          active
+                            ? 'bg-[#1DB954] text-black'
+                            : 'bg-[#242424] border border-[#333] text-zinc-200'
+                        }`}
+                      >
+                        {rec.role}: {rec.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Live Gift Goal Progress Bar */}
+              <div className="p-2.5 rounded-2xl bg-[#202020] border border-[#2d2d2d] space-y-1.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-bold text-zinc-300">
+                    Stage Gift Goal · 🪙 {currentGiftCoins.toLocaleString()} /{' '}
+                    {liveGiftGoalCoins.toLocaleString()}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {[1000, 5000, 10000].map((goal) => (
+                      <button
+                        key={goal}
+                        type="button"
+                        onClick={() => setLiveGiftGoalCoins(goal)}
+                        className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold cursor-pointer ${
+                          liveGiftGoalCoins === goal
+                            ? 'bg-[#FFD000] text-black'
+                            : 'bg-zinc-800 text-zinc-400'
+                        }`}
+                      >
+                        {goal >= 1000 ? `${goal / 1000}k` : goal}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                  <div
+                    className="h-full bg-gradient-to-r from-[#1DB954] to-[#FFD000] transition-all"
+                    style={{ width: `${giftGoalPct}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="px-3 py-2 rounded-2xl bg-[#242424] border border-[#282828] flex items-center justify-between gap-2 text-xs">
+                <span className="font-bold text-zinc-300 font-mono-num">
+                  Balance: 🪙 {(currentProfile?.kmCoins ?? 0).toLocaleString()} KM Coins
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowGiftDrawer(false);
+                    openWalletToDeposit();
+                  }}
+                  className="kfx-neon-btn min-h-[36px] px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#1DB954] to-[#1ED760] text-[#050505] font-extrabold inline-flex items-center gap-1.5 shadow-md shadow-[#1DB954]/20 cursor-pointer"
+                >
+                  <Wallet className="w-3.5 h-3.5" />
+                  <span>Top Up</span>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                {GIFT_CATEGORY_TABS.map((tab) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    onClick={() => setGiftCategoryFilter(tab)}
+                    className={`min-h-[34px] px-3 py-1 rounded-full text-xs font-extrabold whitespace-nowrap shrink-0 transition cursor-pointer ${
+                      giftCategoryFilter === tab
+                        ? 'kfx-warm-btn bg-gradient-to-r from-[#FFD000] to-[#FFA42B] text-[#050505]'
+                        : 'bg-[#242424] text-zinc-300 border border-[#282828] hover:border-[#1DB954]/40'
+                    }`}
+                  >
+                    {tab}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex-1 overflow-y-auto grid grid-cols-3 gap-2.5 pr-0.5 pb-2">
+                {effectiveGiftCatalog.map((gift) => {
+                  const canAfford = (currentProfile?.kmCoins ?? 0) >= gift.priceCoins;
+                  const isMega = gift.priceCoins > 300;
+                  return (
+                    <button
+                      key={gift.id}
+                      type="button"
+                      disabled={Boolean(sendingGiftId)}
+                      onClick={() => void handleSendGiftWithConfirmation(gift)}
+                      className={`kfx-live-control relative p-2.5 rounded-2xl bg-[#242424] hover:bg-[#282828] border flex flex-col items-center text-center gap-1.5 transition-all hover:-translate-y-0.5 active:scale-95 cursor-pointer disabled:opacity-50 ${
+                        isMega
+                          ? 'kfx-live-gift-highlight border-[#FFD000]/45 hover:border-[#FFD000]'
+                          : 'border-[#282828] hover:border-[#1DB954]/60'
+                      }`}
+                    >
+                      {isMega && (
+                        <span className="text-[9px] font-black uppercase tracking-wider text-[#FFD000]">
+                          Mega FX
+                        </span>
+                      )}
+                      <KamweflexGiftSvg
+                        visualKey={resolveGiftVisualKey(gift.svgKey || gift.id || gift.name)}
+                        className="w-11 h-11"
+                      />
+                      <div className="text-[11px] font-extrabold text-white truncate w-full">
+                        {gift.name}
+                      </div>
+                      <div
+                        className={`text-[10px] font-mono-num font-extrabold ${
+                          canAfford ? 'text-[#FFD000]' : 'text-amber-400/80'
+                        }`}
+                      >
+                        🪙 {gift.priceCoins.toLocaleString()}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+      </>
+    );
+  };
+
   // =========================================================================
   // VIEW A: PRE-LIVE PORTRAIT STUDIO SETUP (EXPLICIT TRIGGER ONLY)
   // =========================================================================
@@ -1049,7 +2757,7 @@ export const LiveBroadcastView: React.FC = () => {
                     playsInline
                     className={`w-full h-full ${
                       wideFramingMode === 'wide' ? 'object-contain' : 'object-cover'
-                    } ${studioFacingMode === 'user' ? '-scale-x-100' : ''}`}
+                    } ${studioFacingMode === 'user' && mirrorLocalVideo ? '-scale-x-100' : ''} ${activeStageFilterClass}`}
                   />
                 ) : (
                   <div className="p-5 text-center space-y-3 text-zinc-300">
@@ -1112,18 +2820,58 @@ export const LiveBroadcastView: React.FC = () => {
                 )}
               </div>
 
-              {previewPermissionError && (
-                <div className="w-full max-w-[320px] p-3 rounded-2xl bg-rose-500/10 border border-rose-500/40 text-xs text-rose-600 dark:text-rose-200 flex items-center justify-between gap-2">
-                  <span>{previewPermissionError}</span>
-                  <button
-                    type="button"
-                    onClick={() => void requestCameraMicPreview()}
-                    className="min-h-[36px] px-3 py-1 rounded-lg bg-rose-600 text-white font-extrabold shrink-0 cursor-pointer"
-                  >
-                    Retry
-                  </button>
-                </div>
-              )}
+                {previewStream && (
+                  <div className="w-full max-w-[360px] rounded-2xl bg-zinc-950/90 border border-[#282828] p-3 space-y-2.5 text-xs">
+                    {cameraZoomCaps.supported && (
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-[11px] font-bold text-zinc-300">
+                          <span>Wide Angle FOV Zoom</span>
+                          <span className="font-mono-num text-[#1DB954]">
+                            {cameraZoomRatio.toFixed(1)}x
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={cameraZoomCaps.min}
+                          max={cameraZoomCaps.max}
+                          step={cameraZoomCaps.step}
+                          value={cameraZoomRatio}
+                          onChange={(e) => void handleAdjustCameraZoom(Number(e.target.value))}
+                          className="w-full accent-[#1DB954] cursor-pointer"
+                        />
+                      </div>
+                    )}
+                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                      {STAGE_VIDEO_FILTERS.map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => setStageFilterId(preset.id)}
+                          className={`min-h-[32px] px-2.5 py-1 rounded-full text-[11px] font-extrabold whitespace-nowrap cursor-pointer ${
+                            stageFilterId === preset.id
+                              ? 'bg-[#1DB954] text-black'
+                              : 'bg-zinc-900 text-zinc-300 border border-zinc-800'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {previewPermissionError && (
+                  <div className="w-full max-w-[320px] p-3 rounded-2xl bg-rose-500/10 border border-rose-500/40 text-xs text-rose-600 dark:text-rose-200 flex items-center justify-between gap-2">
+                    <span>{previewPermissionError}</span>
+                    <button
+                      type="button"
+                      onClick={() => void requestCameraMicPreview()}
+                      className="min-h-[36px] px-3 py-1 rounded-lg bg-rose-600 text-white font-extrabold shrink-0 cursor-pointer"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                )}
             </div>
 
             {/* Stream Details & Hardware Selectors */}
@@ -1260,7 +3008,7 @@ export const LiveBroadcastView: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  disabled={startingLive}
+                  disabled={startingLive || Boolean(resumingLiveId)}
                   className="min-h-[44px] px-6 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-[#F59E0B] hover:opacity-95 text-white text-sm font-extrabold inline-flex items-center gap-2 shadow-lg cursor-pointer disabled:opacity-50"
                 >
                   <Radio className="w-4 h-4" />
@@ -1269,6 +3017,77 @@ export const LiveBroadcastView: React.FC = () => {
               </div>
             </div>
           </form>
+
+          {/* Bottom Resume Card for Most Recent Live Broadcast */}
+          {latestHostRecentBroadcast && (
+            <div className="pt-4 border-t border-zinc-200 dark:border-[#282828]">
+              <div className="flex items-center justify-between gap-2 mb-2.5">
+                <div className="text-xs font-extrabold uppercase tracking-wider text-[#1DB954] flex items-center gap-1.5">
+                  <History className="w-4 h-4" />
+                  <span>Your Most Recent Live Broadcast</span>
+                </div>
+                <span className="text-[11px] text-zinc-400">
+                  {formatEndedTimestamp(
+                    latestHostRecentBroadcast.endedAtMs || latestHostRecentBroadcast.startedAtMs
+                  )}
+                </span>
+              </div>
+              <div className="rounded-2xl bg-zinc-50 dark:bg-[#121212] border border-zinc-200 dark:border-[#282828] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <ResilientImage
+                    src={latestHostRecentBroadcast.artistAvatarUrl}
+                    kind="avatar"
+                    alt={latestHostRecentBroadcast.artistName}
+                    className="w-12 h-12 rounded-full object-cover border border-[#1DB954]/60 shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-sm font-extrabold text-zinc-900 dark:text-white truncate">
+                      {latestHostRecentBroadcast.title}
+                    </div>
+                    <div className="text-[11px] text-zinc-500 dark:text-zinc-400 flex flex-wrap items-center gap-2 mt-0.5">
+                      <span>{latestHostRecentBroadcast.category || 'Music Showcase'}</span>
+                      <span className="font-mono-num">
+                        · {formatDurationClock(latestHostRecentBroadcast.durationSec || 0)}
+                      </span>
+                      <span className="font-mono-num">
+                        · ❤️ {(latestHostRecentBroadcast.totalLikes || 0).toLocaleString()}
+                      </span>
+                      <span className="font-mono-num text-[#FFD000]">
+                        · 🪙 {(latestHostRecentBroadcast.totalGiftsCoins || 0).toLocaleString()}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenRecentActivity(latestHostRecentBroadcast)}
+                    className="min-h-[42px] px-3.5 py-2 rounded-xl bg-zinc-200 dark:bg-[#242424] hover:opacity-90 text-xs font-extrabold text-zinc-900 dark:text-white cursor-pointer"
+                  >
+                    Recap
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(resumingLiveId) || startingLive}
+                    onClick={() => void handleResumeRecentLive(latestHostRecentBroadcast)}
+                    className="kfx-neon-btn min-h-[42px] px-4 py-2 rounded-xl bg-gradient-to-r from-[#1DB954] to-[#1ED760] hover:brightness-105 text-[#050505] text-xs font-extrabold inline-flex items-center gap-1.5 shadow-md cursor-pointer disabled:opacity-50"
+                  >
+                    {resumingLiveId === latestHostRecentBroadcast.id ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Play className="w-4 h-4 fill-current" />
+                    )}
+                    <span>
+                      {resumingLiveId === latestHostRecentBroadcast.id
+                        ? 'Resuming Live...'
+                        : 'Resume Recent Live'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     );
@@ -1295,34 +3114,8 @@ export const LiveBroadcastView: React.FC = () => {
           onClick={handleStageTap}
           className="kfx-live-stage-frame relative w-full h-full sm:h-full sm:max-h-[94dvh] sm:w-auto sm:aspect-[9/16] sm:max-w-[460px] sm:rounded-3xl overflow-hidden bg-zinc-950 sm:border sm:border-white/15 shadow-2xl flex flex-col justify-between select-none"
         >
-          {/* Host Camera Feed (Portrait Stage — Wide Fit preserves head & shoulders) */}
-          <div className="absolute inset-0 bg-black flex items-center justify-center">
-            {localBroadcastStream &&
-            !broadcastCameraOff &&
-            localBroadcastStream.getVideoTracks().some((t) => t.enabled) ? (
-              <video
-                ref={localStageVideoRef}
-                autoPlay
-                muted
-                playsInline
-                className={`w-full h-full ${
-                  wideFramingMode === 'wide' ? 'object-contain' : 'object-cover'
-                } ${broadcastFacingMode === 'user' ? '-scale-x-100' : ''}`}
-              />
-            ) : (
-              <div className="flex flex-col items-center text-center p-6 space-y-3">
-                <ResilientImage
-                  src={activeLiveBroadcast.artistAvatarUrl}
-                  kind="avatar"
-                  alt={activeLiveBroadcast.artistName}
-                  className="w-24 h-24 rounded-full object-cover border-2 border-[#1DB954] shadow-2xl"
-                />
-                <div className="text-sm font-extrabold">
-                  {broadcastCameraOff ? 'Camera Paused — Audio Live' : 'Live Broadcast Active'}
-                </div>
-              </div>
-            )}
-          </div>
+          {/* Host + Multi-Guest Portrait Stage Canvas */}
+          {renderStageParticipantsCanvas(activeLiveBroadcast, true)}
 
           <LiveGiftCelebrationOverlay celebration={activeGiftCelebration} />
 
@@ -1433,27 +3226,75 @@ export const LiveBroadcastView: React.FC = () => {
                 Network hiccup detected — holding your Live Broadcast active while reconnecting...
               </div>
             )}
+
+            {activeLiveBroadcast.nowPlayingTrackTitle && (
+              <button
+                type="button"
+                onClick={() => setShowMusicDeckSheet(true)}
+                data-live-interactive="true"
+                className="w-full px-3 py-1.5 rounded-full bg-black/65 border border-[#1DB954]/45 text-[11px] font-extrabold text-white flex items-center justify-between gap-2 cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-1.5 min-w-0">
+                  <Music2 className="w-3.5 h-3.5 text-[#1DB954] shrink-0" />
+                  <span className="truncate">{activeLiveBroadcast.nowPlayingTrackTitle}</span>
+                </span>
+                <span className="text-[10px] text-[#1DB954] shrink-0">
+                  {activeLiveBroadcast.nowPlayingPaused ? 'Paused' : 'Playing'}
+                </span>
+              </button>
+            )}
+
+            {renderLiveChallengeFloatingPill(activeLiveBroadcast)}
           </div>
 
           {/* Host Vertical Control Rail */}
           <div className="relative z-20 flex-1 flex items-end justify-end px-3 pb-2 pointer-events-none">
-            <div className="flex flex-col items-center gap-2.5 pointer-events-auto">
+            <div className="flex flex-col items-center gap-2 pointer-events-auto">
               <button
                 type="button"
-                onClick={() => setWideFramingMode((prev) => (prev === 'wide' ? 'fill' : 'wide'))}
-                aria-label={wideFramingMode === 'wide' ? 'Switch to zoomed fill' : 'Switch to wide portrait fit'}
-                title={wideFramingMode === 'wide' ? 'Wide Portrait (Head & Shoulders)' : 'Zoom Fill'}
-                className={`w-11 h-11 rounded-full border flex items-center justify-center cursor-pointer ${
-                  wideFramingMode === 'wide'
-                    ? 'bg-black/60 border-[#1DB954]/60 text-[#1DB954]'
-                    : 'bg-black/60 border-white/20 text-white'
-                }`}
+                onClick={() => setShowStageBoardSheet(true)}
+                aria-label="Co-Host Stage Board"
+                title="Co-Host Stage Boxes"
+                className="relative w-11 h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center cursor-pointer"
               >
-                {wideFramingMode === 'wide' ? (
-                  <Maximize2 className="w-4 h-4" />
-                ) : (
-                  <Minimize2 className="w-4 h-4" />
+                <UserPlus className="w-4 h-4 text-[#1DB954]" />
+                {(onStageGuests.length > 0 || requestedStageGuests.length > 0) && (
+                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-[10px] font-black text-white flex items-center justify-center">
+                    {onStageGuests.length + requestedStageGuests.length}
+                  </span>
                 )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowMusicDeckSheet(true)}
+                aria-label="Music Backing & Requests"
+                title="Music Deck & Requests"
+                className="relative w-11 h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center cursor-pointer"
+              >
+                <Disc3 className="w-4 h-4 text-cyan-300" />
+                {liveSongRequests.filter((r) => r.status === 'pending').length > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#FFD000] text-[10px] font-black text-black flex items-center justify-center">
+                    {liveSongRequests.filter((r) => r.status === 'pending').length}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowChallengeSheet(true)}
+                aria-label="Live Music Challenges"
+                title="Music Battles & Challenges"
+                className="w-11 h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-[#FFD000] flex items-center justify-center cursor-pointer"
+              >
+                <Swords className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowCameraToolsSheet(true)}
+                aria-label="Camera Zoom & Stage Filters"
+                title="Camera Framing & Filters"
+                className="w-11 h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center cursor-pointer"
+              >
+                <Sliders className="w-4 h-4" />
               </button>
               <button
                 type="button"
@@ -1744,6 +3585,7 @@ export const LiveBroadcastView: React.FC = () => {
             </div>
           )}
         </div>
+        {renderSharedStageDrawers()}
       </div>
     );
   }
@@ -2143,10 +3985,9 @@ export const LiveBroadcastView: React.FC = () => {
                   onClick={isActiveSlide ? handleStageTap : undefined}
                   className="relative w-full h-full sm:h-[94dvh] sm:w-auto sm:aspect-[9/16] sm:max-w-[460px] sm:rounded-3xl overflow-hidden bg-[#121212] sm:border sm:border-[#282828] shadow-2xl flex flex-col justify-between"
                 >
-                  {/* Video / Signed-Out Poster / Connecting Backdrop */}
-                  <div className="absolute inset-0 bg-[#121212] flex items-center justify-center">
-                    {!firebaseUser ? (
-                      /* Signed-Out Guest Poster — zero 401 API calls */
+                  {/* Video / Signed-Out Poster / Multi-Guest Stage Boxes */}
+                  {!firebaseUser ? (
+                    <div className="absolute inset-0 bg-[#121212] flex items-center justify-center">
                       <div className="relative w-full h-full flex flex-col items-center justify-center p-6 text-center bg-gradient-to-b from-[#242424] via-[#181818] to-[#121212]">
                         <div className="w-28 h-28 rounded-full p-1 bg-gradient-to-tr from-[#1DB954] to-[#FFD000] shadow-2xl mb-4">
                           <ResilientImage
@@ -2174,43 +4015,32 @@ export const LiveBroadcastView: React.FC = () => {
                           Sign In to Watch &amp; Chat Live
                         </button>
                       </div>
-                    ) : isConnectedToThis && remoteBroadcastStream ? (
-                      <>
-                        <video
-                          ref={remoteStageVideoRef}
-                          autoPlay
-                          muted={viewerAudioMuted}
-                          playsInline
-                          className={`w-full h-full ${
-                            wideFramingMode === 'wide' ? 'object-contain' : 'object-cover'
-                          }`}
-                        />
-                        {isActiveSlide && broadcastConnectionStatus === 'reconnecting' && (
-                          <div className="absolute top-28 left-1/2 -translate-x-1/2 z-30 px-3.5 py-1.5 rounded-full bg-black/75 backdrop-blur-md border border-amber-400/55 text-amber-300 text-[11px] font-extrabold inline-flex items-center gap-1.5 shadow-lg animate-pulse">
-                            <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                            <span>Reconnecting live stream...</span>
-                          </div>
-                        )}
-                        {(viewerAudioMuted || needsTapToUnmute) && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setViewerAudioMuted(false);
-                              setNeedsTapToUnmute(false);
-                              if (remoteStageVideoRef.current) {
-                                remoteStageVideoRef.current.muted = false;
-                                remoteStageVideoRef.current.play().catch(() => {});
-                              }
-                            }}
-                            className="absolute top-24 left-1/2 -translate-x-1/2 z-30 min-h-[40px] px-4 py-1.5 rounded-full bg-black/75 hover:bg-black backdrop-blur-md border border-[#1DB954]/60 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xl cursor-pointer animate-pulse"
-                          >
-                            <VolumeX className="w-4 h-4 text-[#1DB954]" />
-                            <span>Tap to Unmute Audio</span>
-                          </button>
-                        )}
-                      </>
-                    ) : (
-                      /* Connecting / Failed Signal Poster */
+                    </div>
+                  ) : isConnectedToThis ? (
+                    <>
+                      {renderStageParticipantsCanvas(stream, false)}
+                      {isActiveSlide && broadcastConnectionStatus === 'reconnecting' && (
+                        <div className="absolute top-28 left-1/2 -translate-x-1/2 z-30 px-3.5 py-1.5 rounded-full bg-black/75 backdrop-blur-md border border-amber-400/55 text-amber-300 text-[11px] font-extrabold inline-flex items-center gap-1.5 shadow-lg animate-pulse">
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                          <span>Reconnecting live stream...</span>
+                        </div>
+                      )}
+                      {isActiveSlide && (viewerAudioMuted || needsTapToUnmute) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setViewerAudioMuted(false);
+                            setNeedsTapToUnmute(false);
+                          }}
+                          className="absolute top-24 left-1/2 -translate-x-1/2 z-30 min-h-[40px] px-4 py-1.5 rounded-full bg-black/75 hover:bg-black backdrop-blur-md border border-[#1DB954]/60 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xl cursor-pointer animate-pulse"
+                        >
+                          <VolumeX className="w-4 h-4 text-[#1DB954]" />
+                          <span>Tap to Unmute Audio</span>
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <div className="absolute inset-0 bg-[#121212] flex items-center justify-center">
                       <div className="relative w-full h-full flex flex-col items-center justify-center p-6 text-center bg-gradient-to-b from-[#242424] via-[#181818] to-[#121212] space-y-3">
                         <div className="w-24 h-24 rounded-full p-0.5 bg-gradient-to-tr from-[#1DB954] to-[#FFD000] shadow-2xl">
                           <ResilientImage
@@ -2238,8 +4068,8 @@ export const LiveBroadcastView: React.FC = () => {
                           </button>
                         )}
                       </div>
-                    )}
-                  </div>
+                    </div>
+                  )}
 
                   {/* Gift Celebration, Double-Tap Hearts & Floating Reactions on Active Slide */}
                   {isActiveSlide && <LiveGiftCelebrationOverlay celebration={activeGiftCelebration} />}
@@ -2370,9 +4200,142 @@ export const LiveBroadcastView: React.FC = () => {
                     </div>
                   </div>
 
+                  {/* Stage Invite Banner + Synced Track Pill + Live Battle Scoreboard */}
+                  {isActiveSlide && (
+                    <div className="relative z-20 space-y-1.5">
+                      {myStageGuest?.status === 'invited' && !currentUserOnStage && (
+                        <div
+                          data-live-interactive="true"
+                          className="mx-3 px-3 py-2 rounded-2xl bg-[#1DB954]/20 backdrop-blur-md border border-[#1DB954]/60 flex items-center justify-between gap-2"
+                        >
+                          <span className="text-[11px] font-extrabold text-white">
+                            {stream.artistName} invited you on stage!
+                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => void acceptStageInvite()}
+                              className="min-h-[30px] px-2.5 py-1 rounded-full bg-[#1DB954] text-black text-[10px] font-extrabold cursor-pointer"
+                            >
+                              Join Stage
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void leaveStageSeat()}
+                              className="min-h-[30px] px-2 py-1 rounded-full bg-black/60 text-zinc-300 text-[10px] font-bold cursor-pointer"
+                            >
+                              Decline
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                      {stream.nowPlayingTrackTitle && (
+                        <button
+                          type="button"
+                          onClick={() => setShowMusicDeckSheet(true)}
+                          data-live-interactive="true"
+                          className="mx-3 w-[calc(100%-1.5rem)] px-3 py-1.5 rounded-full bg-black/65 border border-[#1DB954]/45 text-[11px] font-extrabold text-white flex items-center justify-between gap-2 cursor-pointer"
+                        >
+                          <span className="inline-flex items-center gap-1.5 min-w-0">
+                            <Music2 className="w-3.5 h-3.5 text-[#1DB954] shrink-0" />
+                            <span className="truncate">{stream.nowPlayingTrackTitle}</span>
+                          </span>
+                          <span className="text-[10px] text-[#1DB954] shrink-0">
+                            {stream.nowPlayingPaused ? 'Paused' : 'Playing'}
+                          </span>
+                        </button>
+                      )}
+                      {renderLiveChallengeFloatingPill(stream)}
+                    </div>
+                  )}
+
                   {/* Right Vertical Interaction Rail */}
                   <div className="relative z-20 flex-1 flex items-end justify-end px-3 pb-2 pointer-events-none">
-                    <div className="flex flex-col items-center gap-2.5 pointer-events-auto">
+                    <div className="flex flex-col items-center gap-2 pointer-events-auto">
+                      {currentUserOnStage && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void flipLiveBroadcastCamera()}
+                            aria-label="Flip Stage Camera"
+                            className="w-11 h-11 rounded-full bg-black/65 border border-white/20 text-white flex items-center justify-center cursor-pointer"
+                          >
+                            <SwitchCamera className="w-5 h-5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={toggleBroadcastMic}
+                            aria-label={broadcastMicMuted ? 'Unmute Stage Mic' : 'Mute Stage Mic'}
+                            className={`w-11 h-11 rounded-full border flex items-center justify-center cursor-pointer ${
+                              broadcastMicMuted
+                                ? 'bg-rose-600 border-rose-400 text-white'
+                                : 'bg-black/65 border-white/20 text-emerald-400'
+                            }`}
+                          >
+                            {broadcastMicMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={toggleBroadcastCamera}
+                            aria-label={broadcastCameraOff ? 'Enable Stage Cam' : 'Disable Stage Cam'}
+                            className={`w-11 h-11 rounded-full border flex items-center justify-center cursor-pointer ${
+                              broadcastCameraOff
+                                ? 'bg-amber-500 border-amber-300 text-black'
+                                : 'bg-black/65 border-white/20 text-cyan-300'
+                            }`}
+                          >
+                            {broadcastCameraOff ? <VideoOff className="w-5 h-5" /> : <Video className="w-5 h-5" />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setShowCameraToolsSheet(true)}
+                            aria-label="Camera Zoom & Stage Filters"
+                            className="w-11 h-11 rounded-full bg-black/65 border border-white/20 text-white flex items-center justify-center cursor-pointer"
+                          >
+                            <Sliders className="w-4 h-4" />
+                          </button>
+                        </>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => setShowStageBoardSheet(true)}
+                        aria-label="Co-Host Stage Boxes"
+                        title="Co-Host Stage & Request Seat"
+                        className={`relative w-11 h-11 rounded-full border flex items-center justify-center cursor-pointer ${
+                          currentUserOnStage
+                            ? 'bg-[#1DB954] border-[#1DB954] text-black'
+                            : 'bg-black/60 hover:bg-black/80 border-white/20 text-white'
+                        }`}
+                      >
+                        <UserPlus className="w-4 h-4" />
+                        {onStageGuests.length > 0 && (
+                          <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-[10px] font-black text-white flex items-center justify-center">
+                            {onStageGuests.length}
+                          </span>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setShowMusicDeckSheet(true)}
+                        aria-label="Music Deck & Song Requests"
+                        className="w-11 h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-cyan-300 flex items-center justify-center cursor-pointer"
+                      >
+                        <Disc3 className="w-4 h-4" />
+                      </button>
+
+                      {(activeChallenges.length > 0 || isHostOrAdminOnStage) && (
+                        <button
+                          type="button"
+                          onClick={() => setShowChallengeSheet(true)}
+                          aria-label="Live Music Challenges"
+                          className="w-11 h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-[#FFD000] flex items-center justify-center cursor-pointer"
+                        >
+                          <Swords className="w-4 h-4" />
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         onClick={() =>
@@ -2385,7 +4348,8 @@ export const LiveBroadcastView: React.FC = () => {
                         }
                         title={
                           wideFramingMode === 'wide'
-                            ? 'Wide Portrait (Full Head & Shoulders)'                            : 'Zoom Fill'
+                            ? 'Wide Portrait (Full Head & Shoulders)'
+                            : 'Zoom Fill'
                         }
                         className={`w-11 h-11 rounded-full border flex items-center justify-center cursor-pointer ${
                           wideFramingMode === 'wide'
@@ -2406,10 +4370,6 @@ export const LiveBroadcastView: React.FC = () => {
                           const nextMuted = !viewerAudioMuted;
                           setViewerAudioMuted(nextMuted);
                           setNeedsTapToUnmute(false);
-                          if (remoteStageVideoRef.current) {
-                            remoteStageVideoRef.current.muted = nextMuted;
-                            if (!nextMuted) remoteStageVideoRef.current.play().catch(() => {});
-                          }
                         }}
                         aria-label={viewerAudioMuted ? 'Unmute Audio' : 'Mute Audio'}
                         title={viewerAudioMuted ? 'Unmute Audio' : 'Mute Audio'}
@@ -2445,13 +4405,12 @@ export const LiveBroadcastView: React.FC = () => {
                       {stream.artistId !== currentProfile?.uid && (
                         <button
                           type="button"
-                          onClick={() => {
-                            if (!firebaseUser) {
-                              setShowAuthModal(true);
-                              return;
-                            }
-                            setShowGiftDrawer(true);
-                          }}
+                          onClick={() =>
+                            handleOpenGiftDrawerFor({
+                              uid: stream.artistId,
+                              name: stream.artistName,
+                            })
+                          }
                           aria-label="Send Virtual Gift"
                           className="kfx-warm-btn w-11 h-11 rounded-full bg-gradient-to-br from-[#FFD000] to-[#FFA42B] text-[#050505] border border-[#FFD000]/60 flex items-center justify-center shadow-lg cursor-pointer"
                         >
@@ -2640,49 +4599,6 @@ export const LiveBroadcastView: React.FC = () => {
                     )}
                   </div>
                 </div>
-                {isActiveSlide && activeChallenges.length > 0 && (
-                  <div className="mt-3 rounded-2xl border border-[#FFD000]/35 bg-[#181818]/95 p-3 space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <div className="text-[10px] font-black uppercase tracking-widest text-[#FFD000]">Live Challenge</div>
-                        <div className="text-xs text-zinc-400">Raise your hand once to support a contestant.</div>
-                      </div>
-                      <span className="text-[10px] font-bold text-emerald-400">{activeChallenges.length} active</span>
-                    </div>
-                    {activeChallenges.map((challenge) => {
-                      const mySelection = firebaseUser ? challenge.voterSelections[firebaseUser.uid] : '';
-                      return (
-                        <div key={challenge.id} className="rounded-xl bg-[#242424] border border-[#383838] p-3 space-y-2">
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="text-sm font-extrabold text-white">{challenge.title}</div>
-                              <div className="text-[10px] text-zinc-400">{challenge.category} · Prize: {challenge.giftEmoji} {challenge.giftName} ({challenge.prizeCoins.toLocaleString()} KM Coins)</div>
-                            </div>
-                            <span className="text-[10px] font-black text-emerald-400 uppercase">Voting open</span>
-                          </div>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                            {challenge.contestantUids.map((uid, index) => {
-                              const name = challenge.contestantNames[index] || 'Contestant';
-                              const selected = mySelection === uid;
-                              const votes = challenge.contestantVotes[uid] || 0;
-                              return (
-                                <button key={uid} type="button" disabled={!firebaseUser || Boolean(mySelection) || votingChallengeId === challenge.id}
-                                  onClick={() => void handleVoteInLiveChallenge(challenge, uid)}
-                                  className={`min-h-[42px] rounded-xl border px-3 py-2 text-left flex items-center justify-between gap-2 transition ${selected ? 'border-[#1DB954] bg-[#1DB954]/15' : 'border-[#444] bg-[#202020] hover:border-[#FFD000]/70'} disabled:opacity-60`}>
-                                  <span className="min-w-0"><span className="block text-xs font-extrabold text-white truncate">{name}</span><span className="block text-[10px] text-zinc-400">{selected ? 'Your vote' : 'Raise hand'}</span></span>
-                                  <span className="text-xs font-mono-num font-black text-[#FFD000] shrink-0">{votes} votes</span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                          <div className="text-[10px] text-zinc-500">
-                            {mySelection ? 'Your vote is recorded. You cannot vote again in this challenge.' : firebaseUser ? 'One vote per signed-in viewer.' : 'Sign in to vote in this challenge.'}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
               </section>
             );
           })}
@@ -2690,174 +4606,9 @@ export const LiveBroadcastView: React.FC = () => {
       )}
 
       {/* ================================================================= */}
-      {/* SHARED OVERLAY SHEETS & MODALS INSIDE VERTICAL FEED                */}
+      {/* SHARED INTERACTIVE DRAWERS & OVERLAYS INSIDE VERTICAL FEED        */}
       {/* ================================================================= */}
-
-      {/* Viewer List Sheet */}
-      {showViewersSheet && stageStream && (
-        <div
-          onClick={() => setShowViewersSheet(false)}
-          className="fixed inset-0 z-[80] bg-black/75 backdrop-blur-xs flex items-end justify-center p-0 sm:p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md max-h-[75dvh] rounded-t-3xl sm:rounded-3xl bg-zinc-950 border border-white/15 p-5 flex flex-col space-y-3"
-          >
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Users className="w-4 h-4 text-cyan-400" />
-                <h3 className="text-sm font-extrabold">
-                  Live Viewers (
-                  {stageStream.id === activeLiveBroadcast?.id
-                    ? broadcastViewers.length.toLocaleString()
-                    : stageStream.viewerCount.toLocaleString()}
-                  )
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowViewersSheet(false)}
-                className="min-h-[40px] min-w-[40px] rounded-full bg-zinc-900 flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="flex-1 overflow-y-auto space-y-2 pr-1">
-              {broadcastViewers.length === 0 ? (
-                <div className="py-8 text-center text-xs text-zinc-400">
-                  Signed-in viewers watching right now will appear here.
-                </div>
-              ) : (
-                broadcastViewers.map((viewer) => (
-                  <div
-                    key={viewer.uid}
-                    className="p-2.5 rounded-2xl bg-zinc-900 border border-zinc-800 flex items-center justify-between gap-2"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <ResilientImage
-                        src={viewer.avatarUrl}
-                        kind="avatar"
-                        alt={viewer.displayName}
-                        className="w-9 h-9 rounded-full object-cover shrink-0"
-                      />
-                      <div className="min-w-0">
-                        <div className="text-xs font-extrabold truncate">{viewer.displayName}</div>
-                        <div className="text-[10px] text-zinc-400 uppercase">{viewer.role}</div>
-                      </div>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Virtual Gift Drawer */}
-      {showGiftDrawer && stageStream && (
-        <div
-          onClick={() => setShowGiftDrawer(false)}
-          className="fixed inset-0 z-[82] bg-black/75 backdrop-blur-xs flex items-end justify-center p-0 sm:p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="kfx-sheet-slide-up w-full max-w-md max-h-[82dvh] rounded-t-3xl sm:rounded-3xl bg-[#181818] border border-[#282828] p-5 flex flex-col space-y-3"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <div className="text-sm font-extrabold text-white flex items-center gap-2">
-                  <Gift className="w-4 h-4 text-[#FFD000]" />
-                  <span>Gift {stageStream.artistName}</span>
-                </div>
-                <div className="text-[11px] text-[#B3B3B3]">
-                  Gifts over 300 KM Coins trigger a full-stage celebration
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowGiftDrawer(false)}
-                className="min-h-[40px] min-w-[40px] rounded-full bg-[#242424] flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="px-3 py-2 rounded-2xl bg-[#242424] border border-[#282828] flex items-center justify-between gap-2 text-xs">
-              <span className="font-bold text-zinc-300 font-mono-num">
-                Balance: 🪙 {(currentProfile?.kmCoins ?? 0).toLocaleString()} KM Coins
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowGiftDrawer(false);
-                  openWalletToDeposit();
-                }}
-                className="kfx-neon-btn min-h-[36px] px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#1DB954] to-[#1ED760] text-[#050505] font-extrabold inline-flex items-center gap-1.5 shadow-md shadow-[#1DB954]/20 cursor-pointer"
-              >
-                <Wallet className="w-3.5 h-3.5" />
-                <span>Top Up</span>
-              </button>
-            </div>
-
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-              {GIFT_CATEGORY_TABS.map((tab) => (
-                <button
-                  key={tab}
-                  type="button"
-                  onClick={() => setGiftCategoryFilter(tab)}
-                  className={`min-h-[34px] px-3 py-1 rounded-full text-xs font-extrabold whitespace-nowrap shrink-0 transition cursor-pointer ${
-                    giftCategoryFilter === tab
-                      ? 'kfx-warm-btn bg-gradient-to-r from-[#FFD000] to-[#FFA42B] text-[#050505]'
-                      : 'bg-[#242424] text-zinc-300 border border-[#282828] hover:border-[#1DB954]/40'
-                  }`}
-                >
-                  {tab}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex-1 overflow-y-auto grid grid-cols-3 gap-2.5 pr-0.5 pb-2">
-              {effectiveGiftCatalog.map((gift) => {
-                const canAfford = (currentProfile?.kmCoins ?? 0) >= gift.priceCoins;
-                const isMega = gift.priceCoins > 300;
-                return (
-                  <button
-                    key={gift.id}
-                    type="button"
-                    disabled={Boolean(sendingGiftId)}
-                    onClick={() => void handleSendGiftWithConfirmation(gift)}
-                    className={`kfx-live-control relative p-2.5 rounded-2xl bg-[#242424] hover:bg-[#282828] border flex flex-col items-center text-center gap-1.5 transition-all hover:-translate-y-0.5 active:scale-95 cursor-pointer disabled:opacity-50 ${
-                      isMega
-                        ? 'kfx-live-gift-highlight border-[#FFD000]/45 hover:border-[#FFD000]'
-                        : 'border-[#282828] hover:border-[#1DB954]/60'
-                    }`}
-                  >
-                    {isMega && (
-                      <span className="text-[9px] font-black uppercase tracking-wider text-[#FFD000]">
-                        Mega FX
-                      </span>
-                    )}
-                    <KamweflexGiftSvg
-                      visualKey={resolveGiftVisualKey(gift.svgKey || gift.id || gift.name)}
-                      className="w-11 h-11"
-                    />
-                    <div className="text-[11px] font-extrabold text-white truncate w-full">
-                      {gift.name}
-                    </div>
-                    <div
-                      className={`text-[10px] font-mono-num font-extrabold ${
-                        canAfford ? 'text-[#FFD000]' : 'text-amber-400/80'
-                      }`}
-                    >
-                      🪙 {gift.priceCoins.toLocaleString()}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      )}
+      {renderSharedStageDrawers()}
 
       {/* Broadcaster Profile Sheet */}
       {profileSheetBroadcast && (

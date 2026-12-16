@@ -65,6 +65,11 @@ export default defineConfig({
                 priority: 25,
               },
               {
+                name: 'vendor-livekit',
+                test: /node_modules[\\/]livekit-client[\\/]/,
+                priority: 22,
+              },
+              {
                 name: 'vendor-charts',
                 test: /node_modules[\\/](recharts|d3-.*|victory-vendor)[\\/]/,
                 priority: 20,

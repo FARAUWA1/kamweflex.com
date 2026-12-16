@@ -720,6 +720,8 @@ export interface LiveStageGuestRecord {
   role?: UserRole;
   status: string;
   seatIndex: number;
+  cameraEnabled?: boolean;
+  micMuted?: boolean;
   cheersCount?: number;
   joinedAtMs: number;
 }
@@ -727,9 +729,13 @@ export interface LiveStageGuestRecord {
 export interface LiveSongRequestRecord {
   id: string;
   broadcastId: string;
-  requesterId: string;
+  requesterUid: string;
+  requesterId?: string;
   requesterName: string;
-  songTitle: string;
+  trackId?: string;
+  trackTitle: string;
+  songTitle?: string;
+  artistName?: string;
   note?: string;
   status: string;
   createdAtMs: number;
@@ -738,15 +744,19 @@ export interface LiveSongRequestRecord {
 export interface LiveMusicChallengeSummaryRecord {
   id: string;
   broadcastId: string;
+  creatorId?: string;
+  creatorName?: string;
   title: string;
   category: string;
   status: string;
+  giftId?: string;
   giftName: string;
   giftEmoji: string;
   prizeCoins: number;
   contestantUids: string[];
   contestantNames: string[];
   contestantVotes: Record<string, number>;
+  voterSelections?: Record<string, string>;
   winnerUid?: string;
   winnerName?: string;
   createdAtMs: number;

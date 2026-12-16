@@ -812,13 +812,6 @@ export function registerLiveSyncRoutes(
     idToken?: string,
     expectedArtistId?: string
   ): Promise<{ session: LiveBroadcastSession | null; ended: boolean; endedReason?: string }> {
-    if (recentlyEndedBroadcasts.has(broadcastId)) {
-      return {
-        session: null,
-        ended: true,
-        endedReason: recentlyEndedReasons.get(broadcastId) || 'ended',
-      };
-    }
     const existing = activeBroadcasts.get(broadcastId);
     if (existing && existing.status === 'live') {
       return { session: existing, ended: false };
@@ -826,8 +819,16 @@ export function registerLiveSyncRoutes(
 
     const docItem = await fetchFirestoreDocument(cfg, ['liveBroadcasts', broadcastId], idToken);
     if (!docItem) {
+      if (recentlyEndedBroadcasts.has(broadcastId)) {
+        return {
+          session: null,
+          ended: true,
+          endedReason: recentlyEndedReasons.get(broadcastId) || 'ended',
+        };
+      }
       return { session: null, ended: false };
     }
+
     const endedReasonRaw =
       typeof docItem.endedReason === 'string' ? docItem.endedReason.trim() : '';
     if (
@@ -845,6 +846,20 @@ export function registerLiveSyncRoutes(
       const docArtistId = String(docItem.artistId || '');
       const lastAct = Number(docItem.lastHeartbeatMs || docItem.startedAtMs || 0);
       const hostMatches = Boolean(expectedArtistId && docArtistId === expectedArtistId);
+      // If Firestore clearly reflects an actively resumed 'live' session with no ended fields,
+      // clear any local recentlyEnded tombstones so Android/Web cross-platform resume works seamlessly.
+      if (recentlyEndedBroadcasts.has(broadcastId)) {
+        if (!hostMatches && now - lastAct > 180_000) {
+          return {
+            session: null,
+            ended: true,
+            endedReason: recentlyEndedReasons.get(broadcastId) || 'ended',
+          };
+        }
+        recentlyEndedBroadcasts.delete(broadcastId);
+        recentlyEndedReasons.delete(broadcastId);
+        endedBroadcastArchive.delete(broadcastId);
+      }
       if (hostMatches || now - lastAct <= 180_000) {
         const restored = buildBroadcastSessionFromFirestore(broadcastId, docItem, now);
         if (hostMatches) {
@@ -857,6 +872,14 @@ export function registerLiveSyncRoutes(
         if (!broadcastCommentsCache.has(broadcastId)) broadcastCommentsCache.set(broadcastId, []);
         return { session: restored, ended: false };
       }
+    }
+
+    if (recentlyEndedBroadcasts.has(broadcastId)) {
+      return {
+        session: null,
+        ended: true,
+        endedReason: recentlyEndedReasons.get(broadcastId) || 'ended',
+      };
     }
 
     return { session: null, ended: false };
@@ -877,12 +900,14 @@ export function registerLiveSyncRoutes(
       for (const docItem of firestoreLive) {
         if (
           typeof docItem.id === 'string' &&
-          !recentlyEndedBroadcasts.has(docItem.id) &&
           docItem.status === 'live' &&
           !docItem.endedAtMs &&
           !docItem.endedReason &&
           now - Number(docItem.lastHeartbeatMs || docItem.startedAtMs || 0) <= 95_000
         ) {
+          recentlyEndedBroadcasts.delete(docItem.id);
+          recentlyEndedReasons.delete(docItem.id);
+          endedBroadcastArchive.delete(docItem.id);
           if (!map.has(docItem.id)) {
             map.set(docItem.id, buildBroadcastSessionFromFirestore(docItem.id, docItem, now));
           }
@@ -922,6 +947,18 @@ export function registerLiveSyncRoutes(
       for (const docItem of [...endedDocs, ...mixedDocs]) {
         if (typeof docItem.id !== 'string') continue;
         const lastHb = Number(docItem.lastHeartbeatMs || docItem.startedAtMs || 0);
+        const activelyResumedInFs =
+          docItem.status === 'live' &&
+          !docItem.endedAtMs &&
+          !docItem.endedReason &&
+          now - lastHb <= 95_000;
+        if (activelyResumedInFs) {
+          recentlyEndedBroadcasts.delete(docItem.id);
+          recentlyEndedReasons.delete(docItem.id);
+          endedBroadcastArchive.delete(docItem.id);
+          map.delete(docItem.id);
+          continue;
+        }
         const isInactive =
           docItem.status === 'ended' ||
           Boolean(docItem.endedAtMs) ||
@@ -1254,6 +1291,123 @@ export function registerLiveSyncRoutes(
     });
   });
 
+  app.post('/api/live-rooms/broadcasts/:id/resume', requireAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const caller = (req as Request & { verifiedCaller: VerifiedCaller }).verifiedCaller;
+    const broadcastId = sanitizeSafeId(req.params.id, 'live');
+    const body = req.body || {};
+
+    const [adminRole, userDoc, fsDoc, activeMem] = await Promise.all([
+      resolveCallerRole(cfg, caller.uid, caller.email, caller.emailVerified, caller.rawToken),
+      fetchFirestoreDocument(cfg, ['users', caller.uid], caller.rawToken),
+      fetchFirestoreDocument(cfg, ['liveBroadcasts', broadcastId], caller.rawToken),
+      Promise.resolve(activeBroadcasts.get(broadcastId)),
+    ]);
+
+    const archived = endedBroadcastArchive.get(broadcastId)?.session;
+    const ownerId = String(activeMem?.artistId || fsDoc?.artistId || archived?.artistId || body.artistId || caller.uid);
+    const userRole = String(userDoc?.role || '').toLowerCase();
+    const userStatus = String(userDoc?.status || 'active').toLowerCase();
+
+    if (!adminRole && userStatus !== 'active') {
+      res.status(403).json({ error: 'Your account is not active and cannot resume a broadcast.' });
+      return;
+    }
+    if (!adminRole && ownerId !== caller.uid) {
+      res.status(403).json({ error: 'Only the original host artist or Admin can resume this live.' });
+      return;
+    }
+    if (!adminRole && userRole !== 'artist' && userRole !== 'admin') {
+      res.status(403).json({ error: 'Only verified Kamweflex Artists or Administrators can go live.' });
+      return;
+    }
+
+    const nowMs = Date.now();
+    // End any other currently-live session owned by this artist
+    for (const [prevId, prevB] of activeBroadcasts.entries()) {
+      if (prevId !== broadcastId && prevB.artistId === ownerId && prevB.status === 'live') {
+        clearGraceTimer(prevId);
+        prevB.status = 'ended';
+        prevB.endedAtMs = nowMs;
+        prevB.endedReason = 'superseded_by_new_session';
+        recordEndedBroadcast(prevId, nowMs, 'superseded_by_new_session');
+        activeBroadcasts.delete(prevId);
+        clearBroadcastViewerMaps(prevId);
+        broadcastCommentsCache.delete(prevId);
+        deps.broadcast('live:broadcast-ended', {
+          broadcastId: prevId,
+          roomId: prevB.roomId,
+          artistId: prevB.artistId,
+          endedAtMs: nowMs,
+          reason: 'superseded_by_new_session',
+        });
+      }
+    }
+
+    recentlyEndedBroadcasts.delete(broadcastId);
+    recentlyEndedReasons.delete(broadcastId);
+    endedBroadcastArchive.delete(broadcastId);
+
+    const baseSession: LiveBroadcastSession = activeMem
+      ? activeMem
+      : fsDoc
+      ? buildBroadcastSessionFromFirestore(broadcastId, fsDoc, nowMs)
+      : archived
+      ? { ...archived }
+      : {
+          id: broadcastId,
+          roomId: sanitizeSafeId(body.roomId || 'global', 'room'),
+          artistId: ownerId,
+          artistName: String(body.artistName || userDoc?.stageName || userDoc?.displayName || 'Kamweflex Artist')
+            .trim()
+            .slice(0, 120),
+          title: String(body.title || 'Resumed Live Session').trim().slice(0, 140),
+          category: String(body.category || 'Music Showcase').trim().slice(0, 40),
+          status: 'live',
+          broadcasterClientId: String(body.clientId || '').trim().slice(0, 128),
+          viewerCount: 0,
+          startedAtMs: Number(body.startedAtMs || nowMs),
+          lastHeartbeatMs: nowMs,
+        };
+
+    const resumed: LiveBroadcastSession = {
+      ...baseSession,
+      id: broadcastId,
+      artistId: ownerId,
+      status: 'live',
+      endedAtMs: undefined,
+      endedReason: undefined,
+      durationSec: undefined,
+      broadcasterClientId: String(body.clientId || baseSession.broadcasterClientId || '').trim().slice(0, 128),
+      ...(typeof body.title === 'string' && body.title.trim()
+        ? { title: body.title.trim().slice(0, 140) }
+        : {}),
+      ...(typeof body.category === 'string' && body.category.trim()
+        ? { category: body.category.trim().slice(0, 40) }
+        : {}),
+      ...(typeof body.artistAvatarUrl === 'string' && body.artistAvatarUrl.trim()
+        ? { artistAvatarUrl: body.artistAvatarUrl.trim().slice(0, 5000) }
+        : {}),
+      hasVideo: body.hasVideo !== false,
+      hasAudio: body.hasAudio !== false,
+      lastHeartbeatMs: nowMs,
+    };
+
+    activeBroadcasts.set(broadcastId, resumed);
+    if (!broadcastViewerSessions.has(broadcastId)) {
+      broadcastViewerSessions.set(broadcastId, new Map());
+    }
+    if (!broadcastCommentsCache.has(broadcastId)) broadcastCommentsCache.set(broadcastId, []);
+    clearGraceTimer(broadcastId);
+    deps.broadcast('live:broadcast-started', resumed);
+
+    res.json({
+      ok: true,
+      broadcast: resumed,
+      serverNowMs: nowMs,
+    });
+  });
+
   app.post('/api/live-rooms/broadcasts/:id/heartbeat', requireAuth, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const caller = (req as Request & { verifiedCaller: VerifiedCaller }).verifiedCaller;
@@ -1261,8 +1415,10 @@ export function registerLiveSyncRoutes(
     let session = activeBroadcasts.get(broadcastId);
 
     if (!session) {
+      const wantExplicitResume = Boolean(req.body?.recover?.resume);
+      const endedReasonPrev = recentlyEndedReasons.get(broadcastId);
       const rehydrated = await rehydrateBroadcastFromFirestore(broadcastId, caller.rawToken, caller.uid);
-      if (rehydrated.ended) {
+      if (rehydrated.ended && !(wantExplicitResume && endedReasonPrev !== 'ended_by_admin')) {
         const reason = rehydrated.endedReason || 'ended';
         res.status(404).json({
           ok: false,
@@ -1278,7 +1434,8 @@ export function registerLiveSyncRoutes(
       } else if (
         req.body?.recover &&
         typeof req.body.recover === 'object' &&
-        !recentlyEndedBroadcasts.has(broadcastId)
+        (!recentlyEndedBroadcasts.has(broadcastId) ||
+          (wantExplicitResume && endedReasonPrev !== 'ended_by_admin'))
       ) {
         const [adminRole, userDoc] = await Promise.all([
           resolveCallerRole(cfg, caller.uid, caller.email, caller.emailVerified, caller.rawToken),
@@ -1287,6 +1444,9 @@ export function registerLiveSyncRoutes(
         const userRole = String(userDoc?.role || '').toLowerCase();
         const recoverArtistId = String(req.body.recover.artistId || caller.uid);
         if ((adminRole || userRole === 'artist' || userRole === 'admin') && recoverArtistId === caller.uid) {
+          recentlyEndedBroadcasts.delete(broadcastId);
+          recentlyEndedReasons.delete(broadcastId);
+          endedBroadcastArchive.delete(broadcastId);
           const nowMs = Date.now();
           const recoveredSession: LiveBroadcastSession = {
             id: broadcastId,

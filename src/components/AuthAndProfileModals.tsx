@@ -466,7 +466,7 @@ export const AuthAndProfileModals: React.FC = () => {
                 >
                   <Download className="w-4 h-4 text-[#1DB954]" />
                   <span>
-                    Download Kamweflex Android App (v{androidApkInfo?.compiledVersionName || androidApkInfo?.versionName || '2.5.5'}
+                    Download Kamweflex Android App (v{androidApkInfo?.compiledVersionName || androidApkInfo?.versionName || '2.5.6'}
                     {formatApkSizeMb(androidApkInfo?.sizeBytes)
                       ? ` • ${formatApkSizeMb(androidApkInfo?.sizeBytes)}`
                       : ''})

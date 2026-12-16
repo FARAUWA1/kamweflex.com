@@ -3296,10 +3296,24 @@ class KamweflexRepository(
         if (hasVideo != null) updates["hasVideo"] = hasVideo
         if (hasAudio != null) updates["hasAudio"] = hasAudio
         if (cameraFacing == "front" || cameraFacing == "back") updates["cameraFacing"] = cameraFacing
+        val previousList = _liveBroadcasts.value
+        _liveBroadcasts.value = previousList.map { room ->
+            if (room.id != broadcastId) room
+            else room.copy(
+                mode = when (hasVideo) {
+                    true -> "video"
+                    false -> "audio"
+                    null -> room.mode
+                },
+                hasAudio = hasAudio ?: room.hasAudio,
+                cameraFacing = if (cameraFacing == "front" || cameraFacing == "back") cameraFacing else room.cameraFacing
+            )
+        }
         return try {
             db.collection("liveBroadcasts").document(broadcastId).update(updates).await()
             Result.success(Unit)
         } catch (t: Throwable) {
+            _liveBroadcasts.value = previousList
             Result.failure(t)
         }
     }
@@ -3328,16 +3342,44 @@ class KamweflexRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             )
         }
+        val previousList = _liveBroadcasts.value
+        _liveBroadcasts.value = previousList.map { room ->
+            if (room.id != broadcastId) room
+            else if (track != null) {
+                room.copy(
+                    nowPlayingTrackId = track.id,
+                    nowPlayingTrackTitle = track.title,
+                    nowPlayingArtistName = track.artistName,
+                    nowPlayingCoverUrl = track.resolvedCoverUrl,
+                    nowPlayingStartedAtMs = nowMs,
+                    nowPlayingPaused = false
+                )
+            } else {
+                room.copy(
+                    nowPlayingTrackId = "",
+                    nowPlayingTrackTitle = "",
+                    nowPlayingArtistName = "",
+                    nowPlayingCoverUrl = "",
+                    nowPlayingStartedAtMs = 0L,
+                    nowPlayingPaused = true
+                )
+            }
+        }
         return try {
             db.collection("liveBroadcasts").document(broadcastId).update(updates).await()
             Result.success(Unit)
         } catch (t: Throwable) {
+            _liveBroadcasts.value = previousList
             Result.failure(t)
         }
     }
 
     suspend fun toggleLiveStageTrackPause(broadcastId: String, paused: Boolean): Result<Unit> {
         if (broadcastId.isBlank() || auth.currentUser == null) return Result.failure(IllegalStateException("Not live."))
+        val previousList = _liveBroadcasts.value
+        _liveBroadcasts.value = previousList.map { room ->
+            if (room.id == broadcastId) room.copy(nowPlayingPaused = paused) else room
+        }
         return try {
             db.collection("liveBroadcasts").document(broadcastId).update(
                 mapOf(
@@ -3347,12 +3389,25 @@ class KamweflexRepository(
             ).await()
             Result.success(Unit)
         } catch (t: Throwable) {
+            _liveBroadcasts.value = previousList
             Result.failure(t)
         }
     }
 
     suspend fun pinLiveComment(broadcastId: String, comment: LiveBroadcastComment?): Result<Unit> {
         if (broadcastId.isBlank() || auth.currentUser == null) return Result.failure(IllegalStateException("Not live."))
+        val previousList = _liveBroadcasts.value
+        _liveBroadcasts.value = previousList.map { room ->
+            if (room.id == broadcastId) {
+                room.copy(
+                    pinnedCommentId = comment?.id.orEmpty(),
+                    pinnedCommentText = comment?.text.orEmpty(),
+                    pinnedCommentAuthor = comment?.userName.orEmpty()
+                )
+            } else {
+                room
+            }
+        }
         return try {
             db.collection("liveBroadcasts").document(broadcastId).update(
                 mapOf(
@@ -3364,6 +3419,7 @@ class KamweflexRepository(
             ).await()
             Result.success(Unit)
         } catch (t: Throwable) {
+            _liveBroadcasts.value = previousList
             Result.failure(t)
         }
     }
@@ -3431,12 +3487,29 @@ class KamweflexRepository(
             "updatedAt" to FieldValue.serverTimestamp()
         )
         if (targetAvatarUrl.isNotBlank()) payload["avatarUrl"] = targetAvatarUrl.take(500)
+        val previousGuests = _activeBroadcastGuests.value
+        val optimisticGuest = LiveStageGuest(
+            uid = targetUid,
+            broadcastId = broadcast.id,
+            displayName = targetName.ifBlank { "Stage Guest" }.take(120),
+            avatarUrl = resolveKamweflexUrl(targetAvatarUrl),
+            role = safeRole,
+            status = if (putDirectlyOnStage) "on_stage" else "invited",
+            seatIndex = seatIndex,
+            cameraEnabled = true,
+            micMuted = false,
+            cheersCount = existingGuest?.cheersCount ?: 0L,
+            joinedAtMs = existingGuest?.joinedAtMs?.takeIf { it > 0L } ?: nowMs
+        )
+        _activeBroadcastGuests.value = (previousGuests.filterNot { it.uid == targetUid } + optimisticGuest)
+            .sortedWith(compareBy<LiveStageGuest> { it.seatIndex }.thenBy { it.joinedAtMs })
         return try {
             db.collection("liveBroadcasts").document(broadcast.id)
                 .collection("guests").document(targetUid)
                 .set(payload).await()
             Result.success(seatIndex)
         } catch (t: Throwable) {
+            _activeBroadcastGuests.value = previousGuests
             Result.failure(t)
         }
     }
@@ -3453,18 +3526,32 @@ class KamweflexRepository(
         if (status != null) updates["status"] = status
         if (cameraEnabled != null) updates["cameraEnabled"] = cameraEnabled
         if (micMuted != null) updates["micMuted"] = micMuted
+        val previousGuests = _activeBroadcastGuests.value
+        _activeBroadcastGuests.value = previousGuests.map { guest ->
+            if (guest.uid != guestUid) guest
+            else guest.copy(
+                status = status ?: guest.status,
+                cameraEnabled = cameraEnabled ?: guest.cameraEnabled,
+                micMuted = micMuted ?: guest.micMuted
+            )
+        }
         return try {
             db.collection("liveBroadcasts").document(broadcastId)
                 .collection("guests").document(guestUid)
                 .update(updates).await()
             Result.success(Unit)
         } catch (t: Throwable) {
+            _activeBroadcastGuests.value = previousGuests
             Result.failure(t)
         }
     }
 
     suspend fun removeStageGuest(broadcastId: String, guestUid: String): Result<Unit> {
         auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
+        val previousGuests = _activeBroadcastGuests.value
+        _activeBroadcastGuests.value = previousGuests.map { guest ->
+            if (guest.uid == guestUid) guest.copy(status = "removed") else guest
+        }
         return try {
             db.collection("liveBroadcasts").document(broadcastId)
                 .collection("guests").document(guestUid)
@@ -3476,6 +3563,7 @@ class KamweflexRepository(
                 ).await()
             Result.success(Unit)
         } catch (t: Throwable) {
+            _activeBroadcastGuests.value = previousGuests
             Result.failure(t)
         }
     }

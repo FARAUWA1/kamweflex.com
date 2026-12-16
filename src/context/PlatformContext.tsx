@@ -115,11 +115,7 @@ import {
   acquireWidePortraitCameraStream,
   applyWideFieldOfViewToVideoTrack,
 } from '../utils/liveCameraConstraints';
-import {
-  Room as LiveKitRoom,
-  RoomEvent as LiveKitRoomEvent,
-  Track as LiveKitTrack,
-} from 'livekit-client';
+import type { Room as LiveKitRoom } from 'livekit-client';
 import {
   ActivePageView,
   AdminAlert,
@@ -448,9 +444,15 @@ interface PlatformContextValue {
   inactiveLiveBroadcasts: LiveBroadcastSession[];
   activeLiveBroadcast: LiveBroadcastSession | null;
   isBroadcastingLive: boolean;
+  isLiveKitTransportActive: boolean;
   broadcastConnectionStatus: LiveBroadcastConnectionStatus;
   localBroadcastStream: MediaStream | null;
   remoteBroadcastStream: MediaStream | null;
+  remoteBroadcastStreams: Record<string, MediaStream>;
+  liveStageGuests: LiveStageGuestRecord[];
+  liveSongRequests: LiveSongRequestRecord[];
+  liveChallenges: LiveMusicChallengeSummaryRecord[];
+  currentUserOnStage: boolean;
   broadcastQuality: LiveBroadcastQualityMetrics;
   broadcastDurationSec: number;
   broadcastMicMuted: boolean;
@@ -484,6 +486,15 @@ interface PlatformContextValue {
     facingMode?: 'user' | 'environment';
     existingStream?: MediaStream | null;
   }) => Promise<LiveBroadcastSession | null>;
+  resumeLiveBroadcast: (
+    broadcast: LiveBroadcastSession,
+    opts?: {
+      videoDeviceId?: string;
+      audioDeviceId?: string;
+      facingMode?: 'user' | 'environment';
+      existingStream?: MediaStream | null;
+    }
+  ) => Promise<LiveBroadcastSession | null>;
   endLiveBroadcast: (broadcastId?: string) => Promise<void>;
   joinLiveBroadcastStream: (broadcast: LiveBroadcastSession) => Promise<boolean>;
   leaveLiveBroadcastStream: (broadcastId?: string) => Promise<void>;
@@ -498,6 +509,44 @@ interface PlatformContextValue {
     targetName?: string
   ) => Promise<boolean>;
   sendBroadcastReaction: (emoji: string) => void;
+  requestToJoinStage: () => Promise<boolean>;
+  inviteOrApproveStageGuest: (input: {
+    uid: string;
+    displayName: string;
+    avatarUrl?: string;
+    role?: UserRole;
+    mode?: 'invite' | 'approve';
+  }) => Promise<boolean>;
+  acceptStageInvite: () => Promise<boolean>;
+  leaveStageSeat: () => Promise<boolean>;
+  toggleStageGuestMedia: (
+    targetUid: string,
+    field: 'cameraEnabled' | 'micMuted',
+    nextVal: boolean
+  ) => Promise<boolean>;
+  removeStageGuest: (targetUid: string) => Promise<boolean>;
+  cheerStageGuest: (targetUid: string) => Promise<boolean>;
+  submitLiveSongRequest: (input: {
+    trackId?: string;
+    trackTitle: string;
+    artistName?: string;
+  }) => Promise<boolean>;
+  updateLiveSongRequestStatus: (
+    requestId: string,
+    status: 'pending' | 'queued' | 'played' | 'declined'
+  ) => Promise<boolean>;
+  setLiveStageTrack: (track: Track | null) => Promise<boolean>;
+  toggleLiveStageTrackPause: (paused: boolean) => Promise<boolean>;
+  createLiveMusicChallenge: (input: {
+    title: string;
+    category: 'Freestyle' | 'Vocal Duel' | 'Beat Battle' | 'Acoustic Cover' | 'Lyric Clash';
+    gift: GiftCatalogItem;
+    contestantUids: string[];
+    contestantNames: string[];
+  }) => Promise<boolean>;
+  voteInLiveMusicChallenge: (challengeId: string, contestantUid: string) => Promise<boolean>;
+  awardLiveMusicChallengeWinner: (challengeId: string, winnerUid: string) => Promise<boolean>;
+  cancelLiveMusicChallenge: (challengeId: string) => Promise<boolean>;
   loadRecentLiveActivityRecap: (broadcast: LiveBroadcastSession) => Promise<LiveBroadcastActivityRecap>;
   reportLiveBroadcast: (input: {
     broadcastId: string;
@@ -2147,6 +2196,14 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [localBroadcastStream, setLocalBroadcastStream] = useState<MediaStream | null>(null);
   const localBroadcastStreamRef = useRef<MediaStream | null>(null);
   const [remoteBroadcastStream, setRemoteBroadcastStream] = useState<MediaStream | null>(null);
+  const [remoteBroadcastStreams, setRemoteBroadcastStreams] = useState<Record<string, MediaStream>>({});
+  const remoteBroadcastStreamsRef = useRef<Map<string, MediaStream>>(new Map());
+  const [liveStageGuests, setLiveStageGuests] = useState<LiveStageGuestRecord[]>([]);
+  const liveStageGuestsRef = useRef<LiveStageGuestRecord[]>([]);
+  liveStageGuestsRef.current = liveStageGuests;
+  const [liveSongRequests, setLiveSongRequests] = useState<LiveSongRequestRecord[]>([]);
+  const [liveChallenges, setLiveChallenges] = useState<LiveMusicChallengeSummaryRecord[]>([]);
+  const [isLiveKitTransportActive, setIsLiveKitTransportActive] = useState<boolean>(false);
   const [broadcastQuality, setBroadcastQuality] = useState<LiveBroadcastQualityMetrics>({
     tier: 'hd',
     bitrateKbps: 1200,
@@ -2162,6 +2219,8 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const broadcastCommentsRef = useRef<LiveBroadcastComment[]>([]);
   broadcastCommentsRef.current = broadcastComments;
   const [broadcastViewers, setBroadcastViewers] = useState<LiveBroadcastViewer[]>([]);
+  const broadcastViewersRef = useRef<LiveBroadcastViewer[]>([]);
+  broadcastViewersRef.current = broadcastViewers;
   const [broadcastReactions, setBroadcastReactions] = useState<LiveBroadcastReactionEvent[]>([]);
   const [lastBroadcastSummary, setLastBroadcastSummary] = useState<LiveBroadcastSummary | null>(null);
   const [broadcastReports, setBroadcastReports] = useState<BroadcastReportRecord[]>([]);
@@ -2193,6 +2252,31 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   ]);
   const broadcastBroadcasterPcsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const broadcastViewerPcRef = useRef<RTCPeerConnection | null>(null);
+  const broadcastMultiPcsRef = useRef<
+    Map<
+      string,
+      {
+        pc: RTCPeerConnection;
+        offerSent: boolean;
+        makingOffer: boolean;
+        ignoreOffer: boolean;
+        remoteDescSet: boolean;
+        pendingIce: RTCIceCandidateInit[];
+        inboundTracks: Map<string, MediaStreamTrack>;
+      }
+    >
+  >(new Map());
+  const handledFirestoreSignalIdsRef = useRef<Set<string>>(new Set());
+  const handleFirestoreRtcSignalRef = useRef<
+    (broadcastId: string, signalId: string, data: Record<string, unknown>) => Promise<void>
+  >(async () => {});
+  const currentUserOnStage = useMemo(() => {
+    const uid = currentProfile?.uid;
+    if (!uid || isBroadcastingLive) return false;
+    return liveStageGuests.some((g) => g.uid === uid && g.status === 'on_stage');
+  }, [currentProfile?.uid, isBroadcastingLive, liveStageGuests]);
+  const currentUserOnStageRef = useRef<boolean>(false);
+  currentUserOnStageRef.current = currentUserOnStage;
   const liveKitBroadcastRoomRef = useRef<LiveKitRoom | null>(null);
   const liveKitBroadcastActiveRef = useRef<boolean>(false);
   const liveKitSessionEpochRef = useRef<number>(0);
@@ -2974,62 +3058,107 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [emitWs]
   );
 
-  const cleanupLiveBroadcastResources = useCallback((stopLocalTracks = true) => {
-    liveKitSessionEpochRef.current += 1;
-    liveKitBroadcastActiveRef.current = false;
-    if (liveKitBroadcastRoomRef.current) {
-      try {
-        void liveKitBroadcastRoomRef.current.disconnect(true);
-      } catch {
-        // ignore
+  const syncRemoteBroadcastStreamsState = useCallback((hostArtistId?: string) => {
+    const nextRecord: Record<string, MediaStream> = {};
+    const combinedTracks: MediaStreamTrack[] = [];
+    const targetHostId = hostArtistId || activeLiveBroadcastRef.current?.artistId || '';
+
+    for (const [uid, stream] of remoteBroadcastStreamsRef.current.entries()) {
+      const liveTracks = stream.getTracks().filter((t) => t.readyState !== 'ended');
+      if (liveTracks.length > 0) {
+        nextRecord[uid] = stream;
       }
-      liveKitBroadcastRoomRef.current = null;
     }
 
-    broadcastBroadcasterPcsRef.current.forEach((pc) => {
-      try {
-        pc.close();
-      } catch {
-        // ignore
-      }
-    });
-    broadcastBroadcasterPcsRef.current.clear();
-
-    if (broadcastViewerPcRef.current) {
-      try {
-        broadcastViewerPcRef.current.close();
-      } catch {
-        // ignore
-      }
-      broadcastViewerPcRef.current = null;
+    if (targetHostId && nextRecord[targetHostId]) {
+      nextRecord[targetHostId].getTracks().forEach((t) => combinedTracks.push(t));
+    }
+    for (const [uid, stream] of Object.entries(nextRecord)) {
+      if (uid === targetHostId) continue;
+      stream.getTracks().forEach((t) => {
+        if (!combinedTracks.includes(t)) combinedTracks.push(t);
+      });
     }
 
-    pendingBroadcastIceRef.current.clear();
-    broadcastSignalCursorRef.current = 0;
-    serverBroadcastViewersRef.current = [];
-    firestoreBroadcastViewersRef.current = [];
-    joinedViewerMetaRef.current = null;
+    setRemoteBroadcastStreams(nextRecord);
+    setRemoteBroadcastStream(combinedTracks.length > 0 ? new MediaStream(combinedTracks) : null);
+  }, []);
 
-    if (stopLocalTracks && localBroadcastStreamRef.current) {
-      localBroadcastStreamRef.current.getTracks().forEach((t) => {
+  const cleanupLiveBroadcastResources = useCallback(
+    (stopLocalTracks = true) => {
+      liveKitSessionEpochRef.current += 1;
+      liveKitBroadcastActiveRef.current = false;
+      setIsLiveKitTransportActive(false);
+      if (liveKitBroadcastRoomRef.current) {
         try {
-          t.stop();
+          void liveKitBroadcastRoomRef.current.disconnect(true);
+        } catch {
+          // ignore
+        }
+        liveKitBroadcastRoomRef.current = null;
+      }
+
+      broadcastBroadcasterPcsRef.current.forEach((pc) => {
+        try {
+          pc.close();
         } catch {
           // ignore
         }
       });
-      localBroadcastStreamRef.current = null;
-      setLocalBroadcastStream(null);
-    }
+      broadcastBroadcasterPcsRef.current.clear();
 
-    setRemoteBroadcastStream(null);
-    activeLiveBroadcastRef.current = null;
-    setActiveLiveBroadcast(null);
-    isBroadcastingLiveRef.current = false;
-    setIsBroadcastingLive(false);
-    setBroadcastConnectionStatus('idle');
-    setBroadcastDurationSec(0);
-  }, []);
+      broadcastMultiPcsRef.current.forEach((entry) => {
+        try {
+          entry.pc.close();
+        } catch {
+          // ignore
+        }
+      });
+      broadcastMultiPcsRef.current.clear();
+      handledFirestoreSignalIdsRef.current.clear();
+
+      if (broadcastViewerPcRef.current) {
+        try {
+          broadcastViewerPcRef.current.close();
+        } catch {
+          // ignore
+        }
+        broadcastViewerPcRef.current = null;
+      }
+
+      pendingBroadcastIceRef.current.clear();
+      broadcastSignalCursorRef.current = 0;
+      serverBroadcastViewersRef.current = [];
+      firestoreBroadcastViewersRef.current = [];
+      joinedViewerMetaRef.current = null;
+
+      if (stopLocalTracks && localBroadcastStreamRef.current) {
+        localBroadcastStreamRef.current.getTracks().forEach((t) => {
+          try {
+            t.stop();
+          } catch {
+            // ignore
+          }
+        });
+        localBroadcastStreamRef.current = null;
+        setLocalBroadcastStream(null);
+      }
+
+      remoteBroadcastStreamsRef.current.clear();
+      setRemoteBroadcastStreams({});
+      setRemoteBroadcastStream(null);
+      setLiveStageGuests([]);
+      setLiveSongRequests([]);
+      setLiveChallenges([]);
+      activeLiveBroadcastRef.current = null;
+      setActiveLiveBroadcast(null);
+      isBroadcastingLiveRef.current = false;
+      setIsBroadcastingLive(false);
+      setBroadcastConnectionStatus('idle');
+      setBroadcastDurationSec(0);
+    },
+    []
+  );
 
   const connectLiveKitBroadcastRoom = useCallback(
     async (opts: {
@@ -3040,7 +3169,6 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }): Promise<boolean> => {
       const epoch = ++liveKitSessionEpochRef.current;
       try {
-        const headers = await getFirebaseAuthHeaders();
         const participantName = (
           currentProfileRef.current?.stageName ||
           currentProfileRef.current?.displayName ||
@@ -3050,16 +3178,33 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           .trim()
           .slice(0, 115);
 
-        const res = await fetch(resolveApiUrl('/api/livekit/token'), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...headers },
-          body: JSON.stringify({
-            broadcastId: opts.broadcastId,
-            participantName,
-          }),
-        });
-        if (!res.ok) return false;
-        const data = await res.json().catch(() => null);
+        const fetchTokenData = async () => {
+          const headers = await getFirebaseAuthHeaders();
+          const res = await fetch(resolveApiUrl('/api/livekit/token'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...headers },
+            body: JSON.stringify({
+              broadcastId: opts.broadcastId,
+              participantName,
+            }),
+          });
+          if (!res.ok) return null;
+          return res.json().catch(() => null);
+        };
+
+        let data = await fetchTokenData();
+        // If a viewer was just elevated to on_stage, retry token mint once after 650ms for Firestore propagation
+        if (opts.asBroadcaster && data?.enabled && !data?.canPublish) {
+          await new Promise((r) => window.setTimeout(r, 650));
+          if (
+            liveKitSessionEpochRef.current !== epoch ||
+            activeLiveBroadcastRef.current?.id !== opts.broadcastId
+          ) {
+            return false;
+          }
+          data = await fetchTokenData();
+        }
+
         if (
           !data?.enabled ||
           !data?.token ||
@@ -3067,6 +3212,8 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           liveKitSessionEpochRef.current !== epoch ||
           activeLiveBroadcastRef.current?.id !== opts.broadcastId
         ) {
+          liveKitBroadcastActiveRef.current = false;
+          setIsLiveKitTransportActive(false);
           return false;
         }
 
@@ -3079,74 +3226,107 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           liveKitBroadcastRoomRef.current = null;
         }
 
-        const room = new LiveKitRoom({
+        const {
+          Room: LiveKitRoomCtor,
+          RoomEvent: LiveKitRoomEvent,
+          Track: LiveKitTrack,
+        } = await import('livekit-client');
+
+        if (
+          liveKitSessionEpochRef.current !== epoch ||
+          activeLiveBroadcastRef.current?.id !== opts.broadcastId
+        ) {
+          return false;
+        }
+
+        const room = new LiveKitRoomCtor({
           adaptiveStream: true,
           dynacast: true,
         });
 
-        const remoteTracksByKey = new Map<
-          string,
-          { participantId: string; kind: string; mediaTrack: MediaStreamTrack }
-        >();
+        const participantTracks = new Map<string, Map<string, MediaStreamTrack>>();
 
-        const emitCombinedRemoteStream = () => {
+        const emitRemoteParticipantStreams = () => {
           if (
             liveKitSessionEpochRef.current !== epoch ||
             liveKitBroadcastRoomRef.current !== room
           ) {
             return;
           }
-          const activeEntries = Array.from(remoteTracksByKey.values()).filter(
-            (item) => item.mediaTrack.readyState !== 'ended'
-          );
-          if (activeEntries.length === 0) {
-            setRemoteBroadcastStream(null);
-            return;
-          }
-          const orderedTracks: MediaStreamTrack[] = [];
-          const hostVideo = activeEntries.find(
-            (e) =>
-              e.kind === 'video' &&
-              opts.hostArtistId &&
-              e.participantId === opts.hostArtistId
-          );
-          if (hostVideo) orderedTracks.push(hostVideo.mediaTrack);
-          activeEntries.forEach((e) => {
-            if (!orderedTracks.includes(e.mediaTrack)) {
-              orderedTracks.push(e.mediaTrack);
+          remoteBroadcastStreamsRef.current.clear();
+          let hasAnyLive = false;
+          for (const [identity, trackMap] of participantTracks.entries()) {
+            const tracks = Array.from(trackMap.values()).filter((t) => t.readyState !== 'ended');
+            if (tracks.length > 0) {
+              remoteBroadcastStreamsRef.current.set(identity, new MediaStream(tracks));
+              hasAnyLive = true;
             }
-          });
-          setRemoteBroadcastStream(new MediaStream(orderedTracks));
-          setBroadcastConnectionStatus('connected');
+          }
+          syncRemoteBroadcastStreamsState(opts.hostArtistId);
+          if (hasAnyLive) {
+            setBroadcastConnectionStatus('connected');
+          }
+        };
+
+        const addParticipantTrack = (
+          identity: string,
+          trackSid: string,
+          mediaTrack: MediaStreamTrack | undefined
+        ) => {
+          if (!identity || !mediaTrack) return;
+          let map = participantTracks.get(identity);
+          if (!map) {
+            map = new Map<string, MediaStreamTrack>();
+            participantTracks.set(identity, map);
+          }
+          map.set(trackSid || mediaTrack.id, mediaTrack);
+          emitRemoteParticipantStreams();
+        };
+
+        const removeParticipantTrack = (identity: string, trackSid: string) => {
+          const map = participantTracks.get(identity);
+          if (!map) return;
+          map.delete(trackSid);
+          if (map.size === 0) participantTracks.delete(identity);
+          emitRemoteParticipantStreams();
         };
 
         room.on(LiveKitRoomEvent.TrackSubscribed, (track, publication, participant) => {
-          const mediaTrack = track.mediaStreamTrack;
-          if (!mediaTrack) return;
-          const key = `${participant.identity}:${publication.trackSid || mediaTrack.id}`;
-          remoteTracksByKey.set(key, {
-            participantId: participant.identity,
-            kind: mediaTrack.kind,
-            mediaTrack,
-          });
-          emitCombinedRemoteStream();
+          addParticipantTrack(
+            participant.identity,
+            publication.trackSid || track.mediaStreamTrack?.id || '',
+            track.mediaStreamTrack
+          );
         });
 
         room.on(LiveKitRoomEvent.TrackUnsubscribed, (track, publication, participant) => {
-          const key = `${participant.identity}:${publication.trackSid || track.mediaStreamTrack?.id || ''}`;
-          remoteTracksByKey.delete(key);
-          emitCombinedRemoteStream();
+          removeParticipantTrack(
+            participant.identity,
+            publication.trackSid || track.mediaStreamTrack?.id || ''
+          );
+        });
+
+        room.on(LiveKitRoomEvent.TrackMuted, (_pub, participant) => {
+          if (participant?.identity) emitRemoteParticipantStreams();
+        });
+
+        room.on(LiveKitRoomEvent.TrackUnmuted, (pub, participant) => {
+          const mediaTrack = pub?.track?.mediaStreamTrack;
+          if (participant?.identity && mediaTrack) {
+            addParticipantTrack(
+              participant.identity,
+              pub.trackSid || mediaTrack.id,
+              mediaTrack
+            );
+          } else if (participant?.identity) {
+            emitRemoteParticipantStreams();
+          }
         });
 
         room.on(LiveKitRoomEvent.ParticipantDisconnected, (participant) => {
-          let changed = false;
-          for (const key of Array.from(remoteTracksByKey.keys())) {
-            if (key.startsWith(`${participant.identity}:`)) {
-              remoteTracksByKey.delete(key);
-              changed = true;
-            }
+          if (participantTracks.delete(participant.identity)) {
+            emitRemoteParticipantStreams();
           }
-          if (changed) emitCombinedRemoteStream();
         });
 
         room.on(LiveKitRoomEvent.Reconnecting, () => {
@@ -3164,6 +3344,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         room.on(LiveKitRoomEvent.Disconnected, () => {
           if (liveKitBroadcastRoomRef.current === room) {
             liveKitBroadcastActiveRef.current = false;
+            setIsLiveKitTransportActive(false);
             liveKitBroadcastRoomRef.current = null;
             setBroadcastConnectionStatus('disconnected');
           }
@@ -3180,6 +3361,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
         liveKitBroadcastRoomRef.current = room;
         liveKitBroadcastActiveRef.current = true;
+        setIsLiveKitTransportActive(true);
         broadcastBroadcasterPcsRef.current.forEach((pc) => {
           try {
             pc.close();
@@ -3188,6 +3370,14 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           }
         });
         broadcastBroadcasterPcsRef.current.clear();
+        broadcastMultiPcsRef.current.forEach((entry) => {
+          try {
+            entry.pc.close();
+          } catch {
+            // ignore
+          }
+        });
+        broadcastMultiPcsRef.current.clear();
         if (broadcastViewerPcRef.current) {
           try {
             broadcastViewerPcRef.current.close();
@@ -3198,6 +3388,19 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }
         pendingBroadcastIceRef.current.clear();
         setBroadcastConnectionStatus('connected');
+
+        // Seed any already-subscribed remote participants present on initial join
+        room.remoteParticipants.forEach((participant) => {
+          participant.trackPublications.forEach((pub) => {
+            if (pub.track?.mediaStreamTrack && pub.isSubscribed) {
+              addParticipantTrack(
+                participant.identity,
+                pub.trackSid || pub.track.mediaStreamTrack.id,
+                pub.track.mediaStreamTrack
+              );
+            }
+          });
+        });
 
         if (opts.asBroadcaster && opts.localStream && data.canPublish) {
           for (const mediaTrack of opts.localStream.getTracks()) {
@@ -3216,11 +3419,12 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         return true;
       } catch (lkErr) {
         liveKitBroadcastActiveRef.current = false;
+        setIsLiveKitTransportActive(false);
         console.warn('LiveKit SFU connect fallback to WebRTC P2P:', lkErr);
         return false;
       }
     },
-    [firebaseUser?.displayName]
+    [firebaseUser?.displayName, syncRemoteBroadcastStreamsState]
   );
 
   const createBroadcastOfferForViewer = useCallback(
@@ -6922,6 +7126,159 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               getServerNowMs()
             );
             setBroadcastViewers(merged);
+          },
+        },
+        {
+          key: 'liveBroadcast:guests',
+          signature: `bcast_guests:${uid}:${activeBroadcastId || 'none'}`,
+          label: 'liveBroadcast:guests',
+          operationType: OperationType.LIST,
+          path: activeBroadcastId ? `liveBroadcasts/${activeBroadcastId}/guests` : 'liveBroadcasts/none/guests',
+          enabled: Boolean(authReady && activeBroadcastId),
+          target: query(
+            collection(db, 'liveBroadcasts', activeBroadcastId || 'none', 'guests'),
+            limit(60)
+          ),
+          onData: (rawSnap) => {
+            const snap = rawSnap as import('firebase/firestore').QuerySnapshot<DocumentData>;
+            const listGuests: LiveStageGuestRecord[] = [];
+            snap.forEach((d) => {
+              const raw = d.data() as Partial<LiveStageGuestRecord>;
+              if (!raw?.status) return;
+              listGuests.push({
+                uid: raw.uid || d.id,
+                broadcastId: raw.broadcastId || activeBroadcastId,
+                displayName: raw.displayName || 'Guest',
+                avatarUrl: raw.avatarUrl,
+                role: raw.role || 'listener',
+                status: raw.status,
+                seatIndex: typeof raw.seatIndex === 'number' ? raw.seatIndex : 1,
+                cameraEnabled: raw.cameraEnabled !== false,
+                micMuted: Boolean(raw.micMuted),
+                cheersCount: typeof raw.cheersCount === 'number' ? raw.cheersCount : 0,
+                joinedAtMs: typeof raw.joinedAtMs === 'number' ? raw.joinedAtMs : 0,
+              });
+            });
+            listGuests.sort((a, b) => (a.seatIndex - b.seatIndex) || (a.joinedAtMs - b.joinedAtMs));
+            setLiveStageGuests(listGuests);
+          },
+        },
+        {
+          key: 'liveBroadcast:songRequests',
+          signature: `bcast_reqs:${uid}:${activeBroadcastId || 'none'}`,
+          label: 'liveBroadcast:songRequests',
+          operationType: OperationType.LIST,
+          path: activeBroadcastId ? `liveBroadcasts/${activeBroadcastId}/songRequests` : 'liveBroadcasts/none/songRequests',
+          enabled: Boolean(authReady && activeBroadcastId),
+          target: query(
+            collection(db, 'liveBroadcasts', activeBroadcastId || 'none', 'songRequests'),
+            limit(60)
+          ),
+          onData: (rawSnap) => {
+            const snap = rawSnap as import('firebase/firestore').QuerySnapshot<DocumentData>;
+            const reqs: LiveSongRequestRecord[] = [];
+            snap.forEach((d) => {
+              const raw = d.data() as Record<string, unknown>;
+              const title = String(raw.trackTitle || raw.songTitle || '').trim();
+              if (!title) return;
+              reqs.push({
+                id: String(raw.id || d.id),
+                broadcastId: String(raw.broadcastId || activeBroadcastId),
+                requesterUid: String(raw.requesterUid || raw.requesterId || ''),
+                requesterId: String(raw.requesterUid || raw.requesterId || ''),
+                requesterName: String(raw.requesterName || 'Fan'),
+                trackId: typeof raw.trackId === 'string' ? raw.trackId : undefined,
+                trackTitle: title,
+                songTitle: title,
+                artistName: typeof raw.artistName === 'string' ? raw.artistName : undefined,
+                status: String(raw.status || 'pending'),
+                createdAtMs: Number(raw.createdAtMs || 0),
+              });
+            });
+            reqs.sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+            setLiveSongRequests(reqs);
+          },
+        },
+        {
+          key: 'liveBroadcast:challenges',
+          signature: `bcast_challenges:${uid}:${activeBroadcastId || 'none'}`,
+          label: 'liveBroadcast:challenges',
+          operationType: OperationType.LIST,
+          path: activeBroadcastId ? `liveBroadcasts/${activeBroadcastId}/challenges` : 'liveBroadcasts/none/challenges',
+          enabled: Boolean(authReady && activeBroadcastId),
+          target: query(
+            collection(db, 'liveBroadcasts', activeBroadcastId || 'none', 'challenges'),
+            limit(30)
+          ),
+          onData: (rawSnap) => {
+            const snap = rawSnap as import('firebase/firestore').QuerySnapshot<DocumentData>;
+            const listCh: LiveMusicChallengeSummaryRecord[] = [];
+            snap.forEach((d) => {
+              const raw = d.data() as Record<string, unknown>;
+              if (!raw?.title) return;
+              listCh.push({
+                id: String(raw.id || d.id),
+                broadcastId: String(raw.broadcastId || activeBroadcastId),
+                creatorId: typeof raw.creatorId === 'string' ? raw.creatorId : undefined,
+                creatorName: typeof raw.creatorName === 'string' ? raw.creatorName : undefined,
+                title: String(raw.title || 'Live Challenge'),
+                category: String(raw.category || 'Freestyle'),
+                status: String(raw.status || 'active'),
+                giftId: typeof raw.giftId === 'string' ? raw.giftId : undefined,
+                giftName: String(raw.giftName || 'Live Gift'),
+                giftEmoji: String(raw.giftEmoji || '🎁'),
+                prizeCoins: Number(raw.prizeCoins || 0),
+                contestantUids: Array.isArray(raw.contestantUids) ? raw.contestantUids.map(String) : [],
+                contestantNames: Array.isArray(raw.contestantNames) ? raw.contestantNames.map(String) : [],
+                contestantVotes:
+                  raw.contestantVotes && typeof raw.contestantVotes === 'object'
+                    ? (raw.contestantVotes as Record<string, number>)
+                    : {},
+                voterSelections:
+                  raw.voterSelections && typeof raw.voterSelections === 'object'
+                    ? (raw.voterSelections as Record<string, string>)
+                    : {},
+                winnerUid: typeof raw.winnerUid === 'string' ? raw.winnerUid : undefined,
+                winnerName: typeof raw.winnerName === 'string' ? raw.winnerName : undefined,
+                createdAtMs: Number(raw.createdAtMs || 0),
+                completedAtMs: typeof raw.completedAtMs === 'number' ? raw.completedAtMs : undefined,
+              });
+            });
+            listCh.sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+            setLiveChallenges(listCh);
+          },
+        },
+        {
+          key: 'liveBroadcast:rtcSignals',
+          signature: `bcast_rtcsig:${uid}:${activeBroadcastId || 'none'}`,
+          label: 'liveBroadcast:rtcSignals',
+          operationType: OperationType.LIST,
+          path: activeBroadcastId ? `liveBroadcasts/${activeBroadcastId}/rtcSignals` : 'liveBroadcasts/none/rtcSignals',
+          enabled: Boolean(authReady && hasAuthUser && activeBroadcastId && !isLiveKitTransportActive),
+          target: query(
+            collection(db, 'liveBroadcasts', activeBroadcastId || 'none', 'rtcSignals'),
+            where('toUid', '==', uid || '__none__'),
+            limit(80)
+          ),
+          onData: (rawSnap) => {
+            const snap = rawSnap as import('firebase/firestore').QuerySnapshot<DocumentData>;
+            snap.docChanges().forEach((change) => {
+              if (change.type === 'added' || change.type === 'modified') {
+                const sigId = change.doc.id;
+                if (!handledFirestoreSignalIdsRef.current.has(sigId)) {
+                  handledFirestoreSignalIdsRef.current.add(sigId);
+                  if (handledFirestoreSignalIdsRef.current.size > 400) {
+                    handledFirestoreSignalIdsRef.current.clear();
+                    handledFirestoreSignalIdsRef.current.add(sigId);
+                  }
+                  void handleFirestoreRtcSignalRef.current(
+                    activeBroadcastId,
+                    sigId,
+                    change.doc.data() as Record<string, unknown>
+                  );
+                }
+              }
+            });
           },
         },
         {
@@ -12458,6 +12815,8 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           if (canWriteUserCloudData(firebaseUser)) {
             void setDoc(doc(db, 'liveBroadcasts', targetBroadcastId, 'comments', msgId), {
               ...bComment,
+              recipientUid: sanitizeId(recipientUid),
+              recipientName: recipientName.slice(0, 115),
               createdAt: serverTimestamp(),
             }).catch(() => {});
           }
@@ -12643,7 +13002,11 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           throw new Error(data.error || 'Unable to start broadcast on server.');
         }
 
-        const session = data.broadcast as LiveBroadcastSession;
+        const session: LiveBroadcastSession = {
+          ...(data.broadcast as LiveBroadcastSession),
+          cameraFacing: desiredFacing === 'environment' ? 'back' : 'front',
+          maxStageGuests: 1000,
+        };
         session.lastHeartbeatMs = session.lastHeartbeatMs || Date.now();
         stream.getVideoTracks().forEach((vt) => {
           vt.onended = () => {
@@ -12691,6 +13054,8 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             creatorEarnedCoins: Number(session.creatorEarnedCoins || 0),
             giftsCount: Number(session.giftsCount || 0),
             totalLikes: Number(session.totalLikes || 0),
+            cameraFacing: desiredFacing === 'environment' ? 'back' : 'front',
+            maxStageGuests: 1000,
             mutedUserIds: Array.isArray(session.mutedUserIds) ? session.mutedUserIds : [],
             blockedUserIds: Array.isArray(session.blockedUserIds) ? session.blockedUserIds : [],
             startedAtMs: Number(session.startedAtMs || Date.now()),
@@ -12723,6 +13088,178 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
     },
     [firebaseUser, currentProfile, isAdmin, emitWs, connectLiveKitBroadcastRoom, pushToast]
+  );
+
+  const resumeLiveBroadcast = useCallback(
+    async (
+      broadcast: LiveBroadcastSession,
+      opts?: {
+        videoDeviceId?: string;
+        audioDeviceId?: string;
+        facingMode?: 'user' | 'environment';
+        existingStream?: MediaStream | null;
+      }
+    ): Promise<LiveBroadcastSession | null> => {
+      if (!firebaseUser || !currentProfile) {
+        setShowAuthModal(true);
+        return null;
+      }
+      if (!isAdmin && broadcast.artistId !== currentProfile.uid) {
+        pushToast('Only the original broadcast host can resume this live session.', 'error');
+        return null;
+      }
+      if (broadcast.endedReason === 'ended_by_admin' && !isAdmin) {
+        pushToast('This broadcast was closed by an administrator and cannot be resumed.', 'error');
+        return null;
+      }
+
+      const desiredFacing: 'user' | 'environment' =
+        opts?.facingMode === 'environment' ? 'environment' : 'user';
+      setBroadcastFacingMode(desiredFacing);
+      setBroadcastMicMuted(false);
+      setBroadcastCameraOff(false);
+      setLastBroadcastSummary(null);
+      setBroadcastReactions([]);
+      setBroadcastConnectionStatus('connecting');
+
+      let stream = opts?.existingStream || null;
+      if (stream && stream.getTracks().some((t) => t.readyState === 'live')) {
+        void applyWideFieldOfViewToVideoTrack(stream.getVideoTracks()[0]);
+      } else {
+        try {
+          stream = await acquireWidePortraitCameraStream({
+            deviceId: opts?.videoDeviceId,
+            facingMode: desiredFacing,
+            includeAudio: true,
+            audioDeviceId: opts?.audioDeviceId,
+          });
+        } catch (mediaErr) {
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({
+              audio: opts?.audioDeviceId
+                ? { deviceId: { exact: opts.audioDeviceId }, echoCancellation: true }
+                : true,
+              video: false,
+            });
+            pushToast('Camera unavailable — resuming Live Broadcast in Audio-Only mode.', 'warning');
+          } catch {
+            setBroadcastConnectionStatus('failed');
+            const errName = mediaErr instanceof Error ? mediaErr.name : '';
+            pushToast(
+              errName === 'NotAllowedError'
+                ? 'Camera/Microphone permission denied. Please allow access and retry.'
+                : 'Unable to access camera or microphone to resume Live.',
+              'error'
+            );
+            return null;
+          }
+        }
+      }
+
+      try {
+        endedBroadcastTombstonesRef.current.delete(broadcast.id);
+        endingBroadcastIdsRef.current.delete(broadcast.id);
+        const clientId = myWsClientIdRef.current || currentProfile.uid;
+        const headers = await getFirebaseAuthHeaders();
+        const nowMs = getServerNowMs();
+
+        const res = await fetch(
+          resolveApiUrl(`/api/live-rooms/broadcasts/${encodeURIComponent(broadcast.id)}/resume`),
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...headers },
+            body: JSON.stringify({
+              clientId,
+              title: broadcast.title,
+              category: broadcast.category || 'Music Showcase',
+              artistId: broadcast.artistId,
+              artistName: broadcast.artistName,
+              artistAvatarUrl: broadcast.artistAvatarUrl || '',
+              startedAtMs: broadcast.startedAtMs || nowMs,
+              hasVideo: stream.getVideoTracks().length > 0,
+              hasAudio: stream.getAudioTracks().length > 0,
+            }),
+          }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.broadcast) {
+          throw new Error(String(data?.error || 'Unable to resume live broadcast.'));
+        }
+
+        const resumedSession: LiveBroadcastSession = {
+          ...broadcast,
+          ...(data.broadcast as LiveBroadcastSession),
+          status: 'live',
+          endedAtMs: undefined,
+          endedReason: undefined,
+          durationSec: undefined,
+          cameraFacing: desiredFacing === 'environment' ? 'back' : 'front',
+          maxStageGuests: 1000,
+          lastHeartbeatMs: Number(data.serverNowMs || nowMs),
+        };
+
+        localBroadcastStreamRef.current = stream;
+        setLocalBroadcastStream(stream);
+        activeLiveBroadcastRef.current = resumedSession;
+        setActiveLiveBroadcast(resumedSession);
+        isBroadcastingLiveRef.current = true;
+        setIsBroadcastingLive(true);
+        setBroadcastConnectionStatus('connected');
+        broadcastSignalCursorRef.current = 0;
+
+        setInactiveLiveBroadcasts((prev) => {
+          const filtered = prev.filter((item) => item.id !== resumedSession.id);
+          persistCachedLiveBroadcastList(CACHED_RECENT_LIVES_KEY, filtered);
+          return filtered;
+        });
+        setLiveBroadcasts((prev) => [
+          resumedSession,
+          ...prev.filter((b) => b.id !== resumedSession.id),
+        ]);
+        emitWs('live:broadcast-start', resumedSession);
+
+        if (canWriteUserCloudData(firebaseUser)) {
+          await updateDoc(doc(db, 'liveBroadcasts', resumedSession.id), {
+            status: 'live',
+            endedAtMs: deleteField(),
+            endedReason: deleteField(),
+            durationSec: deleteField(),
+            broadcasterClientId: clientId,
+            cameraFacing: desiredFacing === 'environment' ? 'back' : 'front',
+            maxStageGuests: 1000,
+            hasVideo: stream.getVideoTracks().length > 0,
+            hasAudio: stream.getAudioTracks().length > 0,
+            lastHeartbeatMs: resumedSession.lastHeartbeatMs,
+            updatedAt: serverTimestamp(),
+          }).catch(() => {});
+        }
+
+        void connectLiveKitBroadcastRoom({
+          broadcastId: resumedSession.id,
+          hostArtistId: resumedSession.artistId,
+          asBroadcaster: true,
+          localStream: stream,
+        });
+
+        pushToast(`🔴 Resumed LIVE: "${resumedSession.title}"!`, 'success');
+        return resumedSession;
+      } catch (err) {
+        stream.getTracks().forEach((t) => {
+          try {
+            t.stop();
+          } catch {
+            // ignore
+          }
+        });
+        setBroadcastConnectionStatus('failed');
+        pushToast(
+          err instanceof Error ? err.message : 'Could not resume your recent live session.',
+          'error'
+        );
+        return null;
+      }
+    },
+    [firebaseUser, currentProfile, isAdmin, getServerNowMs, emitWs, connectLiveKitBroadcastRoom, pushToast]
   );
 
   const endLiveBroadcast = useCallback(
@@ -12999,6 +13536,15 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           void deleteDoc(
             doc(db, 'liveBroadcasts', targetId, 'viewers', currentProfileRef.current.uid)
           ).catch(() => {});
+          if (currentUserOnStageRef.current) {
+            void updateDoc(
+              doc(db, 'liveBroadcasts', targetId, 'guests', currentProfileRef.current.uid),
+              {
+                status: 'left',
+                updatedAt: serverTimestamp(),
+              }
+            ).catch(() => {});
+          }
         }
         try {
           const headers = await getFirebaseAuthHeaders();
@@ -13016,7 +13562,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           // ignore
         }
       }
-      cleanupLiveBroadcastResources(false);
+      cleanupLiveBroadcastResources(true);
       setBroadcastComments([]);
       setBroadcastViewers([]);
       setBroadcastReactions([]);
@@ -13026,7 +13572,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const flipLiveBroadcastCamera = useCallback(async () => {
     const stream = localBroadcastStreamRef.current;
-    if (!stream || !isBroadcastingLiveRef.current) return;
+    if (!stream || (!isBroadcastingLiveRef.current && !currentUserOnStageRef.current)) return;
     const nextFacing: 'user' | 'environment' =
       broadcastFacingMode === 'user' ? 'environment' : 'user';
     try {
@@ -13053,6 +13599,12 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           await sender.replaceTrack(newVideoTrack).catch(() => {});
         }
       }
+      for (const entry of broadcastMultiPcsRef.current.values()) {
+        const sender = entry.pc.getSenders().find((s) => s.track?.kind === 'video');
+        if (sender) {
+          await sender.replaceTrack(newVideoTrack).catch(() => {});
+        }
+      }
       const lkRoom = liveKitBroadcastRoomRef.current;
       if (lkRoom) {
         for (const pub of lkRoom.localParticipant.trackPublications.values()) {
@@ -13063,10 +13615,17 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
       setBroadcastFacingMode(nextFacing);
       setLocalBroadcastStream(new MediaStream(stream.getTracks()));
+      const activeB = activeLiveBroadcastRef.current;
+      if (activeB && isBroadcastingLiveRef.current && firebaseUser && canWriteUserCloudData(firebaseUser)) {
+        void updateDoc(doc(db, 'liveBroadcasts', activeB.id), {
+          cameraFacing: nextFacing === 'environment' ? 'back' : 'front',
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+      }
     } catch {
       pushToast('Unable to switch camera on this device.', 'warning');
     }
-  }, [broadcastFacingMode, broadcastCameraOff, pushToast]);
+  }, [broadcastFacingMode, broadcastCameraOff, firebaseUser, pushToast]);
 
   const toggleBroadcastMic = useCallback(() => {
     const stream = localBroadcastStreamRef.current;
@@ -13085,7 +13644,15 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       });
     }
     setBroadcastMicMuted(nextMuted);
-  }, [broadcastMicMuted]);
+    const activeB = activeLiveBroadcastRef.current;
+    const myUid = currentProfileRef.current?.uid;
+    if (activeB && myUid && currentUserOnStageRef.current && firebaseUser && canWriteUserCloudData(firebaseUser)) {
+      void updateDoc(doc(db, 'liveBroadcasts', activeB.id, 'guests', myUid), {
+        micMuted: nextMuted,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+    }
+  }, [broadcastMicMuted, firebaseUser]);
 
   const toggleBroadcastCamera = useCallback(() => {
     const stream = localBroadcastStreamRef.current;
@@ -13104,7 +13671,15 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       });
     }
     setBroadcastCameraOff(nextOff);
-  }, [broadcastCameraOff]);
+    const activeB = activeLiveBroadcastRef.current;
+    const myUid = currentProfileRef.current?.uid;
+    if (activeB && myUid && currentUserOnStageRef.current && firebaseUser && canWriteUserCloudData(firebaseUser)) {
+      void updateDoc(doc(db, 'liveBroadcasts', activeB.id, 'guests', myUid), {
+        cameraEnabled: !nextOff,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+    }
+  }, [broadcastCameraOff, firebaseUser]);
 
   const sendBroadcastComment = useCallback(
     async (body: string): Promise<boolean> => {
@@ -13461,6 +14036,958 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     },
     [emitWs, firebaseUser]
   );
+
+  // Co-Host Stage Management (Unlimited Stage Seats), Song Requests, Backing Deck & Challenges
+  const requestToJoinStage = useCallback(async (): Promise<boolean> => {
+    if (!firebaseUser || !currentProfile) {
+      setShowAuthModal(true);
+      return false;
+    }
+    const bcast = activeLiveBroadcastRef.current;
+    if (!bcast || bcast.status !== 'live') return false;
+    if (bcast.blockedUserIds?.includes(currentProfile.uid)) {
+      pushToast('You are restricted from joining stage on this live.', 'error');
+      return false;
+    }
+    const nowMs = Date.now();
+    const displayName = (currentProfile.stageName || currentProfile.displayName || 'Listener').slice(0, 115);
+    const avatarUrl = (currentProfile.avatarUrl || '').trim().slice(0, 4800);
+    const existingSeat = liveStageGuestsRef.current.find((g) => g.uid === currentProfile.uid);
+    const seatIndex =
+      existingSeat?.seatIndex && existingSeat.seatIndex >= 1
+        ? existingSeat.seatIndex
+        : Math.max(1, liveStageGuestsRef.current.length + 1);
+    try {
+      await setDoc(doc(db, 'liveBroadcasts', bcast.id, 'guests', currentProfile.uid), {
+        uid: currentProfile.uid,
+        broadcastId: bcast.id,
+        displayName,
+        ...(avatarUrl ? { avatarUrl } : {}),
+        role: currentProfile.role || 'listener',
+        status: 'requested',
+        seatIndex,
+        cameraEnabled: true,
+        micMuted: false,
+        cheersCount: existingSeat?.cheersCount || 0,
+        joinedAtMs: existingSeat?.joinedAtMs || nowMs,
+        updatedAt: serverTimestamp(),
+      });
+      pushToast('Stage request sent to the host!', 'success');
+      return true;
+    } catch {
+      pushToast('Could not send stage request right now.', 'error');
+      return false;
+    }
+  }, [firebaseUser, currentProfile, pushToast]);
+
+  const inviteOrApproveStageGuest = useCallback(
+    async (input: {
+      uid: string;
+      displayName: string;
+      avatarUrl?: string;
+      role?: UserRole;
+      mode?: 'invite' | 'approve';
+    }): Promise<boolean> => {
+      if (!firebaseUser || !currentProfile) return false;
+      const bcast = activeLiveBroadcastRef.current;
+      if (!bcast || (!isAdmin && bcast.artistId !== currentProfile.uid)) return false;
+      const targetUid = sanitizeId(input.uid);
+      if (!targetUid || targetUid === bcast.artistId) return false;
+      const nowMs = Date.now();
+      const existing = liveStageGuestsRef.current.find((g) => g.uid === targetUid);
+      const usedSeats = new Set(
+        liveStageGuestsRef.current
+          .filter((g) => g.uid !== targetUid && (g.status === 'on_stage' || g.status === 'invited'))
+          .map((g) => g.seatIndex)
+      );
+      let nextSeat = existing?.seatIndex && existing.seatIndex >= 1 ? existing.seatIndex : 1;
+      while (usedSeats.has(nextSeat) && nextSeat < 1000) nextSeat += 1;
+      const nextStatus = input.mode === 'invite' ? 'invited' : 'on_stage';
+      try {
+        await setDoc(doc(db, 'liveBroadcasts', bcast.id, 'guests', targetUid), {
+          uid: targetUid,
+          broadcastId: bcast.id,
+          displayName: input.displayName.slice(0, 115) || 'Guest',
+          ...(input.avatarUrl && input.avatarUrl.length <= 4800 ? { avatarUrl: input.avatarUrl } : {}),
+          role: input.role || 'listener',
+          status: nextStatus,
+          seatIndex: Math.min(1000, Math.max(1, nextSeat)),
+          cameraEnabled: true,
+          micMuted: false,
+          cheersCount: existing?.cheersCount || 0,
+          joinedAtMs: existing?.joinedAtMs || nowMs,
+          updatedAt: serverTimestamp(),
+        });
+        pushToast(
+          nextStatus === 'invited'
+            ? `Invited ${input.displayName} to join stage!`
+            : `Added ${input.displayName} to the stage!`,
+          'success'
+        );
+        return true;
+      } catch {
+        pushToast('Unable to update stage guest.', 'error');
+        return false;
+      }
+    },
+    [firebaseUser, currentProfile, isAdmin, pushToast]
+  );
+
+  const acceptStageInvite = useCallback(async (): Promise<boolean> => {
+    if (!firebaseUser || !currentProfile) return false;
+    const bcast = activeLiveBroadcastRef.current;
+    if (!bcast) return false;
+    try {
+      await updateDoc(doc(db, 'liveBroadcasts', bcast.id, 'guests', currentProfile.uid), {
+        status: 'on_stage',
+        cameraEnabled: true,
+        micMuted: false,
+        updatedAt: serverTimestamp(),
+      });
+      pushToast('You are now ON STAGE! Enabling camera & mic...', 'success');
+      return true;
+    } catch {
+      pushToast('Unable to step onto the stage right now.', 'error');
+      return false;
+    }
+  }, [firebaseUser, currentProfile, pushToast]);
+
+  const leaveStageSeat = useCallback(async (): Promise<boolean> => {
+    if (!firebaseUser || !currentProfile) return false;
+    const bcast = activeLiveBroadcastRef.current;
+    if (!bcast) return false;
+    try {
+      await updateDoc(doc(db, 'liveBroadcasts', bcast.id, 'guests', currentProfile.uid), {
+        status: 'left',
+        updatedAt: serverTimestamp(),
+      });
+      pushToast('You stepped off stage.', 'info');
+      return true;
+    } catch {
+      return false;
+    }
+  }, [firebaseUser, currentProfile, pushToast]);
+
+  const toggleStageGuestMedia = useCallback(
+    async (
+      targetUid: string,
+      field: 'cameraEnabled' | 'micMuted',
+      nextVal: boolean
+    ): Promise<boolean> => {
+      if (!firebaseUser || !currentProfile) return false;
+      const bcast = activeLiveBroadcastRef.current;
+      if (!bcast) return false;
+      const isSelf = targetUid === currentProfile.uid;
+      if (!isSelf && !isAdmin && bcast.artistId !== currentProfile.uid) return false;
+      if (isSelf) {
+        if (field === 'micMuted') setBroadcastMicMuted(nextVal);
+        if (field === 'cameraEnabled') setBroadcastCameraOff(!nextVal);
+        const stream = localBroadcastStreamRef.current;
+        if (stream) {
+          if (field === 'micMuted') stream.getAudioTracks().forEach((t) => (t.enabled = !nextVal));
+          if (field === 'cameraEnabled') stream.getVideoTracks().forEach((t) => (t.enabled = nextVal));
+        }
+      }
+      try {
+        await updateDoc(doc(db, 'liveBroadcasts', bcast.id, 'guests', sanitizeId(targetUid)), {
+          [field]: nextVal,
+          updatedAt: serverTimestamp(),
+        });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [firebaseUser, currentProfile, isAdmin]
+  );
+
+  const removeStageGuest = useCallback(
+    async (targetUid: string): Promise<boolean> => {
+      if (!firebaseUser || !currentProfile) return false;
+      const bcast = activeLiveBroadcastRef.current;
+      if (!bcast || (!isAdmin && bcast.artistId !== currentProfile.uid)) return false;
+      try {
+        await updateDoc(doc(db, 'liveBroadcasts', bcast.id, 'guests', sanitizeId(targetUid)), {
+          status: 'removed',
+          updatedAt: serverTimestamp(),
+        });
+        pushToast('Guest removed from stage.', 'info');
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [firebaseUser, currentProfile, isAdmin, pushToast]
+  );
+
+  const cheerStageGuest = useCallback(
+    async (targetUid: string): Promise<boolean> => {
+      if (!firebaseUser || !currentProfile) {
+        setShowAuthModal(true);
+        return false;
+      }
+      const bcast = activeLiveBroadcastRef.current;
+      if (!bcast) return false;
+      try {
+        await updateDoc(doc(db, 'liveBroadcasts', bcast.id, 'guests', sanitizeId(targetUid)), {
+          cheersCount: increment(1),
+          updatedAt: serverTimestamp(),
+        });
+        sendBroadcastReaction('🔥');
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [firebaseUser, currentProfile, sendBroadcastReaction]
+  );
+
+  const submitLiveSongRequest = useCallback(
+    async (input: {
+      trackId?: string;
+      trackTitle: string;
+      artistName?: string;
+    }): Promise<boolean> => {
+      if (!firebaseUser || !currentProfile) {
+        setShowAuthModal(true);
+        return false;
+      }
+      const bcast = activeLiveBroadcastRef.current;
+      if (!bcast || bcast.status !== 'live') return false;
+      const trackTitle = input.trackTitle.trim().slice(0, 175);
+      if (!trackTitle) return false;
+      const reqId = sanitizeId(`sreq_${Date.now()}_${currentProfile.uid.slice(0, 6)}`);
+      const nowMs = Date.now();
+      try {
+        await setDoc(doc(db, 'liveBroadcasts', bcast.id, 'songRequests', reqId), {
+          id: reqId,
+          broadcastId: bcast.id,
+          requesterUid: currentProfile.uid,
+          requesterName: (currentProfile.stageName || currentProfile.displayName || 'Fan').slice(0, 115),
+          ...(input.trackId ? { trackId: sanitizeId(input.trackId) } : {}),
+          trackTitle,
+          ...(input.artistName ? { artistName: input.artistName.trim().slice(0, 115) } : {}),
+          status: 'pending',
+          createdAtMs: nowMs,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        pushToast(`Requested "${trackTitle}"!`, 'success');
+        return true;
+      } catch {
+        pushToast('Unable to submit song request.', 'error');
+        return false;
+      }
+    },
+    [firebaseUser, currentProfile, pushToast]
+  );
+
+  const updateLiveSongRequestStatus = useCallback(
+    async (
+      requestId: string,
+      status: 'pending' | 'queued' | 'played' | 'declined'
+    ): Promise<boolean> => {
+      if (!firebaseUser || !currentProfile) return false;
+      const bcast = activeLiveBroadcastRef.current;
+      if (!bcast || (!isAdmin && bcast.artistId !== currentProfile.uid)) return false;
+      try {
+        await updateDoc(
+          doc(db, 'liveBroadcasts', bcast.id, 'songRequests', sanitizeId(requestId)),
+          {
+            status,
+            updatedAt: serverTimestamp(),
+          }
+        );
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [firebaseUser, currentProfile, isAdmin]
+  );
+
+  const setLiveStageTrack = useCallback(
+    async (track: Track | null): Promise<boolean> => {
+      if (!firebaseUser || !currentProfile) return false;
+      const bcast = activeLiveBroadcastRef.current;
+      if (!bcast || (!isAdmin && bcast.artistId !== currentProfile.uid)) return false;
+      const nowMs = getServerNowMs();
+      const patch = track
+        ? {
+            nowPlayingTrackId: track.id,
+            nowPlayingTrackTitle: track.title.slice(0, 140),
+            nowPlayingArtistName: track.artistName.slice(0, 120),
+            ...(track.coverUrl && track.coverUrl.length <= 4900 ? { nowPlayingCoverUrl: track.coverUrl } : {}),
+            nowPlayingStartedAtMs: nowMs,
+            nowPlayingPaused: false,
+          }
+        : {
+            nowPlayingTrackId: '',
+            nowPlayingTrackTitle: '',
+            nowPlayingArtistName: '',
+            nowPlayingCoverUrl: '',
+            nowPlayingPaused: true,
+          };
+      activeLiveBroadcastRef.current = { ...bcast, ...patch };
+      setActiveLiveBroadcast((prev) => (prev && prev.id === bcast.id ? { ...prev, ...patch } : prev));
+      try {
+        await updateDoc(doc(db, 'liveBroadcasts', bcast.id), {
+          ...patch,
+          updatedAt: serverTimestamp(),
+        });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [firebaseUser, currentProfile, isAdmin, getServerNowMs]
+  );
+
+  const toggleLiveStageTrackPause = useCallback(
+    async (paused: boolean): Promise<boolean> => {
+      if (!firebaseUser || !currentProfile) return false;
+      const bcast = activeLiveBroadcastRef.current;
+      if (!bcast || (!isAdmin && bcast.artistId !== currentProfile.uid)) return false;
+      activeLiveBroadcastRef.current = { ...bcast, nowPlayingPaused: paused };
+      setActiveLiveBroadcast((prev) =>
+        prev && prev.id === bcast.id ? { ...prev, nowPlayingPaused: paused } : prev
+      );
+      try {
+        await updateDoc(doc(db, 'liveBroadcasts', bcast.id), {
+          nowPlayingPaused: paused,
+          updatedAt: serverTimestamp(),
+        });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [firebaseUser, currentProfile, isAdmin]
+  );
+
+  const createLiveMusicChallenge = useCallback(
+    async (input: {
+      title: string;
+      category: 'Freestyle' | 'Vocal Duel' | 'Beat Battle' | 'Acoustic Cover' | 'Lyric Clash';
+      gift: GiftCatalogItem;
+      contestantUids: string[];
+      contestantNames: string[];
+    }): Promise<boolean> => {
+      if (!firebaseUser || !currentProfile) return false;
+      const bcast = activeLiveBroadcastRef.current;
+      if (!bcast || (!isAdmin && bcast.artistId !== currentProfile.uid)) return false;
+      if (input.contestantUids.length < 2 || input.contestantUids.length > 3) {
+        pushToast('Select 2 or 3 contestants for a Live Challenge.', 'warning');
+        return false;
+      }
+      const chId = sanitizeId(`chl_${Date.now()}_${currentProfile.uid.slice(0, 6)}`);
+      const nowMs = Date.now();
+      const initVotes: Record<string, number> = {};
+      input.contestantUids.forEach((u) => {
+        initVotes[u] = 0;
+      });
+      try {
+        await setDoc(doc(db, 'liveBroadcasts', bcast.id, 'challenges', chId), {
+          id: chId,
+          broadcastId: bcast.id,
+          creatorId: currentProfile.uid,
+          creatorName: (currentProfile.stageName || currentProfile.displayName || 'Host').slice(0, 115),
+          title: input.title.trim().slice(0, 115) || 'Stage Duel',
+          category: input.category,
+          status: 'active',
+          giftId: sanitizeId(input.gift.id),
+          giftName: input.gift.name.slice(0, 75),
+          giftEmoji: input.gift.iconEmoji.slice(0, 20),
+          prizeCoins: Math.max(1, Math.round(input.gift.priceCoins)),
+          contestantUids: input.contestantUids,
+          contestantNames: input.contestantNames.map((n) => n.slice(0, 60)),
+          contestantVotes: initVotes,
+          voterSelections: {},
+          createdAtMs: nowMs,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        await updateDoc(doc(db, 'liveBroadcasts', bcast.id), {
+          activeChallengeId: chId,
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+        pushToast(`🔥 Challenge started: "${input.title}"!`, 'success');
+        return true;
+      } catch {
+        pushToast('Unable to launch live challenge.', 'error');
+        return false;
+      }
+    },
+    [firebaseUser, currentProfile, isAdmin, pushToast]
+  );
+
+  const voteInLiveMusicChallenge = useCallback(
+    async (challengeId: string, contestantUid: string): Promise<boolean> => {
+      if (!firebaseUser || !currentProfile) {
+        setShowAuthModal(true);
+        return false;
+      }
+      const bcast = activeLiveBroadcastRef.current;
+      if (!bcast) return false;
+      try {
+        await runTransaction(db, async (tx) => {
+          const chRef = doc(db, 'liveBroadcasts', bcast.id, 'challenges', sanitizeId(challengeId));
+          const chSnap = await tx.get(chRef);
+          if (!chSnap.exists()) throw new Error('Challenge not found');
+          const d = chSnap.data() || {};
+          if (d.status !== 'active') throw new Error('Challenge is no longer active');
+          const voterSelections = { ...((d.voterSelections as Record<string, string>) || {}) };
+          if (voterSelections[currentProfile.uid]) {
+            throw new Error('ALREADY_VOTED');
+          }
+          const contestantVotes = { ...((d.contestantVotes as Record<string, number>) || {}) };
+          voterSelections[currentProfile.uid] = contestantUid;
+          contestantVotes[contestantUid] = Number(contestantVotes[contestantUid] || 0) + 1;
+          tx.update(chRef, {
+            voterSelections,
+            contestantVotes,
+            updatedAt: serverTimestamp(),
+          });
+        });
+        pushToast('Your vote has been counted!', 'success');
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        pushToast(
+          msg === 'ALREADY_VOTED'
+            ? 'You already voted in this round!'
+            : 'Unable to record challenge vote.',
+          'warning'
+        );
+        return false;
+      }
+    },
+    [firebaseUser, currentProfile, pushToast]
+  );
+
+  const awardLiveMusicChallengeWinner = useCallback(
+    async (challengeId: string, winnerUid: string): Promise<boolean> => {
+      if (!firebaseUser || !currentProfile) return false;
+      const bcast = activeLiveBroadcastRef.current;
+      if (!bcast || (!isAdmin && bcast.artistId !== currentProfile.uid)) return false;
+      const ch = liveChallenges.find((c) => c.id === challengeId);
+      if (!ch) return false;
+      const idx = ch.contestantUids.indexOf(winnerUid);
+      const winnerName = idx >= 0 ? ch.contestantNames[idx] || 'Contestant' : 'Winner';
+      if (winnerUid !== currentProfile.uid && ch.prizeCoins > 0) {
+        const giftMatch = giftCatalog.find((g) => g.id === ch.giftId) || {
+          id: ch.giftId || 'prize_gift',
+          name: ch.giftName,
+          iconEmoji: ch.giftEmoji,
+          priceCoins: ch.prizeCoins,
+          animationStyle: 'fireworks' as GiftAnimationStyle,
+          enabled: true,
+        };
+        const sent = await giftSyncRoomCoins(winnerUid, winnerName, ch.prizeCoins, giftMatch, bcast.id);
+        if (!sent) return false;
+      }
+      try {
+        await updateDoc(doc(db, 'liveBroadcasts', bcast.id, 'challenges', sanitizeId(challengeId)), {
+          status: 'completed',
+          winnerUid,
+          winnerName,
+          completedAtMs: Date.now(),
+          updatedAt: serverTimestamp(),
+        });
+        await updateDoc(doc(db, 'liveBroadcasts', bcast.id), {
+          activeChallengeId: '',
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+        pushToast(`🏆 ${winnerName} crowned Challenge Winner!`, 'success');
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [firebaseUser, currentProfile, isAdmin, liveChallenges, giftCatalog, giftSyncRoomCoins, pushToast]
+  );
+
+  const cancelLiveMusicChallenge = useCallback(
+    async (challengeId: string): Promise<boolean> => {
+      if (!firebaseUser || !currentProfile) return false;
+      const bcast = activeLiveBroadcastRef.current;
+      if (!bcast || (!isAdmin && bcast.artistId !== currentProfile.uid)) return false;
+      try {
+        await updateDoc(doc(db, 'liveBroadcasts', bcast.id, 'challenges', sanitizeId(challengeId)), {
+          status: 'cancelled',
+          completedAtMs: Date.now(),
+          updatedAt: serverTimestamp(),
+        });
+        await updateDoc(doc(db, 'liveBroadcasts', bcast.id), {
+          activeChallengeId: '',
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [firebaseUser, currentProfile, isAdmin]
+  );
+
+  // Full Bidirectional Multi-Peer Firestore WebRTC Fallback (Web <-> Web & Web <-> Android interop)
+  const sendFirestoreRtcSignal = useCallback(
+    async (
+      broadcastId: string,
+      fromUid: string,
+      toUid: string,
+      kind: 'offer' | 'answer' | 'ice' | 'renegotiate' | 'bye',
+      extra?: {
+        sdp?: string;
+        candidate?: RTCIceCandidateInit;
+      }
+    ) => {
+      if (!firebaseUser || !canWriteUserCloudData(firebaseUser)) return;
+      const sigId = sanitizeId(
+        `sig_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`
+      );
+      const role = isBroadcastingLiveRef.current || currentUserOnStageRef.current ? 'host' : 'viewer';
+      try {
+        await setDoc(doc(db, 'liveBroadcasts', broadcastId, 'rtcSignals', sigId), {
+          id: sigId,
+          broadcastId,
+          fromUid,
+          toUid,
+          kind,
+          sessionEpoch: liveKitSessionEpochRef.current,
+          senderRole: role,
+          cameraEnabled: !broadcastCameraOff,
+          ...(extra?.sdp ? { sdp: extra.sdp.slice(0, 39500) } : {}),
+          ...(extra?.candidate?.candidate
+            ? {
+                candidate: extra.candidate.candidate.slice(0, 1950),
+                sdpMid: (extra.candidate.sdpMid || '').slice(0, 64),
+                sdpMLineIndex: Math.min(32, Math.max(0, Number(extra.candidate.sdpMLineIndex || 0))),
+              }
+            : {}),
+          createdAtMs: Date.now(),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch {
+        // non-fatal signaling retry
+      }
+    },
+    [firebaseUser, broadcastCameraOff]
+  );
+
+  const createFirestorePeerEntry = useCallback(
+    (broadcastId: string, myUid: string, remoteUid: string, asPublisher: boolean) => {
+      const existing = broadcastMultiPcsRef.current.get(remoteUid);
+      if (existing) {
+        try {
+          existing.pc.close();
+        } catch {
+          // ignore
+        }
+      }
+      const pc = new RTCPeerConnection({ iceServers: rtcIceServersRef.current });
+      const entry = {
+        pc,
+        offerSent: false,
+        makingOffer: false,
+        ignoreOffer: false,
+        remoteDescSet: false,
+        pendingIce: [] as RTCIceCandidateInit[],
+        inboundTracks: new Map<string, MediaStreamTrack>(),
+      };
+      broadcastMultiPcsRef.current.set(remoteUid, entry);
+
+      const syncPeerStream = () => {
+        if (broadcastMultiPcsRef.current.get(remoteUid) !== entry) return;
+        const live = Array.from(entry.inboundTracks.values()).filter((t) => t.readyState !== 'ended');
+        if (live.length > 0) {
+          remoteBroadcastStreamsRef.current.set(remoteUid, new MediaStream(live));
+          syncRemoteBroadcastStreamsState();
+          setBroadcastConnectionStatus('connected');
+        }
+      };
+
+      pc.ontrack = (ev) => {
+        if (ev.streams?.[0]) {
+          ev.streams[0].getTracks().forEach((t) => {
+            entry.inboundTracks.set(t.id, t);
+            t.onunmute = syncPeerStream;
+          });
+        }
+        if (ev.track) {
+          entry.inboundTracks.set(ev.track.id, ev.track);
+          ev.track.onunmute = syncPeerStream;
+        }
+        syncPeerStream();
+      };
+
+      pc.onicecandidate = (ev) => {
+        if (ev.candidate && broadcastMultiPcsRef.current.get(remoteUid) === entry) {
+          void sendFirestoreRtcSignal(broadcastId, myUid, remoteUid, 'ice', {
+            candidate: ev.candidate.toJSON(),
+          });
+        }
+      };
+
+      pc.onconnectionstatechange = () => {
+        if (broadcastMultiPcsRef.current.get(remoteUid) !== entry) return;
+        if (pc.connectionState === 'connected') {
+          setBroadcastConnectionStatus('connected');
+        } else if (pc.connectionState === 'failed') {
+          broadcastMultiPcsRef.current.delete(remoteUid);
+          remoteBroadcastStreamsRef.current.delete(remoteUid);
+          syncRemoteBroadcastStreamsState();
+        }
+      };
+
+      if (asPublisher && localBroadcastStreamRef.current) {
+        const localStr = localBroadcastStreamRef.current;
+        localStr.getTracks().forEach((t) => {
+          pc.addTrack(t, localStr);
+        });
+      } else {
+        pc.addTransceiver('audio', { direction: 'recvonly' });
+        pc.addTransceiver('video', { direction: 'recvonly' });
+      }
+      return entry;
+    },
+    [sendFirestoreRtcSignal, syncRemoteBroadcastStreamsState]
+  );
+
+  useEffect(() => {
+    handleFirestoreRtcSignalRef.current = async (
+      broadcastId: string,
+      signalId: string,
+      data: Record<string, unknown>
+    ) => {
+      if (liveKitBroadcastActiveRef.current) return;
+      const myUid = currentProfileRef.current?.uid || '';
+      const activeB = activeLiveBroadcastRef.current;
+      if (!myUid || !activeB || activeB.id !== broadcastId) return;
+      const fromUid = String(data.fromUid || '').trim();
+      const toUid = String(data.toUid || '').trim();
+      const kind = String(data.kind || '').trim();
+      if (!fromUid || fromUid === myUid || toUid !== myUid) return;
+
+      const deleteSig = () => {
+        void deleteDoc(doc(db, 'liveBroadcasts', broadcastId, 'rtcSignals', signalId)).catch(() => {});
+      };
+
+      if (kind === 'bye') {
+        const prev = broadcastMultiPcsRef.current.get(fromUid);
+        if (prev) {
+          broadcastMultiPcsRef.current.delete(fromUid);
+          try {
+            prev.pc.close();
+          } catch {
+            // ignore
+          }
+          remoteBroadcastStreamsRef.current.delete(fromUid);
+          syncRemoteBroadcastStreamsState();
+        }
+        deleteSig();
+        return;
+      }
+
+      const amPublisher = isBroadcastingLiveRef.current || currentUserOnStageRef.current;
+      const broadcasterSet = new Set(
+        [
+          activeB.artistId,
+          ...liveStageGuestsRef.current.filter((g) => g.status === 'on_stage').map((g) => g.uid),
+        ].filter(Boolean)
+      );
+
+      if (kind === 'offer') {
+        const sdp = String(data.sdp || '');
+        if (!sdp) {
+          deleteSig();
+          return;
+        }
+        const entry =
+          broadcastMultiPcsRef.current.get(fromUid) ||
+          createFirestorePeerEntry(broadcastId, myUid, fromUid, amPublisher);
+        const collision = entry.makingOffer || entry.pc.signalingState !== 'stable';
+        const polite = myUid < fromUid;
+        if (collision && !polite) {
+          deleteSig();
+          return;
+        }
+        try {
+          await entry.pc.setRemoteDescription({ type: 'offer', sdp });
+          entry.remoteDescSet = true;
+          for (const ice of entry.pendingIce) {
+            await entry.pc.addIceCandidate(new RTCIceCandidate(ice)).catch(() => {});
+          }
+          entry.pendingIce = [];
+          await attachAnswererTracksToTransceivers(
+            entry.pc,
+            amPublisher ? localBroadcastStreamRef.current : null,
+            !amPublisher
+          );
+          const answer = await entry.pc.createAnswer();
+          await entry.pc.setLocalDescription(answer);
+          await sendFirestoreRtcSignal(broadcastId, myUid, fromUid, 'answer', {
+            sdp: entry.pc.localDescription?.sdp || answer.sdp || '',
+          });
+        } catch (err) {
+          console.warn('Firestore P2P offer handling notice:', err);
+        }
+        deleteSig();
+        return;
+      }
+
+      if (kind === 'answer') {
+        const sdp = String(data.sdp || '');
+        const entry = broadcastMultiPcsRef.current.get(fromUid);
+        if (!entry || !sdp) {
+          deleteSig();
+          return;
+        }
+        try {
+          await entry.pc.setRemoteDescription({ type: 'answer', sdp });
+          entry.remoteDescSet = true;
+          for (const ice of entry.pendingIce) {
+            await entry.pc.addIceCandidate(new RTCIceCandidate(ice)).catch(() => {});
+          }
+          entry.pendingIce = [];
+        } catch (err) {
+          console.warn('Firestore P2P answer handling notice:', err);
+        }
+        deleteSig();
+        return;
+      }
+
+      if (kind === 'ice') {
+        const candidateStr = String(data.candidate || '');
+        const entry = broadcastMultiPcsRef.current.get(fromUid);
+        if (!entry || !candidateStr) {
+          deleteSig();
+          return;
+        }
+        const iceInit: RTCIceCandidateInit = {
+          candidate: candidateStr,
+          sdpMid: typeof data.sdpMid === 'string' ? data.sdpMid : undefined,
+          sdpMLineIndex: typeof data.sdpMLineIndex === 'number' ? data.sdpMLineIndex : 0,
+        };
+        if (entry.remoteDescSet) {
+          await entry.pc.addIceCandidate(new RTCIceCandidate(iceInit)).catch(() => {});
+        } else {
+          entry.pendingIce.push(iceInit);
+        }
+        deleteSig();
+        return;
+      }
+
+      if (kind === 'renegotiate') {
+        deleteSig();
+        const entry = broadcastMultiPcsRef.current.get(fromUid);
+        if (!entry) return;
+        const remoteIsBroadcaster = broadcasterSet.has(fromUid);
+        const shouldInit = (!amPublisher && remoteIsBroadcaster) || (amPublisher && remoteIsBroadcaster && myUid > fromUid);
+        if (shouldInit) {
+          try {
+            entry.makingOffer = true;
+            const offer = await entry.pc.createOffer();
+            await entry.pc.setLocalDescription(offer);
+            await sendFirestoreRtcSignal(broadcastId, myUid, fromUid, 'offer', {
+              sdp: entry.pc.localDescription?.sdp || offer.sdp || '',
+            });
+          } catch {
+            // ignore
+          } finally {
+            entry.makingOffer = false;
+          }
+        }
+      }
+    };
+  }, [
+    attachAnswererTracksToTransceivers,
+    createFirestorePeerEntry,
+    sendFirestoreRtcSignal,
+    syncRemoteBroadcastStreamsState,
+  ]);
+
+  // Acquire/release local camera+mic automatically when viewer steps ON or OFF stage
+  useEffect(() => {
+    const activeB = activeLiveBroadcast;
+    const myUid = currentProfile?.uid;
+    if (!activeB || activeB.status !== 'live' || !myUid) return;
+    if (isBroadcastingLive) return;
+
+    let cancelled = false;
+    const syncStagePublisherState = async () => {
+      if (currentUserOnStage) {
+        let stream = localBroadcastStreamRef.current;
+        if (!stream || !stream.getTracks().some((t) => t.readyState === 'live')) {
+          try {
+            stream = await acquireWidePortraitCameraStream({
+              facingMode: broadcastFacingMode,
+              includeAudio: true,
+            });
+          } catch {
+            try {
+              stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+              pushToast('Camera unavailable on stage — publishing Audio-Only.', 'warning');
+            } catch {
+              stream = null;
+            }
+          }
+        }
+        if (cancelled) {
+          stream?.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        if (stream) {
+          localBroadcastStreamRef.current = stream;
+          setLocalBroadcastStream(stream);
+        }
+        if (liveKitBroadcastActiveRef.current) {
+          await connectLiveKitBroadcastRoom({
+            broadcastId: activeB.id,
+            hostArtistId: activeB.artistId,
+            asBroadcaster: true,
+            localStream: stream,
+          });
+        } else {
+          // Reset P2P connections to advertise local publisher tracks
+          broadcastMultiPcsRef.current.forEach((e) => {
+            try {
+              e.pc.close();
+            } catch {
+              // ignore
+            }
+          });
+          broadcastMultiPcsRef.current.clear();
+        }
+      } else if (localBroadcastStreamRef.current) {
+        localBroadcastStreamRef.current.getTracks().forEach((t) => {
+          try {
+            t.stop();
+          } catch {
+            // ignore
+          }
+        });
+        localBroadcastStreamRef.current = null;
+        setLocalBroadcastStream(null);
+        setBroadcastCameraOff(false);
+        setBroadcastMicMuted(false);
+        if (liveKitBroadcastActiveRef.current) {
+          await connectLiveKitBroadcastRoom({
+            broadcastId: activeB.id,
+            hostArtistId: activeB.artistId,
+            asBroadcaster: false,
+          });
+        } else {
+          broadcastMultiPcsRef.current.forEach((e) => {
+            try {
+              e.pc.close();
+            } catch {
+              // ignore
+            }
+          });
+          broadcastMultiPcsRef.current.clear();
+        }
+      }
+    };
+
+    void syncStagePublisherState();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeLiveBroadcast?.id,
+    activeLiveBroadcast?.status,
+    currentProfile?.uid,
+    isBroadcastingLive,
+    currentUserOnStage,
+    broadcastFacingMode,
+    connectLiveKitBroadcastRoom,
+    pushToast,
+  ]);
+
+  // Multi-peer Firestore WebRTC P2P reconciliation when LiveKit SFU is inactive/disabled
+  useEffect(() => {
+    const activeB = activeLiveBroadcast;
+    const myUid = currentProfile?.uid;
+    if (!activeB || activeB.status !== 'live' || !myUid || isLiveKitTransportActive) {
+      return;
+    }
+
+    const amPublisher = isBroadcastingLive || currentUserOnStage;
+    const broadcasterUids = new Set<string>(
+      [
+        activeB.artistId,
+        ...liveStageGuests.filter((g) => g.status === 'on_stage').map((g) => g.uid),
+      ].filter((u) => Boolean(u && u !== myUid))
+    );
+    const viewerUids = new Set<string>(
+      broadcastViewers
+        .map((v) => v.uid)
+        .filter((u) => Boolean(u && u !== myUid && !broadcasterUids.has(u)))
+    );
+    const targetUids = amPublisher
+      ? new Set<string>([...broadcasterUids, ...viewerUids])
+      : broadcasterUids;
+
+    // Close removed peers
+    for (const remoteUid of Array.from(broadcastMultiPcsRef.current.keys())) {
+      if (!targetUids.has(remoteUid)) {
+        const old = broadcastMultiPcsRef.current.get(remoteUid);
+        broadcastMultiPcsRef.current.delete(remoteUid);
+        try {
+          old?.pc.close();
+        } catch {
+          // ignore
+        }
+        remoteBroadcastStreamsRef.current.delete(remoteUid);
+        syncRemoteBroadcastStreamsState();
+      }
+    }
+
+    // Create missing peer connections and send deterministic offers
+    for (const remoteUid of targetUids) {
+      let entry = broadcastMultiPcsRef.current.get(remoteUid);
+      if (!entry) {
+        entry = createFirestorePeerEntry(activeB.id, myUid, remoteUid, amPublisher);
+      }
+      const remoteIsBroadcaster = broadcasterUids.has(remoteUid);
+      const shouldInit =
+        (!amPublisher && remoteIsBroadcaster) ||
+        (amPublisher && remoteIsBroadcaster && myUid > remoteUid);
+      if (!entry.offerSent && shouldInit) {
+        entry.offerSent = true;
+        entry.makingOffer = true;
+        void (async () => {
+          try {
+            const offer = await entry.pc.createOffer({
+              offerToReceiveAudio: true,
+              offerToReceiveVideo: true,
+            });
+            await entry.pc.setLocalDescription(offer);
+            await sendFirestoreRtcSignal(activeB.id, myUid, remoteUid, 'offer', {
+              sdp: entry.pc.localDescription?.sdp || offer.sdp || '',
+            });
+          } catch (err) {
+            console.warn('Firestore P2P offer failed:', err);
+          } finally {
+            entry.makingOffer = false;
+          }
+        })();
+      }
+    }
+  }, [
+    activeLiveBroadcast,
+    currentProfile?.uid,
+    isLiveKitTransportActive,
+    isBroadcastingLive,
+    currentUserOnStage,
+    liveStageGuests,
+    broadcastViewers,
+    createFirestorePeerEntry,
+    sendFirestoreRtcSignal,
+    syncRemoteBroadcastStreamsState,
+  ]);
 
   const loadRecentLiveActivityRecap = useCallback(
     async (broadcast: LiveBroadcastSession): Promise<LiveBroadcastActivityRecap> => {
@@ -23288,9 +24815,15 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     inactiveLiveBroadcasts,
     activeLiveBroadcast,
     isBroadcastingLive,
+    isLiveKitTransportActive,
     broadcastConnectionStatus,
     localBroadcastStream,
     remoteBroadcastStream,
+    remoteBroadcastStreams,
+    liveStageGuests,
+    liveSongRequests,
+    liveChallenges,
+    currentUserOnStage,
     broadcastQuality,
     broadcastDurationSec,
     broadcastMicMuted,
@@ -23305,6 +24838,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     giftCatalog,
     activeGiftCelebration,
     startLiveBroadcast,
+    resumeLiveBroadcast,
     endLiveBroadcast,
     joinLiveBroadcastStream,
     leaveLiveBroadcastStream,
@@ -23315,6 +24849,21 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     pinBroadcastComment,
     moderateBroadcastViewer,
     sendBroadcastReaction,
+    requestToJoinStage,
+    inviteOrApproveStageGuest,
+    acceptStageInvite,
+    leaveStageSeat,
+    toggleStageGuestMedia,
+    removeStageGuest,
+    cheerStageGuest,
+    submitLiveSongRequest,
+    updateLiveSongRequestStatus,
+    setLiveStageTrack,
+    toggleLiveStageTrackPause,
+    createLiveMusicChallenge,
+    voteInLiveMusicChallenge,
+    awardLiveMusicChallengeWinner,
+    cancelLiveMusicChallenge,
     loadRecentLiveActivityRecap,
     reportLiveBroadcast,
     updateBroadcastReportStatus,
