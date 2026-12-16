@@ -1038,9 +1038,9 @@ export const LiveBroadcastView: React.FC = () => {
           </div>
 
           <form onSubmit={handleStartLiveSubmit} className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* Portrait Camera Preview Box (3:4 / 9:16 uncropped wide portrait framing) */}
+            {/* Match the native camera app's wide 3:4 portrait preview so the full head, shoulders and chest stay visible. */}
             <div className="lg:col-span-5 flex flex-col items-center space-y-3">
-              <div className="w-full max-w-[290px] aspect-[9/16] rounded-3xl overflow-hidden bg-black border-2 border-[#282828] relative flex items-center justify-center shadow-2xl">
+              <div className="w-full max-w-[360px] aspect-[3/4] rounded-3xl overflow-hidden bg-black border-2 border-[#282828] relative flex items-center justify-center shadow-2xl">
                 {previewStream && previewStream.getVideoTracks().length > 0 ? (
                   <video
                     ref={previewVideoRef}
