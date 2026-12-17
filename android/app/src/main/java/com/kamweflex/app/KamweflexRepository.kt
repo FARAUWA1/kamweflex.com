@@ -3871,7 +3871,11 @@ class KamweflexRepository(
                 val rawPayoutTotal = payoutShares.values.sumOf { it.second }
                 if (rawPayoutTotal > prize && rawPayoutTotal > 0.0) {
                     val correction = prize / rawPayoutTotal
-                    payoutShares.replaceAll { _, share -> share.first to (share.second * correction) }
+                    val correctedShares = payoutShares.mapValues { (_, share) ->
+                        share.first to (share.second * correction)
+                    }
+                    payoutShares.clear()
+                    payoutShares.putAll(correctedShares)
                 }
                 val totalPayout = payoutShares.values.sumOf { it.second }.coerceAtMost(prize)
                 val sponsorSnap = tx.get(sponsorRef)
