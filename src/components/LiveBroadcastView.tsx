@@ -4203,7 +4203,7 @@ export const LiveBroadcastView: React.FC = () => {
                   {/* Stage Invite Banner + Synced Track Pill + Live Battle Scoreboard */}
                   {isActiveSlide && (
                     <div className="relative z-20 space-y-1.5">
-                      {Boolean((stream as typeof stream & { activeChallengeId?: string }).activeChallengeId) && (
+                      {Boolean(stream.activeChallengeId) && (
                         <button
                           type="button"
                           data-live-interactive="true"
