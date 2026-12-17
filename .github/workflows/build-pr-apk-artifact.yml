@@ -80,8 +80,8 @@ jobs:
             --key-pass "pass:kamweflex-fallback-store" \
             --out ../dist/Kamweflex-Android-v2.5.6-build-336.apk \
             /tmp/kamweflex-aligned.apk
-          "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner" verify --verbose ../dist/Kamweflex-Android-v2.5.6-build-334.apk
-          sha256sum ../dist/Kamweflex-Android-v2.5.6-build-334.apk | tee ../dist/SHA256SUMS.txt
+          "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner" verify --verbose ../dist/Kamweflex-Android-v2.5.6-build-336.apk
+          sha256sum ../dist/Kamweflex-Android-v2.5.6-build-336.apk | tee ../dist/SHA256SUMS.txt
 
       - name: Upload installable APK as a ZIP-downloadable workflow artifact
         uses: actions/upload-artifact@v4
