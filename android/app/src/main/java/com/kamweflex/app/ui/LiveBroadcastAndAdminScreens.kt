@@ -377,6 +377,7 @@ fun LiveTvScreen(
         ) { pageIdx ->
             val room = pagerRooms[pageIdx]
             val commentsListState = rememberLazyListState()
+            val liveBottomScrollState = rememberScrollState()
             LaunchedEffect(comments.size, room.id) {
                 if (room.id == activeRoom.id && comments.isNotEmpty()) {
                     runCatching { commentsListState.animateScrollToItem(comments.lastIndex) }
@@ -649,7 +650,7 @@ fun LiveTvScreen(
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .fillMaxHeight()
-                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .clip(RoundedCornerShape(10.dp))
                                                     .background(Color(0xFF111613))
                                                     .border(
                                                         width = 1.dp,
@@ -1543,6 +1544,7 @@ fun LiveTvScreen(
                         .fillMaxWidth()
                         .navigationBarsPadding()
                         .imePadding()
+                        .verticalScroll(liveBottomScrollState)
                         .padding(start = 10.dp, end = 10.dp, bottom = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
