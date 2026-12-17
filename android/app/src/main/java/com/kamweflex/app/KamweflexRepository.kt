@@ -3675,7 +3675,7 @@ class KamweflexRepository(
                 "senderName" to prof.effectiveName.take(120),
                 "senderRole" to safeRole,
                 "kind" to "system",
-                "body" to "⚔️ Challenge Started: $cleanTitle (${names.joinToString(" vs ")}) · Winner takes ${gift.iconEmoji} ${gift.name} (${gift.priceCoins.toInt()} KM)!".take(500),
+                "body" to "⚔️ Challenge Started: $cleanTitle (${names.joinToString(" vs ")}) · Top two positions share ${gift.iconEmoji} ${gift.name} (${gift.priceCoins.toInt()} KM) by raised hands!".take(500),
                 "createdAtMs" to nowMs,
                 "createdAt" to FieldValue.serverTimestamp()
             )
