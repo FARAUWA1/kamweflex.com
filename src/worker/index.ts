@@ -191,6 +191,7 @@ async function signLiveKitAccessToken(params: {
   canPublish: boolean;
   canSubscribe: boolean;
   role: string;
+  roomAdmin?: boolean;
   ttlSeconds?: number;
 }): Promise<{ token: string; expiresAtMs: number }> {
   const nowSec = Math.floor(Date.now() / 1000);
@@ -215,6 +216,7 @@ async function signLiveKitAccessToken(params: {
         canSubscribe: params.canSubscribe,
         canPublishData: true,
         canUpdateOwnMetadata: true,
+        ...(params.roomAdmin ? { roomAdmin: true } : {}),
       },
     })
   );
@@ -1755,6 +1757,36 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
         targetUid: targetUid || "",
         visibility: String(room.visibility || "public"),
       });
+      if (action === "end") {
+        const lkUrl = normalizeLiveKitUrl(env.LIVEKIT_URL);
+        const lkKey = (env.LIVEKIT_API_KEY || "").trim();
+        const lkSecret = (env.LIVEKIT_API_SECRET || "").trim();
+        if (lkUrl && lkKey && lkSecret) {
+          const serviceToken = await signLiveKitAccessToken({
+            apiKey: lkKey,
+            apiSecret: lkSecret,
+            identity: `kamweflex-admin-${admin.uid}`,
+            name: "Kamweflex Admin Room Controller",
+            roomName: broadcastId,
+            canPublish: false,
+            canSubscribe: false,
+            role: "admin",
+            roomAdmin: true,
+            ttlSeconds: 300,
+          });
+          const deleteRoomResponse = await fetch(`${lkUrl}/twirp/livekit.RoomService/DeleteRoom`, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${serviceToken.token}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ room: broadcastId }),
+          });
+          if (!deleteRoomResponse.ok) {
+            throw new Error(`LiveKit room termination failed (${deleteRoomResponse.status}).`);
+          }
+        }
+      }
       const fields: Record<string, unknown> = {};
       if (action === "end") {
         fields.status = firestoreValue("ended");
