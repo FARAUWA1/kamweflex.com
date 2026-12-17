@@ -1764,6 +1764,38 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
         targetUid: targetUid || "",
         visibility: String(room.visibility || "public"),
       });
+      if (action === "block") {
+        const lkUrl = normalizeLiveKitUrl(env.LIVEKIT_URL);
+        const lkKey = (env.LIVEKIT_API_KEY || "").trim();
+        const lkSecret = (env.LIVEKIT_API_SECRET || "").trim();
+        if (lkUrl && lkKey && lkSecret) {
+          const serviceToken = await signLiveKitAccessToken({
+            apiKey: lkKey,
+            apiSecret: lkSecret,
+            identity: `kamweflex-admin-${admin.uid}`,
+            name: "Kamweflex Admin Room Controller",
+            roomName: broadcastId,
+            canPublish: false,
+            canSubscribe: false,
+            role: "admin",
+            roomAdmin: true,
+            ttlSeconds: 300,
+          });
+          const removeResponse = await fetch(`${lkUrl}/twirp/livekit.RoomService/RemoveParticipant`, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${serviceToken.token}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ room: broadcastId, identity: targetUid }),
+          });
+          // A missing participant is already effectively removed; other failures
+          // stop the action before the persistent restriction is written.
+          if (!removeResponse.ok && removeResponse.status !== 404) {
+            throw new Error(`LiveKit participant removal failed (${removeResponse.status}).`);
+          }
+        }
+      }
       if (action === "end") {
         const lkUrl = normalizeLiveKitUrl(env.LIVEKIT_URL);
         const lkKey = (env.LIVEKIT_API_KEY || "").trim();
