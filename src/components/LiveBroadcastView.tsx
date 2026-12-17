@@ -349,7 +349,7 @@ export const LiveBroadcastView: React.FC = () => {
   });
   const [cameraZoomRatio, setCameraZoomRatio] = useState(1);
   const [stageFilterId, setStageFilterId] = useState<StageVideoFilterId>('natural');
-  const [mirrorLocalVideo, setMirrorLocalVideo] = useState(false);
+  const [mirrorLocalVideo, setMirrorLocalVideo] = useState(true);
 
   // Viewer stage & interactive sheets state
   const [viewerAudioMuted, setViewerAudioMuted] = useState(false);
@@ -3381,7 +3381,7 @@ export const LiveBroadcastView: React.FC = () => {
                   Viewers joining your stream can chat and send gifts here in real time.
                 </div>
               ) : (
-                broadcastComments.slice(-2).map((comment) =>
+                broadcastComments.map((comment) =>
                   comment.kind === 'gift' ? (
                     <div
                       key={comment.id}

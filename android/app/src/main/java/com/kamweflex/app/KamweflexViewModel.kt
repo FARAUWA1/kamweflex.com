@@ -573,14 +573,24 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    /**
-     * Hide the active Live Room UI without ending, pausing, or disconnecting
-     * the host's broadcast. The heartbeat and RTC session remain active.
-     * Selecting the same room again restores its stage.
-     */
-    fun minimizeLiveBroadcastRoom() {
-        flushPendingHeartTaps()
+    /** Hide the full Live Room UI without ending the host stream or stopping its heartbeat/RTC session. */
+    fun minimizeLiveBroadcastRoom(broadcastId: String) {
+        if (broadcastId.isBlank()) return
+        if (liveJoinedBroadcastId != broadcastId) {
+            joinLiveBroadcast(broadcastId)
+            return
+        }
         _selectedBroadcastId.value = null
+    }
+
+    /** Restore a minimized Live Room using the still-active RTC session when possible. */
+    fun restoreMinimizedLiveBroadcastRoom(broadcastId: String) {
+        if (broadcastId.isBlank()) return
+        if (liveJoinedBroadcastId == broadcastId) {
+            _selectedBroadcastId.value = broadcastId
+        } else {
+            joinLiveBroadcast(broadcastId)
+        }
     }
 
     fun leaveLiveBroadcastRoom(markHostPaused: Boolean = true) {

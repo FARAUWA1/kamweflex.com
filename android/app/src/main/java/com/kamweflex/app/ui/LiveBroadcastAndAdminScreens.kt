@@ -261,6 +261,7 @@ fun LiveTvScreen(
     var reportReason by remember { mutableStateOf("Inappropriate or harmful content") }
     var reportDetails by remember { mutableStateOf("") }
     var userExitedStage by remember { mutableStateOf(false) }
+    var minimizedBroadcastId by remember { mutableStateOf<String?>(null) }
     var stageAudioSyncEnabled by remember(selectedBroadcastId) { mutableStateOf(true) }
     var localHeartTapCount by remember(selectedBroadcastId) { mutableIntStateOf(0) }
     var stageSizePx by remember { mutableStateOf(IntSize.Zero) }
@@ -268,7 +269,7 @@ fun LiveTvScreen(
 
     // Native Portrait Wide-Camera & TikTok Stage Look State
     var wideFramingEnabled by remember { mutableStateOf(true) }
-    var selfieMirrorEnabled by remember { mutableStateOf(false) }
+    var selfieMirrorEnabled by remember { mutableStateOf(true) }
     var liveStageZoomScale by remember { mutableFloatStateOf(1.30f) }
     var liveStageFilter by remember { mutableStateOf("Natural") }
     var stageGiftGoalCoins by remember(selectedBroadcastId) { mutableIntStateOf(500) }
@@ -399,10 +400,9 @@ fun LiveTvScreen(
             val commentsListState = rememberLazyListState()
             val liveBottomScrollState = rememberScrollState()
             val isKeyboardVisible = WindowInsets.ime.getBottom(density) > 0
-            val visibleRecentComments = remember(comments, room.id) { comments.takeLast(2) }
-            LaunchedEffect(visibleRecentComments.size, room.id) {
-                if (room.id == activeRoom.id && visibleRecentComments.isNotEmpty()) {
-                    runCatching { commentsListState.animateScrollToItem(visibleRecentComments.lastIndex) }
+            LaunchedEffect(comments.size, room.id) {
+                if (room.id == activeRoom.id && comments.isNotEmpty()) {
+                    runCatching { commentsListState.animateScrollToItem(comments.takeLast(2).lastIndex) }
                 }
             }
             val isHost = currentUid.isNotBlank() && currentUid == room.artistId
@@ -1150,6 +1150,7 @@ fun LiveTvScreen(
                                         .background(palette.danger)
                                         .clickable {
                                             userExitedStage = true
+                                            minimizedBroadcastId = null
                                             vm.endNativeLiveBroadcast(room.id)
                                         },
                                     contentAlignment = Alignment.Center
@@ -1161,14 +1162,15 @@ fun LiveTvScreen(
                                 onClick = {
                                     userExitedStage = true
                                     categoryTab = "For You"
-                                    vm.minimizeLiveBroadcastRoom()
+                                    minimizedBroadcastId = room.id
+                                    vm.minimizeLiveBroadcastRoom(room.id)
                                 },
                                 modifier = Modifier
                                     .size(40.dp)
                                     .clip(CircleShape)
                                     .background(Color(0xA6000000))
                             ) {
-                                Icon(Icons.Default.ArrowBack, contentDescription = "Exit Stage", tint = Color.White, modifier = Modifier.size(19.dp))
+                                Icon(Icons.Default.ArrowBack, contentDescription = "Minimize Live Chat", tint = Color.White, modifier = Modifier.size(19.dp))
                             }
                         }
                     }
@@ -1706,7 +1708,7 @@ fun LiveTvScreen(
                                         )
                                     }
                                 } else {
-                                    items(visibleRecentComments, key = { it.id }) { msg ->
+                                    items(comments.takeLast(2), key = { it.id }) { msg ->
                                         val isGift = msg.type == "gift"
                                         val isSystem = msg.type == "system"
                                         Row(
@@ -1842,6 +1844,7 @@ fun LiveTvScreen(
                         // Clear the composer immediately and send in the background so the
                         // send button never blocks on a spinner while the network responds.
                         commentDraft = ""
+                        // Keep the composer focused so the keyboard stays open after sending.
                         scope.launch {
                             val res = vm.repository.sendLiveComment(room, txt)
                             if (res.isFailure) {
@@ -3206,6 +3209,28 @@ fun LiveTvScreen(
             }
         }
 
+        minimizedBroadcastId?.let { minimizedId ->
+            val minimizedRoom = visibleBroadcasts.firstOrNull { it.id == minimizedId }
+            if (minimizedRoom != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                        .background(palette.surfaceElevated).padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("LIVE · ${minimizedRoom.title}", color = palette.primaryAccent, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("Your broadcast is minimized and still running.", color = palette.textMuted, fontSize = 10.sp)
+                    }
+                    TextButton(onClick = {
+                        userExitedStage = false
+                        vm.restoreMinimizedLiveBroadcastRoom(minimizedId)
+                    }) { Text("Return to Live", color = palette.primaryAccent, fontWeight = FontWeight.Bold, fontSize = 11.sp) }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+        }
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -3223,10 +3248,10 @@ fun LiveTvScreen(
                             categoryTab = tab
                             if (tab == "Recent Lives") {
                                 userExitedStage = true
-                                vm.leaveLiveBroadcastRoom()
+                                if (minimizedBroadcastId == null) vm.leaveLiveBroadcastRoom()
                             } else if (tab == "For You" || tab == "Following" || tab == "Popular" || tab == "Video" || tab == "Audio") {
                                 userExitedStage = true
-                                vm.leaveLiveBroadcastRoom()
+                                if (minimizedBroadcastId == null) vm.leaveLiveBroadcastRoom()
                             }
                         }
                         .padding(horizontal = 14.dp, vertical = 7.dp)
@@ -3432,6 +3457,7 @@ fun LiveTvScreen(
                             onClick = {
                                 vm.resumeNativeLiveBroadcast(targetRoom) { resumed ->
                                     if (resumed) {
+                                        minimizedBroadcastId = null
                                         selectedRecentBroadcast = null
                                         recentActivityRecap = null
                                         categoryTab = "For You"
@@ -3848,6 +3874,7 @@ fun LiveTvScreen(
                                         vm.resumeNativeLiveBroadcast(myRecentShow) { resumed ->
                                             goLiveSubmitting = false
                                             if (resumed) {
+                                                minimizedBroadcastId = null
                                                 showGoLiveModal = false
                                                 categoryTab = "For You"
                                                 userExitedStage = false
