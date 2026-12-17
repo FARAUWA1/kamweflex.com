@@ -2771,7 +2771,7 @@ service cloud.firestore {
 
       // Subcollection: One live tap record per authenticated viewer
       match /tapEvents/{tapId} {
-        allow read: if isSignedIn();
+        allow read: if canReadBroadcastParent(broadcastId);
         allow create, update: if isOwner(tapId) && canTapLiveBroadcast(broadcastId);
       }
 
@@ -2819,6 +2819,7 @@ service cloud.firestore {
           incoming().uid == request.auth.uid &&
           incoming().broadcastId == broadcastId &&
           incoming().updatedAt == request.time &&
+          canTapLiveBroadcast(broadcastId) &&
           !(request.auth.uid in get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.get('blockedUserIds', []));
 
         allow delete: if (
@@ -2833,14 +2834,16 @@ service cloud.firestore {
         allow get, list: if canReadBroadcastParent(broadcastId);
 
         allow create: if isAuthenticatedAccount() && isValidLiveStageGuest(incoming()) &&
-          incoming().uid == guestId && incoming().broadcastId == broadcastId && incoming().updatedAt == request.time && (
+          incoming().uid == guestId && incoming().broadcastId == broadcastId && incoming().updatedAt == request.time &&
+          canTapLiveBroadcast(broadcastId) && (
             isBroadcastArtist(broadcastId) ||
             (isOwner(guestId) && incoming().status == 'requested') ||
             isSuperAdminEmail()
           );
 
         allow update: if isAuthenticatedAccount() && isValidLiveStageGuest(incoming()) &&
-          incoming().uid == existing().uid && incoming().broadcastId == existing().broadcastId && incoming().updatedAt == request.time && (
+          incoming().uid == existing().uid && incoming().broadcastId == existing().broadcastId && incoming().updatedAt == request.time &&
+          canTapLiveBroadcast(broadcastId) && (
             isBroadcastArtist(broadcastId) ||
             isSuperAdminEmail() ||
             (isOwner(guestId) && incoming().status in ['requested', 'on_stage', 'left'] &&
@@ -2860,7 +2863,7 @@ service cloud.firestore {
 
       // Subcollection: Multi-Party WebRTC Signaling (Offers, Answers, ICE Candidates)
       match /rtcSignals/{signalId} {
-        allow get, list: if isSignedIn() && (
+        allow get, list: if canReadBroadcastParent(broadcastId) && isSignedIn() && (
           resource == null ||
           existing().toUid == request.auth.uid ||
           existing().fromUid == request.auth.uid ||
@@ -2877,7 +2880,7 @@ service cloud.firestore {
 
         allow update: if false;
 
-        allow delete: if isAuthenticatedAccount() && (
+        allow delete: if isAuthenticatedAccount() && canReadBroadcastParent(broadcastId) && (
           isOwner(existing().fromUid) ||
           isOwner(existing().toUid) ||
           isBroadcastArtist(broadcastId)
@@ -2924,12 +2927,14 @@ service cloud.firestore {
         allow create: if isAuthenticatedAccount() && isValidLiveSongRequest(incoming()) &&
           incoming().id == requestId && incoming().broadcastId == broadcastId &&
           incoming().requesterUid == request.auth.uid && incoming().status == 'pending' &&
-          incoming().createdAt == request.time && incoming().updatedAt == request.time;
+          incoming().createdAt == request.time && incoming().updatedAt == request.time &&
+          canTapLiveBroadcast(broadcastId);
 
         allow update: if isAuthenticatedAccount() && isValidLiveSongRequest(incoming()) &&
           incoming().id == existing().id && incoming().broadcastId == existing().broadcastId &&
           incoming().requesterUid == existing().requesterUid && incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time && (
+          incoming().updatedAt == request.time &&
+          canTapLiveBroadcast(broadcastId) && (
             isBroadcastArtist(broadcastId) ||
             isSuperAdminEmail()
           ) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
