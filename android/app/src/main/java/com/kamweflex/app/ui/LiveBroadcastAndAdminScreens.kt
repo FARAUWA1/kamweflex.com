@@ -249,7 +249,7 @@ fun LiveTvScreen(
 
     // Native Portrait Wide-Camera & TikTok Stage Look State
     var wideFramingEnabled by remember { mutableStateOf(true) }
-    var selfieMirrorEnabled by remember { mutableStateOf(true) }
+    var selfieMirrorEnabled by remember { mutableStateOf(false) }
     var liveStageZoomScale by remember { mutableFloatStateOf(0.88f) }
     var liveStageFilter by remember { mutableStateOf("Natural") }
     var stageGiftGoalCoins by remember(selectedBroadcastId) { mutableIntStateOf(500) }
@@ -448,7 +448,7 @@ fun LiveTvScreen(
                     room.mode != "audio" &&
                     hostVideoTrack != null &&
                     rtcEglContext != null
-                val mirrorHost = isHost && room.cameraFacing != "back" && selfieMirrorEnabled
+                val mirrorHost = false // Keep host preview identical to the unmirrored audience stream.
                 val stageLookTint = when (liveStageFilter) {
                     "Warm Stage" -> Color(0x1FF59E0B)
                     "Studio Crisp" -> Color(0x181DB954)
@@ -641,7 +641,7 @@ fun LiveTvScreen(
                                             val canRenderLkGuestVideo = guest.cameraEnabled && lkGuestVideoTrack != null && liveKitRoom != null
                                             val guestVideoTrack = if (isSelfGuest) rtcLocalVideoTrack else rtcRemoteVideoTracks[guest.uid]
                                             val canRenderGuestVideo = guest.cameraEnabled && guestVideoTrack != null && rtcEglContext != null
-                                            val mirrorGuest = isSelfGuest && guestUseFrontCamera && selfieMirrorEnabled
+                                            val mirrorGuest = false // Keep stage preview identical to the unmirrored audience stream.
                                             Box(
                                                 modifier = Modifier
                                                     .weight(1f)
