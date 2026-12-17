@@ -4,6 +4,7 @@ on:
   pull_request:
     branches:
       - main
+      - fix/live-room-taps-public-stats-comments
     paths:
       - 'src/components/LiveBroadcastView.tsx'
       - 'src/components/AdminLiveRoomManagementPanel.tsx'
