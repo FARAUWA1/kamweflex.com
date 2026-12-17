@@ -111,9 +111,15 @@ service cloud.firestore {
     }
 
     function isBroadcastDocReadable(b) {
-      return b.status in ['live', 'ended'] ||
-        (isSignedIn() && b.artistId == request.auth.uid) ||
-        isSuperAdminEmail();
+      return b.get('visibility', 'public') == 'private'
+        ? (isSignedIn() && (
+            b.artistId == request.auth.uid ||
+            (exists(/databases/$(database)/documents/liveBroadcasts/$(b.id)/invites/$(request.auth.uid)) &&
+              get(/databases/$(database)/documents/liveBroadcasts/$(b.id)/invites/$(request.auth.uid)).data.status == 'accepted')
+          ))
+        : (b.status in ['live', 'ended'] ||
+            (isSignedIn() && b.artistId == request.auth.uid) ||
+            isSuperAdminEmail());
     }
 
     function canReadBroadcastParent(broadcastId) {
@@ -129,7 +135,8 @@ service cloud.firestore {
 
     function canTapLiveBroadcast(broadcastId) {
       let broadcast = get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data;
-      return broadcast.status == 'live' &&
+      return canReadBroadcastParent(broadcastId) &&
+        broadcast.status == 'live' &&
         !(request.auth.uid in broadcast.get('blockedUserIds', []));
     }
 
@@ -377,7 +384,7 @@ service cloud.firestore {
           'durationSec', 'commentsCount', 'challengesCount', 'guestsCount', 'songRequestsCount',
           'cameraFacing', 'nowPlayingTrackId', 'nowPlayingTrackTitle', 'nowPlayingArtistName',
           'nowPlayingCoverUrl', 'nowPlayingStartedAtMs', 'nowPlayingPaused', 'activeChallengeId', 'maxStageGuests',
-          'createdAt', 'updatedAt'
+          'visibility', 'createdAt', 'updatedAt'
         ]) &&
         isNonEmptyId(data.id) &&
         isNonEmptyId(data.roomId) &&
@@ -386,6 +393,7 @@ service cloud.firestore {
         data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
         (!('description' in data) || (data.description is string && data.description.size() <= 500)) &&
         data.status in ['live', 'ended'] &&
+        (!('visibility' in data) || data.visibility in ['public', 'private']) &&
         data.viewerCount is number && data.viewerCount >= 0 && data.viewerCount <= 1000000 &&
         (!('peakViewerCount' in data) || (data.peakViewerCount is number && data.peakViewerCount >= 0 && data.peakViewerCount <= 1000000)) &&
         (!('totalGiftsCoins' in data) || (data.totalGiftsCoins is number && data.totalGiftsCoins >= 0 && data.totalGiftsCoins <= 100000000)) &&
@@ -2680,15 +2688,9 @@ service cloud.firestore {
   data.lastSeenMs is number && data.lastSeenMs >= data.joinedAtMs &&
   data.updatedAt is timestamp;
   }
-      allow get: if isValidId(broadcastId) && (
-        resource == null ||
-        existing().status in ['live', 'ended'] ||
-        (isSignedIn() && existing().artistId == request.auth.uid) ||
-        isAdmin()
+      allow get, list: if isValidId(broadcastId) && (
+        resource == null || canReadBroadcastParent(broadcastId)
       );
-      allow list: if existing().status in ['live', 'ended'] ||
-        (isSignedIn() && existing().artistId == request.auth.uid) ||
-        isSuperAdminEmail();
 
       allow create, update: if isAuthenticatedAccount() && isValidId(broadcastId) && isValidLiveBroadcast(incoming()) &&
         incoming().updatedAt == request.time && (
@@ -2729,6 +2731,43 @@ service cloud.firestore {
         isAdmin() ||
         (isAuthenticatedAccount() && existing().artistId == request.auth.uid)
       );
+
+      // Subcollection: Private Live Room Invitations
+      match /invites/{inviteeUid} {
+        allow get, list: if isSignedIn() && (
+          isBroadcastArtist(broadcastId) ||
+          (isOwner(inviteeUid) && existing().inviteeUid == request.auth.uid)
+        );
+
+        allow create: if isAuthenticatedAccount() &&
+          isBroadcastArtist(broadcastId) &&
+          isValidId(inviteeUid) &&
+          incoming().keys().hasAll(['id', 'broadcastId', 'hostUid', 'inviteeUid', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['id', 'broadcastId', 'hostUid', 'inviteeUid', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().id == inviteeUid &&
+          incoming().broadcastId == broadcastId &&
+          incoming().hostUid == request.auth.uid &&
+          incoming().inviteeUid == inviteeUid &&
+          incoming().status == 'pending' &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.visibility == 'private';
+
+        allow update: if isAuthenticatedAccount() &&
+          incoming().id == existing().id &&
+          incoming().broadcastId == existing().broadcastId &&
+          incoming().hostUid == existing().hostUid &&
+          incoming().inviteeUid == existing().inviteeUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+          (
+            (isOwner(inviteeUid) && existing().status == 'pending' && incoming().status in ['accepted', 'declined']) ||
+            (isBroadcastArtist(broadcastId) && incoming().status == 'revoked')
+          );
+
+        allow delete: if false;
+      }
 
       // Subcollection: One live tap record per authenticated viewer
       match /tapEvents/{tapId} {
