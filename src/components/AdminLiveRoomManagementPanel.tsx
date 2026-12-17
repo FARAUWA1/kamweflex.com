@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Activity, Eye, Flag, Lock, RefreshCw, Shield, Users, Video, X } from 'lucide-react';
 import { getFirebaseAuthHeaders } from '../firebase';
 import { resolveApiUrl } from '../utils/apiUrl';
@@ -57,6 +57,23 @@ export const AdminLiveRoomManagementPanel: React.FC = () => {
   const [detailLoading, setDetailLoading] = useState(false);
   const [working, setWorking] = useState('');
   const [error, setError] = useState('');
+  const [videoStatus, setVideoStatus] = useState('');
+  const videoContainerRef = useRef<HTMLDivElement | null>(null);
+  const liveKitRoomRef = useRef<any>(null);
+
+  const stopInspectionVideo = useCallback(async () => {
+    const room = liveKitRoomRef.current;
+    liveKitRoomRef.current = null;
+    if (room) await room.disconnect().catch(() => {});
+    if (videoContainerRef.current) videoContainerRef.current.replaceChildren();
+    setVideoStatus('');
+  }, []);
+
+  useEffect(() => () => {
+    const room = liveKitRoomRef.current;
+    liveKitRoomRef.current = null;
+    if (room) void room.disconnect().catch(() => {});
+  }, []);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -78,15 +95,56 @@ export const AdminLiveRoomManagementPanel: React.FC = () => {
   const inspect = useCallback(async (roomId: string) => {
     setDetailLoading(true);
     setError('');
+    await stopInspectionVideo();
     try {
       const result = await adminLiveRequest<AdminLiveRoomDetail>(`/api/admin/live/rooms/${encodeURIComponent(roomId)}`);
       setSelected(result);
+      setVideoStatus('Requesting a read-only inspection connection…');
+      try {
+        const access = await adminLiveRequest<{ enabled: boolean; token?: string; url?: string; canPublish?: boolean }>(
+          '/api/livekit/token',
+          {
+            method: 'POST',
+            body: JSON.stringify({ broadcastId: roomId, participantName: 'Kamweflex Admin Inspector', intent: 'admin_inspect' }),
+          }
+        );
+        if (!access.enabled || !access.token || !access.url) {
+          setVideoStatus('LiveKit is not configured. Room records and moderation controls are available, but video preview is unavailable.');
+        } else if (access.canPublish !== false) {
+          throw new Error('The inspection connection was not read-only. Connection refused.');
+        } else {
+          const { Room, RoomEvent } = await import('livekit-client');
+          const room = new Room({ adaptiveStream: true, dynacast: true });
+          const attachTrack = (track: any) => {
+            const elements = track.attach();
+            const list = Array.isArray(elements) ? elements : [elements];
+            list.forEach((element: HTMLElement) => {
+              element.className = 'w-full max-h-[420px] rounded-xl object-contain bg-black';
+              videoContainerRef.current?.appendChild(element);
+            });
+          };
+          room.on(RoomEvent.TrackSubscribed, (track: any) => attachTrack(track));
+          room.on(RoomEvent.TrackUnsubscribed, (track: any) => {
+            track.detach().forEach((element: HTMLElement) => element.remove());
+          });
+          await room.connect(access.url, access.token);
+          liveKitRoomRef.current = room;
+          room.remoteParticipants.forEach((participant: any) => {
+            participant.trackPublications.forEach((publication: any) => {
+              if (publication.track) attachTrack(publication.track);
+            });
+          });
+          setVideoStatus('Connected in read-only admin inspection mode.');
+        }
+      } catch (videoError) {
+        setVideoStatus(videoError instanceof Error ? videoError.message : 'Video inspection connection is unavailable.');
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not inspect this Live Room.');
     } finally {
       setDetailLoading(false);
     }
-  }, []);
+  }, [stopInspectionVideo]);
 
   const moderate = useCallback(async (action: 'mute' | 'unmute' | 'block' | 'unblock' | 'end', targetUid = '') => {
     if (!selected) return;
@@ -168,7 +226,16 @@ export const AdminLiveRoomManagementPanel: React.FC = () => {
               <h4 className="font-extrabold text-sm mt-1 truncate">{selected.room.title}</h4>
               <p className="text-[11px] text-zinc-500">{selected.room.artistName} · {selected.room.visibility} room · {selected.room.viewerCount} reported viewers</p>
             </div>
-            <button type="button" onClick={() => setSelected(null)} aria-label="Close inspection" className="p-2 rounded-lg bg-zinc-100 dark:bg-zinc-800"><X className="w-4 h-4" /></button>
+            <button type="button" onClick={() => { setSelected(null); void stopInspectionVideo(); }} aria-label="Close inspection" className="p-2 rounded-lg bg-zinc-100 dark:bg-zinc-800"><X className="w-4 h-4" /></button>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <h5 className="text-xs font-extrabold">Live video inspection</h5>
+              <span className="text-[10px] text-zinc-500">Read-only · audited</span>
+            </div>
+            <div ref={videoContainerRef} className="min-h-24 rounded-xl bg-black flex flex-col gap-2 overflow-hidden" />
+            {videoStatus && <p className="text-[10px] text-zinc-500">{videoStatus}</p>}
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
