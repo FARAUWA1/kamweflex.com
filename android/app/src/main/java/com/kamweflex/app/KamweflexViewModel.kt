@@ -607,11 +607,13 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         description: String,
         mode: String,
         cameraFacing: String = "front",
+        isPrivate: Boolean = false,
+        inviteeUids: List<String> = emptyList(),
         onDone: (Boolean, String?) -> Unit
     ) {
         viewModelScope.launch {
             try {
-                val res = repository.startNativeLiveBroadcast(title, category, description, mode, cameraFacing)
+                val res = repository.startNativeLiveBroadcast(title, category, description, mode, cameraFacing, isPrivate, inviteeUids)
                 if (res.isSuccess) {
                     val session = res.getOrNull()
                     if (session == null) {
