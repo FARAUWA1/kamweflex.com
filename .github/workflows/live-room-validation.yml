@@ -31,6 +31,11 @@ on:
       - feat/kamweflex-live-room-integrated-release
     paths:
       - 'src/components/LiveBroadcastView.tsx'
+      - 'src/components/AdminLiveRoomManagementPanel.tsx'
+      - 'src/components/AdminDashboard.tsx'
+      - 'src/context/PlatformContext.tsx'
+      - 'src/server/liveSyncRoutes.ts'
+      - 'src/worker/index.ts'
       - 'src/components/LiveGiftVisuals.tsx'
       - 'src/utils/liveBroadcastFilter.ts'
       - 'src/utils/liveCameraConstraints.ts'
