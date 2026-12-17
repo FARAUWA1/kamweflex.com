@@ -14411,6 +14411,19 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           activeChallengeId: chId,
           updatedAt: serverTimestamp(),
         }).catch(() => {});
+        // Ask the authenticated Worker to notify registered Android devices once.
+        void (async () => {
+          try {
+            const authHeaders = await getFirebaseAuthHeaders();
+            await fetch(resolveApiUrl('/api/live-battle/notify-start'), {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', ...authHeaders },
+              body: JSON.stringify({ broadcastId: bcast.id, challengeId: chId }),
+            });
+          } catch {
+            // Push delivery is best-effort; creating the live battle must still succeed.
+          }
+        })();
         pushToast(`🔥 Challenge started: "${input.title}"!`, 'success');
         return true;
       } catch {
