@@ -2627,6 +2627,10 @@ class KamweflexRepository(
                         contestantUids = uids,
                         contestantNames = names,
                         contestantVotes = rawVotes,
+                        contestantLikes = (d.get("contestantLikes") as? Map<*, *>)?.mapNotNull { (key, value) ->
+                            val uid = key?.toString() ?: return@mapNotNull null
+                            uid to ((value as? Number)?.toInt() ?: 0)
+                        }?.toMap() ?: emptyMap(),
                         winnerUid = d.getString("winnerUid") ?: "",
                         winnerName = d.getString("winnerName") ?: "",
                         winnerUids = (d.get("winnerUids") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList(),
@@ -2981,6 +2985,10 @@ class KamweflexRepository(
                     contestantUids = uids,
                     contestantNames = names,
                     contestantVotes = rawVotes,
+                        contestantLikes = (d.get("contestantLikes") as? Map<*, *>)?.mapNotNull { (key, value) ->
+                            val uid = key?.toString() ?: return@mapNotNull null
+                            uid to ((value as? Number)?.toInt() ?: 0)
+                        }?.toMap() ?: emptyMap(),
                     winnerUid = d.getString("winnerUid") ?: "",
                     winnerName = d.getString("winnerName") ?: "",
                     winnerUids = (d.get("winnerUids") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList(),
