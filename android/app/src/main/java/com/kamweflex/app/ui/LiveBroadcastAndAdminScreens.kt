@@ -266,6 +266,10 @@ fun LiveTvScreen(
     var goLiveFacing by remember { mutableStateOf("front") }
     var goLiveSubmitting by remember { mutableStateOf(false) }
     var goLiveCategoryExpanded by remember { mutableStateOf(false) }
+    var goLivePrivate by remember { mutableStateOf(false) }
+    var privateInviteCandidates by remember { mutableStateOf<List<UserPublicProfile>>(emptyList()) }
+    var privateInviteCandidatesLoading by remember { mutableStateOf(false) }
+    val selectedPrivateInviteUids = remember { mutableStateListOf<String>() }
     val goLiveCategories = remember { listOf("Music Showcase", "Acoustic", "DJ Set", "Freestyle", "Behind the Scenes", "Chat & Q&A") }
 
     // Challenge builder state
@@ -3729,6 +3733,70 @@ fun LiveTvScreen(
                             }
                         }
                     }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Private Live Room", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text("Only people you invite can enter.", color = palette.textMuted, fontSize = 10.sp)
+                        }
+                        Switch(
+                            checked = goLivePrivate,
+                            enabled = !goLiveSubmitting,
+                            onCheckedChange = { enabled ->
+                                goLivePrivate = enabled
+                                if (enabled && privateInviteCandidates.isEmpty() && !privateInviteCandidatesLoading) {
+                                    privateInviteCandidatesLoading = true
+                                    scope.launch {
+                                        privateInviteCandidates = vm.fetchFollowedProfilesForPrivateLive()
+                                        privateInviteCandidatesLoading = false
+                                    }
+                                }
+                                if (!enabled) selectedPrivateInviteUids.clear()
+                            }
+                        )
+                    }
+                    if (goLivePrivate) {
+                        Text("Invite people you follow", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        when {
+                            privateInviteCandidatesLoading -> CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                color = palette.primaryAccent,
+                                strokeWidth = 2.dp
+                            )
+                            privateInviteCandidates.isEmpty() -> Text(
+                                "No eligible followed accounts were found. Follow users first, then reopen this option.",
+                                color = palette.textMuted,
+                                fontSize = 11.sp
+                            )
+                            else -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                privateInviteCandidates.forEach { candidate ->
+                                    val selected = candidate.uid in selectedPrivateInviteUids
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(9.dp))
+                                            .background(if (selected) palette.primaryAccent.copy(alpha = 0.14f) else palette.surfaceElevated)
+                                            .clickable(enabled = !goLiveSubmitting) {
+                                                if (selected) selectedPrivateInviteUids.remove(candidate.uid)
+                                                else if (selectedPrivateInviteUids.size < 30) selectedPrivateInviteUids.add(candidate.uid)
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(candidate.effectiveName, color = palette.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                            Text(candidate.role.replaceFirstChar { it.uppercase() }, color = palette.textMuted, fontSize = 10.sp)
+                                        }
+                                        if (selected) Icon(Icons.Default.CheckCircle, contentDescription = "Selected", tint = palette.primaryAccent)
+                                    }
+                                }
+                            }
+                        }
+                        Text("${selectedPrivateInviteUids.size}/30 invited", color = palette.textMuted, fontSize = 10.sp)
+                    }
                     OutlinedTextField(
                         value = goLiveDesc,
                         onValueChange = { goLiveDesc = it },
@@ -3782,7 +3850,7 @@ fun LiveTvScreen(
                         }
                         Spacer(Modifier.width(8.dp))
                         Button(
-                            enabled = !goLiveSubmitting,
+                            enabled = !goLiveSubmitting && (!goLivePrivate || selectedPrivateInviteUids.isNotEmpty()),
                             onClick = {
                                 if (goLiveMode == "video" && !mediaPermissions.hasCamera) {
                                     mediaPermissions.requestPermissions()
@@ -3794,7 +3862,15 @@ fun LiveTvScreen(
                                 scope.launch {
                                     // Give CameraX preview a brief window to unbind before LiveKit/WebRTC claims Camera2
                                     delay(180L)
-                                    vm.startNativeLiveBroadcast(goLiveTitle, goLiveCategory, goLiveDesc, goLiveMode, goLiveFacing) { ok, _ ->
+                                    vm.startNativeLiveBroadcast(
+                                        goLiveTitle,
+                                        goLiveCategory,
+                                        goLiveDesc,
+                                        goLiveMode,
+                                        goLiveFacing,
+                                        goLivePrivate,
+                                        selectedPrivateInviteUids.toList()
+                                    ) { ok, _ ->
                                         goLiveSubmitting = false
                                         if (ok) {
                                             showGoLiveModal = false
@@ -3806,7 +3882,12 @@ fun LiveTvScreen(
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = palette.danger, contentColor = Color.White)
                         ) {
-                            Text(if (goLiveSubmitting) "Starting..." else "Go Live Now", fontWeight = FontWeight.ExtraBold)
+                            Text(
+                                if (goLiveSubmitting) "Starting..."
+                                else if (goLivePrivate) "Start Private Live"
+                                else "Go Live Now",
+                                fontWeight = FontWeight.ExtraBold
+                            )
                         }
                     }
 
