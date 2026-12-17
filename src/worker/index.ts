@@ -1603,10 +1603,14 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
         isAdminUser
           ? Promise.resolve(null)
           : firestoreRequest(`${base}/admins/${encodeURIComponent(caller.uid)}`, fsToken).catch(() => null),
+        // Private-room membership is checked server-side before any LiveKit token is issued.
       ]);
-      const bFields = readFirestoreDocFields(bcastDoc?.fields);
+      if (!bcastDoc?.fields || !userDoc?.fields) {
+        return json({ ok: false, code: "BROADCAST_NOT_FOUND", error: "Live broadcast or account could not be verified." }, 404);
+      }
+      const bFields = readFirestoreDocFields(bcastDoc.fields);
       const gFields = readFirestoreDocFields(guestDoc?.fields);
-      const uFields = readFirestoreDocFields(userDoc?.fields);
+      const uFields = readFirestoreDocFields(userDoc.fields);
       const blockedIds = Array.isArray(bFields.blockedUserIds) ? bFields.blockedUserIds.map(String) : [];
       if (blockedIds.includes(caller.uid)) {
         return json({ ok: false, code: "BLOCKED_FROM_BROADCAST", error: "You are blocked from this live broadcast." }, 403);
@@ -1622,6 +1626,17 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
         isAdminUser = true;
       }
       isHost = String(bFields.artistId || "") === caller.uid;
+      const isPrivateRoom = String(bFields.visibility || "public").toLowerCase() === "private";
+      if (isPrivateRoom && !isHost) {
+        const inviteDoc = await firestoreRequest(
+          `${base}/liveBroadcasts/${encodeURIComponent(broadcastId)}/invites/${encodeURIComponent(caller.uid)}`,
+          fsToken
+        ).catch(() => null);
+        const inviteFields = readFirestoreDocFields(inviteDoc?.fields);
+        if (String(inviteFields.status || "").toLowerCase() !== "accepted") {
+          return json({ ok: false, code: "PRIVATE_ROOM_INVITE_REQUIRED", error: "Only the host and accepted invitees can enter this private live room." }, 403);
+        }
+      }
       isOnStageGuest = String(gFields.status || "").toLowerCase() === "on_stage";
       if (!displayName) {
         displayName = String(uFields.stageName || uFields.displayName || caller.email.split("@")[0] || "Kamweflex User").trim().slice(0, 100);
