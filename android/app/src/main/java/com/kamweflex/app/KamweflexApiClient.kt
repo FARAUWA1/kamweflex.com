@@ -5,7 +5,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.CancellationException
 import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
@@ -77,7 +77,7 @@ class KamweflexApiClient(
     private suspend fun getFirebaseIdToken(): String? {
         return try {
             val user = KamweflexFirebase.auth.currentUser ?: return null
-            withTimeout(12_000L) { user.getIdToken(false).await().token }
+            withTimeoutOrNull(12_000L) { user.getIdToken(false).await().token }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
