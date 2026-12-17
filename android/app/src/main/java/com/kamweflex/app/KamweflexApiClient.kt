@@ -5,6 +5,8 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.CancellationException
 import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -65,6 +67,7 @@ class KamweflexApiClient(
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(18, TimeUnit.SECONDS)
         .writeTimeout(18, TimeUnit.SECONDS)
+        .callTimeout(35, TimeUnit.SECONDS)
         .build()
 ) {
     private val baseUrl: String
@@ -74,28 +77,40 @@ class KamweflexApiClient(
     private suspend fun getFirebaseIdToken(): String? {
         return try {
             val user = KamweflexFirebase.auth.currentUser ?: return null
-            user.getIdToken(false).await().token
-        } catch (_: Throwable) {
+            withTimeout(12_000L) { user.getIdToken(false).await().token }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
             null
         }
     }
 
     private suspend fun authorizedJsonPost(path: String, body: JSONObject): JSONObject? {
         return withContext(Dispatchers.IO) {
-            val token = getFirebaseIdToken()
-            val reqBuilder = Request.Builder()
-                .url("$baseUrl$path")
-                .post(body.toString().toRequestBody(jsonMedia))
-            if (!token.isNullOrBlank()) {
-                reqBuilder.header("Authorization", "Bearer $token")
-            }
             try {
+                val token = getFirebaseIdToken()
+                val reqBuilder = Request.Builder()
+                    .url("$baseUrl$path")
+                    .post(body.toString().toRequestBody(jsonMedia))
+                if (!token.isNullOrBlank()) {
+                    reqBuilder.header("Authorization", "Bearer $token")
+                }
                 http.newCall(reqBuilder.build()).execute().use { resp ->
                     val raw = resp.body?.string().orEmpty()
-                    if (raw.isEmpty()) JSONObject().put("ok", resp.isSuccessful)
-                    else JSONObject(raw)
+                    val payload = if (raw.isEmpty()) JSONObject() else runCatching { JSONObject(raw) }.getOrElse { JSONObject() }
+                    if (!resp.isSuccessful) {
+                        payload.put("ok", false)
+                        if (payload.optString("error").isBlank()) {
+                            payload.put("error", "Payment service returned HTTP " + resp.code + ". Please try again.")
+                        }
+                    } else if (raw.isEmpty()) {
+                        payload.put("ok", true)
+                    }
+                    payload
                 }
-            } catch (_: Throwable) {
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
                 null
             }
         }
@@ -103,19 +118,32 @@ class KamweflexApiClient(
 
     private suspend fun authorizedJsonGet(path: String): JSONObject? {
         return withContext(Dispatchers.IO) {
-            val token = getFirebaseIdToken()
-            val reqBuilder = Request.Builder()
-                .url("$baseUrl$path")
-                .get()
-            if (!token.isNullOrBlank()) {
-                reqBuilder.header("Authorization", "Bearer $token")
-            }
             try {
+                val token = getFirebaseIdToken()
+                val reqBuilder = Request.Builder()
+                    .url("$baseUrl$path")
+                    .get()
+                if (!token.isNullOrBlank()) {
+                    reqBuilder.header("Authorization", "Bearer $token")
+                }
                 http.newCall(reqBuilder.build()).execute().use { resp ->
                     val raw = resp.body?.string().orEmpty()
-                    if (raw.isEmpty()) null else JSONObject(raw)
+                    if (raw.isEmpty()) {
+                        if (resp.isSuccessful) JSONObject().put("ok", true) else JSONObject().put("ok", false)
+                    } else {
+                        val payload = runCatching { JSONObject(raw) }.getOrElse { JSONObject() }
+                        if (!resp.isSuccessful) {
+                            payload.put("ok", false)
+                            if (payload.optString("error").isBlank()) {
+                                payload.put("error", "Payment service returned HTTP " + resp.code + ". Please try again.")
+                            }
+                        }
+                        payload
+                    }
                 }
-            } catch (_: Throwable) {
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
                 null
             }
         }
