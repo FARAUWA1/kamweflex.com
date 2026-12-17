@@ -26,6 +26,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -36,6 +38,8 @@ class KamweflexRepository(
     private val apiClient: KamweflexApiClient
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val liveBattleTopicSyncMutex = Mutex()
+    private val subscribedLiveBattleTopics = mutableSetOf<String>()
     private val db get() = KamweflexFirebase.db
     private val auth get() = KamweflexFirebase.auth
     private val storage get() = KamweflexFirebase.storage
@@ -181,6 +185,7 @@ class KamweflexRepository(
     private val authStateListener = FirebaseAuthStateListenerAdapter { user ->
         _currentUser.value = user
         if (user == null) {
+            syncLiveBattleTopics(emptySet())
             unbindUserListeners()
             _currentProfile.value = null
             _privateInfo.value = null
@@ -1162,6 +1167,7 @@ class KamweflexRepository(
                 _followedArtistIds.value = snap.documents.mapNotNull {
                     it.getString("followingId") ?: it.getString("artistId")
                 }.toSet()
+                syncLiveBattleTopics(_followedArtistIds.value)
             }
 
         userRegistrations += db.collection("userNotifications")
@@ -1946,6 +1952,28 @@ class KamweflexRepository(
             true
         } catch (_: Throwable) {
             false
+        }
+    }
+
+    private fun syncLiveBattleTopics(followedIds: Set<String>) {
+        scope.launch {
+            liveBattleTopicSyncMutex.withLock {
+                val wanted = followedIds
+                    .filter { it.isNotBlank() && it.matches(Regex("[a-zA-Z0-9_-]{1,128}")) }
+                    .map { "live_battle_$it" }
+                    .toSet()
+                val messaging = FirebaseMessaging.getInstance()
+                (subscribedLiveBattleTopics - wanted).toList().forEach { topic ->
+                    runCatching { messaging.unsubscribeFromTopic(topic).await() }
+                    subscribedLiveBattleTopics.remove(topic)
+                }
+                (wanted - subscribedLiveBattleTopics).forEach { topic ->
+                    runCatching {
+                        messaging.subscribeToTopic(topic).await()
+                        subscribedLiveBattleTopics.add(topic)
+                    }
+                }
+            }
         }
     }
 
