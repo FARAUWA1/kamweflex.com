@@ -6,6 +6,7 @@ on:
       - fix/android-deposit-cross-device-current
       - fix/live-room-chat-minimize-timer-camera
       - fix/live-room-taps-public-stats-comments
+      - fix/integrated-live-private-access-admin-monitoring
     paths:
       - "android/**"
       - ".github/workflows/build-pr-apk-artifact.yml"
