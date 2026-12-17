@@ -5,6 +5,7 @@ on:
     branches:
       - fix/android-deposit-cross-device-current
       - fix/live-room-chat-minimize-timer-camera
+      - fix/live-room-taps-public-stats-comments
     paths:
       - "android/**"
       - ".github/workflows/build-pr-apk-artifact.yml"
@@ -56,7 +57,7 @@ jobs:
       - name: Build and sign APK with the established release key
         working-directory: android
         env:
-          KAMWEFLEX_BUILD_VERSION_CODE: "333"
+          KAMWEFLEX_BUILD_VERSION_CODE: "334"
           KAMWEFLEX_API_BASE_URL: https://kamweflex-backend.kamweflex.workers.dev
           KAMWEFLEX_MEDIA_BASE_URL: https://kamweflex-bf4ae.web.app
         run: |
@@ -76,15 +77,15 @@ jobs:
             --ks-pass "pass:kamweflex-fallback-store" \
             --ks-key-alias "kamweflex-fallback" \
             --key-pass "pass:kamweflex-fallback-store" \
-            --out ../dist/Kamweflex-Android-v2.5.6-build-333.apk \
+            --out ../dist/Kamweflex-Android-v2.5.6-build-334.apk \
             /tmp/kamweflex-aligned.apk
-          "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner" verify --verbose ../dist/Kamweflex-Android-v2.5.6-build-333.apk
-          sha256sum ../dist/Kamweflex-Android-v2.5.6-build-333.apk | tee ../dist/SHA256SUMS.txt
+          "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner" verify --verbose ../dist/Kamweflex-Android-v2.5.6-build-334.apk
+          sha256sum ../dist/Kamweflex-Android-v2.5.6-build-334.apk | tee ../dist/SHA256SUMS.txt
 
       - name: Upload installable APK as a ZIP-downloadable workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: kamweflex-live-room-fixes-android-apk-build-333
+          name: kamweflex-live-room-fixes-android-apk-build-334
           path: dist/
           if-no-files-found: error
           retention-days: 30
