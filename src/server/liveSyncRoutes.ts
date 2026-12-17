@@ -2379,6 +2379,7 @@ export function registerLiveSyncRoutes(
         ...(payload.category ? { category: String(payload.category).slice(0, 40) } : { category: 'Music Showcase' }),
         ...(payload.description ? { description: String(payload.description).slice(0, 500) } : {}),
         status: 'live',
+        visibility: String(payload.visibility || 'public').toLowerCase() === 'private' ? 'private' : 'public',
         viewerCount: getActiveBroadcastViewerCount(broadcastId),
         peakViewerCount: Number(payload.peakViewerCount || 0),
         totalGiftsCoins: Number(payload.totalGiftsCoins || 0),
