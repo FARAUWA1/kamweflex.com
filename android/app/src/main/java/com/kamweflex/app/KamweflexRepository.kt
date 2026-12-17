@@ -2767,6 +2767,39 @@ class KamweflexRepository(
         }
     }
 
+    suspend fun respondToPrivateLiveInvitation(broadcastId: String, accept: Boolean): Result<LiveBroadcastSession?> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in to respond to this invitation."))
+        if (broadcastId.isBlank()) return Result.failure(IllegalArgumentException("Invitation is invalid."))
+        return try {
+            val broadcastRef = db.collection("liveBroadcasts").document(broadcastId)
+            val inviteRef = broadcastRef.collection("invites").document(user.uid)
+            val invite = inviteRef.get().await()
+            if (!invite.exists() || invite.getString("inviteeUid") != user.uid || invite.getString("status") != "pending") {
+                throw IllegalStateException("This invitation is no longer available.")
+            }
+            inviteRef.update(
+                mapOf(
+                    "status" to if (accept) "accepted" else "declined",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            if (!accept) {
+                Result.success(null)
+            } else {
+                val broadcastDoc = broadcastRef.get().await()
+                val session = parseLiveBroadcast(broadcastDoc)
+                    ?: throw IllegalStateException("This private Live Room has ended or is unavailable.")
+                if (session.visibility != "private" || session.status != "live") {
+                    throw IllegalStateException("This private Live Room is no longer live.")
+                }
+                _liveBroadcasts.value = listOf(session) + _liveBroadcasts.value.filterNot { it.id == session.id }
+                Result.success(session)
+            }
+        } catch (error: Throwable) {
+            Result.failure(error)
+        }
+    }
+
     suspend fun startNativeLiveBroadcast(
         title: String,
         category: String,
