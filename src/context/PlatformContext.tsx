@@ -12917,6 +12917,8 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       title: string;
       category?: LiveBroadcastCategory;
       description?: string;
+      visibility?: 'public' | 'private';
+      inviteeUids?: string[];
       roomId?: string;
       videoDeviceId?: string;
       audioDeviceId?: string;
@@ -13004,6 +13006,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             clientId,
             artistName,
             artistAvatarUrl,
+            visibility: input.visibility === 'private' ? 'private' : 'public',
             hasVideo: stream.getVideoTracks().length > 0,
             hasAudio: stream.getAudioTracks().length > 0,
           }),
@@ -13015,6 +13018,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
         const session: LiveBroadcastSession = {
           ...(data.broadcast as LiveBroadcastSession),
+          visibility: input.visibility === 'private' ? 'private' : 'public',
           cameraFacing: desiredFacing === 'environment' ? 'back' : 'front',
           maxStageGuests: 1000,
         };
@@ -13057,6 +13061,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             title: session.title,
             category: session.category || 'Music Showcase',
             ...(session.description ? { description: session.description } : {}),
+            visibility: input.visibility === 'private' ? 'private' : 'public',
             status: 'live',
             viewerCount: Number(session.viewerCount || 0),
             peakViewerCount: Number(session.peakViewerCount || 0),
@@ -13075,8 +13080,26 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             hasAudio: session.hasAudio !== false,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
+          }).then(async () => {
+            if (input.visibility === 'private') {
+              const inviteeUids = Array.from(new Set((input.inviteeUids || [])
+                .map((uid) => String(uid || '').trim())
+                .filter((uid) => /^[a-zA-Z0-9_-]{1,128}$/.test(uid) && uid !== session.artistId)))
+                .slice(0, 30);
+              await Promise.all(inviteeUids.map((inviteeUid) =>
+                setDoc(doc(db, 'liveBroadcasts', session.id, 'invites', inviteeUid), {
+                  id: inviteeUid,
+                  broadcastId: session.id,
+                  hostUid: session.artistId,
+                  inviteeUid,
+                  status: 'pending',
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                })
+              ));
+            }
           }).catch((fsErr) => {
-            console.warn('Firestore liveBroadcasts create warning:', fsErr);
+            console.warn('Firestore liveBroadcasts create/invite warning:', fsErr);
           });
         }
 
