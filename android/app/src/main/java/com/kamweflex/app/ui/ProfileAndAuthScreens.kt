@@ -936,11 +936,14 @@ fun WalletModal(
                                                 }
                                                 OutlinedButton(
                                                     onClick = {
-                                                        val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                                        clipboard?.setPrimaryClip(ClipData.newPlainText("Kamweflex Paystack checkout", activeCheckoutUrl))
+                                                        val copied = runCatching {
+                                                            val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                                                ?: error("Clipboard unavailable")
+                                                            clipboard.setPrimaryClip(ClipData.newPlainText("Kamweflex Paystack checkout", activeCheckoutUrl))
+                                                        }.isSuccess
                                                         vm.pushToast(
-                                                            if (clipboard != null) "Secure payment link copied. Open it in your browser to continue." else "Could not access clipboard. Please reopen checkout.",
-                                                            if (clipboard != null) ToastTone.SUCCESS else ToastTone.WARNING
+                                                            if (copied) "Secure payment link copied. Open it in your browser to continue." else "Could not access clipboard. Please reopen checkout.",
+                                                            if (copied) ToastTone.SUCCESS else ToastTone.WARNING
                                                         )
                                                     },
                                                     shape = RoundedCornerShape(50),
