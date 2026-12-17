@@ -24,6 +24,15 @@ service cloud.firestore {
       return resource.data;
     }
 
+    // Shared exact timestamp invariants; these do not grant access by themselves.
+    function hasServerUpdatedAt() {
+      return hasServerUpdatedAt();
+    }
+
+    function hasUnchangedCreatedAt() {
+      return hasUnchangedCreatedAt();
+    }
+
     function asFloat(n) {
       return n is int ? float(n) : n;
     }
@@ -969,7 +978,7 @@ service cloud.firestore {
         incoming().uid == adminId && incoming().createdAt == request.time;
       allow update: if isSuperAdminEmail() && isValidId(adminId) && isValidAdminRecord(incoming()) &&
         incoming().uid == existing().uid &&
-        (incoming().createdAt == existing().createdAt || incoming().createdAt == request.time);
+        (hasUnchangedCreatedAt() || incoming().createdAt == request.time);
       allow delete: if isSuperAdminEmail() && isValidId(adminId);
     }
 
@@ -1027,7 +1036,7 @@ service cloud.firestore {
           resource == null &&
           incoming().uid == userId &&
           incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time && (
+          hasServerUpdatedAt() && (
             isAdmin() || (
               isOwner(userId) &&
               incoming().role in ['listener', 'artist'] &&
@@ -1044,12 +1053,12 @@ service cloud.firestore {
         ) || (
           resource != null &&
           incoming().uid == existing().uid &&
-          (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) && (
+          (!('createdAt' in existing()) || hasUnchangedCreatedAt()) && (
             (
               isSuperAdminEmail() &&
               incoming().diff(existing()).affectedKeys().hasOnly(['role', 'adminAclUids', 'assignedAdminScopes', 'updatedAt'])
             ) || (
-              incoming().updatedAt == request.time && (
+              hasServerUpdatedAt() && (
                 isSuperAdminEmail() ||
                 (
                   isAdmin() &&
@@ -1177,7 +1186,7 @@ service cloud.firestore {
           docId == 'info' &&
           isValidUserPrivateInfo(incoming()) &&
           incoming().uid == userId &&
-          incoming().updatedAt == request.time &&
+          hasServerUpdatedAt() &&
           existsAfter(/databases/$(database)/documents/users/$(userId)) && (
             isAdmin() || isOwner(userId)
           );
@@ -1185,7 +1194,7 @@ service cloud.firestore {
         allow update: if isAuthenticatedAccount() && isValidId(userId) && isValidId(docId) &&
           isValidUserPrivateInfo(incoming()) &&
           incoming().uid == existing().uid &&
-          incoming().updatedAt == request.time && (
+          hasServerUpdatedAt() && (
             isAdmin() || (
               isOwner(userId) &&
               exists(/databases/$(database)/documents/users/$(userId)) &&
@@ -1233,7 +1242,7 @@ service cloud.firestore {
           incoming().id == playlistId &&
           incoming().uid == userId &&
           incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time &&
+          hasServerUpdatedAt() &&
           exists(/databases/$(database)/documents/users/$(userId)) &&
           get(/databases/$(database)/documents/users/$(userId)).data.status == 'active';
 
@@ -1242,8 +1251,8 @@ service cloud.firestore {
           isValidUserPlaylist(incoming()) &&
           incoming().id == existing().id &&
           incoming().uid == existing().uid &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time &&
+          hasUnchangedCreatedAt() &&
+          hasServerUpdatedAt() &&
           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'coverUrl', 'isPublic', 'trackIds', 'updatedAt']);
 
         allow delete: if isAuthenticatedAccount() && isValidId(userId) && isValidId(playlistId) && (isOwner(userId) || isAdmin());
@@ -1259,7 +1268,7 @@ service cloud.firestore {
           isValidStreamCharge(incoming()) &&
           incoming().uid == userId &&
           incoming().trackId == trackId &&
-          incoming().updatedAt == request.time;
+          hasServerUpdatedAt();
 
         allow update: if isAuthenticatedAccount() && isValidId(userId) && isValidId(trackId) &&
           isOwner(userId) &&
@@ -1268,7 +1277,7 @@ service cloud.firestore {
           incoming().trackId == existing().trackId &&
           asFloat(incoming().highestMilestonePaid) >= asFloat(existing().highestMilestonePaid) &&
           asFloat(incoming().totalCoinsPaid) >= asFloat(existing().totalCoinsPaid) &&
-          incoming().updatedAt == request.time &&
+          hasServerUpdatedAt() &&
           incoming().diff(existing()).affectedKeys().hasOnly(['highestMilestonePaid', 'totalCoinsPaid', 'updatedAt']);
 
         allow delete: if isAdmin() && isValidId(userId) && isValidId(trackId);
@@ -1284,7 +1293,7 @@ service cloud.firestore {
           isValidUserDevice(incoming()) &&
           incoming().uid == userId &&
           incoming().deviceId == deviceId &&
-          incoming().updatedAt == request.time;
+          hasServerUpdatedAt();
 
         allow delete: if isAuthenticatedAccount() && isValidId(userId) && isValidId(deviceId) && (isOwner(userId) || isAdmin());
       }
@@ -1299,7 +1308,7 @@ service cloud.firestore {
           isValidNotificationState(incoming()) &&
           incoming().userId == userId &&
           incoming().notifId == notifId &&
-          incoming().updatedAt == request.time;
+          hasServerUpdatedAt();
 
         allow delete: if isAuthenticatedAccount() && isValidId(userId) && isValidId(notifId) && (isOwner(userId) || isAdmin());
       }
@@ -1391,7 +1400,7 @@ service cloud.firestore {
           resource == null &&
           incoming().id == trackId &&
           incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time && (
+          hasServerUpdatedAt() && (
             isAdmin() || (
               incoming().uploaderId == request.auth.uid &&
               incoming().status in ['approved', 'pending'] &&
@@ -1409,13 +1418,13 @@ service cloud.firestore {
           resource != null &&
           incoming().id == existing().id &&
           incoming().uploaderId == existing().uploaderId &&
-          (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) && (
+          (!('createdAt' in existing()) || hasUnchangedCreatedAt()) && (
             (
               isSuperAdminEmail() &&
               incoming().diff(existing()).affectedKeys().hasOnly(['adminAclUids'])
             ) || (
               isAdmin() || (
-                incoming().updatedAt == request.time && (
+                hasServerUpdatedAt() && (
                   (
                     // Action 1: Uploader edits metadata or repairs permanent cloud media paths without altering status, streams, downloads, or coins
                     existing().uploaderId == request.auth.uid &&
@@ -1498,7 +1507,7 @@ service cloud.firestore {
           resource == null &&
           incoming().id == txId &&
           incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time && (
+          hasServerUpdatedAt() && (
             isAdmin() || (
               incoming().userId == request.auth.uid &&
               exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
@@ -1539,13 +1548,13 @@ service cloud.firestore {
           resource != null &&
           incoming().id == existing().id &&
           incoming().userId == existing().userId &&
-          incoming().createdAt == existing().createdAt && (
+          hasUnchangedCreatedAt() && (
             (
               isSuperAdminEmail() &&
               incoming().diff(existing()).affectedKeys().hasOnly(['adminAclUids'])
             ) || (
               isAdmin() &&
-              incoming().updatedAt == request.time &&
+              hasServerUpdatedAt() &&
               (existing().status == 'pending' || isSuperAdminEmail()) &&
               incoming().diff(existing()).affectedKeys().hasOnly(['status', 'verifiedAccountName', 'rejectionReason', 'payoutTransferStatus', 'payoutTransferReference', 'payoutTransferMessage', 'updatedAt'])
             )
@@ -1564,7 +1573,7 @@ service cloud.firestore {
       allow create: if isAuthenticatedAccount() && isValidId(userId) && isValidSyncRoomPass(incoming()) &&
         incoming().userId == userId &&
         incoming().grantedAt == request.time &&
-        incoming().updatedAt == request.time &&
+        hasServerUpdatedAt() &&
         incoming().expiresAt > request.time &&
         incoming().expiresAt <= request.time + duration.value(168, 'h') && (
           isAdmin() || (
@@ -1585,7 +1594,7 @@ service cloud.firestore {
 
       allow update: if isAuthenticatedAccount() && isValidId(userId) && isValidSyncRoomPass(incoming()) &&
         incoming().userId == existing().userId &&
-        incoming().updatedAt == request.time && (
+        hasServerUpdatedAt() && (
           isAdmin() || (
             isOwner(userId) &&
             exists(/databases/$(database)/documents/users/$(userId)) &&
@@ -1662,14 +1671,14 @@ service cloud.firestore {
         incoming().id == roomId &&
         incoming().creatorId == request.auth.uid &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
+        hasServerUpdatedAt() &&
         (isAdmin() || hasValidSyncPass(request.auth.uid));
 
       allow update: if isAuthenticatedAccount() && isValidId(roomId) && isValidCustomSyncRoom(incoming()) &&
         incoming().id == existing().id &&
         incoming().creatorId == existing().creatorId &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time && (
+        hasUnchangedCreatedAt() &&
+        hasServerUpdatedAt() && (
           isAdmin() ||
           existing().creatorId == request.auth.uid || (
             hasValidSyncPass(request.auth.uid) &&
@@ -1698,7 +1707,7 @@ service cloud.firestore {
           isValidSyncRoomMember(incoming()) &&
           incoming().uid == memberId &&
           incoming().joinedAt == request.time &&
-          incoming().updatedAt == request.time &&
+          hasServerUpdatedAt() &&
           exists(/databases/$(database)/documents/syncRooms/$(roomId)) && (
             isAdmin() || (
               isOwner(memberId) &&
@@ -1711,7 +1720,7 @@ service cloud.firestore {
           isValidSyncRoomMember(incoming()) &&
           incoming().uid == existing().uid &&
           incoming().joinedAt == existing().joinedAt &&
-          incoming().updatedAt == request.time && (
+          hasServerUpdatedAt() && (
             isAdmin() ||
             (isSyncRoomCreator(roomId) && incoming().diff(existing()).affectedKeys().hasOnly(['kicked', 'updatedAt'])) ||
             (
@@ -1770,18 +1779,18 @@ service cloud.firestore {
         incoming().userId == request.auth.uid &&
         incoming().status == 'pending' &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
+        hasServerUpdatedAt() &&
         exists(/databases/$(database)/documents/users/$(request.auth.uid));
 
       allow update: if isAuthenticatedAccount() && isValidId(reqId) && isValidVerificationRequest(incoming()) &&
         incoming().id == existing().id &&
         incoming().userId == existing().userId &&
-        incoming().createdAt == existing().createdAt && (
+        hasUnchangedCreatedAt() && (
           (
             isSuperAdminEmail() &&
             incoming().diff(existing()).affectedKeys().hasOnly(['adminAclUids'])
           ) || (
-            incoming().updatedAt == request.time && (
+            hasServerUpdatedAt() && (
               isAdmin() || (
                 existing().userId == request.auth.uid &&
                 existing().status == 'rejected' &&
@@ -1806,7 +1815,7 @@ service cloud.firestore {
         incoming().status == 'pending' &&
         incoming().chargedCoins == 0 &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
+        hasServerUpdatedAt() &&
         exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
         exists(/databases/$(database)/documents/tracks/$(incoming().trackId)) &&
@@ -1816,14 +1825,14 @@ service cloud.firestore {
         incoming().id == existing().id &&
         incoming().trackId == existing().trackId &&
         incoming().artistId == existing().artistId &&
-        incoming().createdAt == existing().createdAt && (
+        hasUnchangedCreatedAt() && (
           (
             isSuperAdminEmail() &&
             incoming().diff(existing()).affectedKeys().hasOnly(['adminAclUids'])
           ) || (
             isAdmin() &&
             (existing().status == 'pending' || isSuperAdminEmail()) &&
-            incoming().updatedAt == request.time &&
+            hasServerUpdatedAt() &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'chargedCoins', 'rejectionReason', 'reviewedBy', 'updatedAt'
             ])
@@ -1854,7 +1863,7 @@ service cloud.firestore {
         incoming().id == existing().id &&
         incoming().artistId == existing().artistId &&
         incoming().senderId == existing().senderId &&
-        incoming().createdAt == existing().createdAt && (
+        hasUnchangedCreatedAt() && (
           (
             isSuperAdminEmail() &&
             incoming().diff(existing()).affectedKeys().hasOnly(['adminAclUids'])
@@ -1882,7 +1891,7 @@ service cloud.firestore {
       allow update: if isAdmin() && isValidId(notifId) && isValidAdminAlert(incoming()) &&
         incoming().id == existing().id &&
         incoming().authorId == existing().authorId &&
-        incoming().createdAt == existing().createdAt && (
+        hasUnchangedCreatedAt() && (
           (
             isSuperAdminEmail() &&
             incoming().diff(existing()).affectedKeys().hasOnly(['adminAclUids'])
@@ -1909,7 +1918,7 @@ service cloud.firestore {
         incoming().actorName == existing().actorName &&
         incoming().action == existing().action &&
         incoming().details == existing().details &&
-        incoming().createdAt == existing().createdAt &&
+        hasUnchangedCreatedAt() &&
         incoming().diff(existing()).affectedKeys().hasOnly(['adminAclUids']);
 
       allow delete: if false;
@@ -1959,7 +1968,7 @@ service cloud.firestore {
           settingId in ['global-settings', 'master-controls', 'theme', 'sync-room-settings', 'coin-economy', 'karaoke-ai-config', 'cover-studio'] &&
           isValidPlatformSetting(incoming()) &&
           incoming().updatedBy == request.auth.uid &&
-          incoming().updatedAt == request.time && (
+          hasServerUpdatedAt() && (
             resource == null || (
               incoming().kind == existing().kind &&
               incoming().diff(existing()).affectedKeys().hasOnly(['payload', 'updatedBy', 'updatedByName', 'updatedAtIso', 'updatedAt'])
@@ -1968,7 +1977,7 @@ service cloud.firestore {
         ) || (
           settingId == 'royaltyEconomy' &&
           isValidRoyaltyEconomySetting(incoming()) &&
-          incoming().updatedAt == request.time && (
+          hasServerUpdatedAt() && (
             resource == null || incoming().id == existing().id
           )
         )
@@ -1992,7 +2001,7 @@ service cloud.firestore {
         incoming().uploaderId == request.auth.uid &&
         incoming().status == 'uploading' &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time && (
+        hasServerUpdatedAt() && (
           isAdmin() ||
           !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
           get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active'
@@ -2001,8 +2010,8 @@ service cloud.firestore {
       allow update: if isAuthenticatedAccount() && isValidId(mediaId) && isValidMediaManifest(incoming()) &&
         incoming().id == existing().id &&
         incoming().uploaderId == existing().uploaderId &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time && (
+        hasUnchangedCreatedAt() &&
+        hasServerUpdatedAt() && (
           isAdmin() || (
             // Action: Finalize manifest status from 'uploading' to 'ready' once all chunks are committed
             existing().uploaderId == request.auth.uid &&
@@ -2094,7 +2103,7 @@ service cloud.firestore {
         incoming().id == existing().id &&
         incoming().recipientUid == existing().recipientUid &&
         incoming().senderUid == existing().senderUid &&
-        incoming().createdAt == existing().createdAt && (
+        hasUnchangedCreatedAt() && (
           isAdmin() || (
             existing().recipientUid == request.auth.uid &&
             incoming().diff(existing()).affectedKeys().hasOnly(['read'])
@@ -2116,13 +2125,13 @@ service cloud.firestore {
         isValidToastPopupConfig(incoming()) &&
         incoming().id == 'global' &&
         incoming().updatedBy == request.auth.uid &&
-        incoming().updatedAt == request.time;
+        hasServerUpdatedAt();
 
       allow update: if isAdmin() && configId == 'global' &&
         isValidToastPopupConfig(incoming()) &&
         incoming().id == existing().id &&
         incoming().updatedBy == request.auth.uid &&
-        incoming().updatedAt == request.time;
+        hasServerUpdatedAt();
 
       allow delete: if false;
     }
@@ -2175,7 +2184,7 @@ service cloud.firestore {
           resource == null &&
           incoming().songId == songId &&
           incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time && (
+          hasServerUpdatedAt() && (
             isAdmin() || (
               incoming().artistId == request.auth.uid &&
               (
@@ -2196,12 +2205,12 @@ service cloud.firestore {
           resource != null &&
           incoming().songId == existing().songId &&
           incoming().artistId == existing().artistId &&
-          incoming().createdAt == existing().createdAt && (
+          hasUnchangedCreatedAt() && (
             (
               isSuperAdminEmail() &&
               incoming().diff(existing()).affectedKeys().hasOnly(['adminAclUids'])
             ) || (
-              incoming().updatedAt == request.time && (
+              hasServerUpdatedAt() && (
                 isAdmin() || (
                   existing().artistId == request.auth.uid &&
                   (
@@ -2349,7 +2358,7 @@ service cloud.firestore {
         isSuperAdminEmail();
 
       allow create, update: if isAuthenticatedAccount() && isValidId(postId) && isValidSocialPost(incoming()) &&
-        incoming().updatedAt == request.time && (
+        hasServerUpdatedAt() && (
           (
             resource == null &&
             incoming().id == postId &&
@@ -2365,7 +2374,7 @@ service cloud.firestore {
             incoming().id == existing().id &&
             incoming().authorId == existing().authorId &&
             incoming().postType == existing().postType &&
-            incoming().createdAt == existing().createdAt && (
+            hasUnchangedCreatedAt() && (
               isAdmin() || (
                 // Action 1: Author edits post caption
                 existing().authorId == request.auth.uid &&
@@ -2446,7 +2455,7 @@ service cloud.firestore {
           isValidSocialPostLike(incoming()) &&
           incoming().postId == existing().postId &&
           incoming().userId == existing().userId &&
-          incoming().createdAt == existing().createdAt &&
+          hasUnchangedCreatedAt() &&
           exists(/databases/$(database)/documents/socialPosts/$(postId)) &&
           get(/databases/$(database)/documents/socialPosts/$(postId)).data.status == 'active' &&
           incoming().diff(existing()).affectedKeys().hasOnly(['reaction', 'userName']);
@@ -2515,17 +2524,17 @@ service cloud.firestore {
           incoming().userId == request.auth.uid &&
           !('adminCommand' in incoming()) &&
           incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time
+          hasServerUpdatedAt()
         ) || (
           resource != null &&
           incoming().clientId == existing().clientId &&
           incoming().userId == existing().userId &&
-          incoming().createdAt == existing().createdAt && (
+          hasUnchangedCreatedAt() && (
             (
               isSuperAdminEmail() &&
               incoming().diff(existing()).affectedKeys().hasOnly(['adminAclUids'])
             ) || (
-              incoming().updatedAt == request.time && (
+              hasServerUpdatedAt() && (
                 isAdmin() || (
                   existing().userId == request.auth.uid &&
                   !('adminCommand' in incoming()) &&
@@ -2562,9 +2571,9 @@ service cloud.firestore {
         isInAdminAcl(existing());
 
       allow create, update: if isAdmin() && isValidId(articleId) && isValidDocArticle(incoming()) &&
-        incoming().updatedAt == request.time && (
+        hasServerUpdatedAt() && (
           (resource == null && incoming().id == articleId && incoming().createdAt == request.time) ||
-          (resource != null && incoming().id == existing().id && incoming().createdAt == existing().createdAt)
+          (resource != null && incoming().id == existing().id && hasUnchangedCreatedAt())
         );
 
       allow delete: if isAdmin() && isValidId(articleId);
@@ -2614,7 +2623,7 @@ service cloud.firestore {
 
       allow create, update: if isAdmin() && isValidId(statusId) && isValidDocIndexStatus(incoming()) &&
         incoming().rebuiltByUid == request.auth.uid &&
-        incoming().updatedAt == request.time &&
+        hasServerUpdatedAt() &&
         (resource == null ? incoming().id == statusId : incoming().id == existing().id);
 
       allow delete: if false;
@@ -2667,9 +2676,9 @@ service cloud.firestore {
 
       allow create, update: if isSuperAdminEmail() && isValidId(uid) && isValidStorageRbacRole(incoming()) &&
         incoming().assignedByUid == request.auth.uid &&
-        incoming().updatedAt == request.time && (
+        hasServerUpdatedAt() && (
           (resource == null && incoming().uid == uid && incoming().createdAt == request.time) ||
-          (resource != null && incoming().uid == existing().uid && incoming().createdAt == existing().createdAt)
+          (resource != null && incoming().uid == existing().uid && hasUnchangedCreatedAt())
         );
 
       allow delete: if isSuperAdminEmail() && isValidId(uid);
@@ -2699,7 +2708,7 @@ service cloud.firestore {
   resource.data.get('status', '') in ['live', 'ended'];
 
       allow create, update: if isAuthenticatedAccount() && isValidId(broadcastId) && isValidLiveBroadcast(incoming()) &&
-        incoming().updatedAt == request.time && (
+        hasServerUpdatedAt() && (
           (
             resource == null &&
             incoming().id == broadcastId &&
@@ -2715,7 +2724,7 @@ service cloud.firestore {
             resource != null &&
             incoming().id == existing().id &&
             incoming().artistId == existing().artistId &&
-            incoming().createdAt == existing().createdAt && (
+            hasUnchangedCreatedAt() && (
               isAdmin() ||
               existing().artistId == request.auth.uid || (
                 exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
@@ -2756,7 +2765,7 @@ service cloud.firestore {
           incoming().inviteeUid == inviteeUid &&
           incoming().status == 'pending' &&
           incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time &&
+          hasServerUpdatedAt() &&
           get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.visibility == 'private';
 
         allow update: if isAuthenticatedAccount() &&
@@ -2764,8 +2773,8 @@ service cloud.firestore {
           incoming().broadcastId == existing().broadcastId &&
           incoming().hostUid == existing().hostUid &&
           incoming().inviteeUid == existing().inviteeUid &&
-          incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time &&
+          hasUnchangedCreatedAt() &&
+          hasServerUpdatedAt() &&
           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
           (
             (isOwner(inviteeUid) && existing().status == 'pending' && incoming().status in ['accepted', 'declined']) ||
@@ -2824,7 +2833,7 @@ service cloud.firestore {
           isValidLiveBroadcastViewer(incoming()) &&
           incoming().uid == request.auth.uid &&
           incoming().broadcastId == broadcastId &&
-          incoming().updatedAt == request.time &&
+          hasServerUpdatedAt() &&
           canTapLiveBroadcast(broadcastId) &&
           !(request.auth.uid in get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.get('blockedUserIds', []));
 
@@ -2840,7 +2849,7 @@ service cloud.firestore {
         allow get, list: if canReadBroadcastParent(broadcastId);
 
         allow create: if isAuthenticatedAccount() && isValidLiveStageGuest(incoming()) &&
-          incoming().uid == guestId && incoming().broadcastId == broadcastId && incoming().updatedAt == request.time &&
+          incoming().uid == guestId && incoming().broadcastId == broadcastId && hasServerUpdatedAt() &&
           canTapLiveBroadcast(broadcastId) && (
             isBroadcastArtist(broadcastId) ||
             (isOwner(guestId) && incoming().status == 'requested') ||
@@ -2848,7 +2857,7 @@ service cloud.firestore {
           );
 
         allow update: if isAuthenticatedAccount() && isValidLiveStageGuest(incoming()) &&
-          incoming().uid == existing().uid && incoming().broadcastId == existing().broadcastId && incoming().updatedAt == request.time &&
+          incoming().uid == existing().uid && incoming().broadcastId == existing().broadcastId && hasServerUpdatedAt() &&
           canTapLiveBroadcast(broadcastId) && (
             isBroadcastArtist(broadcastId) ||
             isSuperAdminEmail() ||
@@ -2898,7 +2907,7 @@ service cloud.firestore {
         allow get, list: if canReadBroadcastParent(broadcastId);
 
         allow create, update: if isAuthenticatedAccount() && isValidLiveMusicChallenge(incoming()) &&
-          incoming().updatedAt == request.time && (
+          hasServerUpdatedAt() && (
             (
               resource == null &&
               incoming().id == challengeId && incoming().broadcastId == broadcastId &&
@@ -2908,7 +2917,7 @@ service cloud.firestore {
             ) || (
               resource != null &&
               incoming().id == existing().id && incoming().broadcastId == existing().broadcastId &&
-              incoming().creatorId == existing().creatorId && incoming().createdAt == existing().createdAt && (
+              incoming().creatorId == existing().creatorId && hasUnchangedCreatedAt() && (
                 isBroadcastArtist(broadcastId) ||
                 isSuperAdminEmail() ||
                 (
@@ -2934,13 +2943,13 @@ service cloud.firestore {
         allow create: if isAuthenticatedAccount() && isValidLiveSongRequest(incoming()) &&
           incoming().id == requestId && incoming().broadcastId == broadcastId &&
           incoming().requesterUid == request.auth.uid && incoming().status == 'pending' &&
-          incoming().createdAt == request.time && incoming().updatedAt == request.time &&
+          incoming().createdAt == request.time && hasServerUpdatedAt() &&
           canTapLiveBroadcast(broadcastId);
 
         allow update: if isAuthenticatedAccount() && isValidLiveSongRequest(incoming()) &&
           incoming().id == existing().id && incoming().broadcastId == existing().broadcastId &&
-          incoming().requesterUid == existing().requesterUid && incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time &&
+          incoming().requesterUid == existing().requesterUid && hasUnchangedCreatedAt() &&
+          hasServerUpdatedAt() &&
           canTapLiveBroadcast(broadcastId) && (
             isBroadcastArtist(broadcastId) ||
             isSuperAdminEmail()
@@ -2960,9 +2969,9 @@ service cloud.firestore {
       allow list: if existing().enabled == true || isSuperAdminEmail();
 
       allow create, update: if isAdmin() && isValidId(giftId) && isValidGiftCatalogItem(incoming()) &&
-        incoming().updatedAt == request.time && (
+        hasServerUpdatedAt() && (
           (resource == null && incoming().id == giftId && incoming().createdAt == request.time) ||
-          (resource != null && incoming().id == existing().id && incoming().createdAt == existing().createdAt)
+          (resource != null && incoming().id == existing().id && hasUnchangedCreatedAt())
         );
 
       allow delete: if isAdmin() && isValidId(giftId);
@@ -2987,14 +2996,14 @@ service cloud.firestore {
         incoming().reporterId == request.auth.uid &&
         incoming().status == 'open' &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
+        hasServerUpdatedAt();
 
       allow update: if isAdmin() && isValidId(reportId) &&
         isValidBroadcastReport(incoming()) &&
         incoming().id == existing().id &&
         incoming().reporterId == existing().reporterId &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().updatedAt == request.time;
+        hasUnchangedCreatedAt() &&
+        hasServerUpdatedAt();
 
       allow delete: if isAdmin() && isValidId(reportId);
     }
@@ -3045,7 +3054,7 @@ service cloud.firestore {
       allow create, update: if isAuthenticatedAccount() && isValidId(trackId) &&
         isValidDistributionRelease(incoming()) &&
         incoming().trackId == trackId &&
-        incoming().updatedAt == request.time && (
+        hasServerUpdatedAt() && (
           isAdmin() || (
             resource == null &&
             incoming().createdAt == request.time &&
@@ -3056,7 +3065,7 @@ service cloud.firestore {
             resource != null &&
             incoming().id == existing().id &&
             incoming().uploaderId == existing().uploaderId &&
-            incoming().createdAt == existing().createdAt &&
+            hasUnchangedCreatedAt() &&
             existing().uploaderId == request.auth.uid
           )
         );
@@ -3101,7 +3110,7 @@ service cloud.firestore {
         incoming().excludesPublishingRights == true &&
         incoming().warrantsFullRights == true &&
         incoming().acknowledgesTakedownTerms == true &&
-        incoming().updatedAt == request.time &&
+        hasServerUpdatedAt() &&
         (isAdmin() || (incoming().artistId == request.auth.uid && incoming().status == 'active'));
       allow delete: if isAdmin() && isValidId(contractId);
     }
@@ -3165,7 +3174,7 @@ service cloud.firestore {
         isValidDistributorAccount(incoming()) &&
         incoming().id == partnerId &&
         incoming().updatedByUid == request.auth.uid &&
-        incoming().updatedAt == request.time;
+        hasServerUpdatedAt();
       allow delete: if isAdmin() && isValidId(partnerId);
     }
 
@@ -3200,7 +3209,7 @@ service cloud.firestore {
       allow create, update: if isAdmin() && isValidId(statementId) &&
         isValidRoyaltyStatement(incoming()) &&
         incoming().id == statementId &&
-        incoming().updatedAt == request.time;
+        hasServerUpdatedAt();
       allow delete: if false;
     }
 
@@ -3234,7 +3243,7 @@ service cloud.firestore {
       allow create, update: if isAdmin() && isValidId(lineId) &&
         isValidRoyaltyStatementLine(incoming()) &&
         incoming().id == lineId &&
-        incoming().updatedAt == request.time;
+        hasServerUpdatedAt();
       allow delete: if false;
     }
 
@@ -3267,7 +3276,7 @@ service cloud.firestore {
       allow create, update: if isAuthenticatedAccount() && isValidId(balanceId) &&
         isValidRoyaltyBalance(incoming()) &&
         incoming().id == balanceId &&
-        incoming().updatedAt == request.time && (
+        hasServerUpdatedAt() && (
           isAdmin() || (
             resource != null &&
             incoming().artistId == existing().artistId &&
@@ -3378,7 +3387,7 @@ service cloud.firestore {
       allow create, update: if isAuthenticatedAccount() && isValidId(payoutId) &&
         isValidRoyaltyPayout(incoming()) &&
         incoming().id == payoutId &&
-        incoming().updatedAt == request.time && (
+        hasServerUpdatedAt() && (
           isAdmin() || (
             resource == null &&
             incoming().status == 'pending' &&
