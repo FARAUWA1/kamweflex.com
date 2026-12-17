@@ -49,6 +49,7 @@ export function filterActiveLiveBroadcasts(
   const seen = new Set<string>();
   const active: LiveBroadcastSession[] = [];
   for (const b of sessions) {
+    if (b.visibility === 'private') continue;
     if (!isLiveBroadcastSessionActive(b, nowMs, endedTombstones)) continue;
     if (seen.has(b.id)) continue;
     seen.add(b.id);
