@@ -1457,6 +1457,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  const moderateLiveRoomViewer = async (broadcastId: string, targetUid: string, action: 'mute' | 'unmute' | 'block' | 'unblock') => {
+    if (action === 'block' && !window.confirm('Block this user from the Live room? They will be removed from the audience and prevented from rejoining.')) return;
+    try {
+      const headers = await getFirebaseAuthHeaders();
+      const response = await fetch(
+        resolveApiUrl(`/api/live-rooms/broadcasts/${encodeURIComponent(broadcastId)}/moderate`),
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...headers },
+          body: JSON.stringify({ action, targetUid }),
+        }
+      );
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data?.ok) throw new Error(data?.error || 'Moderation action failed.');
+      await inspectLiveBroadcast(broadcastId);
+    } catch (error) {
+      setLiveInspectionError(error instanceof Error ? error.message : 'Moderation action failed.');
+    }
+  };
+
   const renderLiveBroadcastAndGiftPanels = () => {
     return (
       <div className="space-y-5">
@@ -1616,8 +1636,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <div className="max-h-48 overflow-y-auto space-y-1">
                   {(liveInspection.viewers || []).length === 0 ? <p className="text-xs text-zinc-500">No active viewer records available from this server instance.</p> : liveInspection.viewers.map((viewer: any) => (
                     <div key={viewer.uid || viewer.clientId} className="text-xs rounded-lg bg-zinc-100 dark:bg-zinc-900 p-2">
-                      <strong>{viewer.displayName || viewer.uid || 'Viewer'}</strong>
-                      <span className="text-zinc-500"> · {viewer.role || 'listener'}</span>
+                      <div className="min-w-0">
+                        <strong>{viewer.displayName || viewer.uid || 'Viewer'}</strong>
+                        <span className="text-zinc-500"> · {viewer.role || 'listener'}</span>
+                      </div>
+                      <div className="flex shrink-0 gap-1">
+                        <button type="button" onClick={() => void moderateLiveRoomViewer(liveInspection.broadcast?.id || '', String(viewer.uid || viewer.id || ''), 'mute')} className="rounded-md px-2 py-1 bg-amber-500/15 text-amber-600 font-bold">Mute</button>
+                        <button type="button" onClick={() => void moderateLiveRoomViewer(liveInspection.broadcast?.id || '', String(viewer.uid || viewer.id || ''), 'block')} className="rounded-md px-2 py-1 bg-rose-500/15 text-rose-600 font-bold">Block</button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -1631,6 +1657,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </div>
                   ))}
                 </div>
+              </div>
+            </div>
+            <div className="rounded-xl bg-zinc-100 dark:bg-zinc-900 p-3 space-y-2">
+              <h4 className="text-xs font-extrabold uppercase tracking-wide">Existing Moderation Restrictions</h4>
+              <div className="space-y-2">
+                {(liveInspection.broadcast?.mutedUserIds || []).map((uid: string) => (
+                  <div key={`muted-${uid}`} className="flex items-center justify-between gap-2 text-xs">
+                    <span className="truncate">Muted: {uid}</span>
+                    <button type="button" onClick={() => void moderateLiveRoomViewer(liveInspection.broadcast?.id || '', uid, 'unmute')} className="rounded-md px-2 py-1 bg-emerald-500/15 text-emerald-600 font-bold">Unmute</button>
+                  </div>
+                ))}
+                {(liveInspection.broadcast?.blockedUserIds || []).map((uid: string) => (
+                  <div key={`blocked-${uid}`} className="flex items-center justify-between gap-2 text-xs">
+                    <span className="truncate">Blocked: {uid}</span>
+                    <button type="button" onClick={() => void moderateLiveRoomViewer(liveInspection.broadcast?.id || '', uid, 'unblock')} className="rounded-md px-2 py-1 bg-emerald-500/15 text-emerald-600 font-bold">Unblock</button>
+                  </div>
+                ))}
+                {!(liveInspection.broadcast?.mutedUserIds || []).length && !(liveInspection.broadcast?.blockedUserIds || []).length && <p className="text-xs text-zinc-500">No current mute or block restrictions.</p>}
               </div>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
