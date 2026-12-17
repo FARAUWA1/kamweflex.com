@@ -13133,7 +13133,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             if (input.visibility === 'private') {
               const inviteBatch = writeBatch(db);
               requestedPrivateInvitees.forEach((inviteeUid) => {
-                const notificationId = `live_invite_${session.id}_${inviteeUid}`.slice(0, 175);
+                const notificationId = `live_invite_${session.id}_${inviteeUid}`.slice(0, 128);
                 inviteBatch.set(doc(db, 'liveBroadcasts', session.id, 'invites', inviteeUid), {
                   id: inviteeUid,
                   broadcastId: session.id,
