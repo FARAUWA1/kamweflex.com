@@ -399,9 +399,10 @@ fun LiveTvScreen(
             val commentsListState = rememberLazyListState()
             val liveBottomScrollState = rememberScrollState()
             val isKeyboardVisible = WindowInsets.ime.getBottom(density) > 0
-            LaunchedEffect(comments.size, room.id) {
-                if (room.id == activeRoom.id && comments.isNotEmpty()) {
-                    runCatching { commentsListState.animateScrollToItem(comments.lastIndex) }
+            val visibleRecentComments = remember(comments, room.id) { comments.takeLast(2) }
+            LaunchedEffect(visibleRecentComments.size, room.id) {
+                if (room.id == activeRoom.id && visibleRecentComments.isNotEmpty()) {
+                    runCatching { commentsListState.animateScrollToItem(visibleRecentComments.lastIndex) }
                 }
             }
             val isHost = currentUid.isNotBlank() && currentUid == room.artistId
@@ -1160,7 +1161,7 @@ fun LiveTvScreen(
                                 onClick = {
                                     userExitedStage = true
                                     categoryTab = "For You"
-                                    vm.leaveLiveBroadcastRoom()
+                                    vm.minimizeLiveBroadcastRoom()
                                 },
                                 modifier = Modifier
                                     .size(40.dp)
@@ -1705,7 +1706,7 @@ fun LiveTvScreen(
                                         )
                                     }
                                 } else {
-                                    items(comments, key = { it.id }) { msg ->
+                                    items(visibleRecentComments, key = { it.id }) { msg ->
                                         val isGift = msg.type == "gift"
                                         val isSystem = msg.type == "system"
                                         Row(
@@ -1841,7 +1842,6 @@ fun LiveTvScreen(
                         // Clear the composer immediately and send in the background so the
                         // send button never blocks on a spinner while the network responds.
                         commentDraft = ""
-                        focusManager.clearFocus()
                         scope.launch {
                             val res = vm.repository.sendLiveComment(room, txt)
                             if (res.isFailure) {
