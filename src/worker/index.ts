@@ -487,6 +487,7 @@ async function buildPublicCatalogSnapshot(env: Env): Promise<Record<string, any>
       hasVideo: fields.hasVideo !== false,
       hasAudio: fields.hasAudio !== false,
       status: String(fields.status || "live"),
+      visibility: String(fields.visibility || "public").toLowerCase() === "private" ? "private" : "public",
       viewerCount: Number(fields.viewerCount || 0),
       peakViewerCount: Number(fields.peakViewerCount || fields.viewerCount || 0),
       totalLikes: Number(fields.totalLikes || 0),
@@ -515,12 +516,13 @@ async function buildPublicCatalogSnapshot(env: Env): Promise<Record<string, any>
   const nowMs = Date.now();
   const liveBroadcasts = rawLiveNow
     .map(mapLive)
-    .filter((b) => b.status === "live" && b.endedAtMs <= 0 && !b.endedReason && nowMs - (b.lastHeartbeatMs || b.startedAtMs) <= 95_000)
+    .filter((b) => b.visibility === "public" && b.status === "live" && b.endedAtMs <= 0 && !b.endedReason && nowMs - (b.lastHeartbeatMs || b.startedAtMs) <= 95_000)
     .sort((a, b) => b.viewerCount - a.viewerCount);
 
   const recentLiveBroadcasts = rawRecentLives
     .map(mapLive)
     .filter((broadcast: any) => {
+      if (broadcast.visibility !== "public") return false;
       const endedAtMs = Number(broadcast.endedAtMs || broadcast.startedAtMs || 0);
       return endedAtMs > 0 && nowMs - endedAtMs <= 24 * 60 * 60 * 1000;
     })
