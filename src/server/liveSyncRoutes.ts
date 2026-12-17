@@ -1207,16 +1207,28 @@ export function registerLiveSyncRoutes(
     session: LiveBroadcastSession,
     caller: VerifiedCaller
   ): Promise<boolean> {
-    if (session.artistId === caller.uid) return true;
-    let visibility = String(session.visibility || '').toLowerCase();
-    let hostUid = session.artistId;
-    if (!visibility) {
-      const parent = await fetchFirestoreDocument(cfg, ['liveBroadcasts', broadcastId], caller.rawToken).catch(() => null);
-      if (!parent) return false;
-      visibility = String(parent.visibility || 'public').toLowerCase();
-      hostUid = String(parent.artistId || hostUid);
-    }
-    if (visibility !== 'private') return true;
+    // Firestore is authoritative whenever available: a stale in-memory public
+    // snapshot must never override a room that has since become private/ended.
+    const parent = await fetchFirestoreDocument(
+      cfg,
+      ['liveBroadcasts', broadcastId],
+      caller.rawToken
+    ).catch(() => null);
+    if (parent && String(parent.status || '').toLowerCase() !== 'live') return false;
+
+    const visibility = String(parent?.visibility || session.visibility || '').trim().toLowerCase();
+    const hostUid = String(parent?.artistId || session.artistId || '');
+    if (!parent && !visibility) return false;
+
+    const blockedIds = [
+      ...(Array.isArray(session.blockedUserIds) ? session.blockedUserIds : []),
+      ...(Array.isArray(parent?.blockedUserIds) ? parent.blockedUserIds.map(String) : []),
+    ];
+    if (blockedIds.includes(caller.uid)) return false;
+    if (hostUid === caller.uid) return true;
+    if (visibility === 'public') return true;
+    if (visibility !== 'private' || !parent) return false;
+
     const invite = await fetchFirestoreDocument(
       cfg,
       ['liveBroadcasts', broadcastId, 'invites', caller.uid],
