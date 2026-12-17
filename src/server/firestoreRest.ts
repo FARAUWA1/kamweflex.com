@@ -167,13 +167,17 @@ export async function queryFirestoreCollectionRest(
   collectionId: string,
   filters: Array<{ field: string; op?: 'EQUAL' | 'IN'; value: unknown }>,
   idToken?: string,
-  limit = 150
+  limit = 150,
+  parentPathSegments: string[] = []
 ): Promise<Array<Record<string, unknown>>> {
   if (!cfg.projectId) return [];
   const dbId = cfg.firestoreDatabaseId || '(default)';
+  const parentPath = parentPathSegments.length
+    ? `/${parentPathSegments.map((segment) => encodeURIComponent(segment)).join('/')}`
+    : '';
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
     cfg.projectId
-  )}/databases/${encodeURIComponent(dbId)}/documents:runQuery${
+  )}/databases/${encodeURIComponent(dbId)}/documents${parentPath}:runQuery${
     !idToken && cfg.apiKey ? `?key=${encodeURIComponent(cfg.apiKey)}` : ''
   }`;
 
