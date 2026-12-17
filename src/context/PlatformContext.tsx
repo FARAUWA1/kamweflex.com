@@ -13664,7 +13664,15 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           status: accept ? 'accepted' : 'declined',
           updatedAt: serverTimestamp(),
         });
-        await markUserNotificationRead(notificationId);
+        if (notificationId) {
+          setReadNotifIds((prev) => {
+            const next = new Set(prev);
+            next.add(notificationId);
+            persistReadNotificationIds(next);
+            return next;
+          });
+          await updateDoc(doc(db, 'userNotifications', notificationId), { read: true }).catch(() => {});
+        }
         if (!accept) {
           pushToast('Private Live invitation declined.', 'info');
           return true;
@@ -13683,7 +13691,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         return false;
       }
     },
-    [firebaseUser, currentProfile?.uid, markUserNotificationRead, openLiveBroadcastPage, joinLiveBroadcastStream, pushToast]
+    [firebaseUser, currentProfile?.uid, openLiveBroadcastPage, joinLiveBroadcastStream, pushToast]
   );
 
   const leaveLiveBroadcastStream = useCallback(
