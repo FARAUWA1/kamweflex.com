@@ -3746,105 +3746,192 @@ class KamweflexRepository(
         winnerName: String
     ): Result<Unit> {
         val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
-        val prof = _currentProfile.value ?: return Result.failure(IllegalStateException("Profile loading."))
-        if (challenge.status != "active") {
-            return Result.failure(IllegalStateException("This challenge is already completed."))
-        }
-        val prizeCoins = challenge.prizeCoins
-        if (prof.kmCoins < prizeCoins) {
-            return Result.failure(IllegalArgumentException("Insufficient KM Coins (${prizeCoins.toInt()} required to award prize)."))
-        }
+        val profile = _currentProfile.value ?: return Result.failure(IllegalStateException("Profile loading."))
+        val challengeRef = db.collection("liveBroadcasts").document(broadcast.id)
+            .collection("challenges").document(challenge.id)
+        val hostRef = db.collection("users").document(user.uid)
+        val broadcastRef = db.collection("liveBroadcasts").document(broadcast.id)
         val nowMs = System.currentTimeMillis()
-        val txId = "tx_chal_${nowMs}_${user.uid.take(5)}"
-        val cId = "chw_${nowMs}_${user.uid.take(5)}"
-        val econ = _coinEconomy.value
-        val selfWin = winnerUid == user.uid
-        val bodyText = "🏆 $winnerName won \"${challenge.title}\" & claimed ${challenge.giftEmoji} ${challenge.giftName} (${prizeCoins.toInt()} KM)!"
+        val economy = _coinEconomy.value
+
         return try {
-            val batch = db.batch()
-            if (!selfWin) {
-                batch.update(
-                    db.collection("users").document(user.uid),
-                    mapOf(
-                        "kmCoins" to FieldValue.increment(-prizeCoins),
-                        "lastWalletTxId" to txId,
+            db.runTransaction { tx ->
+                val challengeSnap = tx.get(challengeRef)
+                if (!challengeSnap.exists()) throw IllegalStateException("Battle not found.")
+                if (challengeSnap.getString("status") != "active") {
+                    throw IllegalStateException("This battle has already been settled.")
+                }
+                val storedEnd = challengeSnap.getLong("endsAtMs") ?: challenge.endsAtMs
+                if (storedEnd > 0L && nowMs < storedEnd) {
+                    throw IllegalStateException("The battle timer has not finished.")
+                }
+
+                @Suppress("UNCHECKED_CAST")
+                val voteMap = (challengeSnap.get("contestantVotes") as? Map<*, *>)
+                    ?.mapNotNull { (key, value) ->
+                        val uid = key?.toString()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                        uid to ((value as? Number)?.toInt()?.coerceAtLeast(0) ?: 0)
+                    }?.toMap() ?: emptyMap()
+                val contestantIds = (challengeSnap.get("contestantUids") as? List<*>)
+                    ?.mapNotNull { it?.toString()?.takeIf(String::isNotBlank) }
+                    ?.distinct().orEmpty()
+                val contestantNames = (challengeSnap.get("contestantNames") as? List<*>)
+                    ?.map { it?.toString().orEmpty() }.orEmpty()
+                val prize = (challengeSnap.getDouble("prizeCoins") ?: challenge.prizeCoins).coerceAtLeast(0.0)
+
+                val ranked = contestantIds.mapIndexed { index, uid ->
+                    Triple(uid, contestantNames.getOrNull(index).orEmpty().ifBlank { "Contestant" }, voteMap[uid] ?: 0)
+                }.sortedByDescending { it.third }
+                val highestVotes = ranked.firstOrNull()?.third ?: 0
+                val payoutShares = linkedMapOf<String, Pair<String, Double>>()
+
+                if (highestVotes > 0 && prize > 0.0) {
+                    val tiedFirst = ranked.takeWhile { it.third == highestVotes }
+                    if (tiedFirst.size > 1) {
+                        val each = prize / tiedFirst.size
+                        var allocated = 0.0
+                        tiedFirst.forEachIndexed { index, contestant ->
+                            val amount = if (index == tiedFirst.lastIndex) prize - allocated else each
+                            payoutShares[contestant.first] = contestant.second to amount
+                            allocated += amount
+                        }
+                    } else {
+                        val first = ranked.first()
+                        val secondVotes = ranked.getOrNull(1)?.third ?: 0
+                        val totalTopVotes = first.third + secondVotes
+                        val firstShare = if (totalTopVotes > 0) prize * first.third / totalTopVotes else prize
+                        payoutShares[first.first] = first.second to firstShare
+                        if (secondVotes > 0) {
+                            val tiedSecond = ranked.drop(1).takeWhile { it.third == secondVotes }
+                            val secondTotal = prize - firstShare
+                            var allocated = 0.0
+                            tiedSecond.forEachIndexed { index, contestant ->
+                                val amount = if (index == tiedSecond.lastIndex) secondTotal - allocated
+                                    else secondTotal / tiedSecond.size
+                                payoutShares[contestant.first] = contestant.second to amount
+                                allocated += amount
+                            }
+                        } else {
+                            payoutShares[first.first] = first.second to prize
+                        }
+                    }
+                }
+
+                val totalPayout = payoutShares.values.sumOf { it.second }.coerceAtMost(prize)
+                val hostSnap = tx.get(hostRef)
+                if (totalPayout > 0.0) {
+                    val hostCoins = hostSnap.getDouble("kmCoins")
+                        ?: hostSnap.getLong("kmCoins")?.toDouble() ?: 0.0
+                    if (hostCoins < totalPayout) {
+                        throw IllegalArgumentException("Insufficient KM Coins to award this battle prize.")
+                    }
+                }
+
+                val recipientRefs = payoutShares.keys.associateWith { db.collection("users").document(it) }
+                val recipientSnaps = recipientRefs.mapValues { (_, ref) -> tx.get(ref) }
+
+                val walletDeltas = linkedMapOf<String, Double>()
+                if (totalPayout > 0.0) walletDeltas[user.uid] = -totalPayout
+                payoutShares.forEach { (recipientUid, share) ->
+                    walletDeltas[recipientUid] = (walletDeltas[recipientUid] ?: 0.0) + share.second
+                }
+                walletDeltas.forEach { (uid, delta) ->
+                    val ref = db.collection("users").document(uid)
+                    val updates = mutableMapOf<String, Any>(
+                        "kmCoins" to FieldValue.increment(delta),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                )
-                batch.update(
-                    db.collection("users").document(winnerUid),
-                    mapOf(
-                        "kmCoins" to FieldValue.increment(prizeCoins),
-                        "totalGiftCoinsReceived" to FieldValue.increment(prizeCoins),
-                        "totalGiftsReceivedCount" to FieldValue.increment(1L),
-                        "updatedAt" to FieldValue.serverTimestamp()
+                    val received = payoutShares[uid]?.second ?: 0.0
+                    if (received > 0.0) {
+                        updates["totalGiftCoinsReceived"] = FieldValue.increment(received)
+                        updates["totalGiftsReceivedCount"] = FieldValue.increment(1L)
+                    }
+                    if (uid == user.uid) updates["lastWalletTxId"] = "battle_${challenge.id}"
+                    tx.update(ref, updates)
+                }
+
+                payoutShares.forEach { (recipientUid, share) ->
+                    val amount = share.second
+                    if (amount <= 0.0) return@forEach
+                    val transactionId = "battle_${challenge.id}_${recipientUid}"
+                    tx.set(
+                        db.collection("transactions").document(transactionId),
+                        mapOf(
+                            "id" to transactionId,
+                            "userId" to user.uid,
+                            "userName" to profile.effectiveName.take(120),
+                            "type" to "tip",
+                            "amountCoins" to amount,
+                            "amountNaira" to amount * economy.nairaPerCoin,
+                            "status" to "completed",
+                            "reference" to "BATTLE-${challenge.id}-${recipientUid}",
+                            "recipientId" to recipientUid,
+                            "recipientName" to share.first.take(120),
+                            "giftId" to challengeSnap.getString("giftId").orEmpty(),
+                            "giftName" to challengeSnap.getString("giftName").orEmpty(),
+                            "broadcastId" to broadcast.id,
+                            "commissionCoins" to 0.0,
+                            "netRecipientCoins" to amount,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
                     )
-                )
-                batch.set(
-                    db.collection("transactions").document(txId),
+                }
+
+                val topWinner = payoutShares.entries.firstOrNull()
+                val winnerIds = payoutShares.keys.toList()
+                val winnerLabels = payoutShares.mapValues { it.value.second }
+                tx.update(
+                    challengeRef,
                     mapOf(
-                        "id" to txId,
-                        "userId" to user.uid,
-                        "userName" to prof.effectiveName.take(120),
-                        "type" to "tip",
-                        "amountCoins" to prizeCoins,
-                        "amountNaira" to (prizeCoins * econ.nairaPerCoin),
                         "status" to "completed",
-                        "reference" to "CHAL-${challenge.id}-${broadcast.id}",
-                        "recipientId" to winnerUid,
-                        "giftId" to challenge.giftId,
-                        "giftName" to challenge.giftName,
-                        "broadcastId" to broadcast.id,
-                        "commissionCoins" to 0.0,
-                        "netRecipientCoins" to prizeCoins,
-                        "createdAt" to FieldValue.serverTimestamp(),
+                        "winnerUid" to topWinner?.key.orEmpty(),
+                        "winnerName" to topWinner?.value?.first.orEmpty(),
+                        "winnerUids" to winnerIds,
+                        "winnerShares" to winnerLabels,
+                        "payoutTotalCoins" to totalPayout,
+                        "completedAtMs" to maxOf(nowMs, (challengeSnap.getLong("createdAtMs") ?: 0L) + 1L),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
-            }
-            batch.update(
-                db.collection("liveBroadcasts").document(broadcast.id)
-                    .collection("challenges").document(challenge.id),
-                mapOf(
-                    "status" to "completed",
-                    "winnerUid" to winnerUid,
-                    "winnerName" to winnerName.take(120),
-                    "completedAtMs" to maxOf(nowMs, challenge.createdAtMs + 1L),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-            batch.update(
-                db.collection("liveBroadcasts").document(broadcast.id),
-                mapOf(
+                val broadcastUpdates = mutableMapOf<String, Any>(
                     "activeChallengeId" to "",
-                    "totalGiftsCoins" to FieldValue.increment(prizeCoins),
-                    "giftsCount" to FieldValue.increment(1L),
-                    "lastGiftAtMs" to nowMs,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            )
-            batch.set(
-                db.collection("liveBroadcasts").document(broadcast.id)
-                    .collection("comments").document(cId),
-                mapOf(
-                    "id" to cId,
-                    "broadcastId" to broadcast.id,
-                    "senderId" to user.uid,
-                    "senderName" to prof.effectiveName.take(120),
-                    "senderRole" to (prof.role.takeIf { it in listOf("listener", "artist", "admin") } ?: "artist"),
-                    "kind" to "gift",
-                    "body" to bodyText.take(500),
-                    "giftId" to challenge.giftId,
-                    "giftName" to challenge.giftName,
-                    "giftEmoji" to challenge.giftEmoji,
-                    "giftCoins" to prizeCoins,
-                    "recipientUid" to winnerUid,
-                    "recipientName" to winnerName.take(120),
-                    "createdAtMs" to nowMs,
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-            )
-            batch.commit().await()
+                if (totalPayout > 0.0) {
+                    broadcastUpdates["totalGiftsCoins"] = FieldValue.increment(totalPayout)
+                    broadcastUpdates["giftsCount"] = FieldValue.increment(1L)
+                    broadcastUpdates["lastGiftAtMs"] = nowMs
+                }
+                tx.update(broadcastRef, broadcastUpdates)
+                if (totalPayout > 0.0) {
+                    val summary = payoutShares.entries.joinToString(", ") {
+                        "${it.value.first}: ${"%.2f".format(java.util.Locale.US, it.value.second)} KM"
+                    }
+                    val commentId = "battle_result_${challenge.id}"
+                    tx.set(
+                        broadcastRef.collection("comments").document(commentId),
+                        mapOf(
+                            "id" to commentId,
+                            "broadcastId" to broadcast.id,
+                            "senderId" to user.uid,
+                            "senderName" to profile.effectiveName.take(120),
+                            "senderRole" to (profile.role.takeIf { it in listOf("listener", "artist", "admin") } ?: "artist"),
+                            "kind" to "gift",
+                            "body" to "🏆 Battle finished! Prize split: $summary",
+                            "giftId" to challengeSnap.getString("giftId").orEmpty(),
+                            "giftName" to challengeSnap.getString("giftName").orEmpty(),
+                            "giftEmoji" to challengeSnap.getString("giftEmoji").orEmpty(),
+                            "giftCoins" to totalPayout,
+                            "recipientUid" to topWinner?.key.orEmpty(),
+                            "recipientName" to topWinner?.value?.first.orEmpty(),
+                            "createdAtMs" to nowMs,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                Unit
+            }.await()
             Result.success(Unit)
         } catch (t: Throwable) {
             Result.failure(t)
