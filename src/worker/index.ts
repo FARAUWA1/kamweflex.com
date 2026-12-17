@@ -1687,11 +1687,12 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
           ...readFirestoreDocFields(doc.fields),
         }));
       };
-      const [comments, viewers, guests, invites] = await Promise.all([
+      const [comments, viewers, guests, invites, auditHistory] = await Promise.all([
         listSubcollection("comments"),
         listSubcollection("viewers"),
         listSubcollection("guests"),
         listSubcollection("invites"),
+        firestoreRunCollectionFilterQuery(base, token, "liveRoomAdminAudit", "broadcastId", broadcastId, 100),
       ]);
       await writeLiveRoomAdminAudit(base, token, admin, "live_room_detail_inspect", broadcastId, {
         visibility: String(room.visibility || "public"),
@@ -1721,6 +1722,10 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
         viewers: viewers.slice(0, 100),
         guests: guests.slice(0, 60),
         invites: invites.slice(0, 100),
+        auditHistory: auditHistory
+          .map((entry) => ({ id: entry.id, ...entry.fields }))
+          .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')))
+          .slice(-50),
       });
     } catch {
       return json({ ok: false, code: "LIVE_ROOM_INSPECTION_UNAVAILABLE", error: "Could not inspect this Live Room." }, 503);
