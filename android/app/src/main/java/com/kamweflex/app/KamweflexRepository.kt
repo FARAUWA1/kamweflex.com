@@ -811,8 +811,11 @@ class KamweflexRepository(
                 if (approval != null) _karaokeRequireApproval.value = approval
             }
 
+        // Public discovery must explicitly constrain visibility. Firestore rules are
+        // not filters: an unconstrained live-room query could expose private room metadata.
         publicRegistrations += db.collection("liveBroadcasts")
             .whereEqualTo("status", "live")
+            .whereEqualTo("visibility", "public")
             .limit(40)
             .addSnapshotListener { snap, error ->
                 if (error != null || snap == null) {
