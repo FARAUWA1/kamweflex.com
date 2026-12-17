@@ -1956,15 +1956,18 @@ export function registerLiveSyncRoutes(
   app.post('/api/live-rooms/broadcasts/:id/comment', requireAuth, handlePostBroadcastComment);
   app.post('/api/live-rooms/broadcasts/:id/comments', requireAuth, handlePostBroadcastComment);
 
-  app.get('/api/live-rooms/broadcasts/:id/activity', requireAuth, async (req, res) => {
+  app.get('/api/live-rooms/broadcasts/:id/activity', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    const caller = (req as Request & { verifiedCaller: VerifiedCaller }).verifiedCaller;
+    const caller = await extractVerifiedCaller(req);
     const broadcastId = sanitizeSafeId(req.params.id, 'live');
     const archived = endedBroadcastArchive.get(broadcastId);
     const active = activeBroadcasts.get(broadcastId);
-    if (!(await canCallerAccessBroadcast(broadcastId, caller, active || archived?.session))) {
-      res.status(403).json({ ok: false, error: 'This private live room activity is not available to your account.' });
-      return;
+    const knownSession = active || archived?.session;
+    if (knownSession?.visibility !== 'public') {
+      if (!caller || !(await canCallerAccessBroadcast(broadcastId, caller, knownSession))) {
+        res.status(403).json({ ok: false, error: 'This private live room activity is not available to your account.' });
+        return;
+      }
     }
     const comments = archived?.comments || broadcastCommentsCache.get(broadcastId) || [];
     res.json({
