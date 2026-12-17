@@ -9,7 +9,6 @@ on:
       - feat/kamweflex-live-room-integrated-release
     paths:
       - "android/**"
-      - "src/**"
       - ".github/workflows/build-pr-apk-artifact.yml"
 
 permissions:
