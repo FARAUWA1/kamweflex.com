@@ -601,6 +601,7 @@ export interface LiveBroadcastSession {
   title: string;
   category?: LiveBroadcastCategory | string;
   description?: string;
+  visibility?: 'public' | 'private';
   status: LiveBroadcastStatus;
   viewerCount: number;
   peakViewerCount?: number;
