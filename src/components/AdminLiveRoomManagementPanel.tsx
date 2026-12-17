@@ -24,6 +24,7 @@ type AdminLiveRoomDetail = {
   viewers: Array<Record<string, any>>;
   guests: Array<Record<string, any>>;
   invites: Array<Record<string, any>>;
+  auditHistory: Array<Record<string, any>>;
 };
 
 async function adminLiveRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -294,6 +295,18 @@ export const AdminLiveRoomManagementPanel: React.FC = () => {
               {selected.invites.map((invite, index) => <p key={String(invite.id || index)} className="text-[11px] text-zinc-500">{String(invite.inviteeUid || invite.id || 'Invitee')} · {String(invite.status || 'unknown')}</p>)}
             </div>
           )}
+
+          <div className="space-y-1.5">
+            <h5 className="text-xs font-extrabold">Admin moderation and inspection history</h5>
+            {selected.auditHistory.slice(-20).reverse().map((entry, index) => (
+              <div key={String(entry.id || index)} className="rounded-xl bg-zinc-100 dark:bg-zinc-900 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-bold">{String(entry.action || 'admin action').replaceAll('_', ' ')}</span>
+                <span className="text-[10px] text-zinc-500">{String(entry.adminUid || 'Admin')} · {String(entry.targetUid || 'room')}</span>
+                <span className="text-[10px] text-zinc-500">{entry.createdAt ? new Date(String(entry.createdAt)).toLocaleString() : 'Time unavailable'}</span>
+              </div>
+            ))}
+            {selected.auditHistory.length === 0 && <p className="text-[11px] text-zinc-500">No previous moderation actions recorded for this room.</p>}
+          </div>
         </div>
       )}
     </section>
