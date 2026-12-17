@@ -776,15 +776,31 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
     if (challenge.battlePushSentAt || challenge.battlePushClaimedAt) {
       return json({ ok: true, duplicate: true, sent: 0 });
     }
-    const claimTime = new Date().toISOString();
-    try {
-      await firestoreRequest(
-        `${challengePath}?updateMask.fieldPaths=battlePushClaimedAt&currentDocument.updateTime=${encodeURIComponent(String(challengeDoc.updateTime || ""))}`,
-        googleToken,
-        { method: "PATCH", body: JSON.stringify({ fields: { battlePushClaimedAt: { timestampValue: claimTime } } }) }
-      );
-    } catch {
-      return json({ ok: true, duplicate: true, sent: 0 });
+    // Claim the one-time notification; retry once if a vote updated the challenge concurrently.
+    let claimDoc = challengeDoc;
+    let claimAcquired = false;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const latestFields = readFirestoreDocFields(claimDoc.fields);
+      if (latestFields.battlePushSentAt || latestFields.battlePushClaimedAt) {
+        return json({ ok: true, duplicate: true, sent: 0 });
+      }
+      try {
+        await firestoreRequest(
+          `${challengePath}?updateMask.fieldPaths=battlePushClaimedAt&currentDocument.updateTime=${encodeURIComponent(String(claimDoc.updateTime || ""))}`,
+          googleToken,
+          { method: "PATCH", body: JSON.stringify({ fields: { battlePushClaimedAt: { timestampValue: new Date().toISOString() } } }) }
+        );
+        claimAcquired = true;
+        break;
+      } catch {
+        if (attempt === 0) {
+          claimDoc = await firestoreRequest(challengePath, googleToken).catch(() => null);
+          if (!claimDoc) break;
+        }
+      }
+    }
+    if (!claimAcquired) {
+      return json({ ok: false, error: "Could not safely claim this battle notification. Please retry." }, 409);
     }
     // Notify followers of the host, not the host's own devices.
     const followerRows = await firestoreRunCollectionFilterQuery(
@@ -813,28 +829,32 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
     let sent = 0;
     let failed = 0;
     for (const fcmToken of tokens) {
-      const response = await fetch(`https://fcm.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/messages:send`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${googleToken}`, "content-type": "application/json" },
-        body: JSON.stringify({
-          message: {
-            token: fcmToken,
-            notification: { title, body: messageBody },
-            data: {
-              title,
-              body: messageBody,
-              deepLinkPage: "live_broadcast",
-              broadcastId,
-              relatedBroadcastId: broadcastId,
-              battleId: challengeId,
-              notificationType: "live_battle",
+      try {
+        const response = await fetch(`https://fcm.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/messages:send`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${googleToken}`, "content-type": "application/json" },
+          body: JSON.stringify({
+            message: {
+              token: fcmToken,
+              notification: { title, body: messageBody },
+              data: {
+                title,
+                body: messageBody,
+                deepLinkPage: "live_broadcast",
+                broadcastId,
+                relatedBroadcastId: broadcastId,
+                battleId: challengeId,
+                notificationType: "live_battle",
+              },
+              android: { priority: "HIGH", notification: { channelId: "kamweflex_alerts", sound: "default" } },
             },
-            android: { priority: "HIGH", notification: { channelId: "kamweflex_alerts", sound: "default" } },
-          },
-        }),
-      });
-      if (response.ok) sent += 1;
-      else failed += 1;
+          }),
+        });
+        if (response.ok) sent += 1;
+        else failed += 1;
+      } catch {
+        failed += 1;
+      }
     }
     await firestoreRequest(
       `${challengePath}?updateMask.fieldPaths=battlePushSentAt&updateMask.fieldPaths=battlePushSentCount`,
