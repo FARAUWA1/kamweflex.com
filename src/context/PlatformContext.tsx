@@ -13641,10 +13641,11 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         const inviteRef = doc(db, 'liveBroadcasts', broadcastId, 'invites', currentProfile.uid);
         const inviteSnap = await getDoc(inviteRef);
         const invite = inviteSnap.data();
+        const inviteStatus = String(invite?.status || '').toLowerCase();
         if (
           !inviteSnap.exists() ||
           invite?.inviteeUid !== currentProfile.uid ||
-          String(invite?.status || '').toLowerCase() !== 'pending'
+          (inviteStatus !== 'pending' && !(accept && inviteStatus === 'accepted'))
         ) {
           throw new Error('This private Live invitation is no longer available.');
         }
@@ -13660,10 +13661,12 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         ) {
           throw new Error('This private Live Room has ended or is no longer private.');
         }
-        await updateDoc(inviteRef, {
-          status: accept ? 'accepted' : 'declined',
-          updatedAt: serverTimestamp(),
-        });
+        if (inviteStatus === 'pending') {
+          await updateDoc(inviteRef, {
+            status: accept ? 'accepted' : 'declined',
+            updatedAt: serverTimestamp(),
+          });
+        }
         if (notificationId) {
           setReadNotifIds((prev) => {
             const next = new Set(prev);
@@ -13681,7 +13684,16 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         openLiveBroadcastPage(broadcastId);
         const joined = await joinLiveBroadcastStream(session);
         if (!joined) {
-          pushToast('Invitation accepted, but the room could not be joined. Please try again from your Live invitations.', 'warning');
+          if (notificationId) {
+            setReadNotifIds((prev) => {
+              const next = new Set(prev);
+              next.delete(notificationId);
+              persistReadNotificationIds(next);
+              return next;
+            });
+            await updateDoc(doc(db, 'userNotifications', notificationId), { read: false }).catch(() => {});
+          }
+          pushToast('Invitation accepted, but the room could not be joined. Your invite remains available; tap Accept & Join to retry.', 'warning');
           return false;
         }
         pushToast('Invitation accepted. Joining the private Live Room.', 'success');
