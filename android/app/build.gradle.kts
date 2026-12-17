@@ -95,6 +95,10 @@ android {
     }
 
     packaging {
+        // Compress native libraries in the APK without dropping any supported CPU ABI.
+        jniLibs {
+            useLegacyPackaging = true
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
