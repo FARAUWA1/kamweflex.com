@@ -469,7 +469,9 @@ export const LiveBroadcastView: React.FC = () => {
   // Deduplicated, unblocked, genuinely active live streams (excluding ended or stale heartbeats)
   const feedStreams = useMemo(() => {
     const blockedSet = new Set(blockedCreatorIds);
-    const activeOnly = filterActiveLiveBroadcasts(liveBroadcasts);
+    const activeOnly = filterActiveLiveBroadcasts(liveBroadcasts).filter(
+      (broadcast) => (broadcast.visibility || 'public') === 'public'
+    );
     const list: LiveBroadcastSession[] = [];
 
     for (const b of activeOnly) {
