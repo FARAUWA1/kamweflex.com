@@ -2983,6 +2983,12 @@ class KamweflexRepository(
                     contestantVotes = rawVotes,
                     winnerUid = d.getString("winnerUid") ?: "",
                     winnerName = d.getString("winnerName") ?: "",
+                    winnerUids = (d.get("winnerUids") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList(),
+                    winnerShares = (d.get("winnerShares") as? Map<*, *>)?.mapNotNull { (key, value) ->
+                        val uid = key?.toString() ?: return@mapNotNull null
+                        uid to ((value as? Number)?.toDouble() ?: 0.0)
+                    }?.toMap() ?: emptyMap(),
+                    payoutTotalCoins = safeDouble(d, "payoutTotalCoins", 0.0),
                     createdAtMs = safeLong(d, "createdAtMs", 0L),
                     completedAtMs = safeLong(d, "completedAtMs", 0L)
                 )
