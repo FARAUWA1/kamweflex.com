@@ -3751,6 +3751,34 @@ class KamweflexRepository(
         }
     }
 
+    suspend fun likeLiveContestant(broadcastId: String, challengeId: String, contestantUid: String): Result<Int> {
+        val viewer = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in to like a contestant."))
+        if (contestantUid.isBlank()) return Result.failure(IllegalArgumentException("Contestant not found."))
+        return try {
+            val challengeRef = db.collection("liveBroadcasts").document(broadcastId)
+                .collection("challenges").document(challengeId)
+            val updatedCount = db.runTransaction { tx ->
+                val snap = tx.get(challengeRef)
+                if (!snap.exists() || snap.getString("status") != "active") {
+                    throw IllegalStateException("This battle has ended.")
+                }
+                val contestantIds = (snap.get("contestantUids") as? List<*>)?.mapNotNull { it?.toString() }.orEmpty()
+                if (contestantUid !in contestantIds) throw IllegalArgumentException("This person is not in this battle.")
+                val likes = ((snap.get("contestantLikes") as? Map<*, *>)?.mapNotNull { (key, value) ->
+                    val uid = key?.toString() ?: return@mapNotNull null
+                    uid to ((value as? Number)?.toInt() ?: 0)
+                }?.toMap() ?: emptyMap()).toMutableMap()
+                val count = (likes[contestantUid] ?: 0) + 1
+                likes[contestantUid] = count
+                tx.update(challengeRef, mapOf("contestantLikes" to likes, "updatedAt" to FieldValue.serverTimestamp()))
+                count
+            }.await()
+            Result.success(updatedCount)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
     suspend fun awardChallengeWinner(
         broadcast: LiveBroadcastSession,
         challenge: LiveMusicChallenge,
