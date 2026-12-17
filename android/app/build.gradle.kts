@@ -10,7 +10,7 @@ plugins {
 // Every GitHub Actions APK receives a monotonically increasing Android versionCode.
 // Local builds retain the repository's current baseline version.
 val kamweflexBuildVersionCode = maxOf(
-    256,
+    335,
     (
         System.getenv("KAMWEFLEX_BUILD_VERSION_CODE")?.toIntOrNull()
             ?: System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
