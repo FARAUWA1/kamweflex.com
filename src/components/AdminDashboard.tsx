@@ -384,7 +384,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     void refreshAdminLiveRoomSessions();
     const timer = window.setInterval(() => void refreshAdminLiveRoomSessions(), 20_000);
     return () => window.clearInterval(timer);
-  }, [firebaseUser?.uid, isAdmin, refreshAdminLiveRoomSessions]);
+  }, [firebaseUser, isAdmin, refreshAdminLiveRoomSessions]);
 
   // Suspension panel states
   const [suspensionFilter, setSuspensionFilter] = useState<'all' | 'suspended' | 'flagged'>('all');
