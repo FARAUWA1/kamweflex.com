@@ -37,6 +37,7 @@ export function resolveApiUrl(rawPath: string): string {
     workerBase &&
     (normalized.startsWith('/api/paystack/') ||
       normalized.startsWith('/api/public/') ||
+      normalized.startsWith('/api/live-battle/') ||
       normalized.startsWith('/api/android-apk/') ||
       normalized.startsWith('/api/admin/android-admin-apk/'))
   ) {
