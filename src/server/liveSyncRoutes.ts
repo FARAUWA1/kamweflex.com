@@ -1198,8 +1198,8 @@ export function registerLiveSyncRoutes(
     res.json({
       ok: true,
       serverNowMs: Date.now(),
-      broadcasts,
-      inactiveBroadcasts,
+      broadcasts: broadcasts.filter((b) => b.visibility !== 'private'),
+      inactiveBroadcasts: inactiveBroadcasts.filter((b) => b.visibility !== 'private'),
       gifts: Array.from(giftCatalogMap.values())
         .filter((g) => g.enabled)
         .sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99) || a.priceCoins - b.priceCoins),
