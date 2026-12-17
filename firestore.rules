@@ -3010,6 +3010,23 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(reportId);
     }
 
+    // Admin-only, append-only audit trail for privileged Live room inspection.
+    match /liveRoomAdminAudit/{auditId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() &&
+        isValidId(auditId) &&
+        incoming().keys().hasAll(['id', 'adminUid', 'adminEmail', 'broadcastId', 'broadcastTitle', 'visibility', 'action', 'createdAt']) &&
+        incoming().keys().hasOnly(['id', 'adminUid', 'adminEmail', 'broadcastId', 'broadcastTitle', 'visibility', 'action', 'createdAt']) &&
+        incoming().id == auditId &&
+        incoming().adminUid == request.auth.uid &&
+        incoming().broadcastId is string &&
+        incoming().broadcastId.size() <= 128 &&
+        incoming().visibility in ['public', 'private'] &&
+        incoming().action == 'inspect' &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
     // 27. /distributionReleases/{trackId} (Global 16-DSP Music Distribution Registry)
     match /distributionReleases/{trackId} {
   function isValidDistributionRelease(data) {
