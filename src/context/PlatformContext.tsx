@@ -480,6 +480,8 @@ interface PlatformContextValue {
     title: string;
     category?: LiveBroadcastCategory;
     description?: string;
+    visibility?: 'public' | 'private';
+    inviteeUids?: string[];
     roomId?: string;
     videoDeviceId?: string;
     audioDeviceId?: string;
