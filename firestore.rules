@@ -2694,7 +2694,7 @@ service cloud.firestore {
       allow get: if isValidId(broadcastId) &&
         isBroadcastDocReadable(broadcastId, resource.data);
 
-      allow list: if isValidId(broadcastId) &&
+      allow list: if resource.data.keys().hasAll(['visibility', 'status']) &&
         resource.data.visibility == 'public' &&
         resource.data.status in ['live', 'ended'];
 
