@@ -3177,6 +3177,7 @@ class KamweflexRepository(
             db.collection("liveBroadcasts").document(broadcast.id).update(
                 mapOf(
                     "status" to "live",
+                    "startedAtMs" to nowMs,
                     "endedAtMs" to FieldValue.delete(),
                     "endedAt" to FieldValue.delete(),
                     "endedReason" to FieldValue.delete(),
@@ -3188,6 +3189,7 @@ class KamweflexRepository(
             ).await()
             val resumed = broadcast.copy(
                 status = "live",
+                startedAtMs = nowMs,
                 endedAtMs = 0L,
                 endedReason = "",
                 durationSec = 0L,
