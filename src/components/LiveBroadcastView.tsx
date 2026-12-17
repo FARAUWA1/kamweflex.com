@@ -3967,7 +3967,7 @@ export const LiveBroadcastView: React.FC = () => {
               firebaseUser && activeLiveBroadcast?.id === stream.id && isActiveSlide
             );
             const isFollowingThis = followingIds.has(stream.artistId);
-            const hasActiveBattle = Boolean(stream.activeChallengeId) || (isActiveSlide && activeChallenges.length > 0);
+            const hasActiveBattle = isActiveSlide && activeLiveBroadcast?.id === stream.id && activeChallenges.length > 0;
 
             return (
               <section
