@@ -214,3 +214,88 @@ test("another artist cannot list or delete someone else's partial Media Vault ch
   await assertFails(getDocs(chunksQuery));
   await assertFails(deleteDoc(doc(db, "mediaFiles/med_tracks_partial_2/chunks/chunk_0")));
 });
+
+
+test("private live rooms are readable only by the host and accepted invitees", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "liveBroadcasts/live_private_1"), {
+      id: "live_private_1",
+      artistId: "host_1",
+      status: "live",
+      visibility: "private",
+      blockedUserIds: [],
+    });
+    await setDoc(doc(db, "liveBroadcasts/live_private_1/invites/invitee_1"), {
+      id: "invitee_1",
+      broadcastId: "live_private_1",
+      hostUid: "host_1",
+      inviteeUid: "invitee_1",
+      status: "accepted",
+    });
+    await setDoc(doc(db, "liveBroadcasts/live_private_1/invites/pending_1"), {
+      id: "pending_1",
+      broadcastId: "live_private_1",
+      hostUid: "host_1",
+      inviteeUid: "pending_1",
+      status: "pending",
+    });
+  });
+
+  const host = testEnv.authenticatedContext("host_1", {
+    email: "host@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  });
+  const acceptedInvitee = testEnv.authenticatedContext("invitee_1", {
+    email: "invitee@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  });
+  const pendingInvitee = testEnv.authenticatedContext("pending_1", {
+    email: "pending@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  });
+  const outsider = testEnv.authenticatedContext("outsider_1", {
+    email: "outsider@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  });
+
+  const roomPath = "liveBroadcasts/live_private_1";
+  await assertSucceeds(getDoc(doc(host.firestore(), roomPath)));
+  await assertSucceeds(getDoc(doc(acceptedInvitee.firestore(), roomPath)));
+  await assertFails(getDoc(doc(pendingInvitee.firestore(), roomPath)));
+  await assertFails(getDoc(doc(outsider.firestore(), roomPath)));
+  await assertFails(getDoc(doc(outsider.firestore(), `${roomPath}/invites/invitee_1`)));
+});
+
+test("public live discovery queries cannot return private rooms", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "liveBroadcasts/live_private_2"), {
+      id: "live_private_2",
+      artistId: "host_2",
+      status: "live",
+      visibility: "private",
+      blockedUserIds: [],
+    });
+  });
+
+  const viewer = testEnv.authenticatedContext("viewer_1", {
+    email: "viewer@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  });
+  const db = viewer.firestore();
+  const publicQuery = query(
+    collection(db, "liveBroadcasts"),
+    where("status", "==", "live"),
+    where("visibility", "==", "public")
+  );
+  await assertSucceeds(getDocs(publicQuery));
+  await assertFails(getDocs(query(
+    collection(db, "liveBroadcasts"),
+    where("status", "==", "live")
+  )));
+});
