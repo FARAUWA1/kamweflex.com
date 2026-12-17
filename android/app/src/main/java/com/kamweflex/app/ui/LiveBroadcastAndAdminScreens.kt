@@ -129,7 +129,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -462,23 +462,23 @@ fun LiveTvScreen(
                     .fillMaxSize()
                     .background(Color(0xFF050505))
                     .onSizeChanged { stageSizePx = it }
-                    // Observe taps in the Initial pointer pass without consuming them.
-                    // This lets the full live canvas register likes while buttons,
-                    // text fields, chat scrolling and other controls still work normally.
+                    // Observe only unconsumed taps in Main pass. Child controls receive
+                    // the event first; buttons, text fields and gesture handlers consume
+                    // their own touches, so only an otherwise-empty canvas tap becomes a like.
                     .pointerInput(room.id) {
                         awaitEachGesture {
                             val down = awaitFirstDown(
-                                requireUnconsumed = false,
-                                pass = PointerEventPass.Initial
+                                requireUnconsumed = true,
+                                pass = PointerEventPass.Main
                             )
                             var movedBeyondTapSlop = false
                             while (true) {
-                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val event = awaitPointerEvent(PointerEventPass.Main)
                                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                 if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
                                     movedBeyondTapSlop = true
                                 }
-                                if (change.changedToUpIgnoreConsumed()) {
+                                if (change.changedToUp()) {
                                     if (!movedBeyondTapSlop) {
                                         triggerHeartBurst(room, change.position)
                                     }
