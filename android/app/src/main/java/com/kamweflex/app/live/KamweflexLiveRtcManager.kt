@@ -733,8 +733,10 @@ class KamweflexLiveRtcManager(
     }
 
     private fun camera2IdFromEnumeratorName(name: String): String? {
+        // Camera2Enumerator commonly returns a bare ID; Camera1Enumerator may
+        // include descriptive text after the ID. Accept both naming formats.
         return Regex("(?:Camera\\s+)?(\\d+)", RegexOption.IGNORE_CASE)
-            .matchEntire(name.trim())
+            .find(name.trim())
             ?.groupValues
             ?.getOrNull(1)
     }
