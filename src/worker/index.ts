@@ -1821,7 +1821,7 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
             },
             body: JSON.stringify({ room: broadcastId }),
           });
-          if (!deleteRoomResponse.ok) {
+          if (!deleteRoomResponse.ok && deleteRoomResponse.status !== 404) {
             throw new Error(`LiveKit room termination failed (${deleteRoomResponse.status}).`);
           }
         }
