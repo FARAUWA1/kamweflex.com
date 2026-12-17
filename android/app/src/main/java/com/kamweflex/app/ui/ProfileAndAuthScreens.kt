@@ -1447,22 +1447,44 @@ fun ProfileScreen(
                 Text("Notifications Inbox", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
             }
             items(notifications.take(12), key = { it.id }) { n ->
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(8.dp))
                         .background(palette.surface)
-                        .clickable {
+                        .clickable(enabled = n.deepLinkPage != "live_invite") {
                             scope.launch { vm.repository.markNotificationRead(n.id) }
                         }
                         .padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Default.Notifications, null, tint = palette.primaryAccent, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Column {
-                        Text(n.title, color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        Text(n.body, color = palette.textMuted, fontSize = 11.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Notifications, null, tint = palette.primaryAccent, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(n.title, color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text(n.body, color = palette.textMuted, fontSize = 11.sp)
+                        }
+                    }
+                    if (n.deepLinkPage == "live_invite" && n.relatedTrackId.isNotBlank()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { vm.respondToPrivateLiveInvitation(n.relatedTrackId, n.id, false) },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Decline", fontSize = 11.sp)
+                            }
+                            Button(
+                                onClick = { vm.respondToPrivateLiveInvitation(n.relatedTrackId, n.id, true) },
+                                modifier = Modifier.weight(1f),
+                                colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black)
+                            ) {
+                                Text("Accept & Join", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
                 }
             }
