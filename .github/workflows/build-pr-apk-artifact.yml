@@ -1,0 +1,89 @@
+name: Build KamweFlex PR APK artifact
+
+on:
+  push:
+    branches:
+      - fix/android-deposit-cross-device-current
+    paths:
+      - "android/**"
+      - ".github/workflows/build-pr-apk-artifact.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build-pr-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout latest integrated PR changes
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools platforms;android-35 build-tools;35.0.0
+          accept-android-sdk-licenses: true
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Verify protected Android feature locks
+        run: |
+          node scripts/verify-android-launcher-icon.mjs
+          node scripts/verify-visual-music-player-lock.mjs
+          node scripts/verify-native-app-view-lock.mjs
+
+      - name: Restore established KamweFlex release signing key
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/kamweflex-fallback-release.jks
+          key: kamweflex-fallback-release-keystore-${{ runner.os }}-v1
+
+      - name: Run Android unit tests
+        working-directory: android
+        run: |
+          gradle :app:testDebugUnitTest -PKAMWEFLEX_API_BASE_URL=https://kamweflex-backend.kamweflex.workers.dev -PKAMWEFLEX_MEDIA_BASE_URL=https://kamweflex-bf4ae.web.app --no-daemon
+
+      - name: Build and sign APK with the established release key
+        working-directory: android
+        env:
+          KAMWEFLEX_BUILD_VERSION_CODE: "332"
+          KAMWEFLEX_API_BASE_URL: https://kamweflex-backend.kamweflex.workers.dev
+          KAMWEFLEX_MEDIA_BASE_URL: https://kamweflex-bf4ae.web.app
+        run: |
+          set -euo pipefail
+          KEYSTORE="$HOME/.android/kamweflex-fallback-release.jks"
+          if [ ! -s "$KEYSTORE" ]; then
+            echo "::error::The established release signing key was not restored. Refusing to create an APK that may not update existing installations."
+            exit 1
+          fi
+
+          gradle :app:assembleRelease -PKAMWEFLEX_API_BASE_URL="$KAMWEFLEX_API_BASE_URL" -PKAMWEFLEX_MEDIA_BASE_URL="$KAMWEFLEX_MEDIA_BASE_URL" --no-daemon
+          UNSIGNED_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+          "$ANDROID_SDK_ROOT/build-tools/35.0.0/zipalign" -p -f 4 "$UNSIGNED_APK" /tmp/kamweflex-aligned.apk
+          mkdir -p ../dist
+          "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner" sign \
+            --ks "$KEYSTORE" \
+            --ks-pass "pass:kamweflex-fallback-store" \
+            --ks-key-alias "kamweflex-fallback" \
+            --key-pass "pass:kamweflex-fallback-store" \
+            --out ../dist/Kamweflex-Android-v2.5.6-build-332.apk \
+            /tmp/kamweflex-aligned.apk
+          "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner" verify --verbose ../dist/Kamweflex-Android-v2.5.6-build-332.apk
+          sha256sum ../dist/Kamweflex-Android-v2.5.6-build-332.apk | tee ../dist/SHA256SUMS.txt
+
+      - name: Upload installable APK as a ZIP-downloadable workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kamweflex-pr-61-android-apk-build-332
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
