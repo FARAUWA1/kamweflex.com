@@ -273,11 +273,19 @@ test("private live rooms are readable only by the host and accepted invitees", a
 
 test("public live discovery queries cannot return private rooms", async () => {
   await testEnv.withSecurityRulesDisabled(async (context) => {
-    await setDoc(doc(context.firestore(), "liveBroadcasts/live_private_2"), {
+    const db = context.firestore();
+    await setDoc(doc(db, "liveBroadcasts/live_private_2"), {
       id: "live_private_2",
       artistId: "host_2",
       status: "live",
       visibility: "private",
+      blockedUserIds: [],
+    });
+    await setDoc(doc(db, "liveBroadcasts/live_public_2"), {
+      id: "live_public_2",
+      artistId: "host_public_2",
+      status: "live",
+      visibility: "public",
       blockedUserIds: [],
     });
   });
@@ -293,7 +301,8 @@ test("public live discovery queries cannot return private rooms", async () => {
     where("status", "==", "live"),
     where("visibility", "==", "public")
   );
-  await assertSucceeds(getDocs(publicQuery));
+  const publicSnapshot = await assertSucceeds(getDocs(publicQuery));
+  assert.deepEqual(publicSnapshot.docs.map((snapshot) => snapshot.id), ["live_public_2"]);
   await assertFails(getDocs(query(
     collection(db, "liveBroadcasts"),
     where("status", "==", "live")
