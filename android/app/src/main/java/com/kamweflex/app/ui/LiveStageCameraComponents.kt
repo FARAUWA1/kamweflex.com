@@ -449,6 +449,8 @@ private fun selectWidestCameraXId(context: Context, preferFront: Boolean): Strin
                 camMgr.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == desiredFacing
             }.getOrDefault(false)
         }
+        // The widest rear auxiliary sensor can be monochrome/IR; use the primary rear RGB camera.
+        if (!preferFront) return@runCatching ids.firstOrNull()
         if (ids.size <= 1) return@runCatching ids.firstOrNull()
         var bestId = ids.first()
         var bestFov = -1.0
