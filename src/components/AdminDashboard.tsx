@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -350,6 +350,41 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
   const [adminNavCategory, setAdminNavCategory] = useState<AdminNavCategory>('all');
   const [adminSectionSearch, setAdminSectionSearch] = useState('');
+  const [adminLiveRoomSessions, setAdminLiveRoomSessions] = useState<Array<Record<string, any>>>([]);
+  const [adminLiveRoomLoading, setAdminLiveRoomLoading] = useState(false);
+  const [adminLiveRoomError, setAdminLiveRoomError] = useState<string | null>(null);
+
+  const refreshAdminLiveRoomSessions = useCallback(async () => {
+    if (!firebaseUser || !isAdmin) return;
+    setAdminLiveRoomLoading(true);
+    setAdminLiveRoomError(null);
+    try {
+      const idToken = await firebaseUser.getIdToken();
+      const response = await fetch(resolveApiUrl('/api/admin/live-rooms/sessions'), {
+        headers: { Authorization: `Bearer ${idToken}` },
+        cache: 'no-store',
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || payload?.ok !== true || !Array.isArray(payload.sessions)) {
+        throw new Error(String(payload?.error || 'Unable to load Admin Live Room inspection.'));
+      }
+      setAdminLiveRoomSessions(payload.sessions);
+    } catch (error) {
+      setAdminLiveRoomError(error instanceof Error ? error.message : 'Unable to load Admin Live Room inspection.');
+    } finally {
+      setAdminLiveRoomLoading(false);
+    }
+  }, [firebaseUser, isAdmin]);
+
+  useEffect(() => {
+    if (!firebaseUser || !isAdmin) {
+      setAdminLiveRoomSessions([]);
+      return;
+    }
+    void refreshAdminLiveRoomSessions();
+    const timer = window.setInterval(() => void refreshAdminLiveRoomSessions(), 20_000);
+    return () => window.clearInterval(timer);
+  }, [firebaseUser?.uid, isAdmin, refreshAdminLiveRoomSessions]);
 
   // Suspension panel states
   const [suspensionFilter, setSuspensionFilter] = useState<'all' | 'suspended' | 'flagged'>('all');
@@ -1531,6 +1566,99 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
                 );
               })}
+            </div>
+          )}
+        </div>
+
+        {/* PRIVILEGED LIVE ROOM INSPECTION — data is returned only by the audited Admin Worker endpoint */}
+        <div className="kf-surface rounded-3xl p-5 sm:p-6 border border-emerald-500/25 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-base font-extrabold flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-emerald-500" />
+                <span>Admin Live Room Management</span>
+              </h3>
+              <p className="text-xs text-zinc-500">
+                Privileged session inspection, private invitation history, participant state and connection health. Inspection access is audit-logged.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void refreshAdminLiveRoomSessions()}
+              disabled={adminLiveRoomLoading}
+              className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-emerald-500/30 text-emerald-600 dark:text-emerald-400 text-xs font-extrabold disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${adminLiveRoomLoading ? 'animate-spin' : ''}`} />
+              Refresh sessions
+            </button>
+          </div>
+          {adminLiveRoomError && (
+            <p className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 text-xs text-amber-700 dark:text-amber-300">
+              {adminLiveRoomError}
+            </p>
+          )}
+          {adminLiveRoomLoading && adminLiveRoomSessions.length === 0 ? (
+            <p className="text-xs text-zinc-500">Loading authorized Live Room inspection…</p>
+          ) : adminLiveRoomSessions.length === 0 ? (
+            <p className="text-xs text-zinc-500">No active Live Rooms are currently available for inspection.</p>
+          ) : (
+            <div className="space-y-3">
+              {adminLiveRoomSessions.map((room) => (
+                <div key={String(room.id)} className="rounded-2xl border border-zinc-200 dark:border-zinc-800 p-4 space-y-3">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-extrabold text-sm truncate">{String(room.title || 'Live Room')}</span>
+                        <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase ${room.visibility === 'private' ? 'bg-violet-500/15 text-violet-500' : 'bg-emerald-500/15 text-emerald-500'}`}>
+                          {room.visibility === 'private' ? 'PRIVATE' : 'PUBLIC'}
+                        </span>
+                        <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase ${room.connectionHealth === 'healthy' ? 'bg-emerald-500/15 text-emerald-500' : room.connectionHealth === 'degraded' ? 'bg-amber-500/15 text-amber-500' : 'bg-rose-500/15 text-rose-500'}`}>
+                          {String(room.connectionHealth || 'unknown')}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-zinc-500 mt-1">
+                        Host: {String(room.artistName || 'Unknown')} · {String(room.artistId || '')} · {Number(room.viewerCount || 0)} viewers
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void adminEndLiveBroadcast(String(room.id)).then(() => refreshAdminLiveRoomSessions())}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-extrabold"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      End session
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                    <div className="rounded-xl bg-zinc-100 dark:bg-zinc-900 p-2"><span className="text-zinc-500">Viewers</span><div className="font-extrabold">{Array.isArray(room.viewers) ? room.viewers.length : 0}</div></div>
+                    <div className="rounded-xl bg-zinc-100 dark:bg-zinc-900 p-2"><span className="text-zinc-500">Stage guests</span><div className="font-extrabold">{Array.isArray(room.guests) ? room.guests.length : 0}</div></div>
+                    <div className="rounded-xl bg-zinc-100 dark:bg-zinc-900 p-2"><span className="text-zinc-500">Invitations</span><div className="font-extrabold">{Array.isArray(room.invitations) ? room.invitations.length : 0}</div></div>
+                    <div className="rounded-xl bg-zinc-100 dark:bg-zinc-900 p-2"><span className="text-zinc-500">Heartbeat age</span><div className="font-extrabold">{Math.round(Number(room.heartbeatAgeMs || 0) / 1000)}s</div></div>
+                  </div>
+                  {room.visibility === 'private' && Array.isArray(room.invitations) && room.invitations.length > 0 && (
+                    <div className="space-y-1">
+                      <p className="text-[10px] font-black uppercase tracking-wide text-zinc-500">Private invitation history</p>
+                      <div className="flex flex-wrap gap-2">
+                        {room.invitations.slice(0, 20).map((invite: any) => (
+                          <span key={String(invite.id)} className="rounded-lg bg-violet-500/10 px-2 py-1 text-[10px] text-violet-600 dark:text-violet-300">
+                            {String(invite.displayName || invite.uid || invite.id)} · {String(invite.status || 'pending')}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {Array.isArray(room.recentComments) && room.recentComments.length > 0 && (
+                    <div className="space-y-1">
+                      <p className="text-[10px] font-black uppercase tracking-wide text-zinc-500">Recent comments</p>
+                      {room.recentComments.slice(0, 5).map((comment: any) => (
+                        <p key={String(comment.id)} className="text-[11px] text-zinc-600 dark:text-zinc-300 truncate">
+                          <strong>{String(comment.senderName || 'Viewer')}:</strong> {String(comment.body || '')}
+                        </p>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
             </div>
           )}
         </div>
