@@ -106,7 +106,7 @@ jobs:
             SIGNING_KEYSTORE="$FALLBACK_KEYSTORE"
             SIGNING_STORE_PASSWORD="kamweflex-fallback-store"
             SIGNING_KEY_ALIAS="kamweflex-fallback"
-            SIGNING_KEY_PASSWORD="kamweflex-fallback-key"
+            SIGNING_KEY_PASSWORD="kamweflex-fallback-store"
             SIGNING_MODE="fallback"
           fi
           gradle :app:assembleRelease -PKAMWEFLEX_API_BASE_URL=https://kamweflex-backend.kamweflex.workers.dev -PKAMWEFLEX_MEDIA_BASE_URL=https://kamweflex-bf4ae.web.app --no-daemon
