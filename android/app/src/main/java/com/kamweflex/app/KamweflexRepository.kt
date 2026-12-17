@@ -3597,8 +3597,8 @@ class KamweflexRepository(
     ): Result<LiveMusicChallenge> {
         val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
         val prof = _currentProfile.value ?: return Result.failure(IllegalStateException("Profile loading."))
-        if (contestants.size !in 2..3) {
-            return Result.failure(IllegalArgumentException("Select 2 or 3 on-board stage contestants."))
+        if (contestants.size !in 2..4) {
+            return Result.failure(IllegalArgumentException("Select 2 to 4 on-board stage contestants."))
         }
         if (prof.kmCoins < gift.priceCoins) {
             return Result.failure(IllegalArgumentException("You need ${gift.priceCoins.toInt()} KM Coins to back ${gift.name}."))
