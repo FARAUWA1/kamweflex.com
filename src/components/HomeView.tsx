@@ -2278,7 +2278,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     </div>
                     {Boolean((bc as typeof bc & { activeChallengeId?: string }).activeChallengeId) && (
                       <div className="mt-1 inline-flex items-center gap-1 rounded-full bg-[#FFD000]/15 border border-[#FFD000]/45 px-2 py-1 text-[10px] font-extrabold text-[#B88600] dark:text-[#FFD000]">
-                        <Swords className="w-3 h-3" />
+                        <span aria-hidden="true">⚔️</span>
                         <span>LIVE BATTLE IN PROGRESS</span>
                       </div>
                     )}
