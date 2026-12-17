@@ -15,6 +15,7 @@ import com.google.firebase.messaging.FirebaseMessaging
 import com.kamweflex.app.live.KamweflexLiveRtcManager
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -1752,24 +1753,34 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         }
         val econ = coinEconomy.value
         viewModelScope.launch {
-            val init = paymentEngine.initializeDepositNaira(
-                amountNaira = amountNaira,
-                channels = channels,
-                email = user.email ?: "user@kamweflex.com",
-                displayName = prof.effectiveName,
-                uid = user.uid,
-                economy = econ
-            )
-            if (init.ok && init.authorizationUrl.isNotBlank()) {
-                _pendingPaystackRef.value = init.reference
-                onResult(init)
-            } else {
-                onResult(
-                    init.copy(
-                        ok = false,
-                        error = init.error.ifBlank { "Unable to initialize Paystack checkout." }
-                    )
+            try {
+                val init = paymentEngine.initializeDepositNaira(
+                    amountNaira = amountNaira,
+                    channels = channels,
+                    email = user.email ?: "user@kamweflex.com",
+                    displayName = prof.effectiveName,
+                    uid = user.uid,
+                    economy = econ
                 )
+                if (init.ok && init.authorizationUrl.isNotBlank()) {
+                    _pendingPaystackRef.value = init.reference
+                    onResult(init)
+                } else {
+                    onResult(
+                        init.copy(
+                            ok = false,
+                            error = init.error.ifBlank { "Unable to initialize Paystack checkout." }
+                        )
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                val message = KamweflexFirebase.sanitizeErrorMessage(
+                    error.message,
+                    "Could not start Paystack checkout. Check your internet connection and try again."
+                )
+                onResult(PaystackInitResult(ok = false, error = message))
             }
         }
     }
