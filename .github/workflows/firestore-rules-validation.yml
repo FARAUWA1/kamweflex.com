@@ -4,6 +4,7 @@ on:
   pull_request:
     branches:
       - main
+      - fix/live-room-taps-public-stats-comments
     paths:
       - 'firestore.rules'
       - 'firebase.json'
