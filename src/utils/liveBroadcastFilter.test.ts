@@ -57,6 +57,14 @@ test('rejects ended tombstones even if the heartbeat is recent', () => {
   assert.equal(isLiveBroadcastSessionActive(session(), NOW, new Map([['live-1', NOW]])), false);
 });
 
+test('never exposes private sessions in public live discovery', () => {
+  const publicRoom = session({ id: 'public-room', visibility: 'public' });
+  const privateRoom = session({ id: 'private-room', visibility: 'private' });
+  const legacyRoom = session({ id: 'legacy-room' });
+  const result = filterActiveLiveBroadcasts([publicRoom, privateRoom, legacyRoom], NOW);
+  assert.deepEqual(result.map((item) => item.id), ['public-room', 'legacy-room']);
+});
+
 test('filters stale sessions and deduplicates repeated session IDs', () => {
   const active = session();
   const stale = session({ id: 'live-stale', lastHeartbeatMs: NOW - LIVE_BROADCAST_HEARTBEAT_STALE_MS - 1 });
