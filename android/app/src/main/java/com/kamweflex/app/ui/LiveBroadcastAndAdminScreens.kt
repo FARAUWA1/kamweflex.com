@@ -1170,7 +1170,7 @@ fun LiveTvScreen(
                                     .clip(CircleShape)
                                     .background(Color(0xA6000000))
                             ) {
-                                Icon(Icons.Default.ArrowBack, contentDescription = "Exit Stage", tint = Color.White, modifier = Modifier.size(19.dp))
+                                Icon(Icons.Default.ArrowBack, contentDescription = "Minimize Live Chat", tint = Color.White, modifier = Modifier.size(19.dp))
                             }
                         }
                     }
@@ -3248,10 +3248,10 @@ fun LiveTvScreen(
                             categoryTab = tab
                             if (tab == "Recent Lives") {
                                 userExitedStage = true
-                                vm.leaveLiveBroadcastRoom()
+                                if (minimizedBroadcastId == null) vm.leaveLiveBroadcastRoom()
                             } else if (tab == "For You" || tab == "Following" || tab == "Popular" || tab == "Video" || tab == "Audio") {
                                 userExitedStage = true
-                                vm.leaveLiveBroadcastRoom()
+                                if (minimizedBroadcastId == null) vm.leaveLiveBroadcastRoom()
                             }
                         }
                         .padding(horizontal = 14.dp, vertical = 7.dp)
