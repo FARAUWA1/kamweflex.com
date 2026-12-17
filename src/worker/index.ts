@@ -235,7 +235,7 @@ async function getGoogleAccessToken(env: Env): Promise<{ token: string; account:
   const header = encodeBase64UrlText(JSON.stringify({ alg: "RS256", typ: "JWT" }));
   const claim = encodeBase64UrlText(JSON.stringify({
     iss: account.client_email,
-    scope: "https://www.googleapis.com/auth/datastore",
+    scope: "https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/firebase.messaging",
     aud: "https://oauth2.googleapis.com/token",
     iat: now,
     exp: now + 3600
@@ -747,6 +747,98 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
       timestamp: new Date().toISOString(),
       ...(path === "/api/ping" ? { presence: { activeListeners: 0, syncParticipants: 0 } } : {}),
     });
+  }
+  if (request.method === "POST" && path === "/api/live-battle/notify-start") {
+    const caller = await firebaseCaller(request, env);
+    if (!caller) return json({ ok: false, code: "UNAUTHORIZED", error: "Authentication required." }, 401);
+    const body = await request.json().catch(() => ({})) as Record<string, any>;
+    const broadcastId = String(body.broadcastId || "").trim();
+    const challengeId = String(body.challengeId || "").trim();
+    if (!/^[a-zA-Z0-9_-]{3,128}$/.test(broadcastId) || !/^[a-zA-Z0-9_-]{3,128}$/.test(challengeId)) {
+      return json({ ok: false, error: "Valid broadcastId and challengeId are required." }, 400);
+    }
+    const { token: googleToken } = await getGoogleAccessToken(env);
+    const base = firestoreBase(env);
+    const broadcastPath = `${base}/liveBroadcasts/${encodeURIComponent(broadcastId)}`;
+    const challengePath = `${broadcastPath}/challenges/${encodeURIComponent(challengeId)}`;
+    const [broadcastDoc, challengeDoc] = await Promise.all([
+      firestoreRequest(broadcastPath, googleToken),
+      firestoreRequest(challengePath, googleToken),
+    ]);
+    const broadcast = readFirestoreDocFields(broadcastDoc.fields);
+    const challenge = readFirestoreDocFields(challengeDoc.fields);
+    if (String(broadcast.artistId || "") !== caller.uid || String(challenge.creatorId || "") !== caller.uid) {
+      return json({ ok: false, code: "HOST_ONLY", error: "Only the live host can announce this battle." }, 403);
+    }
+    if (String(challenge.status || "") !== "active" || String(broadcast.status || "") !== "live") {
+      return json({ ok: false, code: "BATTLE_NOT_ACTIVE", error: "This live battle is no longer active." }, 409);
+    }
+    if (challenge.battlePushSentAt || challenge.battlePushClaimedAt) {
+      return json({ ok: true, duplicate: true, sent: 0 });
+    }
+    const claimTime = new Date().toISOString();
+    try {
+      await firestoreRequest(
+        `${challengePath}?updateMask.fieldPaths=battlePushClaimedAt&currentDocument.updateTime=${encodeURIComponent(String(challengeDoc.updateTime || ""))}`,
+        googleToken,
+        { method: "PATCH", body: JSON.stringify({ fields: { battlePushClaimedAt: { timestampValue: claimTime } } }) }
+      );
+    } catch {
+      return json({ ok: true, duplicate: true, sent: 0 });
+    }
+    const devicesResponse = await firestoreRequest(
+      `${base}/users/${encodeURIComponent(caller.uid)}/devices?pageSize=100`,
+      googleToken
+    ).catch(() => ({ documents: [] }));
+    const tokens = Array.from(new Set((devicesResponse.documents || [])
+      .map((device: any) => readFirestoreDocFields(device.fields))
+      .filter((device: any) => device.enabled !== false && device.liveBattles !== false)
+      .map((device: any) => String(device.fcmToken || "").trim())
+      .filter((value: string) => value.length > 20)));
+    const projectId = String(env.FIREBASE_PROJECT_ID || "").trim();
+    const hostName = String(broadcast.artistName || challenge.creatorName || "A creator").slice(0, 100);
+    const title = "⚔️ LIVE BATTLE STARTED!";
+    const messageBody = `A battle is happening in ${hostName}'s live room. Join now and support your favourite contestant!`.slice(0, 180);
+    let sent = 0;
+    let failed = 0;
+    for (const fcmToken of tokens) {
+      const response = await fetch(`https://fcm.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/messages:send`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${googleToken}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          message: {
+            token: fcmToken,
+            notification: { title, body: messageBody },
+            data: {
+              title,
+              body: messageBody,
+              deepLinkPage: "live_broadcast",
+              broadcastId,
+              relatedBroadcastId: broadcastId,
+              battleId: challengeId,
+              notificationType: "live_battle",
+            },
+            android: { priority: "HIGH", notification: { channelId: "kamweflex_alerts", sound: "default" } },
+          },
+        }),
+      });
+      if (response.ok) sent += 1;
+      else failed += 1;
+    }
+    await firestoreRequest(
+      `${challengePath}?updateMask.fieldPaths=battlePushSentAt&updateMask.fieldPaths=battlePushSentCount`,
+      googleToken,
+      {
+        method: "PATCH",
+        body: JSON.stringify({
+          fields: {
+            battlePushSentAt: { timestampValue: new Date().toISOString() },
+            battlePushSentCount: { integerValue: String(sent) },
+          },
+        }),
+      }
+    );
+    return json({ ok: true, sent, failed, eligibleDevices: tokens.length });
   }
   if (request.method === "GET" && path === "/api/public/catalog") {
     const cache = getEdgeDefaultCache();
