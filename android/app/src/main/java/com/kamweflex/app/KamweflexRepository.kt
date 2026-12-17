@@ -2745,7 +2745,9 @@ class KamweflexRepository(
         category: String,
         description: String,
         mode: String,
-        cameraFacing: String = "front"
+        cameraFacing: String = "front",
+        isPrivate: Boolean = false,
+        inviteeUids: List<String> = emptyList()
     ): Result<LiveBroadcastSession> {
         val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in to go live."))
         val prof = _currentProfile.value ?: return Result.failure(IllegalStateException("Profile loading."))
@@ -2772,6 +2774,7 @@ class KamweflexRepository(
             "category" to cleanCategory,
             "description" to cleanDesc,
             "status" to "live",
+            "visibility" to if (isPrivate) "private" else "public",
             "viewerCount" to 1,
             "peakViewerCount" to 1,
             "totalGiftsCoins" to 0.0,
@@ -2794,7 +2797,29 @@ class KamweflexRepository(
             payload["artistAvatarUrl"] = prof.avatarUrl.take(500)
         }
         return try {
-            db.collection("liveBroadcasts").document(broadcastId).set(payload).await()
+            val broadcastRef = db.collection("liveBroadcasts").document(broadcastId)
+            broadcastRef.set(payload).await()
+            if (isPrivate && inviteeUids.isNotEmpty()) {
+                try {
+                    val inviteBatch = db.batch()
+                    inviteeUids.filter { it.isNotBlank() && it != user.uid }.distinct().forEach { inviteeUid ->
+                        val inviteRef = broadcastRef.collection("invites").document(inviteeUid)
+                        inviteBatch.set(inviteRef, mapOf(
+                            "id" to inviteeUid,
+                            "broadcastId" to broadcastId,
+                            "hostUid" to user.uid,
+                            "inviteeUid" to inviteeUid,
+                            "status" to "pending",
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        ))
+                    }
+                    inviteBatch.commit().await()
+                } catch (inviteError: Throwable) {
+                    runCatching { broadcastRef.delete().await() }
+                    throw inviteError
+                }
+            }
             val session = LiveBroadcastSession(
                 id = broadcastId,
                 roomId = roomId,
@@ -2808,6 +2833,7 @@ class KamweflexRepository(
                 category = cleanCategory,
                 mode = if (hasVideo) "video" else "audio",
                 status = "live",
+                visibility = if (isPrivate) "private" else "public",
                 viewerCount = 1,
                 totalLikes = 0,
                 totalGiftsCoins = 0.0,
@@ -5529,6 +5555,7 @@ class KamweflexRepository(
             category = categoryVal,
             mode = if (doc.getBoolean("hasVideo") == false) "audio" else "video",
             status = status,
+            visibility = doc.getString("visibility")?.takeIf { it == "private" } ?: "public",
             viewerCount = viewersCount.toInt(),
             totalLikes = safeLong(doc, "totalLikes", 0L).toInt(),
             totalGiftsCoins = safeDouble(doc, "totalGiftsCoins", 0.0),
