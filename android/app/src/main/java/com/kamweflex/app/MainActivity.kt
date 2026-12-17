@@ -106,6 +106,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Re-save the FCM token after sign-in so devices that signed in after app launch register too.
+        refreshFcmToken()
         val pendingRef = viewModel.pendingPaystackRef.value
         if (!pendingRef.isNullOrBlank()) {
             viewModel.verifyPendingPaystackDeposit(pendingRef)
@@ -176,6 +178,9 @@ class MainActivity : ComponentActivity() {
     private fun refreshFcmToken() {
         runCatching {
             FirebaseMessaging.getInstance().token
+                .addOnSuccessListener { token ->
+                    KamweflexFirebaseMessagingService.persistToken(applicationContext, token)
+                }
         }
     }
 }
