@@ -127,3 +127,67 @@ export async function acquireWidePortraitCameraStream(
 
   return stream;
 }
+
+export interface VideoTrackZoomCapabilities {
+  supported: boolean;
+  min: number;
+  max: number;
+  step: number;
+  current: number;
+}
+
+/** Read the camera's real hardware zoom range without assuming every browser exposes it. */
+export function getVideoTrackZoomCapabilities(
+  track: MediaStreamTrack | null | undefined
+): VideoTrackZoomCapabilities {
+  const fallback: VideoTrackZoomCapabilities = {
+    supported: false,
+    min: 1,
+    max: 1,
+    step: 0.1,
+    current: 1,
+  };
+  if (!track || track.kind !== 'video') return fallback;
+
+  try {
+    const capabilities = (typeof track.getCapabilities === 'function'
+      ? track.getCapabilities()
+      : {}) as ExtendedCapabilities;
+    const settings = (typeof track.getSettings === 'function'
+      ? track.getSettings()
+      : {}) as MediaTrackSettings & { zoom?: number };
+    const zoom = capabilities.zoom;
+    if (!zoom || typeof zoom.min !== 'number' || typeof zoom.max !== 'number') {
+      return fallback;
+    }
+    const min = Number.isFinite(zoom.min) ? zoom.min : 1;
+    const max = Number.isFinite(zoom.max) ? Math.max(min, zoom.max) : min;
+    const step = typeof zoom.step === 'number' && Number.isFinite(zoom.step) && zoom.step > 0
+      ? zoom.step
+      : 0.1;
+    const current = typeof settings.zoom === 'number' && Number.isFinite(settings.zoom)
+      ? Math.min(max, Math.max(min, settings.zoom))
+      : min;
+    return { supported: max > min, min, max, step, current };
+  } catch {
+    return fallback;
+  }
+}
+
+/** Apply a clamped hardware zoom value; unsupported devices safely remain unchanged. */
+export async function setVideoTrackZoom(
+  track: MediaStreamTrack | null | undefined,
+  requestedZoom: number
+): Promise<void> {
+  if (!track || track.kind !== 'video' || !Number.isFinite(requestedZoom)) return;
+  const capabilities = getVideoTrackZoomCapabilities(track);
+  if (!capabilities.supported) return;
+  const target = Math.min(capabilities.max, Math.max(capabilities.min, requestedZoom));
+  try {
+    await track.applyConstraints({
+      advanced: [{ zoom: target } as MediaTrackConstraintSet],
+    });
+  } catch {
+    // Hardware zoom is optional; unsupported constraints must not interrupt a live session.
+  }
+}
