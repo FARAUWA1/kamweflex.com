@@ -3686,6 +3686,8 @@ class KamweflexRepository(
                 commentDoc
             )
             batch.commit().await()
+            // Push delivery is best-effort; never roll back a successfully created battle.
+            runCatching { apiClient.notifyLiveBattleStarted(broadcast.id, challengeId) }
             Result.success(
                 LiveMusicChallenge(
                     id = challengeId,
