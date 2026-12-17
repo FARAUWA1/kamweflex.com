@@ -1633,7 +1633,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
               </div>
             </div>
-            <p className="text-[10px] text-zinc-500">Every inspection is recorded in the append-only admin audit log. This view reports the current server instance's connection and activity snapshot.</p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <h4 className="text-xs font-extrabold uppercase tracking-wide">Private Room Invitations</h4>
+                <div className="max-h-40 overflow-y-auto space-y-1">
+                  {(liveInspection.invitations || []).length === 0 ? <p className="text-xs text-zinc-500">No invitation records available.</p> : liveInspection.invitations.map((invite: any) => (
+                    <div key={invite.id || invite.inviteeUid} className="text-xs rounded-lg bg-zinc-100 dark:bg-zinc-900 p-2 flex items-center justify-between gap-2">
+                      <span className="truncate">{invite.inviteeUid || invite.id || 'Invitee'}</span>
+                      <strong className="shrink-0">{invite.status || 'unknown'}</strong>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div className="space-y-2">
+                <h4 className="text-xs font-extrabold uppercase tracking-wide">Stage Guests</h4>
+                <div className="max-h-40 overflow-y-auto space-y-1">
+                  {(liveInspection.stageGuests || []).length === 0 ? <p className="text-xs text-zinc-500">No stage guest records available.</p> : liveInspection.stageGuests.map((guest: any) => (
+                    <div key={guest.uid || guest.id} className="text-xs rounded-lg bg-zinc-100 dark:bg-zinc-900 p-2 flex items-center justify-between gap-2">
+                      <span className="truncate">{guest.displayName || guest.uid || guest.id || 'Guest'}</span>
+                      <strong className="shrink-0">{guest.status || 'unknown'}</strong>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <p className="text-[10px] text-zinc-500">Every inspection is recorded in the append-only admin audit log. This view combines persisted Firestore records with the active server instance snapshot.</p>
           </div>
         )}
 
