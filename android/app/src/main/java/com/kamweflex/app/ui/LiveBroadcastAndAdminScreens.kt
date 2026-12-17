@@ -1386,25 +1386,6 @@ fun LiveTvScreen(
                                             fontSize = 8.sp,
                                             fontWeight = FontWeight.SemiBold
                                         )
-                                        if (isHostOrAdmin) {
-                                            Spacer(Modifier.height(2.dp))
-                                            Box(
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(50))
-                                                    .background(palette.secondaryAccent)
-                                                    .clickable {
-                                                        vm.awardChallengeWinner(room, activeChallenge, cUid, cName)
-                                                    }
-                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                                            ) {
-                                                Text(
-                                                    text = "🏆 Win",
-                                                    color = Color.Black,
-                                                    fontSize = 8.sp,
-                                                    fontWeight = FontWeight.ExtraBold
-                                                )
-                                            }
-                                        }
                                     }
                                 }
                             }
