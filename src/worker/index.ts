@@ -1669,7 +1669,7 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
 
   const adminLiveRoomDetailMatch = path.match(/^\/api\/admin\/live\/rooms\/([a-zA-Z0-9_-]{3,128})$/);
   if (request.method === "GET" && adminLiveRoomDetailMatch) {
-    const admin = await requireWorkerAdmin(request, env);
+    const admin = await requireLiveRoomAdmin(request, env);
     if (!admin.ok) return admin.response;
     const broadcastId = adminLiveRoomDetailMatch[1];
     try {
@@ -1727,7 +1727,7 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
 
   const adminLiveRoomActionMatch = path.match(/^\/api\/admin\/live\/rooms\/([a-zA-Z0-9_-]{3,128})\/action$/);
   if (request.method === "POST" && adminLiveRoomActionMatch) {
-    const admin = await requireWorkerAdmin(request, env);
+    const admin = await requireLiveRoomAdmin(request, env);
     if (!admin.ok) return admin.response;
     const broadcastId = adminLiveRoomActionMatch[1];
     const body = await request.json().catch(() => ({})) as Record<string, any>;
@@ -1746,6 +1746,15 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
       const doc = await firestoreRequest(roomPath, token);
       const room = readFirestoreDocFields(doc?.fields);
       if (!doc?.fields) return json({ ok: false, code: "BROADCAST_NOT_FOUND", error: "Live room was not found." }, 404);
+      if (targetUid && targetUid === String(room.artistId || "")) {
+        return json({ ok: false, code: "INVALID_TARGET", error: "The room host cannot be muted or blocked through audience moderation." }, 400);
+      }
+      // Record the privileged action before changing room state. If the audit
+      // cannot be written, fail closed and leave the room untouched.
+      await writeLiveRoomAdminAudit(base, token, admin, `live_room_${action}`, broadcastId, {
+        targetUid: targetUid || "",
+        visibility: String(room.visibility || "public"),
+      });
       const fields: Record<string, unknown> = {};
       if (action === "end") {
         fields.status = firestoreValue("ended");
@@ -1766,9 +1775,6 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
       await firestoreRequest(`${roomPath}?${updateMask}`, token, {
         method: "PATCH",
         body: JSON.stringify({ fields }),
-      });
-      await writeLiveRoomAdminAudit(base, token, admin, `live_room_${action}`, broadcastId, {
-        targetUid: targetUid || "",
       });
       return json({ ok: true, broadcastId, action, targetUid: targetUid || null });
     } catch {
