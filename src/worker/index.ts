@@ -811,31 +811,41 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
     const messageBody = `A battle is happening in ${hostName}'s live room. Join now and support your favourite contestant!`.slice(0, 180);
     let sent = 0;
     let failed = 0;
-    try {
-      const response = await fetch(`https://fcm.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/messages:send`, {
-        method: "POST",
-        headers: { authorization: `Bearer ${googleToken}`, "content-type": "application/json" },
-        body: JSON.stringify({
-          message: {
-            topic,
-            notification: { title, body: messageBody },
-            data: {
-              title,
-              body: messageBody,
-              deepLinkPage: "live_broadcast",
-              broadcastId,
-              relatedBroadcastId: broadcastId,
-              battleId: challengeId,
-              notificationType: "live_battle",
+    for (let attempt = 0; attempt < 2 && sent === 0; attempt += 1) {
+      try {
+        const response = await fetch(`https://fcm.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/messages:send`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${googleToken}`, "content-type": "application/json" },
+          body: JSON.stringify({
+            message: {
+              topic,
+              notification: { title, body: messageBody },
+              data: {
+                title,
+                body: messageBody,
+                deepLinkPage: "live_broadcast",
+                broadcastId,
+                relatedBroadcastId: broadcastId,
+                battleId: challengeId,
+                notificationType: "live_battle",
+              },
+              android: { priority: "HIGH", notification: { channelId: "kamweflex_alerts", sound: "default" } },
             },
-            android: { priority: "HIGH", notification: { channelId: "kamweflex_alerts", sound: "default" } },
-          },
-        }),
-      });
-      if (response.ok) sent = 1;
-      else failed = 1;
-    } catch {
-      failed = 1;
+          }),
+        });
+        if (response.ok) sent = 1;
+        else failed += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    if (sent === 0) {
+      await firestoreRequest(
+        `${challengePath}?updateMask.fieldPaths=battlePushClaimedAt`,
+        googleToken,
+        { method: "PATCH", body: JSON.stringify({ fields: { battlePushClaimedAt: { nullValue: null } } }) }
+      ).catch(() => null);
+      return json({ ok: false, sent, failed, error: "Push notification delivery failed; the battle itself is still active." }, 502);
     }
     await firestoreRequest(
       `${challengePath}?updateMask.fieldPaths=battlePushSentAt&updateMask.fieldPaths=battlePushSentCount`,
@@ -850,7 +860,7 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
         }),
       }
     );
-    return json({ ok: sent === 1, sent, failed, topic });
+    return json({ ok: true, sent, failed, topic });
   }
   if (request.method === "GET" && path === "/api/public/catalog") {
     const cache = getEdgeDefaultCache();
