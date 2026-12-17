@@ -3797,7 +3797,6 @@ class KamweflexRepository(
         val profile = _currentProfile.value ?: return Result.failure(IllegalStateException("Profile loading."))
         val challengeRef = db.collection("liveBroadcasts").document(broadcast.id)
             .collection("challenges").document(challenge.id)
-        val hostRef = db.collection("users").document(user.uid)
         val broadcastRef = db.collection("liveBroadcasts").document(broadcast.id)
         val nowMs = System.currentTimeMillis()
         val economy = _coinEconomy.value
@@ -3826,6 +3825,10 @@ class KamweflexRepository(
                 val contestantNames = (challengeSnap.get("contestantNames") as? List<*>)
                     ?.map { it?.toString().orEmpty() }.orEmpty()
                 val prize = (challengeSnap.getDouble("prizeCoins") ?: challenge.prizeCoins).coerceAtLeast(0.0)
+                val sponsorUid = challengeSnap.getString("creatorId")?.takeIf { it.isNotBlank() } ?: user.uid
+                val sponsorName = challengeSnap.getString("creatorName")?.takeIf { it.isNotBlank() }
+                    ?: profile.effectiveName
+                val sponsorRef = db.collection("users").document(sponsorUid)
 
                 val ranked = contestantIds.mapIndexed { index, uid ->
                     Triple(uid, contestantNames.getOrNull(index).orEmpty().ifBlank { "Contestant" }, voteMap[uid] ?: 0)
@@ -3865,13 +3868,18 @@ class KamweflexRepository(
                     }
                 }
 
+                val rawPayoutTotal = payoutShares.values.sumOf { it.second }
+                if (rawPayoutTotal > prize && rawPayoutTotal > 0.0) {
+                    val correction = prize / rawPayoutTotal
+                    payoutShares.replaceAll { _, share -> share.first to (share.second * correction) }
+                }
                 val totalPayout = payoutShares.values.sumOf { it.second }.coerceAtMost(prize)
-                val hostSnap = tx.get(hostRef)
+                val sponsorSnap = tx.get(sponsorRef)
                 if (totalPayout > 0.0) {
-                    val hostCoins = hostSnap.getDouble("kmCoins")
-                        ?: hostSnap.getLong("kmCoins")?.toDouble() ?: 0.0
-                    if (hostCoins < totalPayout) {
-                        throw IllegalArgumentException("Insufficient KM Coins to award this battle prize.")
+                    val sponsorCoins = sponsorSnap.getDouble("kmCoins")
+                        ?: sponsorSnap.getLong("kmCoins")?.toDouble() ?: 0.0
+                    if (sponsorCoins < totalPayout) {
+                        throw IllegalArgumentException("The battle sponsor does not have enough KM Coins to award this prize.")
                     }
                 }
 
@@ -3882,7 +3890,7 @@ class KamweflexRepository(
                 }
 
                 val walletDeltas = linkedMapOf<String, Double>()
-                if (totalPayout > 0.0) walletDeltas[user.uid] = -totalPayout
+                if (totalPayout > 0.0) walletDeltas[sponsorUid] = -totalPayout
                 payoutShares.forEach { (recipientUid, share) ->
                     walletDeltas[recipientUid] = (walletDeltas[recipientUid] ?: 0.0) + share.second
                 }
@@ -3897,7 +3905,7 @@ class KamweflexRepository(
                         updates["totalGiftCoinsReceived"] = FieldValue.increment(received)
                         updates["totalGiftsReceivedCount"] = FieldValue.increment(1L)
                     }
-                    if (uid == user.uid) updates["lastWalletTxId"] = "battle_${challenge.id}"
+                    if (uid == sponsorUid) updates["lastWalletTxId"] = "battle_${challenge.id}"
                     tx.update(ref, updates)
                 }
 
@@ -3909,8 +3917,8 @@ class KamweflexRepository(
                         db.collection("transactions").document(transactionId),
                         mapOf(
                             "id" to transactionId,
-                            "userId" to user.uid,
-                            "userName" to profile.effectiveName.take(120),
+                            "userId" to sponsorUid,
+                            "userName" to sponsorName.take(120),
                             "type" to "tip",
                             "amountCoins" to amount,
                             "amountNaira" to amount * economy.nairaPerCoin,
