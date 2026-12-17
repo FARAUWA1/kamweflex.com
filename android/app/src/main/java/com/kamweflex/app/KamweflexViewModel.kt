@@ -604,6 +604,41 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     suspend fun fetchFollowedProfilesForPrivateLive(): List<UserPublicProfile> =
         repository.fetchFollowedProfilesForPrivateLive()
 
+    fun respondToPrivateLiveInvitation(broadcastId: String, notificationId: String, accept: Boolean) {
+        viewModelScope.launch {
+            try {
+                val result = repository.respondToPrivateLiveInvitation(broadcastId, accept)
+                if (result.isSuccess) {
+                    runCatching { repository.markNotificationRead(notificationId) }
+                    if (accept) {
+                        val session = result.getOrNull()
+                        if (session != null) {
+                            joinLiveBroadcast(session.id)
+                            pushToast("Invitation accepted. Joining your private Live Room.", ToastTone.SUCCESS)
+                        } else {
+                            pushToast("The private Live Room is unavailable.", ToastTone.ERROR)
+                        }
+                    } else {
+                        pushToast("Private Live invitation declined.", ToastTone.INFO)
+                    }
+                } else {
+                    pushToast(
+                        KamweflexFirebase.sanitizeErrorMessage(
+                            result.exceptionOrNull()?.message,
+                            "Could not respond to this invitation."
+                        ),
+                        ToastTone.ERROR
+                    )
+                }
+            } catch (error: Exception) {
+                pushToast(
+                    KamweflexFirebase.sanitizeErrorMessage(error.message, "Could not respond to this invitation."),
+                    ToastTone.ERROR
+                )
+            }
+        }
+    }
+
     fun startNativeLiveBroadcast(
         title: String,
         category: String,
