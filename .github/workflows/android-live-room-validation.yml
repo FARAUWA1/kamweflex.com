@@ -8,6 +8,7 @@ on:
       - fix/android-deposit-cross-device-current
       - fix/live-room-chat-minimize-timer-camera
       - fix/live-room-taps-public-stats-comments
+      - feat/kamweflex-live-room-integrated-release
     paths:
       - 'android/**'
       - '.github/workflows/android-live-room-validation.yml'
