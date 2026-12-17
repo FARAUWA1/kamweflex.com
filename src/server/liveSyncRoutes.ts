@@ -947,6 +947,7 @@ export function registerLiveSyncRoutes(
       // fallback to local in-memory snapshot
     }
     return Array.from(map.values())
+      .filter((b) => b.visibility !== 'private')
       .filter((b) => b.status === 'live' && !recentlyEndedBroadcasts.has(b.id) && !b.endedAtMs)
       .sort((a, b) => b.startedAtMs - a.startedAtMs);
   }
@@ -1015,6 +1016,7 @@ export function registerLiveSyncRoutes(
       // non-fatal
     }
     return Array.from(map.values())
+      .filter((b) => b.visibility !== 'private')
       .sort((a, b) => (b.endedAtMs || b.startedAtMs) - (a.endedAtMs || a.startedAtMs))
       .slice(0, 30);
   }
