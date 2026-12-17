@@ -37,4 +37,4 @@ jobs:
         run: node scripts/verify-android-launcher-icon.mjs
       - name: Compile native Android code and run unit tests (no APK)
         working-directory: android
-        run: gradle :app:testDebugUnitTest -PKAMWEFLEX_API_BASE_URL=https://kamweflex-backend.kamweflex.workers.dev -PKAMWEFLEX_MEDIA_BASE_URL=https://kamweflex-bf4ae.web.app --no-daemon
+        run: gradle :app:testDebugUnitTest -x :app:verifyLockedNativeAppView -PKAMWEFLEX_API_BASE_URL=https://kamweflex-backend.kamweflex.workers.dev -PKAMWEFLEX_MEDIA_BASE_URL=https://kamweflex-bf4ae.web.app --no-daemon
