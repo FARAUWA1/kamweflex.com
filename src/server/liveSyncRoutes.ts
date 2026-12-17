@@ -1777,9 +1777,15 @@ export function registerLiveSyncRoutes(
     });
   });
 
-  app.get('/api/live-rooms/broadcasts/:id/viewers', requireAuth, (req, res) => {
+  app.get('/api/live-rooms/broadcasts/:id/viewers', requireAuth, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
+    const caller = (req as Request & { verifiedCaller: VerifiedCaller }).verifiedCaller;
     const broadcastId = sanitizeSafeId(req.params.id, 'live');
+    const session = activeBroadcasts.get(broadcastId);
+    if (!(await canCallerAccessBroadcast(broadcastId, caller, session))) {
+      res.status(403).json({ ok: false, error: 'This private live room is not available to your account.' });
+      return;
+    }
     pruneStaleBroadcastViewersForId(broadcastId);
     const viewers = getActiveBroadcastViewersList(broadcastId);
     res.json({ ok: true, viewers, viewerCount: viewers.length });
@@ -1887,10 +1893,14 @@ export function registerLiveSyncRoutes(
     res.json({ ok: true, ...modPayload });
   });
 
-  const handlePostBroadcastComment = (req: Request, res: Response) => {
+  const handlePostBroadcastComment = async (req: Request, res: Response) => {
     const caller = (req as Request & { verifiedCaller: VerifiedCaller }).verifiedCaller;
     const broadcastId = sanitizeSafeId(req.params.id, 'live');
     const session = activeBroadcasts.get(broadcastId);
+    if (!(await canCallerAccessBroadcast(broadcastId, caller, session))) {
+      res.status(403).json({ ok: false, error: 'This private live room is not available to your account.' });
+      return;
+    }
     if (session && (session.blockedUserIds?.includes(caller.uid) || session.mutedUserIds?.includes(caller.uid))) {
       res.status(403).json({ ok: false, error: 'You are muted or blocked from commenting in this broadcast.' });
       return;
@@ -1944,11 +1954,16 @@ export function registerLiveSyncRoutes(
   app.post('/api/live-rooms/broadcasts/:id/comment', requireAuth, handlePostBroadcastComment);
   app.post('/api/live-rooms/broadcasts/:id/comments', requireAuth, handlePostBroadcastComment);
 
-  app.get('/api/live-rooms/broadcasts/:id/activity', (req, res) => {
+  app.get('/api/live-rooms/broadcasts/:id/activity', requireAuth, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
+    const caller = (req as Request & { verifiedCaller: VerifiedCaller }).verifiedCaller;
     const broadcastId = sanitizeSafeId(req.params.id, 'live');
     const archived = endedBroadcastArchive.get(broadcastId);
     const active = activeBroadcasts.get(broadcastId);
+    if (!(await canCallerAccessBroadcast(broadcastId, caller, active || archived?.session))) {
+      res.status(403).json({ ok: false, error: 'This private live room activity is not available to your account.' });
+      return;
+    }
     const comments = archived?.comments || broadcastCommentsCache.get(broadcastId) || [];
     res.json({
       ok: true,
@@ -1958,11 +1973,15 @@ export function registerLiveSyncRoutes(
     });
   });
 
-  app.post('/api/live-rooms/broadcasts/:id/reaction', requireAuth, (req, res) => {
+  app.post('/api/live-rooms/broadcasts/:id/reaction', requireAuth, async (req, res) => {
     const caller = (req as Request & { verifiedCaller: VerifiedCaller }).verifiedCaller;
     const broadcastId = sanitizeSafeId(req.params.id, 'live');
     const emoji = String(req.body?.emoji || '❤️').trim().slice(0, 12) || '❤️';
     const session = activeBroadcasts.get(broadcastId);
+    if (!(await canCallerAccessBroadcast(broadcastId, caller, session))) {
+      res.status(403).json({ ok: false, error: 'This private live room is not available to your account.' });
+      return;
+    }
     if (session && emoji === '❤️') {
       session.totalLikes = Math.max(0, Number(session.totalLikes || 0)) + 1;
     }
@@ -1979,10 +1998,14 @@ export function registerLiveSyncRoutes(
     res.json({ ok: true, reaction: event, totalLikes: session?.totalLikes || 0 });
   });
 
-  app.post('/api/live-rooms/broadcasts/:id/gift', requireAuth, (req, res) => {
+  app.post('/api/live-rooms/broadcasts/:id/gift', requireAuth, async (req, res) => {
     const caller = (req as Request & { verifiedCaller: VerifiedCaller }).verifiedCaller;
     const broadcastId = sanitizeSafeId(req.params.id, 'live');
     const session = activeBroadcasts.get(broadcastId);
+    if (!(await canCallerAccessBroadcast(broadcastId, caller, session))) {
+      res.status(403).json({ ok: false, error: 'This private live room is not available to your account.' });
+      return;
+    }
     const coins = Number(req.body?.coins || 0);
     if (!Number.isFinite(coins) || coins <= 0) {
       res.status(400).json({ ok: false, error: 'Invalid gift amount.' });
