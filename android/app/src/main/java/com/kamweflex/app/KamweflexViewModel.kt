@@ -1027,6 +1027,35 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun likeLiveContestant(broadcastId: String, challengeId: String, contestantUid: String) {
+        if (currentUser.value == null) {
+            openAuthModal(true)
+            return
+        }
+        viewModelScope.launch {
+            val result = repository.likeLiveContestant(broadcastId, challengeId, contestantUid)
+            if (result.isFailure) {
+                pushToast(KamweflexFirebase.sanitizeErrorMessage(result.exceptionOrNull()?.message), ToastTone.WARNING)
+            }
+        }
+    }
+
+    fun toggleFollowArtist(artistId: String, artistName: String) {
+        if (currentUser.value == null) {
+            openAuthModal(true)
+            return
+        }
+        viewModelScope.launch {
+            val success = repository.toggleFollowArtist(artistId, artistName)
+            pushToast(
+                if (success) {
+                    if (repository.followedArtistIds.value.contains(artistId)) "Follow updated." else "Follow updated."
+                } else "Could not update follow."
+                , ToastTone.INFO
+            )
+        }
+    }
+
     fun awardChallengeWinner(
         broadcast: LiveBroadcastSession,
         challenge: LiveMusicChallenge,
