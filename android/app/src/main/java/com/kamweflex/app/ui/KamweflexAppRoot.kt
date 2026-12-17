@@ -58,6 +58,9 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -91,6 +94,7 @@ import com.kamweflex.app.formatApkMbLabel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun KamweflexAppRoot(
     vm: KamweflexViewModel,
@@ -152,6 +156,7 @@ fun KamweflexAppRoot(
     val appUpdateState by vm.appUpdateState.collectAsState()
     val showUpdateDialog by vm.showUpdateDialog.collectAsState()
     var showAnnouncementEditor by remember { mutableStateOf(false) }
+    var isPullRefreshing by remember { mutableStateOf(false) }
 
     LaunchedEffect(toast?.id) {
         if (toast != null) {
@@ -456,10 +461,21 @@ fun KamweflexAppRoot(
                         }
                     }
                 ) { innerPadding ->
-                    Box(
+                    PullToRefreshBox(
+                        isRefreshing = isPullRefreshing,
+                        onRefresh = {
+                            if (!isPullRefreshing) {
+                                isPullRefreshing = true
+                                vm.refreshForPull { isPullRefreshing = false }
+                            }
+                        },
+                        state = rememberPullToRefreshState(),
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(innerPadding)
+                    ) {
+                    Box(
+                        modifier = Modifier.fillMaxSize()
                     ) {
                         when (activePage) {
                             KamweflexPage.HOME -> HomeScreen(
@@ -569,6 +585,7 @@ fun KamweflexAppRoot(
                                 onBackHome = { vm.navigateTo(KamweflexPage.HOME) }
                             )
                         }
+                    }
                     }
                 }
 
