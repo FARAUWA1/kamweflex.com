@@ -747,8 +747,21 @@ class KamweflexLiveRtcManager(
                 }.getOrDefault(false)
             }
             if (ids.isEmpty()) return@runCatching camMgr.cameraIdList.firstOrNull()
-            // The widest rear auxiliary sensor can be monochrome/IR; use the primary rear RGB camera.
-            if (!preferFront) return@runCatching ids.first()
+            // Exclude sensors explicitly reported as monochrome, then prefer the largest color-capable rear sensor.
+            if (!preferFront) {
+                val colorCandidates = ids.filter { id ->
+                    runCatching {
+                        camMgr.getCameraCharacteristics(id).get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT) != CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_MONO
+                    }.getOrDefault(true)
+                }
+                val candidates = colorCandidates.ifEmpty { ids }
+                return@runCatching candidates.maxByOrNull { id ->
+                    runCatching {
+                        val size = camMgr.getCameraCharacteristics(id).get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
+                        size?.width?.toLong()?.times(size.height.toLong()) ?: 0L
+                    }.getOrDefault(0L)
+                } ?: ids.first()
+            }
             if (ids.size == 1) return@runCatching ids.first()
 
             var bestId = ids.first()
