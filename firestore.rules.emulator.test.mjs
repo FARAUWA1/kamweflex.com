@@ -439,3 +439,75 @@ test("private live room tap events and RTC signals are hidden from outsiders", a
   await assertFails(getDoc(doc(outsider.firestore(), `${base}/rtcSignals/signal_for_outsider`)));
   await assertSucceeds(getDoc(doc(acceptedGuest.firestore(), `${base}/tapEvents/outsider_subcollections`)));
 });
+
+
+test("authorized admins can inspect private Live rooms and append immutable inspection audits", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "users/live_admin_1"), {
+      uid: "live_admin_1",
+      role: "admin",
+      status: "active",
+    });
+    await setDoc(doc(db, "liveBroadcasts/live_private_admin"), {
+      id: "live_private_admin",
+      artistId: "private_host_1",
+      status: "live",
+      visibility: "private",
+      blockedUserIds: [],
+    });
+    await setDoc(doc(db, "liveBroadcasts/live_private_admin/invites/private_invitee_1"), {
+      id: "private_invitee_1",
+      broadcastId: "live_private_admin",
+      hostUid: "private_host_1",
+      inviteeUid: "private_invitee_1",
+      status: "pending",
+    });
+    await setDoc(doc(db, "liveBroadcasts/live_private_admin/viewers/viewer_1"), {
+      uid: "viewer_1",
+      broadcastId: "live_private_admin",
+      displayName: "Viewer One",
+    });
+    await setDoc(doc(db, "liveBroadcasts/live_private_admin/comments/comment_1"), {
+      id: "comment_1",
+      broadcastId: "live_private_admin",
+      senderId: "viewer_1",
+      body: "Hello",
+    });
+  });
+
+  const admin = testEnv.authenticatedContext("live_admin_1", {
+    email: "live-admin@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  });
+  const db = admin.firestore();
+  const roomPath = "liveBroadcasts/live_private_admin";
+  await assertSucceeds(getDoc(doc(db, roomPath)));
+  await assertSucceeds(getDocs(query(collection(db, "liveBroadcasts"), where("status", "==", "live"))));
+  await assertSucceeds(getDocs(collection(db, `${roomPath}/invites`)));
+  await assertSucceeds(getDocs(collection(db, `${roomPath}/viewers`)));
+  await assertSucceeds(getDocs(collection(db, `${roomPath}/comments`)));
+
+  const auditRef = doc(db, "liveRoomAdminAudit/liveaudit_test_1");
+  await assertSucceeds(setDoc(auditRef, {
+    id: "liveaudit_test_1",
+    adminUid: "live_admin_1",
+    adminEmail: "live-admin@example.com",
+    broadcastId: "live_private_admin",
+    broadcastTitle: "Private Live",
+    visibility: "private",
+    action: "inspect",
+    createdAt: serverTimestamp(),
+  }));
+  await assertFails(updateDoc(auditRef, { action: "changed" }));
+  await assertFails(deleteDoc(auditRef));
+
+  const ordinaryUser = testEnv.authenticatedContext("ordinary_live_user", {
+    email: "ordinary@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  });
+  await assertFails(getDoc(doc(ordinaryUser.firestore(), roomPath)));
+  await assertFails(getDocs(collection(ordinaryUser.firestore(), "liveRoomAdminAudit")));
+});
