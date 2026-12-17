@@ -402,10 +402,13 @@ fun LiveTvScreen(
             val isKeyboardVisible = WindowInsets.ime.getBottom(density) > 0
             LaunchedEffect(comments.size, room.id) {
                 if (room.id == activeRoom.id && comments.isNotEmpty()) {
-                    runCatching { commentsListState.animateScrollToItem(comments.takeLast(2).lastIndex) }
+                    runCatching { commentsListState.animateScrollToItem(comments.takeLast(5).lastIndex) }
                 }
             }
             val isHost = currentUid.isNotBlank() && currentUid == room.artistId
+            LaunchedEffect(room.id, room.artistId, isHost) {
+                if (isHost) vm.repository.refreshLiveBroadcastFollowerCount(room.id)
+            }
             val isHostOrAdmin = isHost || (currentProfile?.isPrivilegedAdmin == true)
             val isFollowed = followedIds.contains(room.artistId)
             val roomGuests = if (room.id == activeRoom.id) guests else emptyList()
@@ -983,7 +986,7 @@ fun LiveTvScreen(
                 }
 
                 // TAP-ANYWHERE HEART LAYER (Sits below Layer 2 HUD, Rail & Chat input so controls never get intercepted)
-                if (onStageGuests.isEmpty()) Box(
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .pointerInput(room.id) {
@@ -996,10 +999,10 @@ fun LiveTvScreen(
                 )
 
                 if (isActiveHost && activeTapNames.isNotEmpty()) {
-                    val tapNotice = when {
-                        activeTapNames.size > 2 -> "Multiple people are tapping"
-                        activeTapNames.size == 2 -> "${activeTapNames[0]} and ${activeTapNames[1]} are tapping"
-                        else -> "${activeTapNames.first()} is tapping"
+                    val tapNotice = if (activeTapNames.size > 1) {
+                        "🎉 ${activeTapNames.joinToString(", ")} sent you likes!"
+                    } else {
+                        "🎉 ${activeTapNames.first()} sent you likes!"
                     }
                     Row(
                         modifier = Modifier
@@ -1081,7 +1084,7 @@ fun LiveTvScreen(
                                     }
                                 }
                                 Text(
-                                    text = "${formatCompactCount(displayLikes)} ❤️ · ${room.totalGiftsCoins.toInt()} KM",
+                                    text = "${formatCompactCount(displayLikes)} ❤️ · ${formatCompactCount(room.followersCount)} followers · ${room.totalGiftsCoins.toInt()} KM",
                                     color = palette.secondaryAccent,
                                     fontSize = 10.sp,
                                     maxLines = 1
@@ -1708,7 +1711,7 @@ fun LiveTvScreen(
                                         )
                                     }
                                 } else {
-                                    items(comments.takeLast(2), key = { it.id }) { msg ->
+                                    items(comments.takeLast(5), key = { it.id }) { msg ->
                                         val isGift = msg.type == "gift"
                                         val isSystem = msg.type == "system"
                                         Row(
