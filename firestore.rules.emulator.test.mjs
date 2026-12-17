@@ -299,3 +299,82 @@ test("public live discovery queries cannot return private rooms", async () => {
     where("status", "==", "live")
   )));
 });
+
+test("private live invitations can only be created by the host and answered by their recipient", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "liveBroadcasts/live_private_lifecycle"), {
+      id: "live_private_lifecycle",
+      artistId: "host_lifecycle",
+      status: "live",
+      visibility: "private",
+      blockedUserIds: [],
+    });
+  });
+
+  const host = testEnv.authenticatedContext("host_lifecycle", {
+    email: "host@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  });
+  const invitee = testEnv.authenticatedContext("invitee_lifecycle", {
+    email: "invitee@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  });
+  const outsider = testEnv.authenticatedContext("outsider_lifecycle", {
+    email: "outsider@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  });
+
+  const hostInvite = doc(host.firestore(), "liveBroadcasts/live_private_lifecycle/invites/invitee_lifecycle");
+  const inviteData = {
+    id: "invitee_lifecycle",
+    broadcastId: "live_private_lifecycle",
+    hostUid: "host_lifecycle",
+    inviteeUid: "invitee_lifecycle",
+    status: "pending",
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  await assertSucceeds(setDoc(hostInvite, inviteData));
+  await assertFails(setDoc(doc(outsider.firestore(), "liveBroadcasts/live_private_lifecycle/invites/outsider_lifecycle"), {
+    ...inviteData,
+    id: "outsider_lifecycle",
+    inviteeUid: "outsider_lifecycle",
+    hostUid: "outsider_lifecycle",
+  }));
+  await assertFails(updateDoc(hostInvite, {
+    status: "accepted",
+    updatedAt: serverTimestamp(),
+  }));
+
+  const inviteeRef = doc(invitee.firestore(), "liveBroadcasts/live_private_lifecycle/invites/invitee_lifecycle");
+  await assertSucceeds(updateDoc(inviteeRef, {
+    status: "accepted",
+    updatedAt: serverTimestamp(),
+  }));
+  await assertSucceeds(getDoc(doc(invitee.firestore(), "liveBroadcasts/live_private_lifecycle")));
+
+  const declinedRef = doc(host.firestore(), "liveBroadcasts/live_private_lifecycle/invites/invitee_declined");
+  await assertSucceeds(setDoc(declinedRef, {
+    id: "invitee_declined",
+    broadcastId: "live_private_lifecycle",
+    hostUid: "host_lifecycle",
+    inviteeUid: "invitee_declined",
+    status: "pending",
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  }));
+  const declinedInvitee = testEnv.authenticatedContext("invitee_declined", {
+    email: "declined@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  });
+  await assertSucceeds(updateDoc(doc(declinedInvitee.firestore(), "liveBroadcasts/live_private_lifecycle/invites/invitee_declined"), {
+    status: "declined",
+    updatedAt: serverTimestamp(),
+  }));
+  await assertFails(getDoc(doc(declinedInvitee.firestore(), "liveBroadcasts/live_private_lifecycle")));
+});
