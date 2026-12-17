@@ -502,6 +502,35 @@ export function registerLiveSyncRoutes(
     next();
   }
 
+  async function canCallerAccessBroadcast(
+    broadcastId: string,
+    caller: VerifiedCaller,
+    session?: Partial<LiveBroadcastSession> | null,
+    knownDoc?: Record<string, unknown> | null
+  ): Promise<boolean> {
+    let broadcastDoc = knownDoc || null;
+    let visibility = String(session?.visibility || broadcastDoc?.visibility || '').trim().toLowerCase();
+    if (!visibility) {
+      broadcastDoc = await fetchFirestoreDocument(
+        cfg,
+        ['liveBroadcasts', broadcastId],
+        caller.rawToken
+      ).catch(() => null);
+      visibility = String(broadcastDoc?.visibility || 'public').trim().toLowerCase();
+    }
+    if (visibility !== 'private') return true;
+
+    const hostUid = String(session?.artistId || broadcastDoc?.artistId || '');
+    if (hostUid && hostUid === caller.uid) return true;
+
+    const inviteDoc = await fetchFirestoreDocument(
+      cfg,
+      ['liveBroadcasts', broadcastId, 'invites', caller.uid],
+      caller.rawToken
+    ).catch(() => null);
+    return String(inviteDoc?.status || '').trim().toLowerCase() === 'accepted';
+  }
+
   function getActiveBroadcastViewersList(broadcastId: string): LiveBroadcastViewer[] {
     const map = broadcastViewerSessions.get(broadcastId);
     if (!map) return [];
@@ -773,6 +802,7 @@ export function registerLiveSyncRoutes(
       title: String(docItem.title || 'Live Artist Session'),
       ...(typeof docItem.category === 'string' ? { category: docItem.category } : {}),
       ...(typeof docItem.description === 'string' ? { description: docItem.description } : {}),
+      visibility: String(docItem.visibility || 'public').toLowerCase() === 'private' ? 'private' : 'public',
       status: 'live',
       viewerCount: Math.max(0, Number(docItem.viewerCount || 0)),
       peakViewerCount: Math.max(0, Number(docItem.peakViewerCount || 0)),
@@ -1064,12 +1094,15 @@ export function registerLiveSyncRoutes(
     const memSession = activeBroadcasts.get(broadcastId);
     const [adminRole, fsBroadcast, fsGuest, fsUser] = await Promise.all([
       resolveCallerRole(cfg, caller.uid, caller.email, caller.emailVerified, caller.rawToken),
-      memSession
-        ? Promise.resolve(null)
-        : fetchFirestoreDocument(cfg, ['liveBroadcasts', broadcastId], caller.rawToken),
+      fetchFirestoreDocument(cfg, ['liveBroadcasts', broadcastId], caller.rawToken).catch(() => null),
       fetchFirestoreDocument(cfg, ['liveBroadcasts', broadcastId, 'guests', caller.uid], caller.rawToken),
       fetchFirestoreDocument(cfg, ['users', caller.uid], caller.rawToken),
     ]);
+
+    if (!(await canCallerAccessBroadcast(broadcastId, caller, memSession, fsBroadcast))) {
+      res.status(403).json({ ok: false, error: 'This is a private live room. An accepted invitation is required to join.' });
+      return;
+    }
 
     const blockedIds = Array.isArray(memSession?.blockedUserIds)
       ? memSession.blockedUserIds
@@ -1187,6 +1220,7 @@ export function registerLiveSyncRoutes(
     const title = String(body.title || '').trim().slice(0, 140);
     const category = String(body.category || 'Music Showcase').trim().slice(0, 40) || 'Music Showcase';
     const description = String(body.description || '').trim().slice(0, 500);
+    const visibility = String(body.visibility || 'public').trim().toLowerCase() === 'private' ? 'private' : 'public';
     const roomId = sanitizeSafeId(body.roomId || 'global', 'room');
     const broadcasterClientId = String(body.clientId || '').trim().slice(0, 128);
     const artistAvatarUrl = String(body.artistAvatarUrl || '').trim().slice(0, 5000);
@@ -1264,6 +1298,7 @@ export function registerLiveSyncRoutes(
       title,
       category,
       ...(description ? { description } : {}),
+      visibility,
       status: 'live',
       viewerCount: 0,
       peakViewerCount: 0,
@@ -1611,6 +1646,11 @@ export function registerLiveSyncRoutes(
     }
     if (!session || session.status !== 'live') {
       res.status(404).json({ ok: false, error: 'Live broadcast is unavailable or has ended.' });
+      return;
+    }
+
+    if (!(await canCallerAccessBroadcast(broadcastId, caller, session))) {
+      res.status(403).json({ ok: false, error: 'This is a private live room. An accepted invitation is required to join.' });
       return;
     }
 
