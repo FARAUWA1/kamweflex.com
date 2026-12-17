@@ -358,6 +358,7 @@ export const LiveBroadcastView: React.FC = () => {
   const [viewerAudioMuted, setViewerAudioMuted] = useState(false);
   const [needsTapToUnmute, setNeedsTapToUnmute] = useState(false);
   const [commentInput, setCommentInput] = useState('');
+  const [commentComposerFocused, setCommentComposerFocused] = useState(false);
   const [sendingComment, setSendingComment] = useState(false);
   const [showViewersSheet, setShowViewersSheet] = useState(false);
   const [showStageBoardSheet, setShowStageBoardSheet] = useState(false);
@@ -3448,7 +3449,7 @@ export const LiveBroadcastView: React.FC = () => {
                   Viewers joining your stream can chat and send gifts here in real time.
                 </div>
               ) : (
-                broadcastComments.map((comment) =>
+                (commentComposerFocused ? broadcastComments.slice(-2) : broadcastComments.slice(-5)).map((comment) =>
                   comment.kind === 'gift' ? (
                     <div
                       key={comment.id}
@@ -3491,6 +3492,8 @@ export const LiveBroadcastView: React.FC = () => {
               <input
                 type="text"
                 value={commentInput}
+                onFocus={() => setCommentComposerFocused(true)}
+                onBlur={() => setCommentComposerFocused(false)}
                 onChange={(e) => setCommentInput(e.target.value)}
                 placeholder="Chat with your viewers..."
                 className="flex-1 min-h-[44px] px-3.5 py-2 rounded-full bg-white/15 backdrop-blur-md border border-white/20 text-xs sm:text-sm text-white placeholder:text-zinc-300 focus:outline-none focus:border-[#1DB954]"
