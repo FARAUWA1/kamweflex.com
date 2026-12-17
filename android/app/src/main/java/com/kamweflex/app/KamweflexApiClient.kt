@@ -121,6 +121,17 @@ class KamweflexApiClient(
         }
     }
 
+    suspend fun notifyLiveBattleStarted(broadcastId: String, challengeId: String): Boolean {
+        val resp = authorizedJsonPost(
+            "/api/live-battle/notify-start",
+            JSONObject().apply {
+                put("broadcastId", broadcastId)
+                put("challengeId", challengeId)
+            }
+        ) ?: return false
+        return resp.optBoolean("ok", false)
+    }
+
     suspend fun reportPlaybackProgress(
         trackId: String,
         deltaPlayedSec: Double,
