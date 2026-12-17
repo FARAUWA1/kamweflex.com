@@ -88,6 +88,8 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -134,6 +136,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
 import com.kamweflex.app.GiftCatalogItem
@@ -263,6 +266,8 @@ fun LiveTvScreen(
     var goLiveMode by remember { mutableStateOf("video") }
     var goLiveFacing by remember { mutableStateOf("front") }
     var goLiveSubmitting by remember { mutableStateOf(false) }
+    var goLiveCategoryExpanded by remember { mutableStateOf(false) }
+    val goLiveCategories = remember { listOf("Music Showcase", "Acoustic", "DJ Set", "Freestyle", "Behind the Scenes", "Chat & Q&A") }
 
     // Challenge builder state
     var chalTitle by remember { mutableStateOf("") }
@@ -475,13 +480,12 @@ fun LiveTvScreen(
 
                     Box(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color(0xFF060807))
+                            .fillMaxWidth()
+                            .heightIn(max = if (totalParticipants <= 2) 174.dp else 244.dp)
+                            .align(Alignment.TopCenter)
                             .statusBarsPadding()
-                            .navigationBarsPadding()
                             .padding(
-                                top = if (room.nowPlayingTrackTitle.isNotBlank()) 98.dp else 56.dp,
-                                bottom = 216.dp,
+                                top = if (room.nowPlayingTrackTitle.isNotBlank()) 98.dp else 58.dp,
                                 start = 8.dp,
                                 end = 64.dp
                             )
@@ -491,15 +495,14 @@ fun LiveTvScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .then(if (useScrollGrid) Modifier.verticalScroll(rememberScrollState()) else Modifier),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             stageRows.forEach { rowEntries ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .then(
-                                            if (useScrollGrid) Modifier.height(176.dp)
-                                            else Modifier.weight(1f)
+                                            Modifier.height(if (totalParticipants <= 2) 142.dp else 112.dp)
                                         ),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
@@ -510,9 +513,9 @@ fun LiveTvScreen(
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .fillMaxHeight()
-                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .clip(RoundedCornerShape(10.dp))
                                                     .background(Color(0xFF101512))
-                                                    .border(1.5.dp, palette.primaryAccent.copy(alpha = 0.75f), RoundedCornerShape(14.dp))
+                                                    .border(1.dp, palette.primaryAccent.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
                                                     .clickable {
                                                         if (!isHost) openGiftSheetFor(room.artistId, room.artistName)
                                                         else showCameraToolsModal = true
@@ -650,9 +653,9 @@ fun LiveTvScreen(
                                                     .clip(RoundedCornerShape(14.dp))
                                                     .background(Color(0xFF111613))
                                                     .border(
-                                                        width = 1.2.dp,
-                                                        color = if (isSelfGuest && !guest.micMuted) palette.primaryAccent else Color(0x55FFFFFF),
-                                                        shape = RoundedCornerShape(14.dp)
+                                                        width = 1.dp,
+                                                        color = if (isSelfGuest && !guest.micMuted) palette.primaryAccent else Color(0x44FFFFFF),
+                                                        shape = RoundedCornerShape(10.dp)
                                                     )
                                                     .clickable {
                                                         if (!isSelfGuest) openGiftSheetFor(guest.uid, guest.displayName)
@@ -961,6 +964,7 @@ fun LiveTvScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .zIndex(-1f)
                         .pointerInput(room.id) {
                             detectTapGestures(
                                 onTap = { tapOffset ->
@@ -1116,27 +1120,7 @@ fun LiveTvScreen(
                                 Spacer(Modifier.width(2.dp))
                                 Text(formatCompactCount(displayViewers.toLong()), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 10.sp)
                             }
-                            if (room.id == activeRoom.id) {
-                                val engineBadge = when {
-                                    rtcPeerConnectionState == "reconnecting" || rtcPeerConnectionState == "connecting" -> "Sync..."
-                                    liveKitModeActive -> "LK HD"
-                                    else -> "P2P"
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .background(Color(0xA6000000))
-                                        .clickable { showCameraToolsModal = true }
-                                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                                ) {
-                                    Text(
-                                        text = engineBadge,
-                                        color = if (liveKitModeActive) palette.primaryAccent else palette.secondaryAccent,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 8.sp
-                                    )
-                                }
-                            }
+
                             if (isHostOrAdmin) {
                                 Box(
                                     modifier = Modifier
@@ -3592,7 +3576,7 @@ fun LiveTvScreen(
     }
 
     if (showGoLiveModal) {
-        Dialog(onDismissRequest = { if (!goLiveSubmitting) showGoLiveModal = false }) {
+        Dialog(onDismissRequest = { showGoLiveModal = false; goLiveSubmitting = false }) {
             Surface(
                 color = palette.surface,
                 shape = RoundedCornerShape(16.dp),
@@ -3613,7 +3597,7 @@ fun LiveTvScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("Start Portrait Music Live", color = palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
-                        IconButton(onClick = { if (!goLiveSubmitting) showGoLiveModal = false }, modifier = Modifier.size(28.dp)) {
+                        IconButton(onClick = { showGoLiveModal = false; goLiveSubmitting = false }, modifier = Modifier.size(28.dp)) {
                             Icon(Icons.Default.Close, contentDescription = "Close", tint = palette.textMuted)
                         }
                     }
@@ -3718,13 +3702,33 @@ fun LiveTvScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    OutlinedTextField(
-                        value = goLiveCategory,
-                        onValueChange = { goLiveCategory = it },
-                        label = { Text("Category (e.g. Freestyle, Acoustic, Studio)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(
+                            value = goLiveCategory,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Category") },
+                            trailingIcon = {
+                                IconButton(onClick = { goLiveCategoryExpanded = !goLiveCategoryExpanded }) {
+                                    Icon(Icons.Default.Tune, contentDescription = "Choose live category", tint = palette.primaryAccent)
+                                }
+                            },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().clickable { goLiveCategoryExpanded = true }
+                        )
+                        DropdownMenu(
+                            expanded = goLiveCategoryExpanded,
+                            onDismissRequest = { goLiveCategoryExpanded = false },
+                            modifier = Modifier.background(palette.surface)
+                        ) {
+                            goLiveCategories.forEach { category ->
+                                DropdownMenuItem(
+                                    text = { Text(category, color = palette.textPrimary) },
+                                    onClick = { goLiveCategory = category; goLiveCategoryExpanded = false }
+                                )
+                            }
+                        }
+                    }
                     OutlinedTextField(
                         value = goLiveDesc,
                         onValueChange = { goLiveDesc = it },
@@ -3773,7 +3777,7 @@ fun LiveTvScreen(
                     }
 
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = { if (!goLiveSubmitting) showGoLiveModal = false }) {
+                        TextButton(onClick = { showGoLiveModal = false; goLiveSubmitting = false }) {
                             Text("Cancel", color = palette.textMuted)
                         }
                         Spacer(Modifier.width(8.dp))
