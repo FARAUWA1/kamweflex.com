@@ -2630,7 +2630,9 @@ class KamweflexRepository(
                         winnerUid = d.getString("winnerUid") ?: "",
                         winnerName = d.getString("winnerName") ?: "",
                         createdAtMs = safeLong(d, "createdAtMs", 0L),
-                        completedAtMs = safeLong(d, "completedAtMs", 0L)
+                        completedAtMs = safeLong(d, "completedAtMs", 0L),
+                        durationSeconds = safeLong(d, "durationSeconds", 180L).toInt().coerceIn(30, 3600),
+                        endsAtMs = safeLong(d, "endsAtMs", 0L)
                     )
                 }.sortedByDescending { it.createdAtMs }
             }
@@ -3590,7 +3592,8 @@ class KamweflexRepository(
         title: String,
         category: String,
         contestants: List<Pair<String, String>>,
-        gift: GiftCatalogItem
+        gift: GiftCatalogItem,
+        durationSeconds: Int = 180
     ): Result<LiveMusicChallenge> {
         val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
         val prof = _currentProfile.value ?: return Result.failure(IllegalStateException("Profile loading."))
@@ -3602,6 +3605,8 @@ class KamweflexRepository(
         }
         val cleanTitle = title.trim().ifBlank { "${category} Battle" }.take(120)
         val nowMs = System.currentTimeMillis()
+        val safeDurationSeconds = durationSeconds.coerceIn(30, 3600)
+        val endsAtMs = nowMs + safeDurationSeconds * 1000L
         val challengeId = "chal_${nowMs}_${user.uid.take(5)}"
         val cId = "chmsg_${nowMs}_${user.uid.take(5)}"
         val uids = contestants.map { it.first }
@@ -3629,6 +3634,8 @@ class KamweflexRepository(
                     "contestantNames" to names,
                     "contestantVotes" to initialVotes,
                     "voterSelections" to emptyMap<String, String>(),
+                    "durationSeconds" to safeDurationSeconds,
+                    "endsAtMs" to endsAtMs,
                     "createdAtMs" to nowMs,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
