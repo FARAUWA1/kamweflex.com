@@ -1341,6 +1341,88 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
     }
     return new Response(apkStream, { status: 200, headers });
   }
+  if (request.method === "GET" && path === "/api/admin/live-rooms/sessions") {
+    const auth = await requireWorkerAdmin(request, env);
+    if (!auth.ok) return auth.response;
+
+    try {
+      const { token: googleToken } = await getGoogleAccessToken(env);
+      const base = firestoreBase(env);
+      const rows = await firestoreRunCollectionFilterQuery(base, googleToken, "liveBroadcasts", "status", "live", 100);
+      const nowMs = Date.now();
+      const candidates = rows
+        .map((row) => ({ id: row.id, fields: row.fields }))
+        .filter(({ fields }) => {
+          const heartbeat = toEpochMs(fields.lastHeartbeatMs, 0) || toEpochMs(fields.startedAtMs, 0);
+          return heartbeat > 0 && nowMs - heartbeat <= 5 * 60_000 && !fields.endedAtMs && !fields.endedReason;
+        });
+
+      const auditId = "live_room_admin_inspect_" + auth.uid.slice(0, 24) + "_" + nowMs;
+      await firestoreRequest(`${base}/liveRoomAdminAuditLogs?documentId=${encodeURIComponent(auditId)}`, googleToken, {
+        method: "POST",
+        body: JSON.stringify({
+          fields: {
+            id: firestoreValue(auditId),
+            actorUid: firestoreValue(auth.uid),
+            actorEmail: firestoreValue(auth.email),
+            action: firestoreValue("inspect_live_room_sessions"),
+            broadcastIds: firestoreValue(candidates.map((item) => item.id)),
+            roomCount: firestoreValue(candidates.length),
+            createdAt: { timestampValue: new Date(nowMs).toISOString() },
+          },
+        }),
+      });
+
+      const listSubcollection = async (broadcastId: string, collectionId: string, pageSize: number) => {
+        const result = await firestoreRequest(
+          `${base}/liveBroadcasts/${encodeURIComponent(broadcastId)}/${collectionId}?pageSize=${pageSize}`,
+          googleToken
+        ).catch(() => ({ documents: [] }));
+        return (Array.isArray(result.documents) ? result.documents : []).map((doc: any) => ({
+          id: extractFirestoreDocId(doc.name),
+          ...readFirestoreDocFields(doc.fields),
+        }));
+      };
+
+      const sessions = await Promise.all(candidates.map(async ({ id, fields }) => {
+        const [viewers, guests, comments, invites] = await Promise.all([
+          listSubcollection(id, "viewers", 100),
+          listSubcollection(id, "guests", 40),
+          listSubcollection(id, "comments", 30),
+          listSubcollection(id, "invites", 100),
+        ]);
+        const lastHeartbeatMs = toEpochMs(fields.lastHeartbeatMs, 0) || toEpochMs(fields.startedAtMs, 0);
+        const heartbeatAgeMs = Math.max(0, nowMs - lastHeartbeatMs);
+        const connectionHealth = heartbeatAgeMs <= 30_000 ? "healthy" : heartbeatAgeMs <= 95_000 ? "degraded" : "stale";
+        return {
+          id,
+          ...fields,
+          visibility: String(fields.visibility || "public").trim().toLowerCase() === "private" ? "private" : "public",
+          lastHeartbeatMs,
+          heartbeatAgeMs,
+          connectionHealth,
+          viewers,
+          guests,
+          recentComments: comments.sort((a: any, b: any) => toEpochMs(b.createdAtMs, 0) - toEpochMs(a.createdAtMs, 0)).slice(0, 20),
+          invitations: invites,
+        };
+      }));
+
+      return json({
+        ok: true,
+        serverNowMs: nowMs,
+        sessions,
+        audit: { recorded: true, id: auditId },
+      });
+    } catch {
+      return json({
+        ok: false,
+        code: "LIVE_ROOM_ADMIN_INSPECTION_FAILED",
+        error: "Admin Live Room inspection could not be completed or audited.",
+      }, 503);
+    }
+  }
+
   if (request.method === "GET" && path === "/api/admin/android-admin-apk/info") {
     const auth = await requireWorkerAdmin(request, env);
     if (!auth.ok) return auth.response;
