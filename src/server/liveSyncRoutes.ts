@@ -774,6 +774,7 @@ export function registerLiveSyncRoutes(
       ...(typeof docItem.category === 'string' ? { category: docItem.category } : {}),
       ...(typeof docItem.description === 'string' ? { description: docItem.description } : {}),
       status: 'live',
+      visibility: docItem.visibility === 'private' ? 'private' : 'public',
       viewerCount: Math.max(0, Number(docItem.viewerCount || 0)),
       peakViewerCount: Math.max(0, Number(docItem.peakViewerCount || 0)),
       totalGiftsCoins: Math.max(0, Number(docItem.totalGiftsCoins || 0)),
@@ -893,7 +894,10 @@ export function registerLiveSyncRoutes(
       const firestoreLive = await queryFirestoreCollectionRest(
         cfg,
         'liveBroadcasts',
-        [{ field: 'status', op: 'IN', value: ['live', 'ended'] }],
+        [
+          { field: 'status', op: 'IN', value: ['live', 'ended'] },
+          { field: 'visibility', value: 'public' },
+        ],
         idToken,
         40
       );
@@ -1158,11 +1162,13 @@ export function registerLiveSyncRoutes(
       getHybridLiveBroadcasts(caller?.rawToken),
       getHybridInactiveLiveBroadcasts(caller?.rawToken),
     ]);
+    // Public discovery never returns private rooms. Private access is granted only
+    // by the authenticated join/token endpoints after host/invite/admin checks.
     res.json({
       ok: true,
       serverNowMs: Date.now(),
-      broadcasts,
-      inactiveBroadcasts,
+      broadcasts: broadcasts.filter((b) => b.visibility !== 'private'),
+      inactiveBroadcasts: inactiveBroadcasts.filter((b) => b.visibility !== 'private'),
     });
   });
 
