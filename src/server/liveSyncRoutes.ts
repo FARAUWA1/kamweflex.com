@@ -16,7 +16,7 @@ import {
   verifyFirebaseIdToken,
   type StorageControlConfig,
 } from './storageControlRoutes.js';
-import { queryFirestoreCollectionRest } from './firestoreRest.js';
+import { commitFirestoreWritesRest, queryFirestoreCollectionRest } from './firestoreRest.js';
 
 const WS_READY_OPEN = 1;
 
@@ -1152,6 +1152,78 @@ export function registerLiveSyncRoutes(
       canPublish,
       role: roleLabel,
       expiresAtMs: signed.expiresAtMs,
+    });
+  });
+
+  // Privileged inspection of an active Live room. Audit is committed before
+  // any private-room details are returned; failed audit writes deny inspection.
+  app.get('/api/live-rooms/broadcasts/:id/admin-inspect', requireAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const caller = (req as Request & { verifiedCaller: VerifiedCaller }).verifiedCaller;
+    const adminRole = await resolveCallerRole(
+      cfg,
+      caller.uid,
+      caller.email,
+      caller.emailVerified,
+      caller.rawToken
+    );
+    if (!adminRole) {
+      res.status(403).json({ ok: false, error: 'Administrator access is required.' });
+      return;
+    }
+
+    const broadcastId = sanitizeSafeId(req.params.id, 'live');
+    const fsBroadcast = await fetchFirestoreDocument(cfg, ['liveBroadcasts', broadcastId], caller.rawToken);
+    let session = activeBroadcasts.get(broadcastId);
+    if (!session && fsBroadcast) {
+      const restored = await rehydrateBroadcastFromFirestore(broadcastId, caller.rawToken);
+      session = restored.session || undefined;
+    }
+    if (!session && !fsBroadcast) {
+      res.status(404).json({ ok: false, error: 'Live broadcast was not found.' });
+      return;
+    }
+
+    const auditId = `liveaudit_${Date.now()}_${nodeCrypto.randomBytes(4).toString('hex')}`;
+    const audit = await commitFirestoreWritesRest(
+      cfg,
+      [{
+        pathSegments: ['liveRoomAdminAudit', auditId],
+        data: {
+          id: auditId,
+          adminUid: caller.uid,
+          adminEmail: caller.email,
+          broadcastId,
+          broadcastTitle: String(fsBroadcast?.title || session?.title || 'Live room').slice(0, 140),
+          visibility: String(fsBroadcast?.visibility || session?.visibility || 'public'),
+          action: 'inspect',
+        },
+        serverTimestampFields: ['createdAt'],
+        existsPrecondition: false,
+      }],
+      caller.rawToken
+    );
+    if (!audit.ok) {
+      res.status(503).json({ ok: false, error: 'The admin access audit could not be saved; inspection was blocked.' });
+      return;
+    }
+
+    const viewers = getActiveBroadcastViewersList(broadcastId);
+    const recentComments = (broadcastCommentsCache.get(broadcastId) || []).slice(-60);
+    const lastHeartbeatMs = Number(fsBroadcast?.lastHeartbeatMs || session?.lastHeartbeatMs || 0);
+    const heartbeatAgeMs = lastHeartbeatMs > 0 ? Math.max(0, Date.now() - lastHeartbeatMs) : null;
+    res.json({
+      ok: true,
+      auditId,
+      broadcast: session || buildBroadcastSessionFromFirestore(broadcastId, fsBroadcast || {}),
+      viewers,
+      recentComments,
+      connectionHealth: {
+        heartbeatAgeMs,
+        broadcasterOnline: heartbeatAgeMs !== null && heartbeatAgeMs <= 45_000,
+        viewerCount: viewers.length,
+        status: heartbeatAgeMs === null ? 'unknown' : heartbeatAgeMs <= 45_000 ? 'healthy' : heartbeatAgeMs <= 95_000 ? 'degraded' : 'stale',
+      },
     });
   });
 
