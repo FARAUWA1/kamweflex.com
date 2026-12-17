@@ -757,8 +757,9 @@ class KamweflexLiveRtcManager(
             }
             if (facingIds.isEmpty()) return@runCatching camMgr.cameraIdList.firstOrNull()
 
-            // Prefer color-capable rear cameras. Unknown color-filter metadata remains eligible;
-            // if every rear sensor is reported monochrome, retain the device's available fallback.
+            // Never select a known monochrome rear sensor when a color sensor is available.
+            // Some rugged phones expose extra monochrome/depth rear modules; choosing the
+            // widest field of view across every rear ID can accidentally publish grayscale.
             val candidates = if (!preferFront) {
                 val colorIds = facingIds.filter { id ->
                     runCatching {
@@ -767,7 +768,11 @@ class KamweflexLiveRtcManager(
                             CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_MONO
                     }.getOrDefault(true)
                 }
-                colorIds.ifEmpty { facingIds }
+                // If the vendor reports every rear module as monochrome/unknown, use the
+                // primary (lowest numeric ID) rear camera instead of a secondary auxiliary lens.
+                colorIds.ifEmpty {
+                    facingIds.sortedWith(compareBy<String> { it.toIntOrNull() ?: Int.MAX_VALUE }).take(1)
+                }
             } else facingIds
 
             if (candidates.size == 1) return@runCatching candidates.first()
@@ -804,6 +809,12 @@ class KamweflexLiveRtcManager(
             candidates.firstOrNull { camera2IdFromEnumeratorName(it) == cameraId }
         }
         if (preferredName != null) return preferredName
+        if (preferredCam2Id != null) {
+            // Keep the CameraManager's color-aware choice. If its ID cannot be mapped to
+            // the enumerator name, fall back to the enumerator's primary facing camera;
+            // do not re-rank auxiliary lenses by field of view (which may be monochrome).
+            return candidates.first()
+        }
         if (candidates.size == 1) return candidates.first()
 
         val camMgr = appContext.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
