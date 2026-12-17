@@ -2705,9 +2705,12 @@ service cloud.firestore {
       allow get: if isValidId(broadcastId) &&
         isBroadcastDocReadable(broadcastId, resource.data);
 
-      allow list: if
-  resource.data.get('visibility', '') == 'public' &&
-  resource.data.get('status', '') in ['live', 'ended'];
+      // Admins may list all rooms for the protected moderation dashboard.
+      // Ordinary users can list only explicitly public active/recent rooms.
+      allow list: if isAdmin() || (
+        resource.data.get('visibility', '') == 'public' &&
+        resource.data.get('status', '') in ['live', 'ended']
+      );
 
       allow create, update: if isAuthenticatedAccount() && isValidId(broadcastId) && isValidLiveBroadcast(incoming()) &&
         hasServerUpdatedAt() && (
@@ -2752,6 +2755,7 @@ service cloud.firestore {
       // Subcollection: Private Live Room Invitations
       match /invites/{inviteeUid} {
         allow get, list: if isSignedIn() && (
+          isAdmin() ||
           isBroadcastArtist(broadcastId) ||
           (isOwner(inviteeUid) && existing().inviteeUid == request.auth.uid)
         );
