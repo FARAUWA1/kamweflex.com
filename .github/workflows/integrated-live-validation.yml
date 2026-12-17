@@ -1,0 +1,55 @@
+name: Validate Integrated Kamweflex Live Room
+
+on:
+  push:
+    branches:
+      - fix/integrated-live-private-access-admin-monitoring
+    paths:
+      - 'src/**'
+      - 'firestore.rules'
+      - 'firestore.rules.emulator.test.mjs'
+      - 'package.json'
+      - 'bun.lock'
+      - '.github/workflows/integrated-live-validation.yml'
+  pull_request:
+    branches:
+      - fix/live-room-taps-public-stats-comments
+    paths:
+      - 'src/**'
+      - 'firestore.rules'
+      - 'firestore.rules.emulator.test.mjs'
+      - 'package.json'
+      - 'bun.lock'
+      - '.github/workflows/integrated-live-validation.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  web-and-live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Install locked application dependencies
+        run: bun install --frozen-lockfile
+      - name: Type-check application and server
+        run: bun run lint
+      - name: Test Live session filtering
+        run: bun run test:live
+      - name: Build production web application
+        run: bun run build
+      - name: Install isolated Firestore rules test dependencies
+        run: npm install --no-save --no-package-lock --legacy-peer-deps @firebase/rules-unit-testing firebase-tools
+      - name: Run Firestore security rules emulator tests
+        run: |
+          npx firebase-tools@14 emulators:exec \
+            --only firestore \
+            --project demo-kamweflex-rules \
+            --config firebase.rules-test.json \
+            --non-interactive \
+            "node --test firestore.rules.emulator.test.mjs"
