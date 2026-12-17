@@ -386,6 +386,7 @@ data class LiveMusicChallenge(
     val contestantUids: List<String> = emptyList(),
     val contestantNames: List<String> = emptyList(),
     val contestantVotes: Map<String, Int> = emptyMap(),
+    val contestantLikes: Map<String, Int> = emptyMap(),
     val winnerUid: String = "",
     val winnerName: String = "",
     val winnerUids: List<String> = emptyList(),
