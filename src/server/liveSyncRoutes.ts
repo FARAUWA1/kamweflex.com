@@ -1208,8 +1208,34 @@ export function registerLiveSyncRoutes(
       return;
     }
 
-    const viewers = getActiveBroadcastViewersList(broadcastId);
-    const recentComments = (broadcastCommentsCache.get(broadcastId) || []).slice(-60);
+    const parentPath = ['liveBroadcasts', broadcastId];
+    const [storedViewers, storedComments, invitations, stageGuests] = await Promise.all([
+      queryFirestoreCollectionRest(cfg, 'viewers', [], caller.rawToken, 100, parentPath),
+      queryFirestoreCollectionRest(cfg, 'comments', [], caller.rawToken, 100, parentPath),
+      queryFirestoreCollectionRest(cfg, 'invites', [], caller.rawToken, 100, parentPath),
+      queryFirestoreCollectionRest(cfg, 'guests', [], caller.rawToken, 100, parentPath),
+    ]);
+    const viewerMap = new Map<string, Record<string, unknown>>();
+    for (const viewer of storedViewers) {
+      const uid = String(viewer.uid || viewer.id || '');
+      if (uid) viewerMap.set(uid, viewer);
+    }
+    for (const viewer of getActiveBroadcastViewersList(broadcastId)) {
+      const uid = String(viewer.uid || viewer.clientId || '');
+      if (uid) viewerMap.set(uid, { ...(viewer as unknown as Record<string, unknown>), ...viewerMap.get(uid) });
+    }
+    const viewers = Array.from(viewerMap.values()).slice(0, 100);
+    const commentMap = new Map<string, Record<string, unknown>>();
+    for (const comment of storedComments) {
+      const id = String(comment.id || '');
+      if (id) commentMap.set(id, comment);
+    }
+    for (const comment of broadcastCommentsCache.get(broadcastId) || []) {
+      commentMap.set(comment.id, comment as unknown as Record<string, unknown>);
+    }
+    const recentComments = Array.from(commentMap.values())
+      .sort((a, b) => Number(a.createdAtMs || 0) - Number(b.createdAtMs || 0))
+      .slice(-60);
     const lastHeartbeatMs = Number(fsBroadcast?.lastHeartbeatMs || session?.lastHeartbeatMs || 0);
     const heartbeatAgeMs = lastHeartbeatMs > 0 ? Math.max(0, Date.now() - lastHeartbeatMs) : null;
     res.json({
@@ -1218,6 +1244,8 @@ export function registerLiveSyncRoutes(
       broadcast: session || buildBroadcastSessionFromFirestore(broadcastId, fsBroadcast || {}),
       viewers,
       recentComments,
+      invitations: invitations.slice(0, 100),
+      stageGuests: stageGuests.slice(0, 100),
       connectionHealth: {
         heartbeatAgeMs,
         broadcasterOnline: heartbeatAgeMs !== null && heartbeatAgeMs <= 45_000,
