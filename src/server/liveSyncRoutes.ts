@@ -1124,7 +1124,7 @@ export function registerLiveSyncRoutes(
     const isHost = artistId === caller.uid;
     const isOnStageGuest = String(fsGuest?.status || '').toLowerCase() === 'on_stage';
     const isAdminUser = Boolean(adminRole);
-    const canPublish = Boolean(isHost || isOnStageGuest || isAdminUser);
+    const canPublish = Boolean(isHost || isOnStageGuest);
     const roleLabel = isHost ? 'host' : isOnStageGuest ? 'guest' : isAdminUser ? 'admin' : 'viewer';
     const displayName =
       String(
@@ -1725,6 +1725,10 @@ export function registerLiveSyncRoutes(
     }
     if (!session || session.status !== 'live') {
       res.status(404).json({ ok: false, ended: recentlyEndedBroadcasts.has(broadcastId), error: 'Live broadcast unavailable.' });
+      return;
+    }
+    if (!(await canCallerAccessBroadcast(broadcastId, caller, session))) {
+      res.status(403).json({ ok: false, error: 'This is a private live room. An accepted invitation is required to reconnect.' });
       return;
     }
     if (Array.isArray(session.blockedUserIds) && session.blockedUserIds.includes(caller.uid)) {
