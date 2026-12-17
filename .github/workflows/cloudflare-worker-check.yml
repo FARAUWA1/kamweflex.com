@@ -9,6 +9,7 @@ on:
   pull_request:
     branches:
       - main
+      - fix/live-room-taps-public-stats-comments
   workflow_dispatch:
 
 permissions:
