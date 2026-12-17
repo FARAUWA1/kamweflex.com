@@ -1594,6 +1594,7 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
       caller.emailVerified && caller.email.trim().toLowerCase() === SUPER_ADMIN_EMAIL
     );
     let isOnStageGuest = false;
+    const adminInspectRequested = body.intent === "admin_inspect";
     let displayName = String(body.participantName || "").trim().slice(0, 100);
     try {
       const { token: fsToken } = await getGoogleAccessToken(env);
@@ -1629,7 +1630,10 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
       }
       isHost = String(bFields.artistId || "") === caller.uid;
       const isPrivateRoom = String(bFields.visibility || "public").toLowerCase() === "private";
-      if (isPrivateRoom && !isHost) {
+      if (adminInspectRequested && !isAdminUser) {
+        return json({ ok: false, code: "ADMIN_REQUIRED", error: "Privileged Live Room inspection is restricted to authorized administrators." }, 403);
+      }
+      if (isPrivateRoom && !isHost && !adminInspectRequested) {
         const inviteDoc = await firestoreRequest(
           `${base}/liveBroadcasts/${encodeURIComponent(broadcastId)}/invites/${encodeURIComponent(caller.uid)}`,
           fsToken
@@ -1639,6 +1643,23 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
           return json({ ok: false, code: "PRIVATE_ROOM_INVITE_REQUIRED", error: "Only the host and accepted invitees can enter this private live room." }, 403);
         }
       }
+      if (isPrivateRoom && adminInspectRequested) {
+        const auditId = `inspect_${caller.uid}_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
+        await firestoreRequest(`${base}/liveRoomAdminAudit?documentId=${encodeURIComponent(auditId)}`, fsToken, {
+          method: "POST",
+          body: JSON.stringify({
+            fields: {
+              id: firestoreValue(auditId),
+              adminUid: firestoreValue(caller.uid),
+              adminEmail: firestoreValue(caller.email),
+              broadcastId: firestoreValue(broadcastId),
+              action: firestoreValue("private_room_inspect"),
+              visibility: firestoreValue("private"),
+              createdAt: { timestampValue: new Date().toISOString() },
+            },
+          }),
+        });
+      }
       isOnStageGuest = String(gFields.status || "").toLowerCase() === "on_stage";
       if (!displayName) {
         displayName = String(uFields.stageName || uFields.displayName || caller.email.split("@")[0] || "Kamweflex User").trim().slice(0, 100);
@@ -1647,8 +1668,10 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
       // Never issue a LiveKit token when Firestore authorization could not be verified.
       return json({ ok: false, code: "BROADCAST_AUTHORIZATION_UNAVAILABLE", error: "We could not verify your access to this live room. Please try again." }, 503);
     }
-    const canPublish = Boolean(isHost || isOnStageGuest || isAdminUser);
-    const roleLabel = isHost ? "host" : isOnStageGuest ? "guest" : isAdminUser ? "admin" : "viewer";
+    // Admin inspection tokens are explicitly subscribe-only. Admin status alone must
+    // never grant publishing rights into another creator's live room.
+    const canPublish = !adminInspectRequested && Boolean(isHost || isOnStageGuest);
+    const roleLabel = adminInspectRequested ? "admin_observer" : isHost ? "host" : isOnStageGuest ? "guest" : isAdminUser ? "admin_viewer" : "viewer";
     const roomName = `kamweflex_${broadcastId}`;
     const signed = await signLiveKitAccessToken({
       apiKey: lkKey,
@@ -1670,6 +1693,7 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
       identity: caller.uid,
       canPublish,
       role: roleLabel,
+      adminInspection: adminInspectRequested,
       expiresAtMs: signed.expiresAtMs,
     });
   }
