@@ -4,22 +4,6 @@ permissions:
   contents: write
 
 on:
-  push:
-    branches: [ main, master ]
-    paths:
-      - "android-admin/**"
-      - "admin-panel.html"
-      - "src/admin-main.tsx"
-      - "src/components/Admin*.tsx"
-      - "src/context/PlatformContext.tsx"
-      - "src/firebase.ts"
-      - "src/types.ts"
-      - "src/utils/apiUrl.ts"
-      - "src/utils/apkDownload.ts"
-      - "vite.admin.config.ts"
-      - "firebase-applet-config.json"
-      - "scripts/verify-admin-apk-isolation.mjs"
-      - ".github/workflows/build-admin-android-apk.yml"
   pull_request:
     paths:
       - "android-admin/**"
@@ -113,7 +97,7 @@ jobs:
           fi
 
       - name: Commit Kamweflex-Admin.apk and admin manifest to repository root without touching consumer APK
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+        if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
         run: |
           BRANCH_NAME="${GITHUB_REF_NAME:-main}"
           git config user.name "github-actions[bot]"
@@ -167,7 +151,7 @@ jobs:
           retention-days: 30
 
       - name: Publish permanent Kamweflex Admin APK GitHub Release download link (non-latest)
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+        if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
         uses: softprops/action-gh-release@v2
         with:
           tag_name: kamweflex-admin-latest
