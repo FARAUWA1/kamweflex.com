@@ -104,6 +104,43 @@ async function requireWorkerAdmin(
   };
 }
 
+async function requireLiveRoomAdmin(
+  request: Request,
+  env: Env
+): Promise<{ ok: true; uid: string; email: string } | { ok: false; response: Response }> {
+  const caller = await firebaseCaller(request, env);
+  if (!caller) {
+    return { ok: false, response: json({ ok: false, code: "UNAUTHORIZED", error: "Administrator sign-in required." }, 401) };
+  }
+  if (caller.emailVerified && caller.email.trim().toLowerCase() === SUPER_ADMIN_EMAIL) {
+    return { ok: true, uid: caller.uid, email: caller.email };
+  }
+  try {
+    const { token } = await getGoogleAccessToken(env);
+    const base = firestoreBase(env);
+    const [adminDoc, userDoc] = await Promise.all([
+      firestoreRequest(`${base}/admins/${encodeURIComponent(caller.uid)}`, token).catch(() => null),
+      firestoreRequest(`${base}/users/${encodeURIComponent(caller.uid)}`, token).catch(() => null),
+    ]);
+    const adminFields = readFirestoreDocFields(adminDoc?.fields);
+    const userFields = readFirestoreDocFields(userDoc?.fields);
+    const adminScopes = Array.isArray(adminFields.scopes) ? adminFields.scopes.map(String) : [];
+    const userScopes = Array.isArray(userFields.assignedAdminScopes) ? userFields.assignedAdminScopes.map(String) : [];
+    const hasLiveScope = [...adminScopes, ...userScopes].some((scope) =>
+      ["live", "live_rooms", "live_room_management", "live_moderation"].includes(scope.toLowerCase())
+    );
+    const registryRole = String(adminFields.role || "").toLowerCase();
+    const activeUserAdmin = String(userFields.status || "").toLowerCase() === "active" &&
+      (String(userFields.role || "").toLowerCase() === "admin" || hasLiveScope);
+    const registryAdmin = Boolean(adminDoc?.fields) &&
+      (registryRole === "super_admin" || registryRole === "admin" || (registryRole === "moderator" && hasLiveScope));
+    if (activeUserAdmin || registryAdmin) return { ok: true, uid: caller.uid, email: caller.email };
+  } catch {
+    // Fail closed if administrator status cannot be verified.
+  }
+  return { ok: false, response: json({ ok: false, code: "LIVE_ROOM_ADMIN_REQUIRED", error: "Live Room administrator permission is required." }, 403) };
+}
+
 function getPaystackSecret(env: Env): string {
   return (env.PAYSTACK_SECRET_KEY || env.PAYSTACK_SECRET_KEY_SECURE || "").trim();
 }
@@ -1594,7 +1631,7 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
   // separate from ordinary Firestore client reads so private-room data is never
   // exposed by public discovery queries. Every admin view/action is audit logged.
   if (request.method === "GET" && path === "/api/admin/live/rooms") {
-    const admin = await requireWorkerAdmin(request, env);
+    const admin = await requireLiveRoomAdmin(request, env);
     if (!admin.ok) return admin.response;
     try {
       const { token } = await getGoogleAccessToken(env);
@@ -1768,6 +1805,12 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
     );
     let isOnStageGuest = false;
     const adminInspectRequested = body.intent === "admin_inspect";
+    let isLiveRoomAdmin = false;
+    if (adminInspectRequested) {
+      const liveRoomAdmin = await requireLiveRoomAdmin(request, env);
+      if (!liveRoomAdmin.ok) return liveRoomAdmin.response;
+      isLiveRoomAdmin = true;
+    }
     let displayName = String(body.participantName || "").trim().slice(0, 100);
     try {
       const { token: fsToken } = await getGoogleAccessToken(env);
@@ -1803,7 +1846,7 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
       }
       isHost = String(bFields.artistId || "") === caller.uid;
       const isPrivateRoom = String(bFields.visibility || "public").toLowerCase() === "private";
-      if (adminInspectRequested && !isAdminUser) {
+      if (adminInspectRequested && !isLiveRoomAdmin) {
         return json({ ok: false, code: "ADMIN_REQUIRED", error: "Privileged Live Room inspection is restricted to authorized administrators." }, 403);
       }
       if (isPrivateRoom && !isHost && !adminInspectRequested) {
