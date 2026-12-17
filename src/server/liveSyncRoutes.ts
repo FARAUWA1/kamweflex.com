@@ -774,6 +774,7 @@ export function registerLiveSyncRoutes(
       ...(typeof docItem.category === 'string' ? { category: docItem.category } : {}),
       ...(typeof docItem.description === 'string' ? { description: docItem.description } : {}),
       status: 'live',
+      visibility: String(docItem.visibility || 'public').toLowerCase() === 'private' ? 'private' : 'public',
       viewerCount: Math.max(0, Number(docItem.viewerCount || 0)),
       peakViewerCount: Math.max(0, Number(docItem.peakViewerCount || 0)),
       totalGiftsCoins: Math.max(0, Number(docItem.totalGiftsCoins || 0)),
@@ -1137,11 +1138,13 @@ export function registerLiveSyncRoutes(
       getHybridLiveBroadcasts(caller?.rawToken),
       getHybridInactiveLiveBroadcasts(caller?.rawToken),
     ]);
+    const publicBroadcasts = broadcasts.filter((room) => room.visibility !== 'private');
+    const publicInactiveBroadcasts = inactiveBroadcasts.filter((room) => room.visibility !== 'private');
     res.json({
       ok: true,
       serverNowMs: Date.now(),
-      broadcasts,
-      inactiveBroadcasts,
+      broadcasts: publicBroadcasts,
+      inactiveBroadcasts: publicInactiveBroadcasts,
     });
   });
 
@@ -1179,6 +1182,34 @@ export function registerLiveSyncRoutes(
     });
   });
 
+  async function canAccessLiveBroadcast(
+    broadcastId: string,
+    session: LiveBroadcastSession,
+    caller: VerifiedCaller
+  ): Promise<boolean> {
+    if (session.artistId === caller.uid) return true;
+    let visibility = String(session.visibility || '').toLowerCase();
+    let hostUid = session.artistId;
+    if (!visibility) {
+      const parent = await fetchFirestoreDocument(cfg, ['liveBroadcasts', broadcastId], caller.rawToken).catch(() => null);
+      if (!parent) return false;
+      visibility = String(parent.visibility || 'public').toLowerCase();
+      hostUid = String(parent.artistId || hostUid);
+    }
+    if (visibility !== 'private') return true;
+    const invite = await fetchFirestoreDocument(
+      cfg,
+      ['liveBroadcasts', broadcastId, 'invites', caller.uid],
+      caller.rawToken
+    ).catch(() => null);
+    return Boolean(
+      invite &&
+      String(invite.inviteeUid || '') === caller.uid &&
+      String(invite.hostUid || '') === hostUid &&
+      String(invite.status || '').toLowerCase() === 'accepted'
+    );
+  }
+
   // Start Live Broadcast (Verified Artist or Admin only)
   app.post('/api/live-rooms/broadcasts/start', requireAuth, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -1192,6 +1223,7 @@ export function registerLiveSyncRoutes(
     const artistAvatarUrl = String(body.artistAvatarUrl || '').trim().slice(0, 5000);
     const hasVideo = body.hasVideo !== false;
     const hasAudio = body.hasAudio !== false;
+    const visibility = String(body.visibility || 'public').toLowerCase() === 'private' ? 'private' : 'public';
 
     if (!title) {
       res.status(400).json({ error: 'Please enter a live broadcast title before going live.' });
@@ -1265,6 +1297,7 @@ export function registerLiveSyncRoutes(
       category,
       ...(description ? { description } : {}),
       status: 'live',
+      visibility,
       viewerCount: 0,
       peakViewerCount: 0,
       totalGiftsCoins: 0,
@@ -1613,6 +1646,10 @@ export function registerLiveSyncRoutes(
       res.status(404).json({ ok: false, error: 'Live broadcast is unavailable or has ended.' });
       return;
     }
+    if (!(await canAccessLiveBroadcast(broadcastId, session, caller))) {
+      res.status(403).json({ ok: false, code: 'PRIVATE_ROOM_INVITE_REQUIRED', error: 'Only the host and accepted invitees can join this private live room.' });
+      return;
+    }
 
     if (Array.isArray(session.blockedUserIds) && session.blockedUserIds.includes(caller.uid)) {
       res.status(403).json({ ok: false, error: 'You have been blocked from joining this live broadcast.' });
@@ -1687,6 +1724,11 @@ export function registerLiveSyncRoutes(
       res.status(404).json({ ok: false, ended: recentlyEndedBroadcasts.has(broadcastId), error: 'Live broadcast unavailable.' });
       return;
     }
+    if (!(await canAccessLiveBroadcast(broadcastId, session, caller))) {
+      removeBroadcastViewerByClientOrUid(broadcastId, { uid: caller.uid });
+      res.status(403).json({ ok: false, code: 'PRIVATE_ROOM_INVITE_REQUIRED', error: 'Private Live invitation is no longer valid.' });
+      return;
+    }
     if (Array.isArray(session.blockedUserIds) && session.blockedUserIds.includes(caller.uid)) {
       res.status(403).json({ ok: false, error: 'You have been blocked from this live broadcast.' });
       return;
@@ -1731,9 +1773,23 @@ export function registerLiveSyncRoutes(
     });
   });
 
-  app.get('/api/live-rooms/broadcasts/:id/viewers', requireAuth, (req, res) => {
+  app.get('/api/live-rooms/broadcasts/:id/viewers', requireAuth, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
+    const caller = (req as Request & { verifiedCaller: VerifiedCaller }).verifiedCaller;
     const broadcastId = sanitizeSafeId(req.params.id, 'live');
+    let session = activeBroadcasts.get(broadcastId);
+    if (!session) {
+      const rehydrated = await rehydrateBroadcastFromFirestore(broadcastId, caller.rawToken);
+      if (rehydrated.session) session = rehydrated.session;
+    }
+    if (!session || session.status !== 'live') {
+      res.status(404).json({ ok: false, error: 'Live broadcast unavailable.' });
+      return;
+    }
+    if (!(await canAccessLiveBroadcast(broadcastId, session, caller))) {
+      res.status(403).json({ ok: false, code: 'PRIVATE_ROOM_INVITE_REQUIRED', error: 'Private Live invitation required.' });
+      return;
+    }
     pruneStaleBroadcastViewersForId(broadcastId);
     const viewers = getActiveBroadcastViewersList(broadcastId);
     res.json({ ok: true, viewers, viewerCount: viewers.length });
@@ -2120,6 +2176,10 @@ export function registerLiveSyncRoutes(
     if (!session) {
       const rehydrated = await rehydrateBroadcastFromFirestore(broadcastId, caller.rawToken);
       if (rehydrated.session) session = rehydrated.session;
+    }
+    if (!session || !(await canAccessLiveBroadcast(broadcastId, session, caller))) {
+      res.status(403).json({ ok: false, code: 'PRIVATE_ROOM_INVITE_REQUIRED', error: 'Live Room access is not authorized.' });
+      return;
     }
     const requestedClientId = String(req.query.clientId || '').trim().slice(0, 128);
     const callerIsHost = session?.artistId === caller.uid;
