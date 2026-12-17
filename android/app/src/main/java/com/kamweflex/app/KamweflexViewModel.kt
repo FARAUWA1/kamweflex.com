@@ -1037,7 +1037,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             val res = repository.awardChallengeWinner(broadcast, challenge, winnerUid, winnerName)
             if (res.isSuccess) {
-                pushToast("🏆 $winnerName won ${challenge.giftEmoji} ${challenge.giftName} (${challenge.prizeCoins.toInt()} KM)!", ToastTone.SUCCESS)
+                pushToast("🏆 Battle finished. The prize has been shared using the final raised-hand totals.", ToastTone.SUCCESS)
                 onDone(true)
             } else {
                 pushToast(KamweflexFirebase.sanitizeErrorMessage(res.exceptionOrNull()?.message), ToastTone.WARNING)
