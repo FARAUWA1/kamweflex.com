@@ -467,26 +467,24 @@ fun LiveTvScreen(
                     // text fields, chat scrolling and other controls still work normally.
                     .pointerInput(room.id) {
                         awaitEachGesture {
-                            awaitPointerEventScope {
-                                val down = awaitFirstDown(
-                                    requireUnconsumed = false,
-                                    pass = PointerEventPass.Initial
-                                )
-                                var movedBeyondTapSlop = false
-                                while (true) {
-                                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                    if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
-                                        movedBeyondTapSlop = true
-                                    }
-                                    if (change.changedToUpIgnoreConsumed()) {
-                                        if (!movedBeyondTapSlop) {
-                                            triggerHeartBurst(room, change.position)
-                                        }
-                                        break
-                                    }
-                                    if (!change.pressed) break
+                            val down = awaitFirstDown(
+                                requireUnconsumed = false,
+                                pass = PointerEventPass.Initial
+                            )
+                            var movedBeyondTapSlop = false
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
+                                    movedBeyondTapSlop = true
                                 }
+                                if (change.changedToUpIgnoreConsumed()) {
+                                    if (!movedBeyondTapSlop) {
+                                        triggerHeartBurst(room, change.position)
+                                    }
+                                    break
+                                }
+                                if (!change.pressed) break
                             }
                         }
                     }
