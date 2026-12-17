@@ -3829,6 +3829,9 @@ class KamweflexRepository(
 
                 val recipientRefs = payoutShares.keys.associateWith { db.collection("users").document(it) }
                 val recipientSnaps = recipientRefs.mapValues { (_, ref) -> tx.get(ref) }
+                if (recipientSnaps.values.any { !it.exists() }) {
+                    throw IllegalStateException("A battle contestant account could not be found. No prize was paid.")
+                }
 
                 val walletDeltas = linkedMapOf<String, Double>()
                 if (totalPayout > 0.0) walletDeltas[user.uid] = -totalPayout
