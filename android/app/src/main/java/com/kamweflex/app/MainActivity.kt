@@ -27,6 +27,11 @@ class MainActivity : ComponentActivity() {
     private val viewModel: KamweflexViewModel by viewModels()
     private var googleSignInClient: GoogleSignInClient? = null
 
+    private val fcmAuthStateListener =
+        com.google.firebase.auth.FirebaseAuth.AuthStateListener { firebaseAuth ->
+            if (firebaseAuth.currentUser != null) refreshFcmToken()
+        }
+
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted) {
@@ -72,6 +77,7 @@ class MainActivity : ComponentActivity() {
         )
 
         KamweflexFirebase.ensureInitialized(applicationContext)
+        KamweflexFirebase.auth.addAuthStateListener(fcmAuthStateListener)
         KamweflexMediaCache.ensureInitialized(applicationContext)
         KamweflexPlaybackBus.connect(applicationContext)
 
@@ -102,6 +108,11 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIntentNavigation(intent)
+    }
+
+    override fun onDestroy() {
+        KamweflexFirebase.auth.removeAuthStateListener(fcmAuthStateListener)
+        super.onDestroy()
     }
 
     override fun onResume() {
