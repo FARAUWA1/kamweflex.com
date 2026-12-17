@@ -2585,7 +2585,8 @@ class KamweflexRepository(
                     val timestamp = doc.getLong("createdAtMs") ?: return@mapNotNull null
                     val name = doc.getString("displayName")?.trim()?.takeIf(String::isNotBlank)
                         ?: return@mapNotNull null
-                    timestamp to name
+                    val tapCount = (doc.getLong("tapCount") ?: 1L).coerceAtLeast(1L)
+                    timestamp to "$name ($tapCount likes)"
                 }
                 fun publishRecentTapNames() {
                     val nowMs = System.currentTimeMillis()
@@ -4571,6 +4572,29 @@ class KamweflexRepository(
         )
     }
 
+    suspend fun refreshLiveBroadcastFollowerCount(broadcastId: String) {
+        val user = auth.currentUser ?: return
+        if (broadcastId.isBlank()) return
+        runCatching {
+            val broadcastRef = db.collection("liveBroadcasts").document(broadcastId)
+            val broadcast = broadcastRef.get().await()
+            if (!broadcast.exists() || broadcast.getString("artistId") != user.uid) return@runCatching
+            val followers = db.collection("userFollows")
+                .whereEqualTo("followingId", user.uid)
+                .get()
+                .await()
+                .documents
+                .count { it.getString("status") == "active" }
+                .toLong()
+            broadcastRef.update(
+                mapOf(
+                    "followersCount" to followers,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+    }
+
     suspend fun sendLiveHeartTap(
         broadcastId: String,
         count: Long = 1L,
@@ -4592,7 +4616,8 @@ class KamweflexRepository(
                 broadcastRef.collection("tapEvents").document(user.uid).set(
                     mapOf(
                         "displayName" to (profile?.effectiveName?.takeIf { it.isNotBlank() } ?: user.displayName ?: "Listener").take(120),
-                        "createdAtMs" to System.currentTimeMillis()
+                        "createdAtMs" to System.currentTimeMillis(),
+                        "tapCount" to FieldValue.increment(incrementBy)
                     ),
                     SetOptions.merge()
                 ).await()
@@ -5617,6 +5642,7 @@ class KamweflexRepository(
             visibility = doc.getString("visibility")?.takeIf { it == "private" } ?: "public",
             viewerCount = viewersCount.toInt(),
             totalLikes = safeLong(doc, "totalLikes", 0L).toInt(),
+            followersCount = safeLong(doc, "followersCount", 0L),
             totalGiftsCoins = safeDouble(doc, "totalGiftsCoins", 0.0),
             thumbnailUrl = resolveKamweflexUrl(doc.getString("artistAvatarUrl")),
             startedAtMs = startedMs,

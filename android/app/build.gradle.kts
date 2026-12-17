@@ -9,8 +9,9 @@ plugins {
 
 // Every GitHub Actions APK receives a monotonically increasing Android versionCode.
 // Local builds retain the repository's current baseline version.
+// Live Room follow-up build 336 must install over the previously signed build 334.
 val kamweflexBuildVersionCode = maxOf(
-    256,
+    336,
     (
         System.getenv("KAMWEFLEX_BUILD_VERSION_CODE")?.toIntOrNull()
             ?: System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()

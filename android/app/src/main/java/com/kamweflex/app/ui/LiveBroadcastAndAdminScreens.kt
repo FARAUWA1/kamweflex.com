@@ -12,7 +12,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -127,6 +128,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -402,10 +405,13 @@ fun LiveTvScreen(
             val isKeyboardVisible = WindowInsets.ime.getBottom(density) > 0
             LaunchedEffect(comments.size, room.id) {
                 if (room.id == activeRoom.id && comments.isNotEmpty()) {
-                    runCatching { commentsListState.animateScrollToItem(comments.takeLast(2).lastIndex) }
+                    runCatching { commentsListState.animateScrollToItem(comments.takeLast(5).lastIndex) }
                 }
             }
             val isHost = currentUid.isNotBlank() && currentUid == room.artistId
+            LaunchedEffect(room.id, room.artistId, isHost) {
+                if (isHost) vm.repository.refreshLiveBroadcastFollowerCount(room.id)
+            }
             val isHostOrAdmin = isHost || (currentProfile?.isPrivilegedAdmin == true)
             val isFollowed = followedIds.contains(room.artistId)
             val roomGuests = if (room.id == activeRoom.id) guests else emptyList()
@@ -456,6 +462,32 @@ fun LiveTvScreen(
                     .fillMaxSize()
                     .background(Color(0xFF050505))
                     .onSizeChanged { stageSizePx = it }
+                    // Observe only unconsumed taps in Main pass. Child controls receive
+                    // the event first; buttons, text fields and gesture handlers consume
+                    // their own touches, so only an otherwise-empty canvas tap becomes a like.
+                    .pointerInput(room.id) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(
+                                requireUnconsumed = true,
+                                pass = PointerEventPass.Main
+                            )
+                            var movedBeyondTapSlop = false
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
+                                    movedBeyondTapSlop = true
+                                }
+                                if (change.changedToUp()) {
+                                    if (!movedBeyondTapSlop) {
+                                        triggerHeartBurst(room, change.position)
+                                    }
+                                    break
+                                }
+                                if (!change.pressed) break
+                            }
+                        }
+                    }
             ) {
                 // LAYER 1: Portrait Wide Native LiveKit SFU / WebRTC Video (Solo Host or Mutual Co-Host Stage Boxes)
                 val lkHostVideoTrack = remember(isHost, room.id, activeRoom.id, room.artistId, liveKitLocalVideoTrack, liveKitRemoteVideoTracks) {
@@ -982,24 +1014,11 @@ fun LiveTvScreen(
                     }
                 }
 
-                // TAP-ANYWHERE HEART LAYER (Sits below Layer 2 HUD, Rail & Chat input so controls never get intercepted)
-                if (onStageGuests.isEmpty()) Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .pointerInput(room.id) {
-                            detectTapGestures(
-                                onTap = { tapOffset ->
-                                    triggerHeartBurst(room, tapOffset)
-                                }
-                            )
-                        }
-                )
-
                 if (isActiveHost && activeTapNames.isNotEmpty()) {
-                    val tapNotice = when {
-                        activeTapNames.size > 2 -> "Multiple people are tapping"
-                        activeTapNames.size == 2 -> "${activeTapNames[0]} and ${activeTapNames[1]} are tapping"
-                        else -> "${activeTapNames.first()} is tapping"
+                    val tapNotice = if (activeTapNames.size > 1) {
+                        "🎉 ${activeTapNames.joinToString(", ")} sent you likes!"
+                    } else {
+                        "🎉 ${activeTapNames.first()} sent you likes!"
                     }
                     Row(
                         modifier = Modifier
@@ -1081,7 +1100,7 @@ fun LiveTvScreen(
                                     }
                                 }
                                 Text(
-                                    text = "${formatCompactCount(displayLikes)} ❤️ · ${room.totalGiftsCoins.toInt()} KM",
+                                    text = "${formatCompactCount(displayLikes)} ❤️ · ${formatCompactCount(room.followersCount)} followers · ${room.totalGiftsCoins.toInt()} KM",
                                     color = palette.secondaryAccent,
                                     fontSize = 10.sp,
                                     maxLines = 1
@@ -1708,7 +1727,7 @@ fun LiveTvScreen(
                                         )
                                     }
                                 } else {
-                                    items(comments.takeLast(2), key = { it.id }) { msg ->
+                                    items(comments.takeLast(5), key = { it.id }) { msg ->
                                         val isGift = msg.type == "gift"
                                         val isSystem = msg.type == "system"
                                         Row(
