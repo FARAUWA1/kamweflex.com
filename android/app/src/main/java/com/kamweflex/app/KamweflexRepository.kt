@@ -2784,6 +2784,10 @@ class KamweflexRepository(
         if (!prof.isPrivilegedAdmin && prof.role != "artist") {
             return Result.failure(IllegalStateException("Artist or Admin account required to start a Live TV stage."))
         }
+        val cleanInviteeUids = inviteeUids.filter { it.isNotBlank() && it != user.uid }.distinct().take(30)
+        if (isPrivate && cleanInviteeUids.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Choose at least one person to invite to a private room."))
+        }
         val nowMs = System.currentTimeMillis()
         val broadcastId = "live_${nowMs}_${user.uid.take(6)}"
         val roomId = "room_${nowMs}_${user.uid.take(6)}"
@@ -2826,10 +2830,10 @@ class KamweflexRepository(
         return try {
             val broadcastRef = db.collection("liveBroadcasts").document(broadcastId)
             broadcastRef.set(payload).await()
-            if (isPrivate && inviteeUids.isNotEmpty()) {
+            if (isPrivate) {
                 try {
                     val inviteBatch = db.batch()
-                    inviteeUids.filter { it.isNotBlank() && it != user.uid }.distinct().forEach { inviteeUid ->
+                    cleanInviteeUids.forEach { inviteeUid ->
                         val inviteRef = broadcastRef.collection("invites").document(inviteeUid)
                         inviteBatch.set(inviteRef, mapOf(
                             "id" to inviteeUid,
@@ -2839,6 +2843,21 @@ class KamweflexRepository(
                             "status" to "pending",
                             "createdAt" to FieldValue.serverTimestamp(),
                             "updatedAt" to FieldValue.serverTimestamp()
+                        ))
+                        val notificationId = "live_invite_${broadcastId}_${inviteeUid}"
+                        inviteBatch.set(db.collection("userNotifications").document(notificationId), mapOf(
+                            "id" to notificationId,
+                            "recipientUid" to inviteeUid,
+                            "category" to "account_update",
+                            "title" to "Private Live invitation",
+                            "body" to "${prof.effectiveName.ifBlank { "A Kamweflex host" }} invited you to a private live room: ${cleanTitle}",
+                            "deepLinkPage" to "live_invite",
+                            "relatedTrackId" to broadcastId,
+                            "dedupeKey" to notificationId,
+                            "senderUid" to user.uid,
+                            "senderName" to prof.effectiveName.ifBlank { "Kamweflex Host" }.take(120),
+                            "read" to false,
+                            "createdAt" to FieldValue.serverTimestamp()
                         ))
                     }
                     inviteBatch.commit().await()
