@@ -1965,7 +1965,7 @@ class KamweflexRepository(
                 val messaging = FirebaseMessaging.getInstance()
                 (subscribedLiveBattleTopics - wanted).toList().forEach { topic ->
                     runCatching { messaging.unsubscribeFromTopic(topic).await() }
-                    subscribedLiveBattleTopics.remove(topic)
+                        .onSuccess { subscribedLiveBattleTopics.remove(topic) }
                 }
                 (wanted - subscribedLiveBattleTopics).forEach { topic ->
                     runCatching {
