@@ -2688,8 +2688,15 @@ service cloud.firestore {
   data.lastSeenMs is number && data.lastSeenMs >= data.joinedAtMs &&
   data.updatedAt is timestamp;
   }
-      allow get, list: if isValidId(broadcastId) &&
+      // Document reads can use the shared parent helper. Collection queries
+      // evaluate the document fields directly so a missing query resource cannot
+      // be passed into a helper that expects a map.
+      allow get: if isValidId(broadcastId) &&
         isBroadcastDocReadable(broadcastId, resource.data);
+
+      allow list: if isValidId(broadcastId) &&
+        resource.data.get('visibility', 'public') == 'public' &&
+        resource.data.get('status', '') in ['live', 'ended'];
 
       allow create, update: if isAuthenticatedAccount() && isValidId(broadcastId) && isValidLiveBroadcast(incoming()) &&
         incoming().updatedAt == request.time && (
