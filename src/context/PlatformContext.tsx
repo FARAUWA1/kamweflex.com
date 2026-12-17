@@ -12971,6 +12971,13 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setShowAuthModal(true);
         return null;
       }
+      const requestedPrivateInvitees = Array.from(new Set((input.inviteeUids || [])
+        .map((uid) => String(uid || '').trim())
+        .filter((uid) => /^[a-zA-Z0-9_-]{3,128}$/.test(uid) && uid !== currentProfile.uid))).slice(0, 30);
+      if (input.visibility === 'private' && requestedPrivateInvitees.length === 0) {
+        pushToast('Choose at least one person to invite to a private room.', 'warning');
+        return null;
+      }
       if (!isAdmin && currentProfile.role !== 'artist') {
         pushToast(
           'Only verified Kamweflex Artists or Administrators can start a live broadcast.',
@@ -13124,12 +13131,10 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             updatedAt: serverTimestamp(),
           }).then(async () => {
             if (input.visibility === 'private') {
-              const inviteeUids = Array.from(new Set((input.inviteeUids || [])
-                .map((uid) => String(uid || '').trim())
-                .filter((uid) => /^[a-zA-Z0-9_-]{1,128}$/.test(uid) && uid !== session.artistId)))
-                .slice(0, 30);
-              await Promise.all(inviteeUids.map((inviteeUid) =>
-                setDoc(doc(db, 'liveBroadcasts', session.id, 'invites', inviteeUid), {
+              const inviteBatch = writeBatch(db);
+              requestedPrivateInvitees.forEach((inviteeUid) => {
+                const notificationId = `live_invite_${session.id}_${inviteeUid}`.slice(0, 175);
+                inviteBatch.set(doc(db, 'liveBroadcasts', session.id, 'invites', inviteeUid), {
                   id: inviteeUid,
                   broadcastId: session.id,
                   hostUid: session.artistId,
@@ -13137,11 +13142,34 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                   status: 'pending',
                   createdAt: serverTimestamp(),
                   updatedAt: serverTimestamp(),
-                })
-              ));
+                });
+                inviteBatch.set(doc(db, 'userNotifications', notificationId), {
+                  id: notificationId,
+                  recipientUid: inviteeUid,
+                  category: 'account_update',
+                  title: 'Private Live invitation',
+                  body: `${(currentProfile.stageName || currentProfile.displayName || 'A Kamweflex host').slice(0, 115)} invited you to a private live room: ${session.title.slice(0, 120)}`,
+                  deepLinkPage: 'live_invite',
+                  relatedTrackId: session.id,
+                  dedupeKey: notificationId,
+                  senderUid: session.artistId,
+                  senderName: (currentProfile.stageName || currentProfile.displayName || 'Kamweflex Host').slice(0, 115),
+                  read: false,
+                  createdAt: serverTimestamp(),
+                });
+              });
+              await inviteBatch.commit();
             }
-          }).catch((fsErr) => {
+          }).catch(async (fsErr) => {
             console.warn('Firestore liveBroadcasts create/invite warning:', fsErr);
+            if (input.visibility === 'private') {
+              const headers = await getFirebaseAuthHeaders().catch(() => ({}));
+              await fetch(resolveApiUrl(`/api/live-rooms/broadcasts/${encodeURIComponent(session.id)}/end`), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', ...headers },
+              }).catch(() => {});
+              throw new Error('Private room invitations could not be saved. The room was stopped; please try again.');
+            }
           });
         }
 
