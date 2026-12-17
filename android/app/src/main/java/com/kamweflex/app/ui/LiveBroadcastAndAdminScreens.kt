@@ -267,6 +267,7 @@ fun LiveTvScreen(
     // Challenge builder state
     var chalTitle by remember { mutableStateOf("") }
     var chalCategory by remember { mutableStateOf("Freestyle") }
+    var chalDurationSeconds by remember { mutableIntStateOf(180) }
     val selectedContestantUids = remember(selectedBroadcastId) { mutableStateListOf<String>() }
     var selectedPrizeGiftId by remember(giftCatalog) {
         mutableStateOf(giftCatalog.firstOrNull()?.id.orEmpty())
@@ -2467,6 +2468,29 @@ fun LiveTvScreen(
                                 }
                             }
 
+                            Text("Battle Duration", color = palette.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(60, 120, 180, 300, 600).forEach { seconds ->
+                                    val selected = chalDurationSeconds == seconds
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(if (selected) palette.secondaryAccent else palette.surfaceElevated)
+                                            .clickable { chalDurationSeconds = seconds }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = if (seconds < 60) "${seconds}s" else "${seconds / 60} min",
+                                            color = if (selected) Color.Black else palette.textPrimary,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
                             Text("Winner Gift Prize (Balance ${(currentProfile?.kmCoins ?: 0.0).toInt()} KM)", color = palette.secondaryAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 items(giftCatalog, key = { it.id }) { g ->
@@ -2498,7 +2522,7 @@ fun LiveTvScreen(
                                         cleanLabel?.let { uid to it }
                                     }
                                     chalSubmitting = true
-                                    vm.createLiveMusicChallenge(activeRoom, chalTitle, chalCategory, pairs, chosenGift) { ok ->
+                                    vm.createLiveMusicChallenge(activeRoom, chalTitle, chalCategory, pairs, chosenGift, chalDurationSeconds) { ok ->
                                         chalSubmitting = false
                                         if (ok) {
                                             chalTitle = ""
