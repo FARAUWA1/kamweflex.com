@@ -9,7 +9,9 @@ import androidx.lifecycle.viewModelScope
 import coil.Coil
 import coil.request.CachePolicy
 import coil.request.ImageRequest
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.UserProfileChangeRequest
+import com.google.firebase.messaging.FirebaseMessaging
 import com.kamweflex.app.live.KamweflexLiveRtcManager
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -199,9 +201,14 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     private val _guestUseFrontCamera = MutableStateFlow(true)
     val guestUseFrontCamera: StateFlow<Boolean> = _guestUseFrontCamera.asStateFlow()
     private val _rtcMediaSyncTick = MutableStateFlow(0L)
+    private val fcmAuthStateListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+        if (firebaseAuth.currentUser != null) refreshFcmToken()
+    }
 
     init {
         KamweflexPlaybackBus.connect(application)
+        KamweflexFirebase.auth.addAuthStateListener(fcmAuthStateListener)
+        refreshFcmToken()
         // Check the official main-branch release feed on each app launch.
         // An available update opens the in-app installer flow; no prompt is shown when current.
         viewModelScope.launch {
@@ -374,10 +381,20 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     override fun onCleared() {
+        KamweflexFirebase.auth.removeAuthStateListener(fcmAuthStateListener)
         liveRtcManager.leaveSession()
         repository.stop()
         realtimeSync.stop()
         super.onCleared()
+    }
+
+    private fun refreshFcmToken() {
+        runCatching {
+            FirebaseMessaging.getInstance().token
+                .addOnSuccessListener { token ->
+                    KamweflexFirebaseMessagingService.persistToken(getApplication(), token)
+                }
+        }
     }
 
     fun pushToast(text: String, tone: ToastTone = ToastTone.INFO) {
