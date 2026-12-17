@@ -26,11 +26,11 @@ service cloud.firestore {
 
     // Shared exact timestamp invariants; these do not grant access by themselves.
     function hasServerUpdatedAt() {
-      return hasServerUpdatedAt();
+      return incoming().updatedAt == request.time;
     }
 
     function hasUnchangedCreatedAt() {
-      return hasUnchangedCreatedAt();
+      return incoming().createdAt == existing().createdAt;
     }
 
     function asFloat(n) {
