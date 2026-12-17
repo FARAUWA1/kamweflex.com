@@ -5,6 +5,7 @@ on:
     branches:
       - cloudflare-native-backend
       - feat/live-room-public-private-admin-resilience
+      - feat/kamweflex-live-room-integrated-release
   pull_request:
     branches:
       - main
