@@ -876,6 +876,7 @@ export const NavbarAndStyles: React.FC<NavbarAndStylesProps> = ({
     userNotifications,
     unreadUserNotificationsCount,
     markUserNotificationRead,
+    respondToPrivateLiveInvitation,
     markAllUserNotificationsRead,
     privateCallSession,
     acceptPrivateSyncCall,
@@ -1471,46 +1472,78 @@ export const NavbarAndStyles: React.FC<NavbarAndStylesProps> = ({
                           No notifications yet. You are all caught up!
                         </div>
                       ) : (
-                        userNotifications.slice(0, 6).map((item) => (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => {
-                              setNotifPopoverOpen(false);
-                              if (!item.read) {
-                                void markUserNotificationRead(item.id);
-                              }
-                              if (item.relatedTrackId) {
-                                const tr = tracks.find((t) => t.id === item.relatedTrackId);
-                                if (tr) {
-                                  if (tr.mediaType === 'video') playVideo(tr);
-                                  else playTrack(tr);
-                                }
-                              }
-                              if (item.deepLinkPage) {
-                                const validPages = Object.values(ActivePageView) as string[];
-                                if (validPages.includes(item.deepLinkPage)) {
-                                  setActivePage(item.deepLinkPage as ActivePageView);
-                                }
-                              }
-                            }}
-                            className={`w-full px-4 py-2.5 hover:bg-zinc-100/80 dark:hover:bg-[#242424] flex items-start gap-2.5 text-left transition-colors cursor-pointer ${
-                              item.read ? 'opacity-75' : 'bg-[#1DB954]/[0.06]'
-                            }`}
-                          >
-                            <span
-                              className={`w-2 h-2 rounded-full mt-1.5 shrink-0 ${
+                        userNotifications.slice(0, 6).map((item) => {
+                          const isPrivateLiveInvite = item.deepLinkPage === 'live_invite' && Boolean(item.relatedTrackId);
+                          const notificationContent = (
+                            <>
+                              <span className={`w-2 h-2 rounded-full mt-1.5 shrink-0 ${
                                 item.read ? 'bg-zinc-400/50' : 'bg-[#1DB954]'
-                              }`}
-                            />
-                            <div className="min-w-0 flex-1">
-                              <div className="text-xs font-extrabold truncate">{item.title}</div>
-                              <div className="text-[11px] text-zinc-600 dark:text-[#B3B3B3] line-clamp-2">
-                                {item.body}
+                              }`} />
+                              <div className="min-w-0 flex-1">
+                                <div className="text-xs font-extrabold truncate">{item.title}</div>
+                                <div className="text-[11px] text-zinc-600 dark:text-[#B3B3B3] line-clamp-2">
+                                  {item.body}
+                                </div>
                               </div>
-                            </div>
-                          </button>
-                        ))
+                            </>
+                          );
+                          if (isPrivateLiveInvite && !item.read) {
+                            return (
+                              <div key={item.id} className="w-full px-4 py-2.5 bg-[#1DB954]/[0.06] space-y-2">
+                                <div className="flex items-start gap-2.5">{notificationContent}</div>
+                                <div className="flex gap-2 pl-4">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      void respondToPrivateLiveInvitation(String(item.relatedTrackId), item.id, false);
+                                    }}
+                                    className="flex-1 rounded-lg border border-zinc-300 dark:border-zinc-700 px-3 py-1.5 text-[10px] font-extrabold hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                                  >
+                                    Decline
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setNotifPopoverOpen(false);
+                                      void respondToPrivateLiveInvitation(String(item.relatedTrackId), item.id, true);
+                                    }}
+                                    className="flex-1 rounded-lg bg-[#1DB954] text-black px-3 py-1.5 text-[10px] font-extrabold hover:bg-[#1ED760]"
+                                  >
+                                    Accept &amp; Join
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          }
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => {
+                                setNotifPopoverOpen(false);
+                                if (!item.read) void markUserNotificationRead(item.id);
+                                if (item.relatedTrackId) {
+                                  const tr = tracks.find((t) => t.id === item.relatedTrackId);
+                                  if (tr) {
+                                    if (tr.mediaType === 'video') playVideo(tr);
+                                    else playTrack(tr);
+                                  }
+                                }
+                                if (item.deepLinkPage) {
+                                  const validPages = Object.values(ActivePageView) as string[];
+                                  if (validPages.includes(item.deepLinkPage)) {
+                                    setActivePage(item.deepLinkPage as ActivePageView);
+                                  }
+                                }
+                              }}
+                              className={`w-full px-4 py-2.5 hover:bg-zinc-100/80 dark:hover:bg-[#242424] flex items-start gap-2.5 text-left transition-colors cursor-pointer ${
+                                item.read ? 'opacity-75' : 'bg-[#1DB954]/[0.06]'
+                              }`}
+                            >
+                              {notificationContent}
+                            </button>
+                          );
+                        })
                       )}
                     </div>
 
