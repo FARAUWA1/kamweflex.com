@@ -449,8 +449,21 @@ private fun selectWidestCameraXId(context: Context, preferFront: Boolean): Strin
                 camMgr.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == desiredFacing
             }.getOrDefault(false)
         }
-        // The widest rear auxiliary sensor can be monochrome/IR; use the primary rear RGB camera.
-        if (!preferFront) return@runCatching ids.firstOrNull()
+        // Exclude sensors explicitly reported as monochrome, then prefer the largest color-capable rear sensor.
+        if (!preferFront) {
+            val colorCandidates = ids.filter { id ->
+                runCatching {
+                    camMgr.getCameraCharacteristics(id).get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT) != CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_MONO
+                }.getOrDefault(true)
+            }
+            val candidates = colorCandidates.ifEmpty { ids }
+            return@runCatching candidates.maxByOrNull { id ->
+                runCatching {
+                    val size = camMgr.getCameraCharacteristics(id).get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
+                    size?.width?.toLong()?.times(size.height.toLong()) ?: 0L
+                }.getOrDefault(0L)
+            } ?: ids.firstOrNull()
+        }
         if (ids.size <= 1) return@runCatching ids.firstOrNull()
         var bestId = ids.first()
         var bestFov = -1.0
