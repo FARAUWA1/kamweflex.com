@@ -378,3 +378,50 @@ test("private live invitations can only be created by the host and answered by t
   }));
   await assertFails(getDoc(doc(declinedInvitee.firestore(), "liveBroadcasts/live_private_lifecycle")));
 });
+
+test("private live room tap events and RTC signals are hidden from outsiders", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "liveBroadcasts/live_private_subcollections"), {
+      id: "live_private_subcollections",
+      artistId: "host_subcollections",
+      status: "live",
+      visibility: "private",
+      blockedUserIds: [],
+    });
+    await setDoc(doc(db, "liveBroadcasts/live_private_subcollections/tapEvents/outsider_subcollections"), {
+      uid: "outsider_subcollections",
+      broadcastId: "live_private_subcollections",
+    });
+    await setDoc(doc(db, "liveBroadcasts/live_private_subcollections/rtcSignals/signal_for_outsider"), {
+      id: "signal_for_outsider",
+      broadcastId: "live_private_subcollections",
+      fromUid: "accepted_guest",
+      toUid: "outsider_subcollections",
+      kind: "offer",
+    });
+    await setDoc(doc(db, "liveBroadcasts/live_private_subcollections/invites/accepted_guest"), {
+      id: "accepted_guest",
+      broadcastId: "live_private_subcollections",
+      hostUid: "host_subcollections",
+      inviteeUid: "accepted_guest",
+      status: "accepted",
+    });
+  });
+
+  const outsider = testEnv.authenticatedContext("outsider_subcollections", {
+    email: "outsider@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  });
+  const acceptedGuest = testEnv.authenticatedContext("accepted_guest", {
+    email: "guest@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  });
+
+  const base = "liveBroadcasts/live_private_subcollections";
+  await assertFails(getDoc(doc(outsider.firestore(), `${base}/tapEvents/outsider_subcollections`)));
+  await assertFails(getDoc(doc(outsider.firestore(), `${base}/rtcSignals/signal_for_outsider`)));
+  await assertSucceeds(getDoc(doc(acceptedGuest.firestore(), `${base}/tapEvents/outsider_subcollections`)));
+});
