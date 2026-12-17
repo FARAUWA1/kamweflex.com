@@ -1363,15 +1363,57 @@ fun LiveTvScreen(
                                 activeChallenge.contestantUids.forEachIndexed { idx, cUid ->
                                     val cName = activeChallenge.contestantNames.getOrNull(idx) ?: "Challenger"
                                     val votes = activeChallenge.contestantVotes[cUid] ?: 0
+                                    val likes = activeChallenge.contestantLikes[cUid] ?: 0
+                                    val isLocalContestant = cUid == currentUid
+                                    val isHostContestant = cUid == room.artistId
+                                    val guestContestant = onStageGuests.firstOrNull { it.uid == cUid }
+                                    val cameraEnabled = room.mode != "audio" &&
+                                        (isHostContestant || guestContestant?.cameraEnabled == true)
+                                    val battleLkTrack = if (isLocalContestant) liveKitLocalVideoTrack else liveKitRemoteVideoTracks[cUid]
+                                    val battleRtcTrack = if (isLocalContestant) rtcLocalVideoTrack else rtcRemoteVideoTracks[cUid]
                                     Column(
                                         modifier = Modifier
                                             .weight(1f)
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(Color(0x99262626))
-                                            .clickable { vm.voteInLiveChallenge(room.id, activeChallenge.id, cUid) }
                                             .padding(horizontal = 6.dp, vertical = 4.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(82.dp)
+                                                .clip(RoundedCornerShape(7.dp))
+                                                .background(Color(0xFF101713)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (cameraEnabled && battleLkTrack != null && liveKitRoom != null) {
+                                                KamweflexLiveKitVideoSurface(
+                                                    room = liveKitRoom,
+                                                    videoTrack = battleLkTrack,
+                                                    mirror = false,
+                                                    useTextureOverlay = true,
+                                                    wideFit = false,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            } else if (cameraEnabled && battleRtcTrack != null && rtcEglContext != null) {
+                                                KamweflexWebRtcVideoSurface(
+                                                    videoTrack = battleRtcTrack,
+                                                    eglContext = rtcEglContext,
+                                                    mirror = false,
+                                                    useTextureOverlay = true,
+                                                    wideFit = false,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            } else {
+                                                Text(
+                                                    text = if (cameraEnabled) "Waiting for live video" else "Camera off",
+                                                    color = Color.LightGray,
+                                                    fontSize = 8.sp,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                        }
                                         Text(
                                             text = cName,
                                             color = Color.White,
@@ -1380,12 +1422,49 @@ fun LiveTvScreen(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        Text(
-                                            text = "✋ Raise hand · $votes",
-                                            color = palette.primaryAccent,
-                                            fontSize = 8.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(RoundedCornerShape(50))
+                                                    .background(palette.primaryAccent.copy(alpha = 0.18f))
+                                                    .clickable { vm.voteInLiveChallenge(room.id, activeChallenge.id, cUid) }
+                                                    .padding(horizontal = 3.dp, vertical = 4.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text("✋ $votes", color = palette.primaryAccent, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(RoundedCornerShape(50))
+                                                    .background(Color(0x3322C55E))
+                                                    .clickable { vm.likeLiveContestant(room.id, activeChallenge.id, cUid) }
+                                                    .padding(horizontal = 3.dp, vertical = 4.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text("♥ $likes", color = Color(0xFF86EFAC), fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(RoundedCornerShape(50))
+                                                    .background(Color(0x33FFFFFF))
+                                                    .clickable { vm.toggleFollowArtist(cUid, cName) }
+                                                    .padding(horizontal = 3.dp, vertical = 4.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    if (followedIds.contains(cUid)) "Following" else "Follow",
+                                                    color = Color.White,
+                                                    fontSize = 7.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
