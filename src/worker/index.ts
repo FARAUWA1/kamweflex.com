@@ -235,7 +235,7 @@ async function getGoogleAccessToken(env: Env): Promise<{ token: string; account:
   const header = encodeBase64UrlText(JSON.stringify({ alg: "RS256", typ: "JWT" }));
   const claim = encodeBase64UrlText(JSON.stringify({
     iss: account.client_email,
-    scope: "https://www.googleapis.com/auth/datastore",
+    scope: "https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/firebase.messaging",
     aud: "https://oauth2.googleapis.com/token",
     iat: now,
     exp: now + 3600
@@ -747,6 +747,120 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
       timestamp: new Date().toISOString(),
       ...(path === "/api/ping" ? { presence: { activeListeners: 0, syncParticipants: 0 } } : {}),
     });
+  }
+  if (request.method === "POST" && path === "/api/live-battle/notify-start") {
+    const caller = await firebaseCaller(request, env);
+    if (!caller) return json({ ok: false, code: "UNAUTHORIZED", error: "Authentication required." }, 401);
+    const body = await request.json().catch(() => ({})) as Record<string, any>;
+    const broadcastId = String(body.broadcastId || "").trim();
+    const challengeId = String(body.challengeId || "").trim();
+    if (!/^[a-zA-Z0-9_-]{3,128}$/.test(broadcastId) || !/^[a-zA-Z0-9_-]{3,128}$/.test(challengeId)) {
+      return json({ ok: false, error: "Valid broadcastId and challengeId are required." }, 400);
+    }
+    const { token: googleToken } = await getGoogleAccessToken(env);
+    const base = firestoreBase(env);
+    const broadcastPath = `${base}/liveBroadcasts/${encodeURIComponent(broadcastId)}`;
+    const challengePath = `${broadcastPath}/challenges/${encodeURIComponent(challengeId)}`;
+    const [broadcastDoc, challengeDoc] = await Promise.all([
+      firestoreRequest(broadcastPath, googleToken),
+      firestoreRequest(challengePath, googleToken),
+    ]);
+    const broadcast = readFirestoreDocFields(broadcastDoc.fields);
+    const challenge = readFirestoreDocFields(challengeDoc.fields);
+    if (String(broadcast.artistId || "") !== caller.uid || String(challenge.creatorId || "") !== caller.uid) {
+      return json({ ok: false, code: "HOST_ONLY", error: "Only the live host can announce this battle." }, 403);
+    }
+    if (String(challenge.status || "") !== "active" || String(broadcast.status || "") !== "live") {
+      return json({ ok: false, code: "BATTLE_NOT_ACTIVE", error: "This live battle is no longer active." }, 409);
+    }
+    if (challenge.battlePushSentAt || challenge.battlePushClaimedAt) {
+      return json({ ok: true, duplicate: true, sent: 0 });
+    }
+    // Claim the one-time notification; retry once if a vote updated the challenge concurrently.
+    let claimDoc = challengeDoc;
+    let claimAcquired = false;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const latestFields = readFirestoreDocFields(claimDoc.fields);
+      if (latestFields.battlePushSentAt || latestFields.battlePushClaimedAt) {
+        return json({ ok: true, duplicate: true, sent: 0 });
+      }
+      try {
+        await firestoreRequest(
+          `${challengePath}?updateMask.fieldPaths=battlePushClaimedAt&currentDocument.updateTime=${encodeURIComponent(String(claimDoc.updateTime || ""))}`,
+          googleToken,
+          { method: "PATCH", body: JSON.stringify({ fields: { battlePushClaimedAt: { timestampValue: new Date().toISOString() } } }) }
+        );
+        claimAcquired = true;
+        break;
+      } catch {
+        if (attempt === 0) {
+          claimDoc = await firestoreRequest(challengePath, googleToken).catch(() => null);
+          if (!claimDoc) break;
+        }
+      }
+    }
+    if (!claimAcquired) {
+      return json({ ok: false, error: "Could not safely claim this battle notification. Please retry." }, 409);
+    }
+    // Followers' Android apps subscribe to this host-specific FCM topic.
+    // One FCM request keeps this notification path compatible with the Worker free tier.
+    const topic = `live_battle_${caller.uid}`;
+    const projectId = String(env.FIREBASE_PROJECT_ID || "").trim();
+    const hostName = String(broadcast.artistName || challenge.creatorName || "A creator").slice(0, 100);
+    const title = "⚔️ LIVE BATTLE STARTED!";
+    const messageBody = `A battle is happening in ${hostName}'s live room. Join now and support your favourite contestant!`.slice(0, 180);
+    let sent = 0;
+    let failed = 0;
+    for (let attempt = 0; attempt < 2 && sent === 0; attempt += 1) {
+      try {
+        const response = await fetch(`https://fcm.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/messages:send`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${googleToken}`, "content-type": "application/json" },
+          body: JSON.stringify({
+            message: {
+              topic,
+              notification: { title, body: messageBody },
+              data: {
+                title,
+                body: messageBody,
+                deepLinkPage: "live_broadcast",
+                broadcastId,
+                relatedBroadcastId: broadcastId,
+                battleId: challengeId,
+                notificationType: "live_battle",
+              },
+              android: { priority: "HIGH", notification: { channelId: "kamweflex_alerts", sound: "default" } },
+            },
+          }),
+        });
+        if (response.ok) sent = 1;
+        else failed += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    if (sent === 0) {
+      await firestoreRequest(
+        `${challengePath}?updateMask.fieldPaths=battlePushClaimedAt`,
+        googleToken,
+        { method: "PATCH", body: JSON.stringify({ fields: { battlePushClaimedAt: { nullValue: null } } }) }
+      ).catch(() => null);
+      return json({ ok: false, sent, failed, error: "Push notification delivery failed; the battle itself is still active." }, 502);
+    }
+    await firestoreRequest(
+      `${challengePath}?updateMask.fieldPaths=battlePushSentAt&updateMask.fieldPaths=battlePushSentCount`,
+      googleToken,
+      {
+        method: "PATCH",
+        body: JSON.stringify({
+          fields: {
+            battlePushSentAt: { timestampValue: new Date().toISOString() },
+            battlePushSentCount: { integerValue: String(sent) },
+          },
+        }),
+      }
+    );
+    return json({ ok: true, sent, failed, topic });
   }
   if (request.method === "GET" && path === "/api/public/catalog") {
     const cache = getEdgeDefaultCache();
@@ -1489,10 +1603,14 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
         isAdminUser
           ? Promise.resolve(null)
           : firestoreRequest(`${base}/admins/${encodeURIComponent(caller.uid)}`, fsToken).catch(() => null),
+        // Private-room membership is checked server-side before any LiveKit token is issued.
       ]);
-      const bFields = readFirestoreDocFields(bcastDoc?.fields);
+      if (!bcastDoc?.fields || !userDoc?.fields) {
+        return json({ ok: false, code: "BROADCAST_NOT_FOUND", error: "Live broadcast or account could not be verified." }, 404);
+      }
+      const bFields = readFirestoreDocFields(bcastDoc.fields);
       const gFields = readFirestoreDocFields(guestDoc?.fields);
-      const uFields = readFirestoreDocFields(userDoc?.fields);
+      const uFields = readFirestoreDocFields(userDoc.fields);
       const blockedIds = Array.isArray(bFields.blockedUserIds) ? bFields.blockedUserIds.map(String) : [];
       if (blockedIds.includes(caller.uid)) {
         return json({ ok: false, code: "BLOCKED_FROM_BROADCAST", error: "You are blocked from this live broadcast." }, 403);
@@ -1508,14 +1626,24 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
         isAdminUser = true;
       }
       isHost = String(bFields.artistId || "") === caller.uid;
+      const isPrivateRoom = String(bFields.visibility || "public").toLowerCase() === "private";
+      if (isPrivateRoom && !isHost) {
+        const inviteDoc = await firestoreRequest(
+          `${base}/liveBroadcasts/${encodeURIComponent(broadcastId)}/invites/${encodeURIComponent(caller.uid)}`,
+          fsToken
+        ).catch(() => null);
+        const inviteFields = readFirestoreDocFields(inviteDoc?.fields);
+        if (String(inviteFields.status || "").toLowerCase() !== "accepted") {
+          return json({ ok: false, code: "PRIVATE_ROOM_INVITE_REQUIRED", error: "Only the host and accepted invitees can enter this private live room." }, 403);
+        }
+      }
       isOnStageGuest = String(gFields.status || "").toLowerCase() === "on_stage";
       if (!displayName) {
         displayName = String(uFields.stageName || uFields.displayName || caller.email.split("@")[0] || "Kamweflex User").trim().slice(0, 100);
       }
     } catch {
-      if (!displayName) {
-        displayName = String(caller.email.split("@")[0] || "Kamweflex User").trim().slice(0, 100);
-      }
+      // Never issue a LiveKit token when Firestore authorization could not be verified.
+      return json({ ok: false, code: "BROADCAST_AUTHORIZATION_UNAVAILABLE", error: "We could not verify your access to this live room. Please try again." }, 503);
     }
     const canPublish = Boolean(isHost || isOnStageGuest || isAdminUser);
     const roleLabel = isHost ? "host" : isOnStageGuest ? "guest" : isAdminUser ? "admin" : "viewer";

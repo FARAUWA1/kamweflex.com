@@ -13,6 +13,7 @@ on:
   push:
     branches:
       - main
+      - feature/timed-live-battle
     paths:
       - 'firestore.rules'
       - 'firebase.json'

@@ -24,9 +24,8 @@ export function resolveApiUrl(rawPath: string): string {
       ? (import.meta as { env?: Record<string, unknown> }).env || {}
       : {};
 
-  // Keep the existing API origin for every service except Paystack and public
-  // catalog cache routes. This routes static Firebase Hosting calls to the
-  // Cloudflare Worker cleanly without touching local Express/other endpoints.
+  // Route Paystack, public catalog, live-battle push, and APK endpoints through
+  // the Cloudflare Worker without changing the existing local Express/API routes.
   const paystackBase = String(env.VITE_PAYSTACK_API_BASE_URL || '')
     .trim()
     .replace(/\/+$/, '');
@@ -37,6 +36,7 @@ export function resolveApiUrl(rawPath: string): string {
     workerBase &&
     (normalized.startsWith('/api/paystack/') ||
       normalized.startsWith('/api/public/') ||
+      normalized.startsWith('/api/live-battle/') ||
       normalized.startsWith('/api/android-apk/') ||
       normalized.startsWith('/api/admin/android-admin-apk/'))
   ) {

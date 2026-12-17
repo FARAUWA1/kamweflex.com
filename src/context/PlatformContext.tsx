@@ -8297,6 +8297,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 clientId: myWsClientIdRef.current || currentProfileRef.current?.uid || '',
                 hasVideo: Boolean(stream?.getVideoTracks().some((t) => t.enabled)),
                 hasAudio: Boolean(stream?.getAudioTracks().some((t) => t.enabled)),
+                activeChallengeId: snap.activeChallengeId || '',
                 recover: {
                   title: snap.title,
                   category: snap.category || 'Music Showcase',
@@ -14411,6 +14412,27 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           activeChallengeId: chId,
           updatedAt: serverTimestamp(),
         }).catch(() => {});
+        const challengeLiveSnapshot = { ...bcast, activeChallengeId: chId };
+        activeLiveBroadcastRef.current = challengeLiveSnapshot;
+        setActiveLiveBroadcast((prev) =>
+          prev?.id === bcast.id ? { ...prev, activeChallengeId: chId } : prev
+        );
+        setLiveBroadcasts((prev) =>
+          prev.map((item) => item.id === bcast.id ? { ...item, activeChallengeId: chId } : item)
+        );
+        // Ask the authenticated Worker to notify registered Android devices once.
+        void (async () => {
+          try {
+            const authHeaders = await getFirebaseAuthHeaders();
+            await fetch(resolveApiUrl('/api/live-battle/notify-start'), {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', ...authHeaders },
+              body: JSON.stringify({ broadcastId: bcast.id, challengeId: chId }),
+            });
+          } catch {
+            // Push delivery is best-effort; creating the live battle must still succeed.
+          }
+        })();
         pushToast(`🔥 Challenge started: "${input.title}"!`, 'success');
         return true;
       } catch {
@@ -14498,6 +14520,15 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           activeChallengeId: '',
           updatedAt: serverTimestamp(),
         }).catch(() => {});
+        if (activeLiveBroadcastRef.current?.id === bcast.id) {
+          activeLiveBroadcastRef.current = { ...activeLiveBroadcastRef.current, activeChallengeId: '' };
+        }
+        setActiveLiveBroadcast((prev) =>
+          prev?.id === bcast.id ? { ...prev, activeChallengeId: '' } : prev
+        );
+        setLiveBroadcasts((prev) =>
+          prev.map((item) => item.id === bcast.id ? { ...item, activeChallengeId: '' } : item)
+        );
         pushToast(`🏆 ${winnerName} crowned Challenge Winner!`, 'success');
         return true;
       } catch {
@@ -14522,6 +14553,15 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           activeChallengeId: '',
           updatedAt: serverTimestamp(),
         }).catch(() => {});
+        if (activeLiveBroadcastRef.current?.id === bcast.id) {
+          activeLiveBroadcastRef.current = { ...activeLiveBroadcastRef.current, activeChallengeId: '' };
+        }
+        setActiveLiveBroadcast((prev) =>
+          prev?.id === bcast.id ? { ...prev, activeChallengeId: '' } : prev
+        );
+        setLiveBroadcasts((prev) =>
+          prev.map((item) => item.id === bcast.id ? { ...item, activeChallengeId: '' } : item)
+        );
         return true;
       } catch {
         return false;

@@ -214,3 +214,228 @@ test("another artist cannot list or delete someone else's partial Media Vault ch
   await assertFails(getDocs(chunksQuery));
   await assertFails(deleteDoc(doc(db, "mediaFiles/med_tracks_partial_2/chunks/chunk_0")));
 });
+
+
+test("private live rooms are readable only by the host and accepted invitees", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "liveBroadcasts/live_private_1"), {
+      id: "live_private_1",
+      artistId: "host_1",
+      status: "live",
+      visibility: "private",
+      blockedUserIds: [],
+    });
+    await setDoc(doc(db, "liveBroadcasts/live_private_1/invites/invitee_1"), {
+      id: "invitee_1",
+      broadcastId: "live_private_1",
+      hostUid: "host_1",
+      inviteeUid: "invitee_1",
+      status: "accepted",
+    });
+    await setDoc(doc(db, "liveBroadcasts/live_private_1/invites/pending_1"), {
+      id: "pending_1",
+      broadcastId: "live_private_1",
+      hostUid: "host_1",
+      inviteeUid: "pending_1",
+      status: "pending",
+    });
+  });
+
+  const host = testEnv.authenticatedContext("host_1", {
+    email: "host@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  });
+  const acceptedInvitee = testEnv.authenticatedContext("invitee_1", {
+    email: "invitee@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  });
+  const pendingInvitee = testEnv.authenticatedContext("pending_1", {
+    email: "pending@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  });
+  const outsider = testEnv.authenticatedContext("outsider_1", {
+    email: "outsider@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  });
+
+  const roomPath = "liveBroadcasts/live_private_1";
+  await assertSucceeds(getDoc(doc(host.firestore(), roomPath)));
+  await assertSucceeds(getDoc(doc(acceptedInvitee.firestore(), roomPath)));
+  await assertFails(getDoc(doc(pendingInvitee.firestore(), roomPath)));
+  await assertFails(getDoc(doc(outsider.firestore(), roomPath)));
+  await assertFails(getDoc(doc(outsider.firestore(), `${roomPath}/invites/invitee_1`)));
+});
+
+test("public live discovery queries cannot return private rooms", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "liveBroadcasts/live_private_2"), {
+      id: "live_private_2",
+      artistId: "host_2",
+      status: "live",
+      visibility: "private",
+      blockedUserIds: [],
+    });
+    await setDoc(doc(db, "liveBroadcasts/live_public_2"), {
+      id: "live_public_2",
+      artistId: "host_public_2",
+      status: "live",
+      visibility: "public",
+      blockedUserIds: [],
+    });
+  });
+
+  const viewer = testEnv.authenticatedContext("viewer_1", {
+    email: "viewer@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  });
+  const db = viewer.firestore();
+  const publicQuery = query(
+    collection(db, "liveBroadcasts"),
+    where("status", "==", "live"),
+    where("visibility", "==", "public")
+  );
+  const publicSnapshot = await assertSucceeds(getDocs(publicQuery));
+  assert.deepEqual(publicSnapshot.docs.map((snapshot) => snapshot.id), ["live_public_2"]);
+  await assertFails(getDocs(query(
+    collection(db, "liveBroadcasts"),
+    where("status", "==", "live")
+  )));
+});
+
+test("private live invitations can only be created by the host and answered by their recipient", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "liveBroadcasts/live_private_lifecycle"), {
+      id: "live_private_lifecycle",
+      artistId: "host_lifecycle",
+      status: "live",
+      visibility: "private",
+      blockedUserIds: [],
+    });
+  });
+
+  const host = testEnv.authenticatedContext("host_lifecycle", {
+    email: "host@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  });
+  const invitee = testEnv.authenticatedContext("invitee_lifecycle", {
+    email: "invitee@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  });
+  const outsider = testEnv.authenticatedContext("outsider_lifecycle", {
+    email: "outsider@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  });
+
+  const hostInvite = doc(host.firestore(), "liveBroadcasts/live_private_lifecycle/invites/invitee_lifecycle");
+  const inviteData = {
+    id: "invitee_lifecycle",
+    broadcastId: "live_private_lifecycle",
+    hostUid: "host_lifecycle",
+    inviteeUid: "invitee_lifecycle",
+    status: "pending",
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  await assertSucceeds(setDoc(hostInvite, inviteData));
+  await assertFails(setDoc(doc(outsider.firestore(), "liveBroadcasts/live_private_lifecycle/invites/outsider_lifecycle"), {
+    ...inviteData,
+    id: "outsider_lifecycle",
+    inviteeUid: "outsider_lifecycle",
+    hostUid: "outsider_lifecycle",
+  }));
+  await assertFails(updateDoc(hostInvite, {
+    status: "accepted",
+    updatedAt: serverTimestamp(),
+  }));
+
+  const inviteeRef = doc(invitee.firestore(), "liveBroadcasts/live_private_lifecycle/invites/invitee_lifecycle");
+  await assertSucceeds(updateDoc(inviteeRef, {
+    status: "accepted",
+    updatedAt: serverTimestamp(),
+  }));
+  await assertSucceeds(getDoc(doc(invitee.firestore(), "liveBroadcasts/live_private_lifecycle")));
+  await assertSucceeds(updateDoc(hostInvite, {
+    status: "revoked",
+    updatedAt: serverTimestamp(),
+  }));
+  await assertFails(getDoc(doc(invitee.firestore(), "liveBroadcasts/live_private_lifecycle")));
+
+  const declinedRef = doc(host.firestore(), "liveBroadcasts/live_private_lifecycle/invites/invitee_declined");
+  await assertSucceeds(setDoc(declinedRef, {
+    id: "invitee_declined",
+    broadcastId: "live_private_lifecycle",
+    hostUid: "host_lifecycle",
+    inviteeUid: "invitee_declined",
+    status: "pending",
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  }));
+  const declinedInvitee = testEnv.authenticatedContext("invitee_declined", {
+    email: "declined@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  });
+  await assertSucceeds(updateDoc(doc(declinedInvitee.firestore(), "liveBroadcasts/live_private_lifecycle/invites/invitee_declined"), {
+    status: "declined",
+    updatedAt: serverTimestamp(),
+  }));
+  await assertFails(getDoc(doc(declinedInvitee.firestore(), "liveBroadcasts/live_private_lifecycle")));
+});
+
+test("private live room tap events and RTC signals are hidden from outsiders", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "liveBroadcasts/live_private_subcollections"), {
+      id: "live_private_subcollections",
+      artistId: "host_subcollections",
+      status: "live",
+      visibility: "private",
+      blockedUserIds: [],
+    });
+    await setDoc(doc(db, "liveBroadcasts/live_private_subcollections/tapEvents/outsider_subcollections"), {
+      uid: "outsider_subcollections",
+      broadcastId: "live_private_subcollections",
+    });
+    await setDoc(doc(db, "liveBroadcasts/live_private_subcollections/rtcSignals/signal_for_outsider"), {
+      id: "signal_for_outsider",
+      broadcastId: "live_private_subcollections",
+      fromUid: "accepted_guest",
+      toUid: "outsider_subcollections",
+      kind: "offer",
+    });
+    await setDoc(doc(db, "liveBroadcasts/live_private_subcollections/invites/accepted_guest"), {
+      id: "accepted_guest",
+      broadcastId: "live_private_subcollections",
+      hostUid: "host_subcollections",
+      inviteeUid: "accepted_guest",
+      status: "accepted",
+    });
+  });
+
+  const outsider = testEnv.authenticatedContext("outsider_subcollections", {
+    email: "outsider@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  });
+  const acceptedGuest = testEnv.authenticatedContext("accepted_guest", {
+    email: "guest@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  });
+
+  const base = "liveBroadcasts/live_private_subcollections";
+  await assertFails(getDoc(doc(outsider.firestore(), `${base}/tapEvents/outsider_subcollections`)));
+  await assertFails(getDoc(doc(outsider.firestore(), `${base}/rtcSignals/signal_for_outsider`)));
+  await assertSucceeds(getDoc(doc(acceptedGuest.firestore(), `${base}/tapEvents/outsider_subcollections`)));
+});

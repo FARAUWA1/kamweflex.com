@@ -1514,6 +1514,14 @@ export function registerLiveSyncRoutes(
     }
     if (typeof req.body?.hasVideo === 'boolean') session.hasVideo = req.body.hasVideo;
     if (typeof req.body?.hasAudio === 'boolean') session.hasAudio = req.body.hasAudio;
+    if (typeof req.body?.activeChallengeId === 'string') {
+      const nextChallengeId = req.body.activeChallengeId.trim().slice(0, 128);
+      if ((session.activeChallengeId || '') !== nextChallengeId) {
+        if (nextChallengeId) session.activeChallengeId = nextChallengeId;
+        else delete session.activeChallengeId;
+        deps.broadcast('live:broadcast-updated', { ...session });
+      }
+    }
     res.json({
       ok: true,
       broadcastId,

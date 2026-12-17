@@ -26,6 +26,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -36,6 +38,8 @@ class KamweflexRepository(
     private val apiClient: KamweflexApiClient
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val liveBattleTopicSyncMutex = Mutex()
+    private val subscribedLiveBattleTopics = mutableSetOf<String>()
     private val db get() = KamweflexFirebase.db
     private val auth get() = KamweflexFirebase.auth
     private val storage get() = KamweflexFirebase.storage
@@ -181,6 +185,7 @@ class KamweflexRepository(
     private val authStateListener = FirebaseAuthStateListenerAdapter { user ->
         _currentUser.value = user
         if (user == null) {
+            syncLiveBattleTopics(emptySet())
             unbindUserListeners()
             _currentProfile.value = null
             _privateInfo.value = null
@@ -806,8 +811,11 @@ class KamweflexRepository(
                 if (approval != null) _karaokeRequireApproval.value = approval
             }
 
+        // Public discovery must explicitly constrain visibility. Firestore rules are
+        // not filters: an unconstrained live-room query could expose private room metadata.
         publicRegistrations += db.collection("liveBroadcasts")
             .whereEqualTo("status", "live")
+            .whereEqualTo("visibility", "public")
             .limit(40)
             .addSnapshotListener { snap, error ->
                 if (error != null || snap == null) {
@@ -823,6 +831,7 @@ class KamweflexRepository(
 
         publicRegistrations += db.collection("liveBroadcasts")
             .whereEqualTo("status", "ended")
+            .whereEqualTo("visibility", "public")
             .limit(40)
             .addSnapshotListener { snap, error ->
                 if (error != null) {
@@ -1162,6 +1171,7 @@ class KamweflexRepository(
                 _followedArtistIds.value = snap.documents.mapNotNull {
                     it.getString("followingId") ?: it.getString("artistId")
                 }.toSet()
+                syncLiveBattleTopics(_followedArtistIds.value)
             }
 
         userRegistrations += db.collection("userNotifications")
@@ -1949,6 +1959,52 @@ class KamweflexRepository(
         }
     }
 
+    private fun syncLiveBattleTopics(followedIds: Set<String>) {
+        scope.launch {
+            liveBattleTopicSyncMutex.withLock {
+                val wanted = followedIds
+                    .filter { it.isNotBlank() && it.matches(Regex("[a-zA-Z0-9_-]{1,128}")) }
+                    .map { "live_battle_$it" }
+                    .toSet()
+                val messaging = FirebaseMessaging.getInstance()
+                (subscribedLiveBattleTopics - wanted).toList().forEach { topic ->
+                    runCatching { messaging.unsubscribeFromTopic(topic).await() }
+                        .onSuccess { subscribedLiveBattleTopics.remove(topic) }
+                }
+                (wanted - subscribedLiveBattleTopics).forEach { topic ->
+                    runCatching {
+                        messaging.subscribeToTopic(topic).await()
+                        subscribedLiveBattleTopics.add(topic)
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun fetchFollowedProfilesForPrivateLive(): List<UserPublicProfile> {
+        val uid = auth.currentUser?.uid ?: return emptyList()
+        return try {
+            val followedIds = db.collection("userFollows")
+                .whereEqualTo("followerId", uid)
+                .get()
+                .await()
+                .documents
+                .mapNotNull { it.getString("followingId") ?: it.getString("artistId") }
+                .filter { it.isNotBlank() && it != uid }
+                .distinct()
+                .take(80)
+            followedIds.mapNotNull { followedUid ->
+                runCatching {
+                    val doc = db.collection("users").document(followedUid).get().await()
+                    if (!doc.exists() || doc.getString("status") != "active") null
+                    else parseUserPublicProfile(doc, null)
+                }.getOrNull()
+            }.sortedBy { it.effectiveName.lowercase() }
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
     suspend fun toggleFollowArtist(artistId: String, artistName: String): Boolean {
         val uid = auth.currentUser?.uid ?: return false
         if (artistId.isBlank() || artistId == uid) return false
@@ -2627,10 +2683,22 @@ class KamweflexRepository(
                         contestantUids = uids,
                         contestantNames = names,
                         contestantVotes = rawVotes,
+                        contestantLikes = (d.get("contestantLikes") as? Map<*, *>)?.mapNotNull { (key, value) ->
+                            val uid = key?.toString() ?: return@mapNotNull null
+                            uid to ((value as? Number)?.toInt() ?: 0)
+                        }?.toMap() ?: emptyMap(),
                         winnerUid = d.getString("winnerUid") ?: "",
                         winnerName = d.getString("winnerName") ?: "",
+                        winnerUids = (d.get("winnerUids") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList(),
+                        winnerShares = (d.get("winnerShares") as? Map<*, *>)?.mapNotNull { (key, value) ->
+                            val uid = key?.toString() ?: return@mapNotNull null
+                            uid to ((value as? Number)?.toDouble() ?: 0.0)
+                        }?.toMap() ?: emptyMap(),
+                        payoutTotalCoins = safeDouble(d, "payoutTotalCoins", 0.0),
                         createdAtMs = safeLong(d, "createdAtMs", 0L),
-                        completedAtMs = safeLong(d, "completedAtMs", 0L)
+                        completedAtMs = safeLong(d, "completedAtMs", 0L),
+                        durationSeconds = safeLong(d, "durationSeconds", 180L).toInt().coerceIn(30, 3600),
+                        endsAtMs = safeLong(d, "endsAtMs", 0L)
                     )
                 }.sortedByDescending { it.createdAtMs }
             }
@@ -2700,12 +2768,47 @@ class KamweflexRepository(
         }
     }
 
+    suspend fun respondToPrivateLiveInvitation(broadcastId: String, accept: Boolean): Result<LiveBroadcastSession?> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in to respond to this invitation."))
+        if (broadcastId.isBlank()) return Result.failure(IllegalArgumentException("Invitation is invalid."))
+        return try {
+            val broadcastRef = db.collection("liveBroadcasts").document(broadcastId)
+            val inviteRef = broadcastRef.collection("invites").document(user.uid)
+            val invite = inviteRef.get().await()
+            if (!invite.exists() || invite.getString("inviteeUid") != user.uid || invite.getString("status") != "pending") {
+                throw IllegalStateException("This invitation is no longer available.")
+            }
+            inviteRef.update(
+                mapOf(
+                    "status" to if (accept) "accepted" else "declined",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            if (!accept) {
+                Result.success(null)
+            } else {
+                val broadcastDoc = broadcastRef.get().await()
+                val session = parseLiveBroadcast(broadcastDoc)
+                    ?: throw IllegalStateException("This private Live Room has ended or is unavailable.")
+                if (session.visibility != "private" || session.status != "live") {
+                    throw IllegalStateException("This private Live Room is no longer live.")
+                }
+                _liveBroadcasts.value = listOf(session) + _liveBroadcasts.value.filterNot { it.id == session.id }
+                Result.success(session)
+            }
+        } catch (error: Throwable) {
+            Result.failure(error)
+        }
+    }
+
     suspend fun startNativeLiveBroadcast(
         title: String,
         category: String,
         description: String,
         mode: String,
-        cameraFacing: String = "front"
+        cameraFacing: String = "front",
+        isPrivate: Boolean = false,
+        inviteeUids: List<String> = emptyList()
     ): Result<LiveBroadcastSession> {
         val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in to go live."))
         val prof = _currentProfile.value ?: return Result.failure(IllegalStateException("Profile loading."))
@@ -2714,6 +2817,10 @@ class KamweflexRepository(
         }
         if (!prof.isPrivilegedAdmin && prof.role != "artist") {
             return Result.failure(IllegalStateException("Artist or Admin account required to start a Live TV stage."))
+        }
+        val cleanInviteeUids = inviteeUids.filter { it.isNotBlank() && it != user.uid }.distinct().take(30)
+        if (isPrivate && cleanInviteeUids.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Choose at least one person to invite to a private room."))
         }
         val nowMs = System.currentTimeMillis()
         val broadcastId = "live_${nowMs}_${user.uid.take(6)}"
@@ -2732,6 +2839,7 @@ class KamweflexRepository(
             "category" to cleanCategory,
             "description" to cleanDesc,
             "status" to "live",
+            "visibility" to if (isPrivate) "private" else "public",
             "viewerCount" to 1,
             "peakViewerCount" to 1,
             "totalGiftsCoins" to 0.0,
@@ -2754,7 +2862,44 @@ class KamweflexRepository(
             payload["artistAvatarUrl"] = prof.avatarUrl.take(500)
         }
         return try {
-            db.collection("liveBroadcasts").document(broadcastId).set(payload).await()
+            val broadcastRef = db.collection("liveBroadcasts").document(broadcastId)
+            broadcastRef.set(payload).await()
+            if (isPrivate) {
+                try {
+                    val inviteBatch = db.batch()
+                    cleanInviteeUids.forEach { inviteeUid ->
+                        val inviteRef = broadcastRef.collection("invites").document(inviteeUid)
+                        inviteBatch.set(inviteRef, mapOf(
+                            "id" to inviteeUid,
+                            "broadcastId" to broadcastId,
+                            "hostUid" to user.uid,
+                            "inviteeUid" to inviteeUid,
+                            "status" to "pending",
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        ))
+                        val notificationId = "live_invite_${broadcastId}_${inviteeUid}"
+                        inviteBatch.set(db.collection("userNotifications").document(notificationId), mapOf(
+                            "id" to notificationId,
+                            "recipientUid" to inviteeUid,
+                            "category" to "account_update",
+                            "title" to "Private Live invitation",
+                            "body" to "${prof.effectiveName.ifBlank { "A Kamweflex host" }} invited you to a private live room: ${cleanTitle}",
+                            "deepLinkPage" to "live_invite",
+                            "relatedTrackId" to broadcastId,
+                            "dedupeKey" to notificationId,
+                            "senderUid" to user.uid,
+                            "senderName" to prof.effectiveName.ifBlank { "Kamweflex Host" }.take(120),
+                            "read" to false,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        ))
+                    }
+                    inviteBatch.commit().await()
+                } catch (inviteError: Throwable) {
+                    runCatching { broadcastRef.delete().await() }
+                    throw inviteError
+                }
+            }
             val session = LiveBroadcastSession(
                 id = broadcastId,
                 roomId = roomId,
@@ -2768,6 +2913,7 @@ class KamweflexRepository(
                 category = cleanCategory,
                 mode = if (hasVideo) "video" else "audio",
                 status = "live",
+                visibility = if (isPrivate) "private" else "public",
                 viewerCount = 1,
                 totalLikes = 0,
                 totalGiftsCoins = 0.0,
@@ -2973,8 +3119,18 @@ class KamweflexRepository(
                     contestantUids = uids,
                     contestantNames = names,
                     contestantVotes = rawVotes,
+                        contestantLikes = (d.get("contestantLikes") as? Map<*, *>)?.mapNotNull { (key, value) ->
+                            val uid = key?.toString() ?: return@mapNotNull null
+                            uid to ((value as? Number)?.toInt() ?: 0)
+                        }?.toMap() ?: emptyMap(),
                     winnerUid = d.getString("winnerUid") ?: "",
                     winnerName = d.getString("winnerName") ?: "",
+                    winnerUids = (d.get("winnerUids") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList(),
+                    winnerShares = (d.get("winnerShares") as? Map<*, *>)?.mapNotNull { (key, value) ->
+                        val uid = key?.toString() ?: return@mapNotNull null
+                        uid to ((value as? Number)?.toDouble() ?: 0.0)
+                    }?.toMap() ?: emptyMap(),
+                    payoutTotalCoins = safeDouble(d, "payoutTotalCoins", 0.0),
                     createdAtMs = safeLong(d, "createdAtMs", 0L),
                     completedAtMs = safeLong(d, "completedAtMs", 0L)
                 )
@@ -3590,18 +3746,21 @@ class KamweflexRepository(
         title: String,
         category: String,
         contestants: List<Pair<String, String>>,
-        gift: GiftCatalogItem
+        gift: GiftCatalogItem,
+        durationSeconds: Int = 180
     ): Result<LiveMusicChallenge> {
         val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
         val prof = _currentProfile.value ?: return Result.failure(IllegalStateException("Profile loading."))
-        if (contestants.size !in 2..3) {
-            return Result.failure(IllegalArgumentException("Select 2 or 3 on-board stage contestants."))
+        if (contestants.size !in 2..4) {
+            return Result.failure(IllegalArgumentException("Select 2 to 4 on-board stage contestants."))
         }
         if (prof.kmCoins < gift.priceCoins) {
             return Result.failure(IllegalArgumentException("You need ${gift.priceCoins.toInt()} KM Coins to back ${gift.name}."))
         }
         val cleanTitle = title.trim().ifBlank { "${category} Battle" }.take(120)
         val nowMs = System.currentTimeMillis()
+        val safeDurationSeconds = durationSeconds.coerceIn(30, 3600)
+        val endsAtMs = nowMs + safeDurationSeconds * 1000L
         val challengeId = "chal_${nowMs}_${user.uid.take(5)}"
         val cId = "chmsg_${nowMs}_${user.uid.take(5)}"
         val uids = contestants.map { it.first }
@@ -3629,6 +3788,8 @@ class KamweflexRepository(
                     "contestantNames" to names,
                     "contestantVotes" to initialVotes,
                     "voterSelections" to emptyMap<String, String>(),
+                    "durationSeconds" to safeDurationSeconds,
+                    "endsAtMs" to endsAtMs,
                     "createdAtMs" to nowMs,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -3648,7 +3809,7 @@ class KamweflexRepository(
                 "senderName" to prof.effectiveName.take(120),
                 "senderRole" to safeRole,
                 "kind" to "system",
-                "body" to "⚔️ Challenge Started: $cleanTitle (${names.joinToString(" vs ")}) · Winner takes ${gift.iconEmoji} ${gift.name} (${gift.priceCoins.toInt()} KM)!".take(500),
+                "body" to "⚔️ Challenge Started: $cleanTitle (${names.joinToString(" vs ")}) · Top two positions share ${gift.iconEmoji} ${gift.name} (${gift.priceCoins.toInt()} KM) by raised hands!".take(500),
                 "createdAtMs" to nowMs,
                 "createdAt" to FieldValue.serverTimestamp()
             )
@@ -3659,6 +3820,8 @@ class KamweflexRepository(
                 commentDoc
             )
             batch.commit().await()
+            // Push delivery is best-effort and runs off the battle-start path.
+            scope.launch { runCatching { apiClient.notifyLiveBattleStarted(broadcast.id, challengeId) } }
             Result.success(
                 LiveMusicChallenge(
                     id = challengeId,
@@ -3732,6 +3895,34 @@ class KamweflexRepository(
         }
     }
 
+    suspend fun likeLiveContestant(broadcastId: String, challengeId: String, contestantUid: String): Result<Int> {
+        val viewer = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in to like a contestant."))
+        if (contestantUid.isBlank()) return Result.failure(IllegalArgumentException("Contestant not found."))
+        return try {
+            val challengeRef = db.collection("liveBroadcasts").document(broadcastId)
+                .collection("challenges").document(challengeId)
+            val updatedCount = db.runTransaction { tx ->
+                val snap = tx.get(challengeRef)
+                if (!snap.exists() || snap.getString("status") != "active") {
+                    throw IllegalStateException("This battle has ended.")
+                }
+                val contestantIds = (snap.get("contestantUids") as? List<*>)?.mapNotNull { it?.toString() }.orEmpty()
+                if (contestantUid !in contestantIds) throw IllegalArgumentException("This person is not in this battle.")
+                val likes = ((snap.get("contestantLikes") as? Map<*, *>)?.mapNotNull { (key, value) ->
+                    val uid = key?.toString() ?: return@mapNotNull null
+                    uid to ((value as? Number)?.toInt() ?: 0)
+                }?.toMap() ?: emptyMap()).toMutableMap()
+                val count = (likes[contestantUid] ?: 0) + 1
+                likes[contestantUid] = count
+                tx.update(challengeRef, mapOf("contestantLikes" to likes, "updatedAt" to FieldValue.serverTimestamp()))
+                count
+            }.await()
+            Result.success(updatedCount)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
     suspend fun awardChallengeWinner(
         broadcast: LiveBroadcastSession,
         challenge: LiveMusicChallenge,
@@ -3739,105 +3930,207 @@ class KamweflexRepository(
         winnerName: String
     ): Result<Unit> {
         val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
-        val prof = _currentProfile.value ?: return Result.failure(IllegalStateException("Profile loading."))
-        if (challenge.status != "active") {
-            return Result.failure(IllegalStateException("This challenge is already completed."))
-        }
-        val prizeCoins = challenge.prizeCoins
-        if (prof.kmCoins < prizeCoins) {
-            return Result.failure(IllegalArgumentException("Insufficient KM Coins (${prizeCoins.toInt()} required to award prize)."))
-        }
+        val profile = _currentProfile.value ?: return Result.failure(IllegalStateException("Profile loading."))
+        val challengeRef = db.collection("liveBroadcasts").document(broadcast.id)
+            .collection("challenges").document(challenge.id)
+        val broadcastRef = db.collection("liveBroadcasts").document(broadcast.id)
         val nowMs = System.currentTimeMillis()
-        val txId = "tx_chal_${nowMs}_${user.uid.take(5)}"
-        val cId = "chw_${nowMs}_${user.uid.take(5)}"
-        val econ = _coinEconomy.value
-        val selfWin = winnerUid == user.uid
-        val bodyText = "🏆 $winnerName won \"${challenge.title}\" & claimed ${challenge.giftEmoji} ${challenge.giftName} (${prizeCoins.toInt()} KM)!"
+        val economy = _coinEconomy.value
+
         return try {
-            val batch = db.batch()
-            if (!selfWin) {
-                batch.update(
-                    db.collection("users").document(user.uid),
-                    mapOf(
-                        "kmCoins" to FieldValue.increment(-prizeCoins),
-                        "lastWalletTxId" to txId,
+            db.runTransaction { tx ->
+                val challengeSnap = tx.get(challengeRef)
+                if (!challengeSnap.exists()) throw IllegalStateException("Battle not found.")
+                if (challengeSnap.getString("status") != "active") {
+                    throw IllegalStateException("This battle has already been settled.")
+                }
+                val storedEnd = challengeSnap.getLong("endsAtMs") ?: challenge.endsAtMs
+                if (storedEnd > 0L && nowMs < storedEnd) {
+                    throw IllegalStateException("The battle timer has not finished.")
+                }
+
+                @Suppress("UNCHECKED_CAST")
+                val voteMap = (challengeSnap.get("contestantVotes") as? Map<*, *>)
+                    ?.mapNotNull { (key, value) ->
+                        val uid = key?.toString()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                        uid to ((value as? Number)?.toInt()?.coerceAtLeast(0) ?: 0)
+                    }?.toMap() ?: emptyMap()
+                val contestantIds = (challengeSnap.get("contestantUids") as? List<*>)
+                    ?.mapNotNull { it?.toString()?.takeIf(String::isNotBlank) }
+                    ?.distinct().orEmpty()
+                val contestantNames = (challengeSnap.get("contestantNames") as? List<*>)
+                    ?.map { it?.toString().orEmpty() }.orEmpty()
+                val prize = (challengeSnap.getDouble("prizeCoins") ?: challenge.prizeCoins).coerceAtLeast(0.0)
+                val sponsorUid = challengeSnap.getString("creatorId")?.takeIf { it.isNotBlank() } ?: user.uid
+                val sponsorName = challengeSnap.getString("creatorName")?.takeIf { it.isNotBlank() }
+                    ?: profile.effectiveName
+                val sponsorRef = db.collection("users").document(sponsorUid)
+
+                val ranked = contestantIds.mapIndexed { index, uid ->
+                    Triple(uid, contestantNames.getOrNull(index).orEmpty().ifBlank { "Contestant" }, voteMap[uid] ?: 0)
+                }.sortedByDescending { it.third }
+                val highestVotes = ranked.firstOrNull()?.third ?: 0
+                val payoutShares = linkedMapOf<String, Pair<String, Double>>()
+
+                if (highestVotes > 0 && prize > 0.0) {
+                    val tiedFirst = ranked.takeWhile { it.third == highestVotes }
+                    if (tiedFirst.size > 1) {
+                        val each = prize / tiedFirst.size
+                        var allocated = 0.0
+                        tiedFirst.forEachIndexed { index, contestant ->
+                            val amount = if (index == tiedFirst.lastIndex) prize - allocated else each
+                            payoutShares[contestant.first] = contestant.second to amount
+                            allocated += amount
+                        }
+                    } else {
+                        val first = ranked.first()
+                        val secondVotes = ranked.getOrNull(1)?.third ?: 0
+                        val totalTopVotes = first.third + secondVotes
+                        val firstShare = if (totalTopVotes > 0) prize * first.third / totalTopVotes else prize
+                        payoutShares[first.first] = first.second to firstShare
+                        if (secondVotes > 0) {
+                            val tiedSecond = ranked.drop(1).takeWhile { it.third == secondVotes }
+                            val secondTotal = prize - firstShare
+                            var allocated = 0.0
+                            tiedSecond.forEachIndexed { index, contestant ->
+                                val amount = if (index == tiedSecond.lastIndex) secondTotal - allocated
+                                    else secondTotal / tiedSecond.size
+                                payoutShares[contestant.first] = contestant.second to amount
+                                allocated += amount
+                            }
+                        } else {
+                            payoutShares[first.first] = first.second to prize
+                        }
+                    }
+                }
+
+                val rawPayoutTotal = payoutShares.values.sumOf { it.second }
+                if (rawPayoutTotal > prize && rawPayoutTotal > 0.0) {
+                    val correction = prize / rawPayoutTotal
+                    val correctedShares = payoutShares.mapValues { (_, share) ->
+                        share.first to (share.second * correction)
+                    }
+                    payoutShares.clear()
+                    payoutShares.putAll(correctedShares)
+                }
+                val totalPayout = payoutShares.values.sumOf { it.second }.coerceAtMost(prize)
+                val sponsorSnap = tx.get(sponsorRef)
+                if (totalPayout > 0.0) {
+                    val sponsorCoins = sponsorSnap.getDouble("kmCoins")
+                        ?: sponsorSnap.getLong("kmCoins")?.toDouble() ?: 0.0
+                    if (sponsorCoins < totalPayout) {
+                        throw IllegalArgumentException("The battle sponsor does not have enough KM Coins to award this prize.")
+                    }
+                }
+
+                val recipientRefs = payoutShares.keys.associateWith { db.collection("users").document(it) }
+                val recipientSnaps = recipientRefs.mapValues { (_, ref) -> tx.get(ref) }
+                if (recipientSnaps.values.any { !it.exists() }) {
+                    throw IllegalStateException("A battle contestant account could not be found. No prize was paid.")
+                }
+
+                val walletDeltas = linkedMapOf<String, Double>()
+                if (totalPayout > 0.0) walletDeltas[sponsorUid] = -totalPayout
+                payoutShares.forEach { (recipientUid, share) ->
+                    walletDeltas[recipientUid] = (walletDeltas[recipientUid] ?: 0.0) + share.second
+                }
+                walletDeltas.forEach { (uid, delta) ->
+                    val ref = db.collection("users").document(uid)
+                    val updates = mutableMapOf<String, Any>(
+                        "kmCoins" to FieldValue.increment(delta),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                )
-                batch.update(
-                    db.collection("users").document(winnerUid),
-                    mapOf(
-                        "kmCoins" to FieldValue.increment(prizeCoins),
-                        "totalGiftCoinsReceived" to FieldValue.increment(prizeCoins),
-                        "totalGiftsReceivedCount" to FieldValue.increment(1L),
-                        "updatedAt" to FieldValue.serverTimestamp()
+                    val received = payoutShares[uid]?.second ?: 0.0
+                    if (received > 0.0) {
+                        updates["totalGiftCoinsReceived"] = FieldValue.increment(received)
+                        updates["totalGiftsReceivedCount"] = FieldValue.increment(1L)
+                    }
+                    if (uid == sponsorUid) updates["lastWalletTxId"] = "battle_${challenge.id}"
+                    tx.update(ref, updates)
+                }
+
+                payoutShares.forEach { (recipientUid, share) ->
+                    val amount = share.second
+                    if (amount <= 0.0) return@forEach
+                    val transactionId = "battle_${challenge.id}_${recipientUid}"
+                    tx.set(
+                        db.collection("transactions").document(transactionId),
+                        mapOf(
+                            "id" to transactionId,
+                            "userId" to sponsorUid,
+                            "userName" to sponsorName.take(120),
+                            "type" to "tip",
+                            "amountCoins" to amount,
+                            "amountNaira" to amount * economy.nairaPerCoin,
+                            "status" to "completed",
+                            "reference" to "BATTLE-${challenge.id}-${recipientUid}",
+                            "recipientId" to recipientUid,
+                            "recipientName" to share.first.take(120),
+                            "giftId" to challengeSnap.getString("giftId").orEmpty(),
+                            "giftName" to challengeSnap.getString("giftName").orEmpty(),
+                            "broadcastId" to broadcast.id,
+                            "commissionCoins" to 0.0,
+                            "netRecipientCoins" to amount,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
                     )
-                )
-                batch.set(
-                    db.collection("transactions").document(txId),
+                }
+
+                val topWinner = payoutShares.entries.firstOrNull()
+                val winnerIds = payoutShares.keys.toList()
+                val winnerLabels = payoutShares.mapValues { it.value.second }
+                tx.update(
+                    challengeRef,
                     mapOf(
-                        "id" to txId,
-                        "userId" to user.uid,
-                        "userName" to prof.effectiveName.take(120),
-                        "type" to "tip",
-                        "amountCoins" to prizeCoins,
-                        "amountNaira" to (prizeCoins * econ.nairaPerCoin),
                         "status" to "completed",
-                        "reference" to "CHAL-${challenge.id}-${broadcast.id}",
-                        "recipientId" to winnerUid,
-                        "giftId" to challenge.giftId,
-                        "giftName" to challenge.giftName,
-                        "broadcastId" to broadcast.id,
-                        "commissionCoins" to 0.0,
-                        "netRecipientCoins" to prizeCoins,
-                        "createdAt" to FieldValue.serverTimestamp(),
+                        "winnerUid" to topWinner?.key.orEmpty(),
+                        "winnerName" to topWinner?.value?.first.orEmpty(),
+                        "winnerUids" to winnerIds,
+                        "winnerShares" to winnerLabels,
+                        "payoutTotalCoins" to totalPayout,
+                        "completedAtMs" to maxOf(nowMs, (challengeSnap.getLong("createdAtMs") ?: 0L) + 1L),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
-            }
-            batch.update(
-                db.collection("liveBroadcasts").document(broadcast.id)
-                    .collection("challenges").document(challenge.id),
-                mapOf(
-                    "status" to "completed",
-                    "winnerUid" to winnerUid,
-                    "winnerName" to winnerName.take(120),
-                    "completedAtMs" to maxOf(nowMs, challenge.createdAtMs + 1L),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-            batch.update(
-                db.collection("liveBroadcasts").document(broadcast.id),
-                mapOf(
+                val broadcastUpdates = mutableMapOf<String, Any>(
                     "activeChallengeId" to "",
-                    "totalGiftsCoins" to FieldValue.increment(prizeCoins),
-                    "giftsCount" to FieldValue.increment(1L),
-                    "lastGiftAtMs" to nowMs,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            )
-            batch.set(
-                db.collection("liveBroadcasts").document(broadcast.id)
-                    .collection("comments").document(cId),
-                mapOf(
-                    "id" to cId,
-                    "broadcastId" to broadcast.id,
-                    "senderId" to user.uid,
-                    "senderName" to prof.effectiveName.take(120),
-                    "senderRole" to (prof.role.takeIf { it in listOf("listener", "artist", "admin") } ?: "artist"),
-                    "kind" to "gift",
-                    "body" to bodyText.take(500),
-                    "giftId" to challenge.giftId,
-                    "giftName" to challenge.giftName,
-                    "giftEmoji" to challenge.giftEmoji,
-                    "giftCoins" to prizeCoins,
-                    "recipientUid" to winnerUid,
-                    "recipientName" to winnerName.take(120),
-                    "createdAtMs" to nowMs,
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-            )
-            batch.commit().await()
+                if (totalPayout > 0.0) {
+                    broadcastUpdates["totalGiftsCoins"] = FieldValue.increment(totalPayout)
+                    broadcastUpdates["giftsCount"] = FieldValue.increment(1L)
+                    broadcastUpdates["lastGiftAtMs"] = nowMs
+                }
+                tx.update(broadcastRef, broadcastUpdates)
+                if (totalPayout > 0.0) {
+                    val summary = payoutShares.entries.joinToString(", ") {
+                        "${it.value.first}: ${"%.2f".format(java.util.Locale.US, it.value.second)} KM"
+                    }
+                    val commentId = "battle_result_${challenge.id}"
+                    tx.set(
+                        broadcastRef.collection("comments").document(commentId),
+                        mapOf(
+                            "id" to commentId,
+                            "broadcastId" to broadcast.id,
+                            "senderId" to user.uid,
+                            "senderName" to profile.effectiveName.take(120),
+                            "senderRole" to (profile.role.takeIf { it in listOf("listener", "artist", "admin") } ?: "artist"),
+                            "kind" to "gift",
+                            "body" to "🏆 Battle finished! Prize split: $summary",
+                            "giftId" to challengeSnap.getString("giftId").orEmpty(),
+                            "giftName" to challengeSnap.getString("giftName").orEmpty(),
+                            "giftEmoji" to challengeSnap.getString("giftEmoji").orEmpty(),
+                            "giftCoins" to totalPayout,
+                            "recipientUid" to topWinner?.key.orEmpty(),
+                            "recipientName" to topWinner?.value?.first.orEmpty(),
+                            "createdAtMs" to nowMs,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                Unit
+            }.await()
             Result.success(Unit)
         } catch (t: Throwable) {
             Result.failure(t)
@@ -5342,6 +5635,7 @@ class KamweflexRepository(
             category = categoryVal,
             mode = if (doc.getBoolean("hasVideo") == false) "audio" else "video",
             status = status,
+            visibility = doc.getString("visibility")?.takeIf { it == "private" } ?: "public",
             viewerCount = viewersCount.toInt(),
             totalLikes = safeLong(doc, "totalLikes", 0L).toInt(),
             totalGiftsCoins = safeDouble(doc, "totalGiftsCoins", 0.0),

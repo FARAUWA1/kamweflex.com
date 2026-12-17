@@ -110,16 +110,22 @@ service cloud.firestore {
         get(/databases/$(database)/documents/syncRooms/$(roomId)).data.creatorId == request.auth.uid;
     }
 
-    function isBroadcastDocReadable(b) {
-      return b.status in ['live', 'ended'] ||
-        (isSignedIn() && b.artistId == request.auth.uid) ||
-        isSuperAdminEmail();
+    function isBroadcastDocReadable(broadcastId, b) {
+      return b.get('visibility', 'public') == 'private'
+        ? (isSignedIn() && (
+            b.artistId == request.auth.uid ||
+            (exists(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)/invites/$(request.auth.uid)) &&
+              get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)/invites/$(request.auth.uid)).data.status == 'accepted')
+          ))
+        : (b.status in ['live', 'ended'] ||
+            (isSignedIn() && b.artistId == request.auth.uid) ||
+            isSuperAdminEmail());
     }
 
     function canReadBroadcastParent(broadcastId) {
       return isValidId(broadcastId) &&
         exists(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)) &&
-        isBroadcastDocReadable(get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data);
+        isBroadcastDocReadable(broadcastId, get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data);
     }
 
     function isBroadcastArtist(broadcastId) {
@@ -129,7 +135,8 @@ service cloud.firestore {
 
     function canTapLiveBroadcast(broadcastId) {
       let broadcast = get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data;
-      return broadcast.status == 'live' &&
+      return canReadBroadcastParent(broadcastId) &&
+        broadcast.status == 'live' &&
         !(request.auth.uid in broadcast.get('blockedUserIds', []));
     }
 
@@ -377,7 +384,7 @@ service cloud.firestore {
           'durationSec', 'commentsCount', 'challengesCount', 'guestsCount', 'songRequestsCount',
           'cameraFacing', 'nowPlayingTrackId', 'nowPlayingTrackTitle', 'nowPlayingArtistName',
           'nowPlayingCoverUrl', 'nowPlayingStartedAtMs', 'nowPlayingPaused', 'activeChallengeId', 'maxStageGuests',
-          'createdAt', 'updatedAt'
+          'visibility', 'createdAt', 'updatedAt'
         ]) &&
         isNonEmptyId(data.id) &&
         isNonEmptyId(data.roomId) &&
@@ -386,6 +393,7 @@ service cloud.firestore {
         data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
         (!('description' in data) || (data.description is string && data.description.size() <= 500)) &&
         data.status in ['live', 'ended'] &&
+        (!('visibility' in data) || data.visibility in ['public', 'private']) &&
         data.viewerCount is number && data.viewerCount >= 0 && data.viewerCount <= 1000000 &&
         (!('peakViewerCount' in data) || (data.peakViewerCount is number && data.peakViewerCount >= 0 && data.peakViewerCount <= 1000000)) &&
         (!('totalGiftsCoins' in data) || (data.totalGiftsCoins is number && data.totalGiftsCoins >= 0 && data.totalGiftsCoins <= 100000000)) &&
@@ -2680,15 +2688,15 @@ service cloud.firestore {
   data.lastSeenMs is number && data.lastSeenMs >= data.joinedAtMs &&
   data.updatedAt is timestamp;
   }
-      allow get: if isValidId(broadcastId) && (
-        resource == null ||
-        existing().status in ['live', 'ended'] ||
-        (isSignedIn() && existing().artistId == request.auth.uid) ||
-        isAdmin()
-      );
-      allow list: if existing().status in ['live', 'ended'] ||
-        (isSignedIn() && existing().artistId == request.auth.uid) ||
-        isSuperAdminEmail();
+      // Document reads can use the shared parent helper. Collection queries
+      // evaluate the document fields directly so a missing query resource cannot
+      // be passed into a helper that expects a map.
+      allow get: if isValidId(broadcastId) &&
+        isBroadcastDocReadable(broadcastId, resource.data);
+
+      allow list: if
+  resource.data.get('visibility', '') == 'public' &&
+  resource.data.get('status', '') in ['live', 'ended'];
 
       allow create, update: if isAuthenticatedAccount() && isValidId(broadcastId) && isValidLiveBroadcast(incoming()) &&
         incoming().updatedAt == request.time && (
@@ -2730,9 +2738,46 @@ service cloud.firestore {
         (isAuthenticatedAccount() && existing().artistId == request.auth.uid)
       );
 
+      // Subcollection: Private Live Room Invitations
+      match /invites/{inviteeUid} {
+        allow get, list: if isSignedIn() && (
+          isBroadcastArtist(broadcastId) ||
+          (isOwner(inviteeUid) && existing().inviteeUid == request.auth.uid)
+        );
+
+        allow create: if isAuthenticatedAccount() &&
+          isBroadcastArtist(broadcastId) &&
+          isValidId(inviteeUid) &&
+          incoming().keys().hasAll(['id', 'broadcastId', 'hostUid', 'inviteeUid', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['id', 'broadcastId', 'hostUid', 'inviteeUid', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().id == inviteeUid &&
+          incoming().broadcastId == broadcastId &&
+          incoming().hostUid == request.auth.uid &&
+          incoming().inviteeUid == inviteeUid &&
+          incoming().status == 'pending' &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.visibility == 'private';
+
+        allow update: if isAuthenticatedAccount() &&
+          incoming().id == existing().id &&
+          incoming().broadcastId == existing().broadcastId &&
+          incoming().hostUid == existing().hostUid &&
+          incoming().inviteeUid == existing().inviteeUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+          (
+            (isOwner(inviteeUid) && existing().status == 'pending' && incoming().status in ['accepted', 'declined']) ||
+            (isBroadcastArtist(broadcastId) && incoming().status == 'revoked')
+          );
+
+        allow delete: if false;
+      }
+
       // Subcollection: One live tap record per authenticated viewer
       match /tapEvents/{tapId} {
-        allow read: if isSignedIn();
+        allow read: if canReadBroadcastParent(broadcastId);
         allow create, update: if isOwner(tapId) && canTapLiveBroadcast(broadcastId);
       }
 
@@ -2780,6 +2825,7 @@ service cloud.firestore {
           incoming().uid == request.auth.uid &&
           incoming().broadcastId == broadcastId &&
           incoming().updatedAt == request.time &&
+          canTapLiveBroadcast(broadcastId) &&
           !(request.auth.uid in get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.get('blockedUserIds', []));
 
         allow delete: if (
@@ -2794,14 +2840,16 @@ service cloud.firestore {
         allow get, list: if canReadBroadcastParent(broadcastId);
 
         allow create: if isAuthenticatedAccount() && isValidLiveStageGuest(incoming()) &&
-          incoming().uid == guestId && incoming().broadcastId == broadcastId && incoming().updatedAt == request.time && (
+          incoming().uid == guestId && incoming().broadcastId == broadcastId && incoming().updatedAt == request.time &&
+          canTapLiveBroadcast(broadcastId) && (
             isBroadcastArtist(broadcastId) ||
             (isOwner(guestId) && incoming().status == 'requested') ||
             isSuperAdminEmail()
           );
 
         allow update: if isAuthenticatedAccount() && isValidLiveStageGuest(incoming()) &&
-          incoming().uid == existing().uid && incoming().broadcastId == existing().broadcastId && incoming().updatedAt == request.time && (
+          incoming().uid == existing().uid && incoming().broadcastId == existing().broadcastId && incoming().updatedAt == request.time &&
+          canTapLiveBroadcast(broadcastId) && (
             isBroadcastArtist(broadcastId) ||
             isSuperAdminEmail() ||
             (isOwner(guestId) && incoming().status in ['requested', 'on_stage', 'left'] &&
@@ -2821,7 +2869,7 @@ service cloud.firestore {
 
       // Subcollection: Multi-Party WebRTC Signaling (Offers, Answers, ICE Candidates)
       match /rtcSignals/{signalId} {
-        allow get, list: if isSignedIn() && (
+        allow get, list: if canReadBroadcastParent(broadcastId) && isSignedIn() && (
           resource == null ||
           existing().toUid == request.auth.uid ||
           existing().fromUid == request.auth.uid ||
@@ -2838,7 +2886,7 @@ service cloud.firestore {
 
         allow update: if false;
 
-        allow delete: if isAuthenticatedAccount() && (
+        allow delete: if isAuthenticatedAccount() && canReadBroadcastParent(broadcastId) && (
           isOwner(existing().fromUid) ||
           isOwner(existing().toUid) ||
           isBroadcastArtist(broadcastId)
@@ -2865,6 +2913,7 @@ service cloud.firestore {
                 isSuperAdminEmail() ||
                 (
                   existing().status == 'active' &&
+                  canTapLiveBroadcast(broadcastId) &&
                   incoming().diff(existing()).affectedKeys().hasOnly(['contestantVotes', 'voterSelections', 'updatedAt']) &&
                   isValidChallengeVote(incoming(), existing())
                 )
@@ -2885,12 +2934,14 @@ service cloud.firestore {
         allow create: if isAuthenticatedAccount() && isValidLiveSongRequest(incoming()) &&
           incoming().id == requestId && incoming().broadcastId == broadcastId &&
           incoming().requesterUid == request.auth.uid && incoming().status == 'pending' &&
-          incoming().createdAt == request.time && incoming().updatedAt == request.time;
+          incoming().createdAt == request.time && incoming().updatedAt == request.time &&
+          canTapLiveBroadcast(broadcastId);
 
         allow update: if isAuthenticatedAccount() && isValidLiveSongRequest(incoming()) &&
           incoming().id == existing().id && incoming().broadcastId == existing().broadcastId &&
           incoming().requesterUid == existing().requesterUid && incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time && (
+          incoming().updatedAt == request.time &&
+          canTapLiveBroadcast(broadcastId) && (
             isBroadcastArtist(broadcastId) ||
             isSuperAdminEmail()
           ) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);

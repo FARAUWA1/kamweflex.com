@@ -67,7 +67,13 @@ jobs:
           path: ~/.android/debug.keystore
           key: kamweflex-android-debug-keystore-${{ runner.os }}-v1
 
-      - name: Run unit tests and build Android APK
+      - name: Run Android unit tests (no APK)
+        working-directory: android
+        run: |
+          gradle :app:testDebugUnitTest -PKAMWEFLEX_API_BASE_URL=https://kamweflex-backend.kamweflex.workers.dev -PKAMWEFLEX_MEDIA_BASE_URL=https://kamweflex-bf4ae.web.app --no-daemon
+
+      - name: Build signed release APK (main branch release only)
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
         working-directory: android
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -75,7 +81,6 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          gradle :app:testDebugUnitTest -PKAMWEFLEX_API_BASE_URL=https://kamweflex-backend.kamweflex.workers.dev -PKAMWEFLEX_MEDIA_BASE_URL=https://kamweflex-bf4ae.web.app --no-daemon
           if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > /tmp/kamweflex-release.jks
             gradle :app:assembleRelease -PKAMWEFLEX_API_BASE_URL=https://kamweflex-backend.kamweflex.workers.dev -PKAMWEFLEX_MEDIA_BASE_URL=https://kamweflex-bf4ae.web.app --no-daemon
@@ -94,31 +99,8 @@ jobs:
             fi
             echo "BUILT_SIGNED_RELEASE=true" >> "$GITHUB_ENV"
           else
-            # If no release keystore is configured, create a persistent fallback key on the first run.
-            # The actions/cache step above saves this file after a successful job so later builds reuse it.
-            # IMPORTANT: this new key cannot update an older install signed with a different certificate.
-            mkdir -p "$HOME/.android"
-            if [ ! -f "$HOME/.android/debug.keystore" ]; then
-              echo "::warning::No cached Android signing key exists. Generating a new persistent fallback key. This APK may not update an older installation signed with a different key."
-              keytool -genkeypair -v \
-                -keystore "$HOME/.android/debug.keystore" \
-                -storepass android \
-                -alias androiddebugkey \
-                -keypass android \
-                -dname "CN=Android Debug,O=Android,C=US" \
-                -keyalg RSA -keysize 2048 -validity 10000
-            fi
-            gradle :app:assembleRelease -PKAMWEFLEX_API_BASE_URL=https://kamweflex-backend.kamweflex.workers.dev -PKAMWEFLEX_MEDIA_BASE_URL=https://kamweflex-bf4ae.web.app --no-daemon
-            UNSIGNED_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
-            "$ANDROID_SDK_ROOT/build-tools/35.0.0/zipalign" -p -f 4 "$UNSIGNED_APK" /tmp/kamweflex-aligned.apk
-            "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner" sign \
-              --ks "$HOME/.android/debug.keystore" \
-              --ks-pass "pass:android" \
-              --ks-key-alias androiddebugkey \
-              --key-pass "pass:android" \
-              --out /tmp/Kamweflex-Android.apk \
-              /tmp/kamweflex-aligned.apk
-            echo "BUILT_SIGNED_RELEASE=true" >> "$GITHUB_ENV"
+            echo "::error::Release signing secrets are not configured; refusing to create an APK with a different fallback key."
+            exit 1
           fi
 
       - name: Update APK download manifest without committing the binary
@@ -206,6 +188,7 @@ jobs:
           done
 
       - name: Upload APK build artifact
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
         uses: actions/upload-artifact@v4
         with:
           name: kamweflex-android-native-apk

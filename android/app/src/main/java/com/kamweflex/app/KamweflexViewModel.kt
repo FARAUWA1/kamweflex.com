@@ -9,7 +9,9 @@ import androidx.lifecycle.viewModelScope
 import coil.Coil
 import coil.request.CachePolicy
 import coil.request.ImageRequest
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.UserProfileChangeRequest
+import com.google.firebase.messaging.FirebaseMessaging
 import com.kamweflex.app.live.KamweflexLiveRtcManager
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -199,9 +201,14 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     private val _guestUseFrontCamera = MutableStateFlow(true)
     val guestUseFrontCamera: StateFlow<Boolean> = _guestUseFrontCamera.asStateFlow()
     private val _rtcMediaSyncTick = MutableStateFlow(0L)
+    private val fcmAuthStateListener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+        if (firebaseAuth.currentUser != null) refreshFcmToken()
+    }
 
     init {
         KamweflexPlaybackBus.connect(application)
+        KamweflexFirebase.auth.addAuthStateListener(fcmAuthStateListener)
+        refreshFcmToken()
         // Check the official main-branch release feed on each app launch.
         // An available update opens the in-app installer flow; no prompt is shown when current.
         viewModelScope.launch {
@@ -374,10 +381,20 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     override fun onCleared() {
+        KamweflexFirebase.auth.removeAuthStateListener(fcmAuthStateListener)
         liveRtcManager.leaveSession()
         repository.stop()
         realtimeSync.stop()
         super.onCleared()
+    }
+
+    private fun refreshFcmToken() {
+        runCatching {
+            FirebaseMessaging.getInstance().token
+                .addOnSuccessListener { token ->
+                    KamweflexFirebaseMessagingService.persistToken(getApplication(), token)
+                }
+        }
     }
 
     fun pushToast(text: String, tone: ToastTone = ToastTone.INFO) {
@@ -601,17 +618,57 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         _rtcMediaSyncTick.value += 1L
     }
 
+    suspend fun fetchFollowedProfilesForPrivateLive(): List<UserPublicProfile> =
+        repository.fetchFollowedProfilesForPrivateLive()
+
+    fun respondToPrivateLiveInvitation(broadcastId: String, notificationId: String, accept: Boolean) {
+        viewModelScope.launch {
+            try {
+                val result = repository.respondToPrivateLiveInvitation(broadcastId, accept)
+                if (result.isSuccess) {
+                    runCatching { repository.markNotificationRead(notificationId) }
+                    if (accept) {
+                        val session = result.getOrNull()
+                        if (session != null) {
+                            joinLiveBroadcast(session.id)
+                            pushToast("Invitation accepted. Joining your private Live Room.", ToastTone.SUCCESS)
+                        } else {
+                            pushToast("The private Live Room is unavailable.", ToastTone.ERROR)
+                        }
+                    } else {
+                        pushToast("Private Live invitation declined.", ToastTone.INFO)
+                    }
+                } else {
+                    pushToast(
+                        KamweflexFirebase.sanitizeErrorMessage(
+                            result.exceptionOrNull()?.message,
+                            "Could not respond to this invitation."
+                        ),
+                        ToastTone.ERROR
+                    )
+                }
+            } catch (error: Exception) {
+                pushToast(
+                    KamweflexFirebase.sanitizeErrorMessage(error.message, "Could not respond to this invitation."),
+                    ToastTone.ERROR
+                )
+            }
+        }
+    }
+
     fun startNativeLiveBroadcast(
         title: String,
         category: String,
         description: String,
         mode: String,
         cameraFacing: String = "front",
+        isPrivate: Boolean = false,
+        inviteeUids: List<String> = emptyList(),
         onDone: (Boolean, String?) -> Unit
     ) {
         viewModelScope.launch {
             try {
-                val res = repository.startNativeLiveBroadcast(title, category, description, mode, cameraFacing)
+                val res = repository.startNativeLiveBroadcast(title, category, description, mode, cameraFacing, isPrivate, inviteeUids)
                 if (res.isSuccess) {
                     val session = res.getOrNull()
                     if (session == null) {
@@ -997,12 +1054,13 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         category: String,
         contestants: List<Pair<String, String>>,
         gift: GiftCatalogItem,
+        durationSeconds: Int = 180,
         onDone: (Boolean) -> Unit
     ) {
         viewModelScope.launch {
-            val res = repository.createLiveMusicChallenge(broadcast, title, category, contestants, gift)
+            val res = repository.createLiveMusicChallenge(broadcast, title, category, contestants, gift, durationSeconds)
             if (res.isSuccess) {
-                pushToast("Music Challenge LIVE! Winner takes ${gift.iconEmoji} ${gift.name}!", ToastTone.SUCCESS)
+                pushToast("Battle LIVE! The top two positions share the prize by raised hands.", ToastTone.SUCCESS)
                 onDone(true)
             } else {
                 pushToast(KamweflexFirebase.sanitizeErrorMessage(res.exceptionOrNull()?.message), ToastTone.WARNING)
@@ -1026,6 +1084,30 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun likeLiveContestant(broadcastId: String, challengeId: String, contestantUid: String) {
+        if (currentUser.value == null) {
+            openAuthModal(true)
+            return
+        }
+        viewModelScope.launch {
+            val result = repository.likeLiveContestant(broadcastId, challengeId, contestantUid)
+            if (result.isFailure) {
+                pushToast(KamweflexFirebase.sanitizeErrorMessage(result.exceptionOrNull()?.message), ToastTone.WARNING)
+            }
+        }
+    }
+
+    fun toggleFollowArtist(artistId: String, artistName: String) {
+        if (currentUser.value == null) {
+            openAuthModal(true)
+            return
+        }
+        viewModelScope.launch {
+            val success = repository.toggleFollowArtist(artistId, artistName)
+            pushToast(if (success) "Follow status updated." else "Could not update follow.", ToastTone.INFO)
+        }
+    }
+
     fun awardChallengeWinner(
         broadcast: LiveBroadcastSession,
         challenge: LiveMusicChallenge,
@@ -1036,7 +1118,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             val res = repository.awardChallengeWinner(broadcast, challenge, winnerUid, winnerName)
             if (res.isSuccess) {
-                pushToast("🏆 $winnerName won ${challenge.giftEmoji} ${challenge.giftName} (${challenge.prizeCoins.toInt()} KM)!", ToastTone.SUCCESS)
+                pushToast("🏆 Battle finished. The prize has been shared using the final raised-hand totals.", ToastTone.SUCCESS)
                 onDone(true)
             } else {
                 pushToast(KamweflexFirebase.sanitizeErrorMessage(res.exceptionOrNull()?.message), ToastTone.WARNING)

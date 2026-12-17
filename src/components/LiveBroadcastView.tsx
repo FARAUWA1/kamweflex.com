@@ -3967,6 +3967,7 @@ export const LiveBroadcastView: React.FC = () => {
               firebaseUser && activeLiveBroadcast?.id === stream.id && isActiveSlide
             );
             const isFollowingThis = followingIds.has(stream.artistId);
+            const hasActiveBattle = isActiveSlide && activeLiveBroadcast?.id === stream.id && activeChallenges.length > 0;
 
             return (
               <section
@@ -4203,6 +4204,17 @@ export const LiveBroadcastView: React.FC = () => {
                   {/* Stage Invite Banner + Synced Track Pill + Live Battle Scoreboard */}
                   {isActiveSlide && (
                     <div className="relative z-20 space-y-1.5">
+                      {hasActiveBattle && (
+                        <button
+                          type="button"
+                          data-live-interactive="true"
+                          onClick={() => setShowChallengeSheet(true)}
+                          className="mx-3 w-[calc(100%-1.5rem)] min-h-[42px] px-3 py-2 rounded-xl bg-[#FFD000]/15 backdrop-blur-md border border-[#FFD000]/65 text-[#FFD000] text-[11px] font-extrabold flex items-center justify-center gap-2 shadow-lg cursor-pointer"
+                        >
+                          <span aria-hidden="true">⚔️</span>
+                          <span>LIVE BATTLE IS HAPPENING — JOIN NOW!</span>
+                        </button>
+                      )}
                       {myStageGuest?.status === 'invited' && !currentUserOnStage && (
                         <div
                           data-live-interactive="true"

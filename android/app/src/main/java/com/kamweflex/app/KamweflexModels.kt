@@ -305,6 +305,7 @@ data class LiveBroadcastSession(
     val category: String = "Music Showcase",
     val mode: String = "video",
     val status: String = "live",
+    val visibility: String = "public",
     val viewerCount: Int = 0,
     val totalLikes: Int = 0,
     val totalGiftsCoins: Double = 0.0,
@@ -386,10 +387,16 @@ data class LiveMusicChallenge(
     val contestantUids: List<String> = emptyList(),
     val contestantNames: List<String> = emptyList(),
     val contestantVotes: Map<String, Int> = emptyMap(),
+    val contestantLikes: Map<String, Int> = emptyMap(),
     val winnerUid: String = "",
     val winnerName: String = "",
+    val winnerUids: List<String> = emptyList(),
+    val winnerShares: Map<String, Double> = emptyMap(),
+    val payoutTotalCoins: Double = 0.0,
     val createdAtMs: Long = 0L,
-    val completedAtMs: Long = 0L
+    val completedAtMs: Long = 0L,
+    val durationSeconds: Int = 180,
+    val endsAtMs: Long = 0L
 )
 
 data class LiveSongRequest(
