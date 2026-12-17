@@ -122,6 +122,7 @@ service cloud.firestore {
     function isBroadcastDocReadable(broadcastId, b) {
       return b.get('visibility', 'public') == 'private'
         ? (isSignedIn() && (
+            isAdmin() ||
             b.artistId == request.auth.uid ||
             (exists(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)/invites/$(request.auth.uid)) &&
               get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)/invites/$(request.auth.uid)).data.status == 'accepted')
