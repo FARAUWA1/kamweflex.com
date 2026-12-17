@@ -1288,6 +1288,32 @@ fun LiveTvScreen(
 
                     // Row 4: Live Winner-Takes-Gift Music Challenge Card
                     if (activeChallenge != null) {
+                        var battleNowMs by remember(activeChallenge.id) { mutableStateOf(System.currentTimeMillis()) }
+                        var battleAutoAwarded by remember(activeChallenge.id) { mutableStateOf(false) }
+                        val battleSecondsLeft = if (activeChallenge.endsAtMs > 0L) {
+                            ((activeChallenge.endsAtMs - battleNowMs).coerceAtLeast(0L) / 1000L).toInt()
+                        } else 0
+                        LaunchedEffect(activeChallenge.id, activeChallenge.endsAtMs, activeChallenge.contestantVotes, room.id, currentUid) {
+                            while (activeChallenge.endsAtMs > 0L && System.currentTimeMillis() < activeChallenge.endsAtMs) {
+                                battleNowMs = System.currentTimeMillis()
+                                kotlinx.coroutines.delay(1000L)
+                            }
+                            battleNowMs = System.currentTimeMillis()
+                            val canAwardBattle = currentUid == room.artistId || currentProfile?.isPrivilegedAdmin == true
+                            if (!battleAutoAwarded && canAwardBattle && activeChallenge.endsAtMs > 0L &&
+                                System.currentTimeMillis() >= activeChallenge.endsAtMs
+                            ) {
+                                val winnerIndex = activeChallenge.contestantUids.indices.maxByOrNull { idx ->
+                                    activeChallenge.contestantVotes[activeChallenge.contestantUids[idx]] ?: 0
+                                }
+                                val winnerUid = winnerIndex?.let { activeChallenge.contestantUids.getOrNull(it) }.orEmpty()
+                                val winnerName = winnerIndex?.let { activeChallenge.contestantNames.getOrNull(it) }.orEmpty()
+                                if (winnerUid.isNotBlank()) {
+                                    battleAutoAwarded = true
+                                    vm.awardChallengeWinner(room, activeChallenge, winnerUid, winnerName)
+                                }
+                            }
+                        }
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1322,7 +1348,7 @@ fun LiveTvScreen(
                                         .padding(horizontal = 7.dp, vertical = 2.dp)
                                 ) {
                                     Text(
-                                        text = "${activeChallenge.giftEmoji} ${activeChallenge.prizeCoins.toInt()} KM",
+                                        text = "${activeChallenge.giftEmoji} ${activeChallenge.prizeCoins.toInt()} KM · ${battleSecondsLeft / 60}:${(battleSecondsLeft % 60).toString().padStart(2, "0")}",
                                         color = Color.Black,
                                         fontWeight = FontWeight.ExtraBold,
                                         fontSize = 9.sp
