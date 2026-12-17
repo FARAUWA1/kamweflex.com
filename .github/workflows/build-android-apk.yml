@@ -12,6 +12,7 @@ on:
       - "android/release/**"
   pull_request:
     paths:
+      - ".github/workflows/build-android-apk.yml"
       - "android/**"
       - "public/assets/aistudio/kamweflex_logo_transparent_under200kb_080900_3ba1cb22.webp"
       - "scripts/verify-android-launcher-icon.mjs"
