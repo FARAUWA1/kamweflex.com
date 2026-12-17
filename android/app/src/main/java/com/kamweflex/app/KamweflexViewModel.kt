@@ -997,10 +997,11 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         category: String,
         contestants: List<Pair<String, String>>,
         gift: GiftCatalogItem,
+        durationSeconds: Int = 180,
         onDone: (Boolean) -> Unit
     ) {
         viewModelScope.launch {
-            val res = repository.createLiveMusicChallenge(broadcast, title, category, contestants, gift)
+            val res = repository.createLiveMusicChallenge(broadcast, title, category, contestants, gift, durationSeconds)
             if (res.isSuccess) {
                 pushToast("Music Challenge LIVE! Winner takes ${gift.iconEmoji} ${gift.name}!", ToastTone.SUCCESS)
                 onDone(true)
