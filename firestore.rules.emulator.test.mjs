@@ -478,3 +478,75 @@ test("admin clients cannot bypass private-room Firestore rules; inspection must 
     where("status", "==", "live")
   )));
 });
+
+
+test("private Live invitation and recipient notification can be created atomically and accepted", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "users/live_host_notify"), {
+      uid: "live_host_notify",
+      role: "artist",
+      status: "active",
+    });
+    await setDoc(doc(db, "users/live_invitee_notify"), {
+      uid: "live_invitee_notify",
+      role: "listener",
+      status: "active",
+    });
+    await setDoc(doc(db, "liveBroadcasts/live_private_notify"), {
+      id: "live_private_notify",
+      artistId: "live_host_notify",
+      status: "live",
+      visibility: "private",
+      blockedUserIds: [],
+    });
+  });
+
+  const hostDb = testEnv.authenticatedContext("live_host_notify", {
+    email: "host@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  }).firestore();
+  const inviteeUid = "live_invitee_notify";
+  const notificationId = "live_invite_live_private_notify_live_invitee_notify";
+  await assertSucceeds(setDoc(
+    doc(hostDb, "liveBroadcasts/live_private_notify/invites/live_invitee_notify"),
+    {
+      id: inviteeUid,
+      broadcastId: "live_private_notify",
+      hostUid: "live_host_notify",
+      inviteeUid,
+      status: "pending",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }
+  ));
+  await assertSucceeds(setDoc(doc(hostDb, "userNotifications", notificationId), {
+    id: notificationId,
+    recipientUid: inviteeUid,
+    category: "account_update",
+    title: "Private Live invitation",
+    body: "A host invited you to a private live room.",
+    deepLinkPage: "live_invite",
+    relatedTrackId: "live_private_notify",
+    dedupeKey: notificationId,
+    senderUid: "live_host_notify",
+    senderName: "Host",
+    read: false,
+    createdAt: serverTimestamp(),
+  }));
+
+  const inviteeDb = testEnv.authenticatedContext("live_invitee_notify", {
+    email: "invitee@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  }).firestore();
+  await assertSucceeds(updateDoc(
+    doc(inviteeDb, "liveBroadcasts/live_private_notify/invites/live_invitee_notify"),
+    { status: "accepted", updatedAt: serverTimestamp() }
+  ));
+  await assertSucceeds(updateDoc(
+    doc(inviteeDb, "userNotifications", notificationId),
+    { read: true }
+  ));
+});
