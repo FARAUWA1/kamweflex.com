@@ -1723,8 +1723,10 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
         guests: guests.slice(0, 60),
         invites: invites.slice(0, 100),
         auditHistory: auditHistory
-          .map((entry) => ({ id: entry.id, ...entry.fields }))
-          .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')))
+          .map((entry): Record<string, any> => ({ id: entry.id, ...entry.fields }))
+          .sort((a: Record<string, any>, b: Record<string, any>) =>
+            String(a.createdAt || '').localeCompare(String(b.createdAt || ''))
+          )
           .slice(-50),
       });
     } catch {
