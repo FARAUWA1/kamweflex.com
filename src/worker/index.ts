@@ -1642,9 +1642,8 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
         displayName = String(uFields.stageName || uFields.displayName || caller.email.split("@")[0] || "Kamweflex User").trim().slice(0, 100);
       }
     } catch {
-      if (!displayName) {
-        displayName = String(caller.email.split("@")[0] || "Kamweflex User").trim().slice(0, 100);
-      }
+      // Never issue a LiveKit token when Firestore authorization could not be verified.
+      return json({ ok: false, code: "BROADCAST_AUTHORIZATION_UNAVAILABLE", error: "We could not verify your access to this live room. Please try again." }, 503);
     }
     const canPublish = Boolean(isHost || isOnStageGuest || isAdminUser);
     const roleLabel = isHost ? "host" : isOnStageGuest ? "guest" : isAdminUser ? "admin" : "viewer";
