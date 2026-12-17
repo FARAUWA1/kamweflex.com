@@ -307,19 +307,6 @@ test("public live discovery queries cannot return private rooms", async () => {
     collection(db, "liveBroadcasts"),
     where("status", "==", "live")
   )));
-  const auditRef = doc(db, "liveRoomAdminAudit/liveaudit_admin_test");
-  await assertSucceeds(setDoc(auditRef, {
-    id: "liveaudit_admin_test",
-    adminUid: "private_room_admin_1",
-    adminEmail: "admin@example.com",
-    broadcastId: "live_private_admin_client",
-    broadcastTitle: "Private Live",
-    visibility: "private",
-    action: "inspect",
-    createdAt: serverTimestamp(),
-  }));
-  await assertFails(updateDoc(auditRef, { action: "changed" }));
-  await assertFails(deleteDoc(auditRef));
 });
 
 test("private live invitations can only be created by the host and answered by their recipient", async () => {
@@ -490,6 +477,19 @@ test("admin clients cannot bypass private-room Firestore rules; inspection must 
     collection(db, "liveBroadcasts"),
     where("status", "==", "live")
   )));
+  const auditRef = doc(db, "liveRoomAdminAudit/liveaudit_admin_test");
+  await assertSucceeds(setDoc(auditRef, {
+    id: "liveaudit_admin_test",
+    adminUid: "private_room_admin_1",
+    adminEmail: "admin@example.com",
+    broadcastId: "live_private_admin_client",
+    broadcastTitle: "Private Live",
+    visibility: "private",
+    action: "inspect",
+    createdAt: serverTimestamp(),
+  }));
+  await assertFails(updateDoc(auditRef, { action: "changed" }));
+  await assertFails(deleteDoc(auditRef));
 });
 
 
