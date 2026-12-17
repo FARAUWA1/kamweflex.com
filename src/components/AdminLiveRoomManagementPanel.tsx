@@ -259,7 +259,8 @@ export const AdminLiveRoomManagementPanel: React.FC = () => {
           <div className="space-y-2">
             <h5 className="text-xs font-extrabold">Participants</h5>
             {selected.viewers.length === 0 && selected.guests.length === 0 ? <p className="text-[11px] text-zinc-500">No participant records are currently available.</p> : (
-              [...selected.viewers.map((v) => ({ ...v, _kind: 'viewer' })), ...selected.guests.map((v) => ({ ...v, _kind: 'stage guest' }))].map((person, index) => {
+              [...selected.viewers.map((v) => ({ ...v, _kind: 'viewer' })), ...selected.guests.map((v) => ({ ...v, _kind: 'stage guest' }))].map((rawPerson, index) => {
+                const person = rawPerson as Record<string, any> & { _kind: string };
                 const uid = String(person.uid || person.userId || '');
                 const name = String(person.displayName || person.userName || uid || 'Participant');
                 const muted = selected.room.mutedUserIds.includes(uid);
