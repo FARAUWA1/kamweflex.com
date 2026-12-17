@@ -1003,7 +1003,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             val res = repository.createLiveMusicChallenge(broadcast, title, category, contestants, gift, durationSeconds)
             if (res.isSuccess) {
-                pushToast("Music Challenge LIVE! Winner takes ${gift.iconEmoji} ${gift.name}!", ToastTone.SUCCESS)
+                pushToast("Battle LIVE! The top two positions share the prize by raised hands.", ToastTone.SUCCESS)
                 onDone(true)
             } else {
                 pushToast(KamweflexFirebase.sanitizeErrorMessage(res.exceptionOrNull()?.message), ToastTone.WARNING)
@@ -1047,12 +1047,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         }
         viewModelScope.launch {
             val success = repository.toggleFollowArtist(artistId, artistName)
-            pushToast(
-                if (success) {
-                    if (repository.followedArtistIds.value.contains(artistId)) "Follow updated." else "Follow updated."
-                } else "Could not update follow."
-                , ToastTone.INFO
-            )
+            pushToast(if (success) "Follow status updated." else "Could not update follow.", ToastTone.INFO)
         }
     }
 
