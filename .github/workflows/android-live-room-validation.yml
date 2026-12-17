@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/timed-live-battle
+      - fix/live-room-stage-polish
     paths:
       - 'android/**'
       - '.github/workflows/android-live-room-validation.yml'
