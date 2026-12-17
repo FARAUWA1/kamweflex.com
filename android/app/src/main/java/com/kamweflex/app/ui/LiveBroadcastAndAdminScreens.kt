@@ -12,7 +12,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -127,6 +128,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -459,6 +462,34 @@ fun LiveTvScreen(
                     .fillMaxSize()
                     .background(Color(0xFF050505))
                     .onSizeChanged { stageSizePx = it }
+                    // Observe taps in the Initial pointer pass without consuming them.
+                    // This lets the full live canvas register likes while buttons,
+                    // text fields, chat scrolling and other controls still work normally.
+                    .pointerInput(room.id) {
+                        awaitEachGesture {
+                            awaitPointerEventScope {
+                                val down = awaitFirstDown(
+                                    requireUnconsumed = false,
+                                    pass = PointerEventPass.Initial
+                                )
+                                var movedBeyondTapSlop = false
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if ((change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
+                                        movedBeyondTapSlop = true
+                                    }
+                                    if (change.changedToUpIgnoreConsumed()) {
+                                        if (!movedBeyondTapSlop) {
+                                            triggerHeartBurst(room, change.position)
+                                        }
+                                        break
+                                    }
+                                    if (!change.pressed) break
+                                }
+                            }
+                        }
+                    }
             ) {
                 // LAYER 1: Portrait Wide Native LiveKit SFU / WebRTC Video (Solo Host or Mutual Co-Host Stage Boxes)
                 val lkHostVideoTrack = remember(isHost, room.id, activeRoom.id, room.artistId, liveKitLocalVideoTrack, liveKitRemoteVideoTracks) {
@@ -984,19 +1015,6 @@ fun LiveTvScreen(
                         )
                     }
                 }
-
-                // TAP-ANYWHERE HEART LAYER (Sits below Layer 2 HUD, Rail & Chat input so controls never get intercepted)
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .pointerInput(room.id) {
-                            detectTapGestures(
-                                onTap = { tapOffset ->
-                                    triggerHeartBurst(room, tapOffset)
-                                }
-                            )
-                        }
-                )
 
                 if (isActiveHost && activeTapNames.isNotEmpty()) {
                     val tapNotice = if (activeTapNames.size > 1) {
