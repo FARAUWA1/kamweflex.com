@@ -1432,6 +1432,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setGiftEnabled(true);
   };
 
+  const [liveInspection, setLiveInspection] = useState<Record<string, any> | null>(null);
+  const [liveInspectionLoading, setLiveInspectionLoading] = useState(false);
+  const [liveInspectionError, setLiveInspectionError] = useState('');
+
+  const inspectLiveBroadcast = async (broadcastId: string) => {
+    setLiveInspectionLoading(true);
+    setLiveInspectionError('');
+    try {
+      const headers = await getFirebaseAuthHeaders();
+      const response = await fetch(
+        resolveApiUrl(`/api/live-rooms/broadcasts/${encodeURIComponent(broadcastId)}/admin-inspect`),
+        { headers: { ...headers }, cache: 'no-store' }
+      );
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data?.ok) {
+        throw new Error(data?.error || 'Unable to inspect this Live room.');
+      }
+      setLiveInspection(data);
+    } catch (error) {
+      setLiveInspectionError(error instanceof Error ? error.message : 'Unable to inspect this Live room.');
+    } finally {
+      setLiveInspectionLoading(false);
+    }
+  };
+
   const renderLiveBroadcastAndGiftPanels = () => {
     return (
       <div className="space-y-5">
@@ -1522,6 +1547,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                     <button
                       type="button"
+                      onClick={() => void inspectLiveBroadcast(b.id)}
+                      disabled={liveInspectionLoading}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-extrabold cursor-pointer"
+                    >
+                      <Activity className="w-3.5 h-3.5" />
+                      <span>Inspect Room</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => void adminEndLiveBroadcast(b.id)}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-extrabold cursor-pointer"
                     >
@@ -1534,6 +1568,74 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
           )}
         </div>
+
+        {liveInspectionLoading && (
+          <div className="kf-surface rounded-2xl border border-emerald-500/30 p-4 text-xs text-zinc-500">
+            Loading authorized Live room inspection…
+          </div>
+        )}
+        {liveInspectionError && (
+          <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-4 text-xs text-rose-500">
+            {liveInspectionError}
+          </div>
+        )}
+        {liveInspection && (
+          <div className="kf-surface rounded-3xl p-5 border border-emerald-500/30 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-extrabold">Authorized Live Room Inspection</h3>
+                <p className="text-xs text-zinc-500">
+                  {liveInspection.broadcast?.title || 'Live room'} · {liveInspection.broadcast?.visibility || 'public'} · Audit: {liveInspection.auditId}
+                </p>
+              </div>
+              <button type="button" onClick={() => setLiveInspection(null)} className="rounded-xl p-2 bg-zinc-100 dark:bg-zinc-800" aria-label="Close inspection">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="rounded-xl p-3 bg-zinc-100 dark:bg-zinc-900">
+                <div className="text-[10px] text-zinc-500 uppercase">Connection</div>
+                <div className="text-sm font-black">{liveInspection.connectionHealth?.status || 'unknown'}</div>
+              </div>
+              <div className="rounded-xl p-3 bg-zinc-100 dark:bg-zinc-900">
+                <div className="text-[10px] text-zinc-500 uppercase">Heartbeat Age</div>
+                <div className="text-sm font-black">{liveInspection.connectionHealth?.heartbeatAgeMs == null ? 'Unknown' : `${Math.round(liveInspection.connectionHealth.heartbeatAgeMs / 1000)}s`}</div>
+              </div>
+              <div className="rounded-xl p-3 bg-zinc-100 dark:bg-zinc-900">
+                <div className="text-[10px] text-zinc-500 uppercase">Live Viewers</div>
+                <div className="text-sm font-black">{liveInspection.viewers?.length || 0}</div>
+              </div>
+              <div className="rounded-xl p-3 bg-zinc-100 dark:bg-zinc-900">
+                <div className="text-[10px] text-zinc-500 uppercase">Recent Comments</div>
+                <div className="text-sm font-black">{liveInspection.recentComments?.length || 0}</div>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <h4 className="text-xs font-extrabold uppercase tracking-wide">Current Viewers</h4>
+                <div className="max-h-48 overflow-y-auto space-y-1">
+                  {(liveInspection.viewers || []).length === 0 ? <p className="text-xs text-zinc-500">No active viewer records available from this server instance.</p> : liveInspection.viewers.map((viewer: any) => (
+                    <div key={viewer.uid || viewer.clientId} className="text-xs rounded-lg bg-zinc-100 dark:bg-zinc-900 p-2">
+                      <strong>{viewer.displayName || viewer.uid || 'Viewer'}</strong>
+                      <span className="text-zinc-500"> · {viewer.role || 'listener'}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div className="space-y-2">
+                <h4 className="text-xs font-extrabold uppercase tracking-wide">Recent Comments</h4>
+                <div className="max-h-48 overflow-y-auto space-y-1">
+                  {(liveInspection.recentComments || []).length === 0 ? <p className="text-xs text-zinc-500">No recent comments available from this server instance.</p> : liveInspection.recentComments.map((comment: any) => (
+                    <div key={comment.id} className="text-xs rounded-lg bg-zinc-100 dark:bg-zinc-900 p-2">
+                      <strong>{comment.senderName || 'User'}:</strong> {comment.body || ''}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <p className="text-[10px] text-zinc-500">Every inspection is recorded in the append-only admin audit log. This view reports the current server instance's connection and activity snapshot.</p>
+          </div>
+        )}
 
         {/* LIVE BROADCAST & COMMENT SAFETY REPORTS */}
         <div className="kf-surface rounded-3xl p-5 sm:p-6 border border-zinc-200 dark:border-zinc-800 space-y-3">
