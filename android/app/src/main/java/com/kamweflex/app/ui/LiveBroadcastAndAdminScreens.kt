@@ -2321,7 +2321,7 @@ fun LiveTvScreen(
             }
         }
 
-        // 3. MUSIC CHALLENGE DIALOG (Pick 2–3 Challengers + Gift Prize, Vote & Crown Winner)
+        // 3. MUSIC CHALLENGE DIALOG (Pick 2–4 Challengers + Gift Prize, Vote & Crown Winner)
         if (showChallengeModal) {
             val isHostOrAdmin = currentUid.isNotBlank() &&
                 (currentUid == activeRoom.artistId || currentProfile?.isPrivilegedAdmin == true)
@@ -2460,7 +2460,7 @@ fun LiveTvScreen(
                                     }
                                 }
                             }
-                            Text("Pick 2 or 3 Contestants (${selectedContestantUids.size}/3)", color = palette.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text("Pick 2 to 4 Contestants (${selectedContestantUids.size}/4)", color = palette.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             if (candidatePeople.size < 2) {
                                 Text(
                                     text = "Bring 2 or 3 co-hosts/fans on board or wait for viewers to join so you can pair them in a battle!",
@@ -2478,7 +2478,7 @@ fun LiveTvScreen(
                                             .background(if (chosen) palette.primaryAccent.copy(alpha = 0.2f) else palette.surfaceElevated)
                                             .clickable {
                                                 if (chosen) selectedContestantUids.remove(uid)
-                                                else if (selectedContestantUids.size < 3) selectedContestantUids.add(uid)
+                                                else if (selectedContestantUids.size < 4) selectedContestantUids.add(uid)
                                             }
                                             .padding(horizontal = 10.dp, vertical = 7.dp)
                                     ) {
@@ -2538,7 +2538,7 @@ fun LiveTvScreen(
                             }
 
                             Button(
-                                enabled = !chalSubmitting && selectedContestantUids.size in 2..3 && prizeGift != null,
+                                enabled = !chalSubmitting && selectedContestantUids.size in 2..4 && prizeGift != null,
                                 onClick = {
                                     val chosenGift = prizeGift ?: return@Button
                                     val pairs = selectedContestantUids.mapNotNull { uid ->
