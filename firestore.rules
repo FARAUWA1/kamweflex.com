@@ -163,7 +163,7 @@ service cloud.firestore {
       return k in d ? asFloat(d[k]) : 0.0;
     }
 
-    // Validation Blueprints
+    // Validation RuleChecks
     function isValidAdminRecord(data) {
       return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'scopes', 'createdAt']) &&
         data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'scopes', 'createdAt']) &&
