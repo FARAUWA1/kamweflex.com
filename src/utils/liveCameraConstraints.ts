@@ -43,30 +43,37 @@ const DEFAULT_ZOOM_CAPABILITIES: VideoTrackZoomCapabilities = {
 export function getVideoTrackZoomCapabilities(
   track: MediaStreamTrack | null | undefined
 ): VideoTrackZoomCapabilities {
-  if (!track || track.kind !== 'video') return { ...DEFAULT_ZOOM_CAPABILITIES };
+  const fallback: VideoTrackZoomCapabilities = {
+    supported: false,
+    min: 1,
+    max: 1,
+    step: 0.1,
+    current: 1,
+  };
+  if (!track || track.kind !== 'video') return fallback;
+
   try {
-    const caps = (typeof track.getCapabilities === 'function'
+    const capabilities = (typeof track.getCapabilities === 'function'
       ? track.getCapabilities()
       : {}) as ExtendedCapabilities;
-    const zoom = caps.zoom;
+    const settings = (typeof track.getSettings === 'function'
+      ? track.getSettings()
+      : {}) as MediaTrackSettings & { zoom?: number };
+    const zoom = capabilities.zoom;
     if (!zoom || typeof zoom.min !== 'number' || typeof zoom.max !== 'number') {
-      return { ...DEFAULT_ZOOM_CAPABILITIES };
+      return fallback;
     }
-    const settings = track.getSettings() as MediaTrackSettings & { zoom?: number };
-    const min = zoom.min;
-    const max = Math.max(min, zoom.max);
-    const current = typeof settings.zoom === 'number'
+    const min = Number.isFinite(zoom.min) ? zoom.min : 1;
+    const max = Number.isFinite(zoom.max) ? Math.max(min, zoom.max) : min;
+    const step = typeof zoom.step === 'number' && Number.isFinite(zoom.step) && zoom.step > 0
+      ? zoom.step
+      : 0.1;
+    const current = typeof settings.zoom === 'number' && Number.isFinite(settings.zoom)
       ? Math.min(max, Math.max(min, settings.zoom))
       : min;
-    return {
-      supported: max > min,
-      min,
-      max,
-      step: typeof zoom.step === 'number' && zoom.step > 0 ? zoom.step : 0.1,
-      current,
-    };
+    return { supported: max > min, min, max, step, current };
   } catch {
-    return { ...DEFAULT_ZOOM_CAPABILITIES };
+    return fallback;
   }
 }
 
@@ -75,17 +82,15 @@ export async function setVideoTrackZoom(
   requestedZoom: number
 ): Promise<void> {
   if (!track || track.kind !== 'video' || !Number.isFinite(requestedZoom)) return;
+  const capabilities = getVideoTrackZoomCapabilities(track);
+  if (!capabilities.supported) return;
+  const target = Math.min(capabilities.max, Math.max(capabilities.min, requestedZoom));
   try {
-    const caps = getVideoTrackZoomCapabilities(track);
-    if (!caps.supported) return;
-    const zoom = Math.min(caps.max, Math.max(caps.min, requestedZoom));
     await track.applyConstraints({
-      advanced: [{ zoom } as MediaTrackConstraintSet],
-    }).catch(async () => {
-      await track.applyConstraints({ advanced: [{ zoom } as MediaTrackConstraintSet] });
+      advanced: [{ zoom: target } as MediaTrackConstraintSet],
     });
   } catch {
-    // Unsupported zoom controls should not interrupt the live stream.
+    // Hardware zoom is optional; unsupported constraints must not interrupt a live session.
   }
 }
 
