@@ -510,15 +510,17 @@ export function registerLiveSyncRoutes(
   ): Promise<boolean> {
     let broadcastDoc = knownDoc || null;
     let visibility = String(session?.visibility || broadcastDoc?.visibility || '').trim().toLowerCase();
-    if (!visibility) {
-      broadcastDoc = await fetchFirestoreDocument(
+    if (!visibility || !broadcastDoc) {
+      broadcastDoc = broadcastDoc || await fetchFirestoreDocument(
         cfg,
         ['liveBroadcasts', broadcastId],
         caller.rawToken
       ).catch(() => null);
-      visibility = String(broadcastDoc?.visibility || 'public').trim().toLowerCase();
+      visibility = String(session?.visibility || broadcastDoc?.visibility || (broadcastDoc ? 'public' : '')).trim().toLowerCase();
     }
-    if (visibility !== 'private') return true;
+    if (!session && !broadcastDoc) return false;
+    if (visibility === 'public') return true;
+    if (visibility !== 'private') return false;
 
     const hostUid = String(session?.artistId || broadcastDoc?.artistId || '');
     if (hostUid && hostUid === caller.uid) return true;
