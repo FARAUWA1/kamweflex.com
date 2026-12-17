@@ -126,6 +126,9 @@ class KamweflexLiveRtcManager(
     private var lkAppliedCameraEnabled: Boolean = false
     private var lkUpgradeAttempts: Int = 0
     private var lastLkUpgradeAttemptMs: Long = 0L
+    // After LiveKit exhausts its built-in reconnect cycle, fetch a fresh token and
+    // rejoin once before falling back to the existing P2P WebRTC path.
+    private var lkTerminalReconnectAttempts: Int = 0
 
     private data class PeerEntry(
         val remoteUid: String,
@@ -424,11 +427,50 @@ class KamweflexLiveRtcManager(
                                 _peerConnectionState.value = "reconnecting"
                             }
                             is RoomEvent.Reconnected -> {
+                                lkTerminalReconnectAttempts = 0
                                 _peerConnectionState.value = "connected"
                             }
                             is RoomEvent.Disconnected -> {
-                                if (lkActiveRoom === room) {
-                                    _peerConnectionState.value = "waiting"
+                                if (lkActiveRoom === room && !lkDeciding) {
+                                    val nextAttempt = lkTerminalReconnectAttempts + 1
+                                    _peerConnectionState.value = if (nextAttempt <= 1) "reconnecting" else "waiting"
+                                    lkDeciding = true
+                                    lkTerminalReconnectAttempts = nextAttempt
+                                    if (nextAttempt <= 1) {
+                                        // The SDK already attempted its own recovery. Rejoin
+                                        // with a fresh token after a short backoff; this also
+                                        // recovers after Wi-Fi/mobile-network handover.
+                                        lkScope.launch {
+                                            kotlinx.coroutines.delay(900L)
+                                            executor.execute {
+                                                if (sessionEpoch == epoch &&
+                                                    activeBroadcastId == broadcastId &&
+                                                    activeUserId == uid &&
+                                                    lkActiveRoom === room
+                                                ) {
+                                                    teardownLiveKitOnly()
+                                                    lkTerminalReconnectAttempts = nextAttempt
+                                                    lkDeciding = true
+                                                    _peerConnectionState.value = "reconnecting"
+                                                    startLiveKitConnectAsync(broadcastId, uid, epoch)
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        // Do not loop forever on a dead connection. Fall back
+                                        // to the already-supported P2P WebRTC transport.
+                                        executor.execute {
+                                            if (sessionEpoch == epoch &&
+                                                activeBroadcastId == broadcastId &&
+                                                activeUserId == uid &&
+                                                lkActiveRoom === room
+                                            ) {
+                                                teardownLiveKitOnly()
+                                                lkTerminalReconnectAttempts = 0
+                                                startP2PSessionOnExecutor(broadcastId, uid)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             else -> Unit
@@ -486,6 +528,7 @@ class KamweflexLiveRtcManager(
                     return@execute
                 }
                 lkDeciding = false
+                lkTerminalReconnectAttempts = 0
                 lkModeActive = true
                 _liveKitModeActive.value = true
                 lkCanPublish = tokenRes.canPublish
@@ -1523,6 +1566,7 @@ class KamweflexLiveRtcManager(
         activeViewerUids = emptySet()
         lkUpgradeAttempts = 0
         lastLkUpgradeAttemptMs = 0L
+        lkTerminalReconnectAttempts = 0
         _liveKitModeActive.value = false
         _remoteVideoTracks.value = emptyMap()
         _localVideoTrack.value = null
