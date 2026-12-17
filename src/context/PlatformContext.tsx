@@ -6957,7 +6957,17 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           operationType: OperationType.LIST,
           path: 'liveBroadcasts',
           enabled: liveBcastFeedEnabled,
-          target: query(collection(db, 'liveBroadcasts'), where('status', '==', 'live'), limit(30)),
+          // Ordinary discovery queries only public rooms so Firestore rules never
+          // reject the entire feed because a private room exists. Admins use the
+          // privileged query and can inspect both visibility types.
+          target: adminAreaActive
+            ? query(collection(db, 'liveBroadcasts'), where('status', '==', 'live'), limit(60))
+            : query(
+                collection(db, 'liveBroadcasts'),
+                where('status', '==', 'live'),
+                where('visibility', '==', 'public'),
+                limit(60)
+              ),
           onData: (rawSnap) => {
             const snap = rawSnap as import('firebase/firestore').QuerySnapshot<DocumentData>;
             const now = getServerNowMs();
@@ -6999,7 +7009,14 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           operationType: OperationType.LIST,
           path: 'liveBroadcasts/recent',
           enabled: liveBcastFeedEnabled,
-          target: query(collection(db, 'liveBroadcasts'), where('status', '==', 'ended'), limit(35)),
+          target: adminAreaActive
+            ? query(collection(db, 'liveBroadcasts'), where('status', '==', 'ended'), limit(60))
+            : query(
+                collection(db, 'liveBroadcasts'),
+                where('status', '==', 'ended'),
+                where('visibility', '==', 'public'),
+                limit(60)
+              ),
           onData: (rawSnap) => {
             const snap = rawSnap as import('firebase/firestore').QuerySnapshot<DocumentData>;
             const now = getServerNowMs();
