@@ -3335,6 +3335,15 @@ fun LiveTvScreen(
                             )
                             Text(room.title, color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text("${room.artistName} · ${room.category.ifBlank { room.genre }}", color = palette.textMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (categoryTab != "Recent Lives" && room.activeChallengeId.isNotBlank()) {
+                                Text(
+                                    "⚔️ LIVE BATTLE IN PROGRESS",
+                                    color = Color(0xFFFFD000),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1
+                                )
+                            }
                         }
                         if (categoryTab != "Recent Lives") {
                             Button(
