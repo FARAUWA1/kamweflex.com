@@ -6,6 +6,10 @@ on:
       - main
     paths:
       - 'src/components/LiveBroadcastView.tsx'
+      - 'src/components/AdminLiveRoomManagementPanel.tsx'
+      - 'src/components/AdminDashboard.tsx'
+      - 'src/context/PlatformContext.tsx'
+      - 'src/types.ts'
       - 'src/components/LiveGiftVisuals.tsx'
       - 'src/utils/liveBroadcastFilter.ts'
       - 'src/utils/liveCameraConstraints.ts'
@@ -21,6 +25,7 @@ on:
   push:
     branches:
       - main
+      - feat/live-room-public-private-admin-resilience
     paths:
       - 'src/components/LiveBroadcastView.tsx'
       - 'src/components/LiveGiftVisuals.tsx'
