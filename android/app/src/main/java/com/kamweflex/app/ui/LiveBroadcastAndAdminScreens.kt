@@ -100,6 +100,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -386,6 +387,15 @@ fun LiveTvScreen(
             val isHost = currentUid.isNotBlank() && currentUid == room.artistId
             val isHostOrAdmin = isHost || (currentProfile?.isPrivilegedAdmin == true)
             val isFollowed = followedIds.contains(room.artistId)
+            var hostFollowerCount by remember(room.artistId) { mutableLongStateOf(0L) }
+            DisposableEffect(room.artistId) {
+                val listener = KamweflexFirebase.db.collection("userFollows")
+                    .whereEqualTo("followingId", room.artistId)
+                    .addSnapshotListener { snapshot, error ->
+                        if (error == null) hostFollowerCount = snapshot?.size()?.toLong() ?: 0L
+                    }
+                onDispose { listener.remove() }
+            }
             val roomGuests = if (room.id == activeRoom.id) guests else emptyList()
             val onStageGuests = remember(roomGuests) {
                 roomGuests.filter { it.status == "on_stage" }
@@ -961,10 +971,9 @@ fun LiveTvScreen(
                 }
 
                 // TAP-ANYWHERE HEART LAYER (Sits below Layer 2 HUD, Rail & Chat input so controls never get intercepted)
-                Box(
+                if (onStageGuests.isEmpty()) Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .zIndex(-1f)
                         .pointerInput(room.id) {
                             detectTapGestures(
                                 onTap = { tapOffset ->
@@ -1060,7 +1069,7 @@ fun LiveTvScreen(
                                     }
                                 }
                                 Text(
-                                    text = "${formatCompactCount(displayLikes)} ❤️ · ${room.totalGiftsCoins.toInt()} KM",
+                                    text = "${formatCompactCount(hostFollowerCount)} Followers · ${formatCompactCount(displayLikes)} ❤️ · ${room.totalGiftsCoins.toInt()} KM",
                                     color = palette.secondaryAccent,
                                     fontSize = 10.sp,
                                     maxLines = 1
