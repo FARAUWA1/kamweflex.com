@@ -1092,8 +1092,28 @@ export function registerLiveSyncRoutes(
     const isHost = artistId === caller.uid;
     const isOnStageGuest = String(fsGuest?.status || '').toLowerCase() === 'on_stage';
     const isAdminUser = Boolean(adminRole);
-    const canPublish = Boolean(isHost || isOnStageGuest || isAdminUser);
-    const roleLabel = isHost ? 'host' : isOnStageGuest ? 'guest' : isAdminUser ? 'admin' : 'viewer';
+    const isPrivateRoom = String(memSession?.visibility || fsBroadcast?.visibility || 'public').toLowerCase() === 'private';
+    if (req.body?.intent === 'admin_inspect') {
+      res.status(403).json({ ok: false, code: 'ADMIN_INSPECTION_REQUIRES_WORKER', error: 'Use the audited read-only administrator inspection route.' });
+      return;
+    }
+    if (isPrivateRoom && !isHost) {
+      const invite = await fetchFirestoreDocument(
+        cfg,
+        ['liveBroadcasts', broadcastId, 'invites', caller.uid],
+        caller.rawToken
+      ).catch(() => null);
+      if (
+        String(invite?.status || '').toLowerCase() !== 'accepted' ||
+        String(invite?.inviteeUid || '') !== caller.uid ||
+        String(invite?.hostUid || '') !== artistId
+      ) {
+        res.status(403).json({ ok: false, code: 'PRIVATE_ROOM_INVITE_REQUIRED', error: 'Only the host and accepted invitees can enter this private live room.' });
+        return;
+      }
+    }
+    const canPublish = Boolean(isHost || isOnStageGuest);
+    const roleLabel = isHost ? 'host' : isOnStageGuest ? 'guest' : isAdminUser ? 'admin_viewer' : 'viewer';
     const displayName =
       String(
         req.body?.participantName ||
@@ -1897,11 +1917,15 @@ export function registerLiveSyncRoutes(
     res.json({ ok: true, ...modPayload });
   });
 
-  const handlePostBroadcastComment = (req: Request, res: Response) => {
+  const handlePostBroadcastComment = async (req: Request, res: Response) => {
     const caller = (req as Request & { verifiedCaller: VerifiedCaller }).verifiedCaller;
     const broadcastId = sanitizeSafeId(req.params.id, 'live');
     const session = activeBroadcasts.get(broadcastId);
-    if (session && (session.blockedUserIds?.includes(caller.uid) || session.mutedUserIds?.includes(caller.uid))) {
+    if (!session || !(await canAccessLiveBroadcast(broadcastId, session, caller))) {
+      res.status(403).json({ ok: false, code: 'PRIVATE_ROOM_INVITE_REQUIRED', error: 'Live Room access is not authorized.' });
+      return;
+    }
+    if (session.blockedUserIds?.includes(caller.uid) || session.mutedUserIds?.includes(caller.uid)) {
       res.status(403).json({ ok: false, error: 'You are muted or blocked from commenting in this broadcast.' });
       return;
     }
@@ -1954,25 +1978,30 @@ export function registerLiveSyncRoutes(
   app.post('/api/live-rooms/broadcasts/:id/comment', requireAuth, handlePostBroadcastComment);
   app.post('/api/live-rooms/broadcasts/:id/comments', requireAuth, handlePostBroadcastComment);
 
-  app.get('/api/live-rooms/broadcasts/:id/activity', (req, res) => {
+  app.get('/api/live-rooms/broadcasts/:id/activity', requireAuth, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
+    const caller = (req as Request & { verifiedCaller: VerifiedCaller }).verifiedCaller;
     const broadcastId = sanitizeSafeId(req.params.id, 'live');
     const archived = endedBroadcastArchive.get(broadcastId);
     const active = activeBroadcasts.get(broadcastId);
+    const session = archived?.session || active || (await rehydrateBroadcastFromFirestore(broadcastId, caller.rawToken)).session;
+    if (!session || !(await canAccessLiveBroadcast(broadcastId, session, caller))) {
+      res.status(403).json({ ok: false, code: 'PRIVATE_ROOM_INVITE_REQUIRED', error: 'Live Room access is not authorized.' });
+      return;
+    }
     const comments = archived?.comments || broadcastCommentsCache.get(broadcastId) || [];
-    res.json({
-      ok: true,
-      broadcastId,
-      session: archived?.session || active || null,
-      comments,
-    });
+    res.json({ ok: true, broadcastId, session, comments });
   });
 
-  app.post('/api/live-rooms/broadcasts/:id/reaction', requireAuth, (req, res) => {
+  app.post('/api/live-rooms/broadcasts/:id/reaction', requireAuth, async (req, res) => {
     const caller = (req as Request & { verifiedCaller: VerifiedCaller }).verifiedCaller;
     const broadcastId = sanitizeSafeId(req.params.id, 'live');
     const emoji = String(req.body?.emoji || '❤️').trim().slice(0, 12) || '❤️';
     const session = activeBroadcasts.get(broadcastId);
+    if (!session || !(await canAccessLiveBroadcast(broadcastId, session, caller))) {
+      res.status(403).json({ ok: false, code: 'PRIVATE_ROOM_INVITE_REQUIRED', error: 'Live Room access is not authorized.' });
+      return;
+    }
     if (session && emoji === '❤️') {
       session.totalLikes = Math.max(0, Number(session.totalLikes || 0)) + 1;
     }
@@ -1989,10 +2018,14 @@ export function registerLiveSyncRoutes(
     res.json({ ok: true, reaction: event, totalLikes: session?.totalLikes || 0 });
   });
 
-  app.post('/api/live-rooms/broadcasts/:id/gift', requireAuth, (req, res) => {
+  app.post('/api/live-rooms/broadcasts/:id/gift', requireAuth, async (req, res) => {
     const caller = (req as Request & { verifiedCaller: VerifiedCaller }).verifiedCaller;
     const broadcastId = sanitizeSafeId(req.params.id, 'live');
     const session = activeBroadcasts.get(broadcastId);
+    if (!session || !(await canAccessLiveBroadcast(broadcastId, session, caller))) {
+      res.status(403).json({ ok: false, code: 'PRIVATE_ROOM_INVITE_REQUIRED', error: 'Live Room access is not authorized.' });
+      return;
+    }
     const coins = Number(req.body?.coins || 0);
     if (!Number.isFinite(coins) || coins <= 0) {
       res.status(400).json({ ok: false, error: 'Invalid gift amount.' });
@@ -2102,12 +2135,16 @@ export function registerLiveSyncRoutes(
     });
   });
 
-  app.post('/api/live-rooms/broadcasts/:id/signal', requireAuth, (req, res) => {
+  app.post('/api/live-rooms/broadcasts/:id/signal', requireAuth, async (req, res) => {
     const caller = (req as Request & { verifiedCaller: VerifiedCaller }).verifiedCaller;
     const broadcastId = sanitizeSafeId(req.params.id, 'live');
     const session = activeBroadcasts.get(broadcastId);
     if (!session || session.status !== 'live') {
       res.status(404).json({ ok: false, error: 'Live broadcast is not active.' });
+      return;
+    }
+    if (!(await canAccessLiveBroadcast(broadcastId, session, caller))) {
+      res.status(403).json({ ok: false, code: 'PRIVATE_ROOM_INVITE_REQUIRED', error: 'Live Room access is not authorized.' });
       return;
     }
 
