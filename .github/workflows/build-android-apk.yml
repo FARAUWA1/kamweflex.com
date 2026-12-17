@@ -61,11 +61,12 @@ jobs:
       - name: Verify locked native Android app view & GitHub connection integrity
         run: node scripts/verify-native-app-view-lock.mjs
 
-      - name: Cache Android debug keystore for consistent in-place OTA updates
+      - name: Cache fallback Android release keystore
         uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
-          key: kamweflex-android-debug-keystore-${{ runner.os }}-v1
+          path: ~/.android/kamweflex-fallback-release.jks
+          key: kamweflex-fallback-release-keystore-${{ runner.os }}-v1
+
 
       - name: Run Android unit tests (no APK)
         working-directory: android
@@ -83,25 +84,42 @@ jobs:
         run: |
           if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > /tmp/kamweflex-release.jks
-            gradle :app:assembleRelease -PKAMWEFLEX_API_BASE_URL=https://kamweflex-backend.kamweflex.workers.dev -PKAMWEFLEX_MEDIA_BASE_URL=https://kamweflex-bf4ae.web.app --no-daemon
-            UNSIGNED_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
-            if [ -f "app/build/outputs/apk/release/app-release.apk" ]; then
-              cp app/build/outputs/apk/release/app-release.apk /tmp/Kamweflex-Android.apk
-            else
-              "$ANDROID_SDK_ROOT/build-tools/35.0.0/zipalign" -p -f 4 "$UNSIGNED_APK" /tmp/kamweflex-aligned.apk
-              "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner" sign \
-                --ks /tmp/kamweflex-release.jks \
-                --ks-pass "pass:${ANDROID_KEYSTORE_PASSWORD}" \
-                --ks-key-alias "$ANDROID_KEY_ALIAS" \
-                --key-pass "pass:${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}" \
-                --out /tmp/Kamweflex-Android.apk \
-                /tmp/kamweflex-aligned.apk
-            fi
-            echo "BUILT_SIGNED_RELEASE=true" >> "$GITHUB_ENV"
+            SIGNING_KEYSTORE="/tmp/kamweflex-release.jks"
+            SIGNING_STORE_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
+            SIGNING_KEY_ALIAS="$ANDROID_KEY_ALIAS"
+            SIGNING_KEY_PASSWORD="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+            SIGNING_MODE="configured-release"
           else
-            echo "::error::Release signing secrets are not configured; refusing to create an APK with a different fallback key."
-            exit 1
+            echo "::warning::Release signing secrets are missing. Using the cached fallback key. This APK may NOT update an app signed with another certificate."
+            mkdir -p "$HOME/.android"
+            FALLBACK_KEYSTORE="$HOME/.android/kamweflex-fallback-release.jks"
+            if [ ! -f "$FALLBACK_KEYSTORE" ]; then
+              keytool -genkeypair -v \
+                -keystore "$FALLBACK_KEYSTORE" \
+                -storepass "kamweflex-fallback-store" \
+                -alias "kamweflex-fallback" \
+                -keypass "kamweflex-fallback-key" \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -dname "CN=KamweFlex Fallback, OU=Android, O=KamweFlex, L=Unknown, ST=Unknown, C=NG"
+            fi
+            SIGNING_KEYSTORE="$FALLBACK_KEYSTORE"
+            SIGNING_STORE_PASSWORD="kamweflex-fallback-store"
+            SIGNING_KEY_ALIAS="kamweflex-fallback"
+            SIGNING_KEY_PASSWORD="kamweflex-fallback-key"
+            SIGNING_MODE="fallback"
           fi
+          gradle :app:assembleRelease -PKAMWEFLEX_API_BASE_URL=https://kamweflex-backend.kamweflex.workers.dev -PKAMWEFLEX_MEDIA_BASE_URL=https://kamweflex-bf4ae.web.app --no-daemon
+          UNSIGNED_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+          "$ANDROID_SDK_ROOT/build-tools/35.0.0/zipalign" -p -f 4 "$UNSIGNED_APK" /tmp/kamweflex-aligned.apk
+          "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner" sign \
+            --ks "$SIGNING_KEYSTORE" \
+            --ks-pass "pass:$SIGNING_STORE_PASSWORD" \
+            --ks-key-alias "$SIGNING_KEY_ALIAS" \
+            --key-pass "pass:$SIGNING_KEY_PASSWORD" \
+            --out /tmp/Kamweflex-Android.apk \
+            /tmp/kamweflex-aligned.apk
+          echo "BUILT_SIGNED_RELEASE=true" >> "$GITHUB_ENV"
+          echo "APK_SIGNING_MODE=$SIGNING_MODE" >> "$GITHUB_ENV"
 
       - name: Update APK download manifest without committing the binary
         if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
