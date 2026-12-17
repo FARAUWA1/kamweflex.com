@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - cloudflare-native-backend
+      - feat/live-room-public-private-admin-resilience
   pull_request:
     branches:
       - main
