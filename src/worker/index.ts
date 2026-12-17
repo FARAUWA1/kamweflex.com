@@ -802,59 +802,40 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
     if (!claimAcquired) {
       return json({ ok: false, error: "Could not safely claim this battle notification. Please retry." }, 409);
     }
-    // Notify followers of the host, not the host's own devices.
-    const followerRows = await firestoreRunCollectionFilterQuery(
-      base, googleToken, "userFollows", "followingId", caller.uid, 100
-    ).catch(() => []);
-    const followerUids = Array.from(new Set(followerRows
-      .map((row) => String(row.fields.followerId || ""))
-      .filter((uid) => uid && uid !== caller.uid)));
-    const deviceResults = await Promise.all(followerUids.map(async (uid) =>
-      firestoreRequest(
-        `${base}/users/${encodeURIComponent(uid)}/devices?pageSize=20`,
-        googleToken
-      ).catch(() => ({ documents: [] }))
-    ));
-    const tokens = Array.from(new Set(deviceResults.flatMap((result: any) =>
-      (result.documents || [])
-        .map((device: any) => readFirestoreDocFields(device.fields))
-        .filter((device: any) => device.enabled !== false && device.liveBattles !== false)
-        .map((device: any) => String(device.fcmToken || "").trim())
-        .filter((value: string) => value.length > 20)
-    )));
+    // Followers' Android apps subscribe to this host-specific FCM topic.
+    // One FCM request keeps this notification path compatible with the Worker free tier.
+    const topic = `live_battle_${caller.uid}`;
     const projectId = String(env.FIREBASE_PROJECT_ID || "").trim();
     const hostName = String(broadcast.artistName || challenge.creatorName || "A creator").slice(0, 100);
     const title = "⚔️ LIVE BATTLE STARTED!";
     const messageBody = `A battle is happening in ${hostName}'s live room. Join now and support your favourite contestant!`.slice(0, 180);
     let sent = 0;
     let failed = 0;
-    for (const fcmToken of tokens) {
-      try {
-        const response = await fetch(`https://fcm.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/messages:send`, {
-          method: "POST",
-          headers: { authorization: `Bearer ${googleToken}`, "content-type": "application/json" },
-          body: JSON.stringify({
-            message: {
-              token: fcmToken,
-              notification: { title, body: messageBody },
-              data: {
-                title,
-                body: messageBody,
-                deepLinkPage: "live_broadcast",
-                broadcastId,
-                relatedBroadcastId: broadcastId,
-                battleId: challengeId,
-                notificationType: "live_battle",
-              },
-              android: { priority: "HIGH", notification: { channelId: "kamweflex_alerts", sound: "default" } },
+    try {
+      const response = await fetch(`https://fcm.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/messages:send`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${googleToken}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          message: {
+            topic,
+            notification: { title, body: messageBody },
+            data: {
+              title,
+              body: messageBody,
+              deepLinkPage: "live_broadcast",
+              broadcastId,
+              relatedBroadcastId: broadcastId,
+              battleId: challengeId,
+              notificationType: "live_battle",
             },
-          }),
-        });
-        if (response.ok) sent += 1;
-        else failed += 1;
-      } catch {
-        failed += 1;
-      }
+            android: { priority: "HIGH", notification: { channelId: "kamweflex_alerts", sound: "default" } },
+          },
+        }),
+      });
+      if (response.ok) sent = 1;
+      else failed = 1;
+    } catch {
+      failed = 1;
     }
     await firestoreRequest(
       `${challengePath}?updateMask.fieldPaths=battlePushSentAt&updateMask.fieldPaths=battlePushSentCount`,
@@ -869,7 +850,7 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
         }),
       }
     );
-    return json({ ok: true, sent, failed, eligibleDevices: tokens.length });
+    return json({ ok: sent === 1, sent, failed, topic });
   }
   if (request.method === "GET" && path === "/api/public/catalog") {
     const cache = getEdgeDefaultCache();
