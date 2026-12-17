@@ -305,6 +305,7 @@ data class LiveBroadcastSession(
     val category: String = "Music Showcase",
     val mode: String = "video",
     val status: String = "live",
+    val visibility: String = "public",
     val viewerCount: Int = 0,
     val totalLikes: Int = 0,
     val totalGiftsCoins: Double = 0.0,
