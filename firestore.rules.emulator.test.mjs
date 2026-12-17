@@ -493,6 +493,16 @@ test("private Live invitation and recipient notification can be created atomical
       role: "listener",
       status: "active",
     });
+    await setDoc(doc(db, "users/live_invitee_decline"), {
+      uid: "live_invitee_decline",
+      role: "listener",
+      status: "active",
+    });
+    await setDoc(doc(db, "users/live_invitee_revoke"), {
+      uid: "live_invitee_revoke",
+      role: "listener",
+      status: "active",
+    });
     await setDoc(doc(db, "liveBroadcasts/live_private_notify"), {
       id: "live_private_notify",
       artistId: "live_host_notify",
@@ -516,6 +526,30 @@ test("private Live invitation and recipient notification can be created atomical
       broadcastId: "live_private_notify",
       hostUid: "live_host_notify",
       inviteeUid,
+      status: "pending",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }
+  ));
+  await assertSucceeds(setDoc(
+    doc(hostDb, "liveBroadcasts/live_private_notify/invites/live_invitee_decline"),
+    {
+      id: "live_invitee_decline",
+      broadcastId: "live_private_notify",
+      hostUid: "live_host_notify",
+      inviteeUid: "live_invitee_decline",
+      status: "pending",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }
+  ));
+  await assertSucceeds(setDoc(
+    doc(hostDb, "liveBroadcasts/live_private_notify/invites/live_invitee_revoke"),
+    {
+      id: "live_invitee_revoke",
+      broadcastId: "live_private_notify",
+      hostUid: "live_host_notify",
+      inviteeUid: "live_invitee_revoke",
       status: "pending",
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -548,5 +582,19 @@ test("private Live invitation and recipient notification can be created atomical
   await assertSucceeds(updateDoc(
     doc(inviteeDb, "userNotifications", notificationId),
     { read: true }
+  ));
+
+  const declineDb = testEnv.authenticatedContext("live_invitee_decline", {
+    email: "decline@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  }).firestore();
+  await assertSucceeds(updateDoc(
+    doc(declineDb, "liveBroadcasts/live_private_notify/invites/live_invitee_decline"),
+    { status: "declined", updatedAt: serverTimestamp() }
+  ));
+  await assertSucceeds(updateDoc(
+    doc(hostDb, "liveBroadcasts/live_private_notify/invites/live_invitee_revoke"),
+    { status: "revoked", updatedAt: serverTimestamp() }
   ));
 });
