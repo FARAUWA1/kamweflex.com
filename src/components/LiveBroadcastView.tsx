@@ -3967,6 +3967,7 @@ export const LiveBroadcastView: React.FC = () => {
               firebaseUser && activeLiveBroadcast?.id === stream.id && isActiveSlide
             );
             const isFollowingThis = followingIds.has(stream.artistId);
+            const hasActiveBattle = Boolean(stream.activeChallengeId) || (isActiveSlide && activeChallenges.length > 0);
 
             return (
               <section
@@ -4203,7 +4204,7 @@ export const LiveBroadcastView: React.FC = () => {
                   {/* Stage Invite Banner + Synced Track Pill + Live Battle Scoreboard */}
                   {isActiveSlide && (
                     <div className="relative z-20 space-y-1.5">
-                      {Boolean(stream.activeChallengeId) && (
+                      {hasActiveBattle && (
                         <button
                           type="button"
                           data-live-interactive="true"
