@@ -102,6 +102,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.Lifecycle
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -211,6 +215,15 @@ fun LiveTvScreen(
     val focusManager = LocalFocusManager.current
     val clipboardManager = LocalClipboardManager.current
     val currentUid = currentProfile?.uid.orEmpty()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    // Restore active host camera resources when returning from background or another app.
+    DisposableEffect(lifecycleOwner, vm) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) vm.onAppForegrounded()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val activeTapNames by vm.activeBroadcastTapNames.collectAsState()
     val rtcEglContext by vm.rtcEglContext.collectAsState()
     val rtcLocalVideoTrack by vm.rtcLocalVideoTrack.collectAsState()
