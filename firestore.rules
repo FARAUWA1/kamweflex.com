@@ -110,12 +110,12 @@ service cloud.firestore {
         get(/databases/$(database)/documents/syncRooms/$(roomId)).data.creatorId == request.auth.uid;
     }
 
-    function isBroadcastDocReadable(b) {
+    function isBroadcastDocReadable(broadcastId, b) {
       return b.get('visibility', 'public') == 'private'
         ? (isSignedIn() && (
             b.artistId == request.auth.uid ||
-            (exists(/databases/$(database)/documents/liveBroadcasts/$(b.id)/invites/$(request.auth.uid)) &&
-              get(/databases/$(database)/documents/liveBroadcasts/$(b.id)/invites/$(request.auth.uid)).data.status == 'accepted')
+            (exists(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)/invites/$(request.auth.uid)) &&
+              get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)/invites/$(request.auth.uid)).data.status == 'accepted')
           ))
         : (b.status in ['live', 'ended'] ||
             (isSignedIn() && b.artistId == request.auth.uid) ||
@@ -125,7 +125,7 @@ service cloud.firestore {
     function canReadBroadcastParent(broadcastId) {
       return isValidId(broadcastId) &&
         exists(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)) &&
-        isBroadcastDocReadable(get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data);
+        isBroadcastDocReadable(broadcastId, get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data);
     }
 
     function isBroadcastArtist(broadcastId) {
