@@ -2907,6 +2907,7 @@ service cloud.firestore {
                 isSuperAdminEmail() ||
                 (
                   existing().status == 'active' &&
+                  canTapLiveBroadcast(broadcastId) &&
                   incoming().diff(existing()).affectedKeys().hasOnly(['contestantVotes', 'voterSelections', 'updatedAt']) &&
                   isValidChallengeVote(incoming(), existing())
                 )
