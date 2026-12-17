@@ -1474,6 +1474,7 @@ export const NavbarAndStyles: React.FC<NavbarAndStylesProps> = ({
                       ) : (
                         userNotifications.slice(0, 6).map((item) => {
                           const isPrivateLiveInvite = item.deepLinkPage === 'live_invite' && Boolean(item.relatedTrackId);
+                          const isAcceptedLiveInvite = item.title === 'Private Live invitation accepted';
                           const notificationContent = (
                             <>
                               <span className={`w-2 h-2 rounded-full mt-1.5 shrink-0 ${
@@ -1492,15 +1493,17 @@ export const NavbarAndStyles: React.FC<NavbarAndStylesProps> = ({
                               <div key={item.id} className="w-full px-4 py-2.5 bg-[#1DB954]/[0.06] space-y-2">
                                 <div className="flex items-start gap-2.5">{notificationContent}</div>
                                 <div className="flex gap-2 pl-4">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      void respondToPrivateLiveInvitation(String(item.relatedTrackId), item.id, false);
-                                    }}
-                                    className="flex-1 rounded-lg border border-zinc-300 dark:border-zinc-700 px-3 py-1.5 text-[10px] font-extrabold hover:bg-zinc-100 dark:hover:bg-zinc-800"
-                                  >
-                                    Decline
-                                  </button>
+                                  {!isAcceptedLiveInvite && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        void respondToPrivateLiveInvitation(String(item.relatedTrackId), item.id, false);
+                                      }}
+                                      className="flex-1 rounded-lg border border-zinc-300 dark:border-zinc-700 px-3 py-1.5 text-[10px] font-extrabold hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                                    >
+                                      Decline
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     onClick={() => {
@@ -1509,7 +1512,7 @@ export const NavbarAndStyles: React.FC<NavbarAndStylesProps> = ({
                                     }}
                                     className="flex-1 rounded-lg bg-[#1DB954] text-black px-3 py-1.5 text-[10px] font-extrabold hover:bg-[#1ED760]"
                                   >
-                                    Accept &amp; Join
+                                    {isAcceptedLiveInvite ? 'Retry Join' : 'Accept & Join'}
                                   </button>
                                 </div>
                               </div>
