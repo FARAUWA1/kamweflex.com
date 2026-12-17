@@ -2688,9 +2688,8 @@ service cloud.firestore {
   data.lastSeenMs is number && data.lastSeenMs >= data.joinedAtMs &&
   data.updatedAt is timestamp;
   }
-      allow get, list: if isValidId(broadcastId) && (
-        resource == null || canReadBroadcastParent(broadcastId)
-      );
+      allow get, list: if isValidId(broadcastId) &&
+        isBroadcastDocReadable(broadcastId, resource.data);
 
       allow create, update: if isAuthenticatedAccount() && isValidId(broadcastId) && isValidLiveBroadcast(incoming()) &&
         incoming().updatedAt == request.time && (
