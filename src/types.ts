@@ -602,6 +602,7 @@ export interface LiveBroadcastSession {
   category?: LiveBroadcastCategory | string;
   description?: string;
   status: LiveBroadcastStatus;
+  visibility?: 'public' | 'private';
   viewerCount: number;
   peakViewerCount?: number;
   totalGiftsCoins?: number;
