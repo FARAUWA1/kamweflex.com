@@ -601,6 +601,9 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         _rtcMediaSyncTick.value += 1L
     }
 
+    suspend fun fetchFollowedProfilesForPrivateLive(): List<UserPublicProfile> =
+        repository.fetchFollowedProfilesForPrivateLive()
+
     fun startNativeLiveBroadcast(
         title: String,
         category: String,
