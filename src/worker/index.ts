@@ -786,15 +786,26 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
     } catch {
       return json({ ok: true, duplicate: true, sent: 0 });
     }
-    const devicesResponse = await firestoreRequest(
-      `${base}/users/${encodeURIComponent(caller.uid)}/devices?pageSize=100`,
-      googleToken
-    ).catch(() => ({ documents: [] }));
-    const tokens = Array.from(new Set((devicesResponse.documents || [])
-      .map((device: any) => readFirestoreDocFields(device.fields))
-      .filter((device: any) => device.enabled !== false && device.liveBattles !== false)
-      .map((device: any) => String(device.fcmToken || "").trim())
-      .filter((value: string) => value.length > 20)));
+    // Notify followers of the host, not the host's own devices.
+    const followerRows = await firestoreRunCollectionFilterQuery(
+      base, googleToken, "userFollows", "followingId", caller.uid, 100
+    ).catch(() => []);
+    const followerUids = Array.from(new Set(followerRows
+      .map((row) => String(row.fields.followerId || ""))
+      .filter((uid) => uid && uid !== caller.uid)));
+    const deviceResults = await Promise.all(followerUids.map(async (uid) =>
+      firestoreRequest(
+        `${base}/users/${encodeURIComponent(uid)}/devices?pageSize=20`,
+        googleToken
+      ).catch(() => ({ documents: [] }))
+    ));
+    const tokens = Array.from(new Set(deviceResults.flatMap((result: any) =>
+      (result.documents || [])
+        .map((device: any) => readFirestoreDocFields(device.fields))
+        .filter((device: any) => device.enabled !== false && device.liveBattles !== false)
+        .map((device: any) => String(device.fcmToken || "").trim())
+        .filter((value: string) => value.length > 20)
+    )));
     const projectId = String(env.FIREBASE_PROJECT_ID || "").trim();
     const hostName = String(broadcast.artistName || challenge.creatorName || "A creator").slice(0, 100);
     const title = "⚔️ LIVE BATTLE STARTED!";
