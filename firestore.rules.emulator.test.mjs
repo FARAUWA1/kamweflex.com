@@ -439,3 +439,42 @@ test("private live room tap events and RTC signals are hidden from outsiders", a
   await assertFails(getDoc(doc(outsider.firestore(), `${base}/rtcSignals/signal_for_outsider`)));
   await assertSucceeds(getDoc(doc(acceptedGuest.firestore(), `${base}/tapEvents/outsider_subcollections`)));
 });
+
+
+test("admin clients cannot bypass private-room Firestore rules; inspection must use the audited Worker", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "users/private_room_admin_1"), {
+      uid: "private_room_admin_1",
+      role: "admin",
+      status: "active",
+    });
+    await setDoc(doc(db, "liveBroadcasts/live_private_admin_client"), {
+      id: "live_private_admin_client",
+      artistId: "private_host_client",
+      status: "live",
+      visibility: "private",
+      blockedUserIds: [],
+    });
+    await setDoc(doc(db, "liveBroadcasts/live_private_admin_client/invites/invitee_client"), {
+      id: "invitee_client",
+      broadcastId: "live_private_admin_client",
+      hostUid: "private_host_client",
+      inviteeUid: "invitee_client",
+      status: "pending",
+    });
+  });
+
+  const adminClient = testEnv.authenticatedContext("private_room_admin_1", {
+    email: "admin@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  });
+  const db = adminClient.firestore();
+  await assertFails(getDoc(doc(db, "liveBroadcasts/live_private_admin_client")));
+  await assertFails(getDoc(doc(db, "liveBroadcasts/live_private_admin_client/invites/invitee_client")));
+  await assertFails(getDocs(query(
+    collection(db, "liveBroadcasts"),
+    where("status", "==", "live")
+  )));
+});
