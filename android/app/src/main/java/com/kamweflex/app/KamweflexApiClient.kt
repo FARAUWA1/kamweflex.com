@@ -293,7 +293,7 @@ class KamweflexApiClient(
                 }
             }
         }
-        val okFlag = resp.optBoolean("ok", false) || (mode == "live" && authUrl.isNotEmpty())
+        val okFlag = resp.optBoolean("ok", mode == "live") && authUrl.isNotEmpty()
         return if (okFlag && authUrl.isNotEmpty()) {
             PaystackInitResult(
                 ok = true,
