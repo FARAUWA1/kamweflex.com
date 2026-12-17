@@ -356,6 +356,11 @@ test("private live invitations can only be created by the host and answered by t
     updatedAt: serverTimestamp(),
   }));
   await assertSucceeds(getDoc(doc(invitee.firestore(), "liveBroadcasts/live_private_lifecycle")));
+  await assertSucceeds(updateDoc(hostInvite, {
+    status: "revoked",
+    updatedAt: serverTimestamp(),
+  }));
+  await assertFails(getDoc(doc(invitee.firestore(), "liveBroadcasts/live_private_lifecycle")));
 
   const declinedRef = doc(host.firestore(), "liveBroadcasts/live_private_lifecycle/invites/invitee_declined");
   await assertSucceeds(setDoc(declinedRef, {
