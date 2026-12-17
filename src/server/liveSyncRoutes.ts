@@ -1064,18 +1064,39 @@ export function registerLiveSyncRoutes(
     const memSession = activeBroadcasts.get(broadcastId);
     const [adminRole, fsBroadcast, fsGuest, fsUser] = await Promise.all([
       resolveCallerRole(cfg, caller.uid, caller.email, caller.emailVerified, caller.rawToken),
-      memSession
-        ? Promise.resolve(null)
-        : fetchFirestoreDocument(cfg, ['liveBroadcasts', broadcastId], caller.rawToken),
+      fetchFirestoreDocument(cfg, ['liveBroadcasts', broadcastId], caller.rawToken),
       fetchFirestoreDocument(cfg, ['liveBroadcasts', broadcastId, 'guests', caller.uid], caller.rawToken),
       fetchFirestoreDocument(cfg, ['users', caller.uid], caller.rawToken),
     ]);
 
-    const blockedIds = Array.isArray(memSession?.blockedUserIds)
-      ? memSession.blockedUserIds
-      : Array.isArray(fsBroadcast?.blockedUserIds)
-      ? fsBroadcast.blockedUserIds.map(String)
-      : [];
+    const broadcastVisibility = String(fsBroadcast?.visibility || memSession?.visibility || 'public').toLowerCase();
+    const broadcastStatus = String(fsBroadcast?.status || memSession?.status || '').toLowerCase();
+    const artistIdForAccess = String(memSession?.artistId || fsBroadcast?.artistId || '');
+    const isBroadcastHost = artistIdForAccess === caller.uid;
+    if (!fsBroadcast && !memSession) {
+      res.status(404).json({ ok: false, error: 'Live broadcast was not found.' });
+      return;
+    }
+    if (broadcastStatus !== 'live') {
+      res.status(410).json({ ok: false, error: 'Live broadcast is no longer active.' });
+      return;
+    }
+    if (broadcastVisibility === 'private' && !isBroadcastHost && !adminRole) {
+      const invite = await fetchFirestoreDocument(
+        cfg,
+        ['liveBroadcasts', broadcastId, 'invites', caller.uid],
+        caller.rawToken
+      );
+      if (String(invite?.status || '').toLowerCase() !== 'accepted') {
+        res.status(403).json({ ok: false, error: 'This is a private Live room. An accepted invitation is required.' });
+        return;
+      }
+    }
+
+    const blockedIds = [
+      ...(Array.isArray(memSession?.blockedUserIds) ? memSession.blockedUserIds : []),
+      ...(Array.isArray(fsBroadcast?.blockedUserIds) ? fsBroadcast.blockedUserIds.map(String) : []),
+    ];
     if (blockedIds.includes(caller.uid)) {
       res.status(403).json({ ok: false, error: 'You are blocked from this live broadcast.' });
       return;
@@ -1087,11 +1108,11 @@ export function registerLiveSyncRoutes(
       return;
     }
 
-    const artistId = String(memSession?.artistId || fsBroadcast?.artistId || '');
-    const isHost = artistId === caller.uid;
+    const artistId = artistIdForAccess;
+    const isHost = isBroadcastHost;
     const isOnStageGuest = String(fsGuest?.status || '').toLowerCase() === 'on_stage';
     const isAdminUser = Boolean(adminRole);
-    const canPublish = Boolean(isHost || isOnStageGuest || isAdminUser);
+    const canPublish = Boolean(isHost || isOnStageGuest);
     const roleLabel = isHost ? 'host' : isOnStageGuest ? 'guest' : isAdminUser ? 'admin' : 'viewer';
     const displayName =
       String(
@@ -1192,6 +1213,7 @@ export function registerLiveSyncRoutes(
     const artistAvatarUrl = String(body.artistAvatarUrl || '').trim().slice(0, 5000);
     const hasVideo = body.hasVideo !== false;
     const hasAudio = body.hasAudio !== false;
+    const visibility = String(body.visibility || 'public').toLowerCase() === 'private' ? 'private' : 'public';
 
     if (!title) {
       res.status(400).json({ error: 'Please enter a live broadcast title before going live.' });
@@ -1265,6 +1287,7 @@ export function registerLiveSyncRoutes(
       category,
       ...(description ? { description } : {}),
       status: 'live',
+      visibility,
       viewerCount: 0,
       peakViewerCount: 0,
       totalGiftsCoins: 0,
@@ -1614,7 +1637,29 @@ export function registerLiveSyncRoutes(
       return;
     }
 
-    if (Array.isArray(session.blockedUserIds) && session.blockedUserIds.includes(caller.uid)) {
+    const [adminRole, fsBroadcast] = await Promise.all([
+      resolveCallerRole(cfg, caller.uid, caller.email, caller.emailVerified, caller.rawToken),
+      fetchFirestoreDocument(cfg, ['liveBroadcasts', broadcastId], caller.rawToken),
+    ]);
+    const visibility = String(fsBroadcast?.visibility || session.visibility || 'public').toLowerCase();
+    const hostUid = String(fsBroadcast?.artistId || session.artistId || '');
+    if (visibility === 'private' && caller.uid !== hostUid && !adminRole) {
+      const invite = await fetchFirestoreDocument(
+        cfg,
+        ['liveBroadcasts', broadcastId, 'invites', caller.uid],
+        caller.rawToken
+      );
+      if (String(invite?.status || '').toLowerCase() !== 'accepted') {
+        res.status(403).json({ ok: false, error: 'This is a private Live room. An accepted invitation is required.' });
+        return;
+      }
+    }
+
+    const blocked = new Set([
+      ...(Array.isArray(session.blockedUserIds) ? session.blockedUserIds : []),
+      ...(Array.isArray(fsBroadcast?.blockedUserIds) ? fsBroadcast.blockedUserIds.map(String) : []),
+    ]);
+    if (blocked.has(caller.uid)) {
       res.status(403).json({ ok: false, error: 'You have been blocked from joining this live broadcast.' });
       return;
     }
