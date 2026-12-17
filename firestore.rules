@@ -2694,9 +2694,9 @@ service cloud.firestore {
       allow get: if isValidId(broadcastId) &&
         isBroadcastDocReadable(broadcastId, resource.data);
 
-      allow list: if isValidId(broadcastId) &&
-        resource.data.get('visibility', '') == 'public' &&
-        resource.data.get('status', '') in ['live', 'ended'];
+      allow list: if
+  resource.data.get('visibility', '') == 'public' &&
+  resource.data.get('status', '') in ['live', 'ended'];
 
       allow create, update: if isAuthenticatedAccount() && isValidId(broadcastId) && isValidLiveBroadcast(incoming()) &&
         incoming().updatedAt == request.time && (
