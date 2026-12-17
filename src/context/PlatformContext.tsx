@@ -13691,7 +13691,11 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               persistReadNotificationIds(next);
               return next;
             });
-            await updateDoc(doc(db, 'userNotifications', notificationId), { read: false }).catch(() => {});
+            await updateDoc(doc(db, 'userNotifications', notificationId), {
+              read: false,
+              title: 'Private Live invitation accepted',
+              body: 'Your invitation is accepted. Tap Retry Join to enter the private Live Room.',
+            }).catch(() => {});
           }
           pushToast('Invitation accepted, but the room could not be joined. Your invite remains available; tap Accept & Join to retry.', 'warning');
           return false;
