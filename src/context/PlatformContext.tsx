@@ -2282,6 +2282,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const liveKitBroadcastRoomRef = useRef<LiveKitRoom | null>(null);
   const liveKitBroadcastActiveRef = useRef<boolean>(false);
   const liveKitSessionEpochRef = useRef<number>(0);
+  const liveKitReconnectInFlightRef = useRef<boolean>(false);
   const pendingBroadcastIceRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
   const broadcastSignalCursorRef = useRef<number>(0);
   const giftCelebrationTimerRef = useRef<number | null>(null);
@@ -3339,17 +3340,54 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
         room.on(LiveKitRoomEvent.Reconnected, () => {
           if (liveKitBroadcastRoomRef.current === room) {
+            liveKitReconnectInFlightRef.current = false;
             setBroadcastConnectionStatus('connected');
           }
         });
 
         room.on(LiveKitRoomEvent.Disconnected, () => {
-          if (liveKitBroadcastRoomRef.current === room) {
-            liveKitBroadcastActiveRef.current = false;
-            setIsLiveKitTransportActive(false);
-            liveKitBroadcastRoomRef.current = null;
-            setBroadcastConnectionStatus('disconnected');
-          }
+          if (liveKitBroadcastRoomRef.current !== room || liveKitSessionEpochRef.current !== epoch) return;
+          liveKitBroadcastActiveRef.current = false;
+          setIsLiveKitTransportActive(false);
+          liveKitBroadcastRoomRef.current = null;
+          setBroadcastConnectionStatus('disconnected');
+
+          // LiveKit performs its own short reconnect cycle. If it ultimately
+          // disconnects, make bounded fresh-token attempts while this same
+          // broadcast is still active. Manual room replacement/end is ignored
+          // by the session epoch and active broadcast checks.
+          if (liveKitReconnectInFlightRef.current) return;
+          liveKitReconnectInFlightRef.current = true;
+          void (async () => {
+            let expectedEpoch = epoch;
+            for (let attempt = 0; attempt < 5; attempt += 1) {
+              const delayMs = Math.min(1500 * (2 ** attempt), 15000);
+              await new Promise((resolve) => window.setTimeout(resolve, delayMs));
+              if (
+                activeLiveBroadcastRef.current?.id !== opts.broadcastId ||
+                liveKitSessionEpochRef.current !== expectedEpoch
+              ) {
+                liveKitReconnectInFlightRef.current = false;
+                return;
+              }
+              const localStream = opts.asBroadcaster
+                ? localBroadcastStreamRef.current || opts.localStream || null
+                : null;
+              const reconnected = await connectLiveKitBroadcastRoom({
+                ...opts,
+                localStream,
+              });
+              expectedEpoch = liveKitSessionEpochRef.current;
+              if (reconnected) {
+                liveKitReconnectInFlightRef.current = false;
+                return;
+              }
+            }
+            liveKitReconnectInFlightRef.current = false;
+            if (activeLiveBroadcastRef.current?.id === opts.broadcastId) {
+              setBroadcastConnectionStatus('disconnected');
+            }
+          })();
         });
 
         await room.connect(String(data.url), String(data.token));
@@ -3363,6 +3401,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
         liveKitBroadcastRoomRef.current = room;
         liveKitBroadcastActiveRef.current = true;
+        liveKitReconnectInFlightRef.current = false;
         setIsLiveKitTransportActive(true);
         broadcastBroadcasterPcsRef.current.forEach((pc) => {
           try {
