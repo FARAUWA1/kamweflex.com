@@ -1916,38 +1916,38 @@ export function registerLiveSyncRoutes(
   app.post('/api/live-rooms/broadcasts/:id/moderate', requireAuth, async (req, res) => {
     const caller = (req as Request & { verifiedCaller: VerifiedCaller }).verifiedCaller;
     const broadcastId = sanitizeSafeId(req.params.id, 'live');
-    const session = activeBroadcasts.get(broadcastId);
-    if (!session || session.status !== 'live') {
+    const [adminRole, fsBroadcast] = await Promise.all([
+      resolveCallerRole(cfg, caller.uid, caller.email, caller.emailVerified, caller.rawToken),
+      fetchFirestoreDocument(cfg, ['liveBroadcasts', broadcastId], caller.rawToken),
+    ]);
+    let session = activeBroadcasts.get(broadcastId);
+    if ((!session || session.status !== 'live') && fsBroadcast?.status === 'live') {
+      const restored = await rehydrateBroadcastFromFirestore(broadcastId, caller.rawToken);
+      session = restored.session || session;
+    }
+    const hostUid = String(fsBroadcast?.artistId || session?.artistId || '');
+    if ((!session || session.status !== 'live') && fsBroadcast?.status !== 'live') {
       res.status(404).json({ ok: false, error: 'Live broadcast not found or already ended.' });
       return;
     }
-    const adminRole = await resolveCallerRole(
-      cfg,
-      caller.uid,
-      caller.email,
-      caller.emailVerified,
-      caller.rawToken
-    );
-    if (session.artistId !== caller.uid && !adminRole) {
+    if (hostUid !== caller.uid && !adminRole) {
       res.status(403).json({ ok: false, error: 'Only the host artist or Admin can moderate viewers.' });
       return;
     }
 
-    const action = String(req.body?.action || '').trim();
+    const action = String(req.body?.action || '').trim().toLowerCase();
     if (action === 'pin' || action === 'unpin') {
+      if (!session) {
+        res.status(409).json({ ok: false, error: 'This room is not active on the moderation server.' });
+        return;
+      }
       const pinnedCommentId = action === 'pin' ? String(req.body?.commentId || '').trim().slice(0, 128) : '';
       const pinnedCommentText = action === 'pin' ? String(req.body?.commentText || '').trim().slice(0, 480) : '';
       const pinnedCommentAuthor = action === 'pin' ? String(req.body?.commentAuthor || '').trim().slice(0, 115) : '';
       session.pinnedCommentId = pinnedCommentId;
       session.pinnedCommentText = pinnedCommentText;
       session.pinnedCommentAuthor = pinnedCommentAuthor;
-      const pinPayload = {
-        broadcastId,
-        action,
-        pinnedCommentId,
-        pinnedCommentText,
-        pinnedCommentAuthor,
-      };
+      const pinPayload = { broadcastId, action, pinnedCommentId, pinnedCommentText, pinnedCommentAuthor };
       deps.broadcast('live:broadcast-moderation', pinPayload);
       pushBroadcastSignalEvent(broadcastId, 'live:broadcast-moderation', pinPayload);
       res.json({ ok: true, ...pinPayload });
@@ -1955,38 +1955,81 @@ export function registerLiveSyncRoutes(
     }
 
     const targetUid = String(req.body?.targetUserId || req.body?.targetUid || '').trim().slice(0, 128);
-    if (!targetUid || targetUid === session.artistId) {
+    if (!/^[a-zA-Z0-9_-]{3,128}$/.test(targetUid) || targetUid === hostUid) {
       res.status(400).json({ ok: false, error: 'Invalid moderation target.' });
       return;
     }
+    if (!['mute', 'unmute', 'block', 'unblock'].includes(action)) {
+      res.status(400).json({ ok: false, error: 'Unsupported moderation action.' });
+      return;
+    }
 
-    const mutedSet = new Set(session.mutedUserIds || []);
-    const blockedSet = new Set(session.blockedUserIds || []);
-
+    const mutedSet = new Set<string>([
+      ...(Array.isArray(fsBroadcast?.mutedUserIds) ? fsBroadcast.mutedUserIds.map(String) : []),
+      ...(Array.isArray(session?.mutedUserIds) ? session.mutedUserIds : []),
+    ]);
+    const blockedSet = new Set<string>([
+      ...(Array.isArray(fsBroadcast?.blockedUserIds) ? fsBroadcast.blockedUserIds.map(String) : []),
+      ...(Array.isArray(session?.blockedUserIds) ? session.blockedUserIds : []),
+    ]);
     if (action === 'mute') mutedSet.add(targetUid);
     else if (action === 'unmute') mutedSet.delete(targetUid);
     else if (action === 'block') {
       blockedSet.add(targetUid);
       mutedSet.add(targetUid);
+    } else if (action === 'unblock') {
+      blockedSet.delete(targetUid);
+    }
+
+    const mutedUserIds = Array.from(mutedSet).slice(0, 200);
+    const blockedUserIds = Array.from(blockedSet).slice(0, 200);
+    if (adminRole) {
+      const auditId = `liveaudit_${Date.now()}_${nodeCrypto.randomBytes(4).toString('hex')}`;
+      const audit = await commitFirestoreWritesRest(cfg, [{
+        pathSegments: ['liveRoomAdminAudit', auditId],
+        data: {
+          id: auditId,
+          adminUid: caller.uid,
+          adminEmail: caller.email,
+          broadcastId,
+          broadcastTitle: String(fsBroadcast?.title || session?.title || 'Live room').slice(0, 140),
+          visibility: String(fsBroadcast?.visibility || session?.visibility || 'public'),
+          action,
+          targetUid,
+        },
+        serverTimestampFields: ['createdAt'],
+        existsPrecondition: false,
+      }], caller.rawToken);
+      if (!audit.ok) {
+        res.status(503).json({ ok: false, error: 'The moderation audit could not be saved; no action was taken.' });
+        return;
+      }
+      const persisted = await commitFirestoreWritesRest(cfg, [{
+        pathSegments: ['liveBroadcasts', broadcastId],
+        data: { mutedUserIds, blockedUserIds },
+        updateMaskFields: ['mutedUserIds', 'blockedUserIds'],
+        serverTimestampFields: ['updatedAt'],
+        existsPrecondition: true,
+      }], caller.rawToken);
+      if (!persisted.ok) {
+        res.status(503).json({ ok: false, error: 'The moderation action could not be saved to the room.' });
+        return;
+      }
+    }
+
+    if (session) {
+      session.mutedUserIds = mutedUserIds;
+      session.blockedUserIds = blockedUserIds;
+    }
+    if (action === 'block') {
       const removal = removeBroadcastViewerByClientOrUid(broadcastId, { uid: targetUid });
       if (removal.userRemoved) {
         syncBroadcastViewerCount(broadcastId);
         emitBroadcastViewersSync(broadcastId);
       }
-    } else if (action === 'unblock') {
-      blockedSet.delete(targetUid);
     }
 
-    session.mutedUserIds = Array.from(mutedSet).slice(0, 200);
-    session.blockedUserIds = Array.from(blockedSet).slice(0, 200);
-
-    const modPayload = {
-      broadcastId,
-      targetUserId: targetUid,
-      action,
-      mutedUserIds: session.mutedUserIds,
-      blockedUserIds: session.blockedUserIds,
-    };
+    const modPayload = { broadcastId, targetUserId: targetUid, action, mutedUserIds, blockedUserIds };
     deps.broadcast('live:broadcast-moderation', modPayload);
     pushBroadcastSignalEvent(broadcastId, 'live:broadcast-moderation', modPayload);
     res.json({ ok: true, ...modPayload });
