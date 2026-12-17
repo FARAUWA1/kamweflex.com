@@ -327,6 +327,9 @@ export const LiveBroadcastView: React.FC = () => {
   const [studioTitle, setStudioTitle] = useState('');
   const [studioCategory, setStudioCategory] = useState<LiveBroadcastCategory>('Music Showcase');
   const [studioDescription, setStudioDescription] = useState('');
+  const [studioVisibility, setStudioVisibility] = useState<'public' | 'private'>('public');
+  const [studioInviteeIds, setStudioInviteeIds] = useState<string[]>([]);
+  const [studioInviteSearch, setStudioInviteSearch] = useState('');
   const [studioFacingMode, setStudioFacingMode] = useState<'user' | 'environment'>('user');
   const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
   const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
@@ -1000,6 +1003,8 @@ export const LiveBroadcastView: React.FC = () => {
         title: cleanTitle,
         category: studioCategory,
         description: studioDescription.trim(),
+        visibility: studioVisibility,
+        inviteeUids: studioVisibility === 'private' ? studioInviteeIds : [],
         roomId: 'global',
         videoDeviceId: selectedVideoDeviceId || undefined,
         audioDeviceId: selectedAudioDeviceId || undefined,
@@ -1010,6 +1015,9 @@ export const LiveBroadcastView: React.FC = () => {
         setStudioOpen(false);
         setStudioTitle('');
         setStudioDescription('');
+        setStudioVisibility('public');
+        setStudioInviteeIds([]);
+        setStudioInviteSearch('');
       }
     } finally {
       setStartingLive(false);
@@ -2945,6 +2953,63 @@ export const LiveBroadcastView: React.FC = () => {
                   placeholder="Tell viewers what you are performing or discussing..."
                   className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-sm text-zinc-900 dark:text-white resize-none"
                 />
+              </div>
+
+              <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 p-3 space-y-3">
+                <div>
+                  <label className="block text-xs font-extrabold text-zinc-700 dark:text-zinc-200 mb-1.5">Room visibility</label>
+                  <select
+                    value={studioVisibility}
+                    onChange={(e) => setStudioVisibility(e.target.value === 'private' ? 'private' : 'public')}
+                    className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-zinc-50 dark:bg-[#121212] border border-zinc-200 dark:border-[#282828] text-sm text-zinc-900 dark:text-white"
+                  >
+                    <option value="public">Public — shown on For You and Live discovery</option>
+                    <option value="private">Private — host and accepted invitees only</option>
+                  </select>
+                </div>
+                {studioVisibility === 'private' && (
+                  <div className="space-y-2">
+                    <label className="block text-xs font-extrabold text-zinc-700 dark:text-zinc-200">Invite people</label>
+                    <input
+                      value={studioInviteSearch}
+                      onChange={(e) => setStudioInviteSearch(e.target.value)}
+                      placeholder="Search users by name"
+                      className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-900 dark:text-white"
+                    />
+                    <div className="max-h-40 overflow-y-auto divide-y divide-zinc-200 dark:divide-zinc-800 rounded-xl border border-zinc-200 dark:border-zinc-800">
+                      {users
+                        .filter((person) => person.uid !== currentProfile?.uid)
+                        .filter((person) => {
+                          const query = studioInviteSearch.trim().toLowerCase();
+                          if (!query) return true;
+                          return String(person.stageName || person.displayName || '').toLowerCase().includes(query);
+                        })
+                        .slice(0, 40)
+                        .map((person) => {
+                          const personName = String(person.stageName || person.displayName || 'KamweFlex User');
+                          const checked = studioInviteeIds.includes(person.uid);
+                          return (
+                            <label key={person.uid} className="flex items-center gap-2 px-3 py-2 text-xs cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) => setStudioInviteeIds((prev) =>
+                                  e.target.checked
+                                    ? prev.length < 30 ? [...prev, person.uid] : prev
+                                    : prev.filter((uid) => uid !== person.uid)
+                                )}
+                              />
+                              <span className="truncate">{personName}</span>
+                            </label>
+                          );
+                        })}
+                      {users.filter((person) => person.uid !== currentProfile?.uid).length === 0 && (
+                        <p className="p-3 text-[11px] text-zinc-500">No users are available to invite yet.</p>
+                      )}
+                    </div>
+                    <p className="text-[10px] text-zinc-500">{studioInviteeIds.length}/30 selected. Only people who accept can enter.</p>
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
