@@ -1466,7 +1466,7 @@ fun ProfileScreen(
                             Text(n.body, color = palette.textMuted, fontSize = 11.sp)
                         }
                     }
-                    if (n.deepLinkPage == "live_invite" && n.relatedTrackId.isNotBlank()) {
+                    if (n.deepLinkPage == "live_invite" && n.relatedTrackId.isNotBlank() && !n.read) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
