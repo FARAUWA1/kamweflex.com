@@ -1980,6 +1980,30 @@ class KamweflexRepository(
         }
     }
 
+    suspend fun fetchFollowedProfilesForPrivateLive(): List<UserPublicProfile> {
+        val uid = auth.currentUser?.uid ?: return emptyList()
+        return try {
+            val followedIds = db.collection("userFollows")
+                .whereEqualTo("followerId", uid)
+                .get()
+                .await()
+                .documents
+                .mapNotNull { it.getString("followingId") ?: it.getString("artistId") }
+                .filter { it.isNotBlank() && it != uid }
+                .distinct()
+                .take(80)
+            followedIds.mapNotNull { followedUid ->
+                runCatching {
+                    val doc = db.collection("users").document(followedUid).get().await()
+                    if (!doc.exists() || doc.getString("status") != "active") null
+                    else parseUserPublicProfile(doc, null)
+                }.getOrNull()
+            }.sortedBy { it.effectiveName.lowercase() }
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
     suspend fun toggleFollowArtist(artistId: String, artistName: String): Boolean {
         val uid = auth.currentUser?.uid ?: return false
         if (artistId.isBlank() || artistId == uid) return false
