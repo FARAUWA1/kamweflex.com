@@ -13,6 +13,9 @@ on:
       - 'src/components/Footer.tsx'
       - 'src/components/UserProfileView.tsx'
       - 'src/utils/liveBroadcastFilter.test.ts'
+      - 'src/server/liveSyncRoutes.ts'
+      - 'src/worker/index.ts'
+      - 'src/types.ts'
       - 'src/index.css'
       - 'package.json'
       - 'bun.lock'
@@ -21,6 +24,7 @@ on:
   push:
     branches:
       - main
+      - feature/integrated-live-room-admin-resilience
     paths:
       - 'src/components/LiveBroadcastView.tsx'
       - 'src/components/LiveGiftVisuals.tsx'
@@ -30,6 +34,9 @@ on:
       - 'src/components/Footer.tsx'
       - 'src/components/UserProfileView.tsx'
       - 'src/utils/liveBroadcastFilter.test.ts'
+      - 'src/server/liveSyncRoutes.ts'
+      - 'src/worker/index.ts'
+      - 'src/types.ts'
       - 'src/index.css'
       - 'package.json'
       - 'bun.lock'
