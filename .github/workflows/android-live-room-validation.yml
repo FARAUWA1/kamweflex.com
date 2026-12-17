@@ -5,6 +5,7 @@ on:
     branches:
       - feature/timed-live-battle
       - fix/live-room-stage-polish
+      - fix/android-deposit-cross-device
     paths:
       - 'android/**'
       - '.github/workflows/android-live-room-validation.yml'
