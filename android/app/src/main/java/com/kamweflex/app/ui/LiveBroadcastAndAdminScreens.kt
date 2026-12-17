@@ -3515,7 +3515,7 @@ fun LiveTvScreen(
                                 onRequestPermission = mediaPermissions.requestPermissions,
                                 wideFit = preLiveWideFit,
                                 zoomMultiplier = preLiveZoomMultiplier,
-                                mirrorPreview = goLiveFacing == "front" && selfieMirrorEnabled,
+                                mirrorPreview = false,
                                 modifier = Modifier.fillMaxSize()
                             )
                             Row(
