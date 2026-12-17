@@ -389,7 +389,9 @@ data class LiveMusicChallenge(
     val winnerUid: String = "",
     val winnerName: String = "",
     val createdAtMs: Long = 0L,
-    val completedAtMs: Long = 0L
+    val completedAtMs: Long = 0L,
+    val durationSeconds: Int = 180,
+    val endsAtMs: Long = 0L
 )
 
 data class LiveSongRequest(
