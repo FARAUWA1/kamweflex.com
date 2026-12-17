@@ -883,6 +883,7 @@ interface PlatformContextValue {
   enablePushNotifications: () => Promise<boolean>;
   updateNotificationPreferences: (next: Partial<NotificationPreferences>) => Promise<void>;
   markUserNotificationRead: (notifId: string) => Promise<void>;
+  respondToPrivateLiveInvitation: (broadcastId: string, notificationId: string, accept: boolean) => Promise<boolean>;
   markAllUserNotificationsRead: () => Promise<void>;
   deleteUserNotifications: (notifIds: string[]) => Promise<void>;
   sendAdminBroadcastNotification: (input: {
@@ -13602,6 +13603,61 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     ]
   );
 
+  const respondToPrivateLiveInvitation = useCallback(
+    async (broadcastId: string, notificationId: string, accept: boolean): Promise<boolean> => {
+      if (!firebaseUser || !currentProfile?.uid || !broadcastId.trim()) {
+        setShowAuthModal(true);
+        return false;
+      }
+      try {
+        const inviteRef = doc(db, 'liveBroadcasts', broadcastId, 'invites', currentProfile.uid);
+        const inviteSnap = await getDoc(inviteRef);
+        const invite = inviteSnap.data();
+        if (
+          !inviteSnap.exists() ||
+          invite?.inviteeUid !== currentProfile.uid ||
+          String(invite?.status || '').toLowerCase() !== 'pending'
+        ) {
+          throw new Error('This private Live invitation is no longer available.');
+        }
+        const broadcastRef = doc(db, 'liveBroadcasts', broadcastId);
+        const broadcastSnap = await getDoc(broadcastRef);
+        if (!broadcastSnap.exists()) {
+          throw new Error('This private Live Room is no longer available.');
+        }
+        const broadcastData = broadcastSnap.data();
+        if (
+          String(broadcastData.visibility || '').toLowerCase() !== 'private' ||
+          String(broadcastData.status || '').toLowerCase() !== 'live'
+        ) {
+          throw new Error('This private Live Room has ended or is no longer private.');
+        }
+        await updateDoc(inviteRef, {
+          status: accept ? 'accepted' : 'declined',
+          updatedAt: serverTimestamp(),
+        });
+        await markUserNotificationRead(notificationId);
+        if (!accept) {
+          pushToast('Private Live invitation declined.', 'info');
+          return true;
+        }
+        const session = { ...broadcastData, id: broadcastId } as LiveBroadcastSession;
+        openLiveBroadcastPage(broadcastId);
+        const joined = await joinLiveBroadcastStream(session);
+        if (!joined) {
+          pushToast('Invitation accepted, but the room could not be joined. Please try again from your Live invitations.', 'warning');
+          return false;
+        }
+        pushToast('Invitation accepted. Joining the private Live Room.', 'success');
+        return true;
+      } catch (error) {
+        pushToast(error instanceof Error ? error.message : 'Unable to respond to this invitation.', 'error');
+        return false;
+      }
+    },
+    [firebaseUser, currentProfile?.uid, markUserNotificationRead, openLiveBroadcastPage, joinLiveBroadcastStream, pushToast]
+  );
+
   const leaveLiveBroadcastStream = useCallback(
     async (broadcastId?: string) => {
       const targetId = broadcastId || activeLiveBroadcastRef.current?.id;
@@ -25074,6 +25130,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     enablePushNotifications,
     updateNotificationPreferences,
     markUserNotificationRead,
+    respondToPrivateLiveInvitation,
     markAllUserNotificationsRead,
     deleteUserNotifications,
     sendAdminBroadcastNotification,
