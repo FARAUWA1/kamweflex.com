@@ -13161,15 +13161,20 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               await inviteBatch.commit();
             }
           }).catch(async (fsErr) => {
-            console.warn('Firestore liveBroadcasts create/invite warning:', fsErr);
-            if (input.visibility === 'private') {
-              const headers = await getFirebaseAuthHeaders().catch(() => ({}));
-              await fetch(resolveApiUrl(`/api/live-rooms/broadcasts/${encodeURIComponent(session.id)}/end`), {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', ...headers },
-              }).catch(() => {});
-              throw new Error('Private room invitations could not be saved. The room was stopped; please try again.');
-            }
+            // A room is not globally discoverable until its canonical Firestore
+            // document is committed. Never report a local/Worker-only room as LIVE:
+            // viewers on other devices discover public rooms from this collection.
+            console.error('Firestore liveBroadcasts create/invite failed:', fsErr);
+            const headers = await getFirebaseAuthHeaders().catch(() => ({}));
+            await fetch(resolveApiUrl(`/api/live-rooms/broadcasts/${encodeURIComponent(session.id)}/end`), {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', ...headers },
+            }).catch(() => {});
+            throw new Error(
+              input.visibility === 'private'
+                ? 'Private Live could not be saved with its invitations. The room was stopped; please try again.'
+                : 'Live could not be published to the shared discovery feed. The room was stopped; check your connection and try again.'
+            );
           });
         }
 
