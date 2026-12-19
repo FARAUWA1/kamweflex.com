@@ -800,10 +800,10 @@ class KamweflexLiveRtcManager(
             }
             if (facingIds.isEmpty()) return@runCatching camMgr.cameraIdList.firstOrNull()
 
-            // Prefer a sensor that explicitly advertises a Bayer colour filter.
-            // Rugged phones often expose auxiliary monochrome/depth modules whose
-            // metadata is incomplete; unknown must not outrank a confirmed colour sensor.
-            val candidates = if (!preferFront) {
+            // Select the first confirmed Bayer rear sensor. Re-ranking Bayer
+            // sensors by field-of-view can still pick a secondary monochrome module
+            // exposed incorrectly by some rugged-device camera HALs.
+            if (!preferFront) {
                 val ranked = facingIds.mapNotNull { id ->
                     runCatching {
                         val arrangement = camMgr.getCameraCharacteristics(id)
@@ -818,6 +818,12 @@ class KamweflexLiveRtcManager(
                         }
                         id to rank
                     }.getOrNull()
+                }
+                ranked.firstOrNull { it.second == 2 }?.first
+                    ?: ranked.firstOrNull { it.second == 1 }?.first
+                    ?: facingIds.firstOrNull()
+            } else facingIds.firstOrNull()
+        }.getOrNull()
                 }
                 val confirmedColorIds = ranked.filter { it.second == 2 }.map { it.first }
                 if (confirmedColorIds.isNotEmpty()) confirmedColorIds
