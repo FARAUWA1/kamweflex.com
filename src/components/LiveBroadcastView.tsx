@@ -60,6 +60,16 @@ import {
   resolveGiftVisualKey,
 } from './LiveGiftVisuals';
 import { useRegisterBackOverlay } from '../utils/backNavigation';
+
+const LIVE_COMMENT_AUTHOR_COLORS = ['#FF3B30', '#2196F3', '#FFEB3B', '#00C853', '#9C27B0', '#FF9800', '#39FF14', '#00BCD4', '#E91E63'];
+
+function getLiveCommentAuthorColor(identity: string | undefined): string {
+  const value = String(identity || 'kamweflex-viewer');
+  let hash = 0;
+  for (let index = 0; index < value.length; index += 1) hash = ((hash << 5) - hash + value.charCodeAt(index)) | 0;
+  return LIVE_COMMENT_AUTHOR_COLORS[Math.abs(hash) % LIVE_COMMENT_AUTHOR_COLORS.length];
+}
+
 import { filterActiveLiveBroadcasts } from '../utils/liveBroadcastFilter';
 import {
   acquireWidePortraitCameraStream,
@@ -327,6 +337,9 @@ export const LiveBroadcastView: React.FC = () => {
   const [studioTitle, setStudioTitle] = useState('');
   const [studioCategory, setStudioCategory] = useState<LiveBroadcastCategory>('Music Showcase');
   const [studioDescription, setStudioDescription] = useState('');
+  const [studioVisibility, setStudioVisibility] = useState<'public' | 'private'>('public');
+  const [studioInviteeIds, setStudioInviteeIds] = useState<string[]>([]);
+  const [studioInviteSearch, setStudioInviteSearch] = useState('');
   const [studioFacingMode, setStudioFacingMode] = useState<'user' | 'environment'>('user');
   const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
   const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
@@ -355,6 +368,7 @@ export const LiveBroadcastView: React.FC = () => {
   const [viewerAudioMuted, setViewerAudioMuted] = useState(false);
   const [needsTapToUnmute, setNeedsTapToUnmute] = useState(false);
   const [commentInput, setCommentInput] = useState('');
+  const [commentComposerFocused, setCommentComposerFocused] = useState(false);
   const [sendingComment, setSendingComment] = useState(false);
   const [showViewersSheet, setShowViewersSheet] = useState(false);
   const [showStageBoardSheet, setShowStageBoardSheet] = useState(false);
@@ -469,7 +483,9 @@ export const LiveBroadcastView: React.FC = () => {
   // Deduplicated, unblocked, genuinely active live streams (excluding ended or stale heartbeats)
   const feedStreams = useMemo(() => {
     const blockedSet = new Set(blockedCreatorIds);
-    const activeOnly = filterActiveLiveBroadcasts(liveBroadcasts);
+    const activeOnly = filterActiveLiveBroadcasts(liveBroadcasts).filter(
+      (broadcast) => (broadcast.visibility || 'public') === 'public'
+    );
     const list: LiveBroadcastSession[] = [];
 
     for (const b of activeOnly) {
@@ -998,6 +1014,8 @@ export const LiveBroadcastView: React.FC = () => {
         title: cleanTitle,
         category: studioCategory,
         description: studioDescription.trim(),
+        visibility: studioVisibility,
+        inviteeUids: studioVisibility === 'private' ? studioInviteeIds : [],
         roomId: 'global',
         videoDeviceId: selectedVideoDeviceId || undefined,
         audioDeviceId: selectedAudioDeviceId || undefined,
@@ -1008,6 +1026,9 @@ export const LiveBroadcastView: React.FC = () => {
         setStudioOpen(false);
         setStudioTitle('');
         setStudioDescription('');
+        setStudioVisibility('public');
+        setStudioInviteeIds([]);
+        setStudioInviteSearch('');
       }
     } finally {
       setStartingLive(false);
@@ -2945,6 +2966,63 @@ export const LiveBroadcastView: React.FC = () => {
                 />
               </div>
 
+              <div className="rounded-2xl border border-zinc-200 dark:border-zinc-800 p-3 space-y-3">
+                <div>
+                  <label className="block text-xs font-extrabold text-zinc-700 dark:text-zinc-200 mb-1.5">Room visibility</label>
+                  <select
+                    value={studioVisibility}
+                    onChange={(e) => setStudioVisibility(e.target.value === 'private' ? 'private' : 'public')}
+                    className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-zinc-50 dark:bg-[#121212] border border-zinc-200 dark:border-[#282828] text-sm text-zinc-900 dark:text-white"
+                  >
+                    <option value="public">Public — shown on For You and Live discovery</option>
+                    <option value="private">Private — host and accepted invitees only</option>
+                  </select>
+                </div>
+                {studioVisibility === 'private' && (
+                  <div className="space-y-2">
+                    <label className="block text-xs font-extrabold text-zinc-700 dark:text-zinc-200">Invite people</label>
+                    <input
+                      value={studioInviteSearch}
+                      onChange={(e) => setStudioInviteSearch(e.target.value)}
+                      placeholder="Search users by name"
+                      className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-900 dark:text-white"
+                    />
+                    <div className="max-h-40 overflow-y-auto divide-y divide-zinc-200 dark:divide-zinc-800 rounded-xl border border-zinc-200 dark:border-zinc-800">
+                      {users
+                        .filter((person) => person.uid !== currentProfile?.uid)
+                        .filter((person) => {
+                          const query = studioInviteSearch.trim().toLowerCase();
+                          if (!query) return true;
+                          return String(person.stageName || person.displayName || '').toLowerCase().includes(query);
+                        })
+                        .slice(0, 40)
+                        .map((person) => {
+                          const personName = String(person.stageName || person.displayName || 'KamweFlex User');
+                          const checked = studioInviteeIds.includes(person.uid);
+                          return (
+                            <label key={person.uid} className="flex items-center gap-2 px-3 py-2 text-xs cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) => setStudioInviteeIds((prev) =>
+                                  e.target.checked
+                                    ? prev.length < 30 ? [...prev, person.uid] : prev
+                                    : prev.filter((uid) => uid !== person.uid)
+                                )}
+                              />
+                              <span className="truncate">{personName}</span>
+                            </label>
+                          );
+                        })}
+                      {users.filter((person) => person.uid !== currentProfile?.uid).length === 0 && (
+                        <p className="p-3 text-[11px] text-zinc-500">No users are available to invite yet.</p>
+                      )}
+                    </div>
+                    <p className="text-[10px] text-zinc-500">{studioInviteeIds.length}/30 selected. Only people who accept can enter.</p>
+                  </div>
+                )}
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[11px] font-bold text-zinc-500 mb-1">
@@ -3381,7 +3459,7 @@ export const LiveBroadcastView: React.FC = () => {
                   Viewers joining your stream can chat and send gifts here in real time.
                 </div>
               ) : (
-                broadcastComments.map((comment) =>
+                broadcastComments.map((comment, commentIndex) =>
                   comment.kind === 'gift' ? (
                     <div
                       key={comment.id}
@@ -3407,8 +3485,8 @@ export const LiveBroadcastView: React.FC = () => {
                         className="w-6 h-6 rounded-full object-cover shrink-0 mt-0.5"
                       />
                       <div className="min-w-0 flex-1">
-                        <span className="font-extrabold text-[#1DB954] mr-1.5">{comment.senderName}</span>
-                        <span className="text-white/95 break-words">{comment.body}</span>
+                        <span className="font-extrabold mr-1.5" style={{ color: LIVE_COMMENT_AUTHOR_COLORS[commentIndex % LIVE_COMMENT_AUTHOR_COLORS.length] }}>{comment.senderName}</span>
+                        <span className="break-words" style={{ color: LIVE_COMMENT_AUTHOR_COLORS[commentIndex % LIVE_COMMENT_AUTHOR_COLORS.length] }}>{comment.body}</span>
                       </div>
                     </button>
                   )
@@ -3424,6 +3502,8 @@ export const LiveBroadcastView: React.FC = () => {
               <input
                 type="text"
                 value={commentInput}
+                onFocus={() => setCommentComposerFocused(true)}
+                onBlur={() => setCommentComposerFocused(false)}
                 onChange={(e) => setCommentInput(e.target.value)}
                 placeholder="Chat with your viewers..."
                 className="flex-1 min-h-[44px] px-3.5 py-2 rounded-full bg-white/15 backdrop-blur-md border border-white/20 text-xs sm:text-sm text-white placeholder:text-zinc-300 focus:outline-none focus:border-[#1DB954]"
@@ -4518,7 +4598,7 @@ export const LiveBroadcastView: React.FC = () => {
                                   className="w-6 h-6 rounded-full object-cover shrink-0 mt-0.5"
                                 />
                                 <div className="min-w-0 flex-1">
-                                  <span className="font-extrabold text-[#1DB954] mr-1.5">
+                                  <span className="font-extrabold mr-1.5" style={{ color: getLiveCommentAuthorColor(comment.senderId || comment.senderName) }}>
                                     {comment.senderName}
                                   </span>
                                   <span className="text-white/95 break-words">{comment.body}</span>

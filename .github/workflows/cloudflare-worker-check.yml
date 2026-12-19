@@ -4,9 +4,12 @@ on:
   push:
     branches:
       - cloudflare-native-backend
+      - feat/live-room-public-private-admin-resilience
+      - feat/kamweflex-live-room-integrated-release
   pull_request:
     branches:
       - main
+      - fix/live-room-taps-public-stats-comments
   workflow_dispatch:
 
 permissions:
