@@ -1662,7 +1662,10 @@ fun LiveTvScreen(
                                 verticalArrangement = Arrangement.spacedBy(5.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 68.dp, max = 152.dp)
+                                    // Keep the newest 15 chat rows visible above the bottom
+                                    // reaction/input controls. The larger viewport prevents the
+                                    // first row from being clipped by the compact chat container.
+                                    .heightIn(min = 68.dp, max = 400.dp)
                             ) {
                                 if (comments.isEmpty()) {
                                     item {
@@ -1677,7 +1680,7 @@ fun LiveTvScreen(
                                         )
                                     }
                                 } else {
-                                    items(comments.mapIndexed { index, message -> index to message }, key = { it.second.id }) { indexedMessage ->
+                                    items(comments.takeLast(15).mapIndexed { index, message -> index to message }, key = { it.second.id }) { indexedMessage ->
                                         val commentIndex = indexedMessage.first
                                         val msg = indexedMessage.second
                                         val isGift = msg.type == "gift"
