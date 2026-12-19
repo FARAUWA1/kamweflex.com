@@ -195,9 +195,9 @@ private data class GiftRecipientOption(
 )
 
 private val LIVE_COMMENT_AUTHOR_COLORS = listOf(
-    Color(0xFF7DD3FC), Color(0xFFF9A8D4), Color(0xFFA7F3D0),
-    Color(0xFFFDE68A), Color(0xFFC4B5FD), Color(0xFFFCA5A5),
-    Color(0xFF67E8F9), Color(0xFFBEF264)
+    Color(0xFFFF3B30), Color(0xFF2196F3), Color(0xFFFFEB3B),
+    Color(0xFF00C853), Color(0xFF9C27B0), Color(0xFFFF9800),
+    Color(0xFF39FF14), Color(0xFF00BCD4), Color(0xFFE91E63)
 )
 
 private fun liveCommentAuthorColor(userId: String): Color {
@@ -416,7 +416,7 @@ fun LiveTvScreen(
             val isKeyboardVisible = WindowInsets.ime.getBottom(density) > 0
             LaunchedEffect(comments.size, room.id) {
                 if (room.id == activeRoom.id && comments.isNotEmpty()) {
-                    runCatching { commentsListState.animateScrollToItem(comments.takeLast(5).lastIndex) }
+                    runCatching { commentsListState.animateScrollToItem(comments.lastIndex) }
                 }
             }
             val isHost = currentUid.isNotBlank() && currentUid == room.artistId
@@ -1677,7 +1677,9 @@ fun LiveTvScreen(
                                         )
                                     }
                                 } else {
-                                    items(comments.takeLast(5), key = { it.id }) { msg ->
+                                    items(comments.mapIndexed { index, message -> index to message }, key = { it.second.id }) { indexedMessage ->
+                                        val commentIndex = indexedMessage.first
+                                        val msg = indexedMessage.second
                                         val isGift = msg.type == "gift"
                                         val isSystem = msg.type == "system"
                                         Row(
@@ -1707,7 +1709,7 @@ fun LiveTvScreen(
                                                 color = when {
                                                     isGift -> palette.secondaryAccent
                                                     isSystem -> palette.primaryAccent
-                                                    else -> liveCommentAuthorColor(msg.userId)
+                                                    else -> LIVE_COMMENT_AUTHOR_COLORS[commentIndex % LIVE_COMMENT_AUTHOR_COLORS.size]
                                                 },
                                                 fontWeight = if (isGift || isSystem) FontWeight.Bold else FontWeight.Normal,
                                                 fontSize = 11.sp
