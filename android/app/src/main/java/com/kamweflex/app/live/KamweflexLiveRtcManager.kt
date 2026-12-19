@@ -825,7 +825,18 @@ class KamweflexLiveRtcManager(
                     if (metadataUnknownIds.isNotEmpty()) {
                         listOf(metadataUnknownIds.minWithOrNull(compareBy<String> { it.toIntOrNull() ?: Int.MAX_VALUE })!!)
                     } else {
-                        listOf(facingIds.minWithOrNull(compareBy<String> { it.toIntOrNull() ?: Int.MAX_VALUE })!!)
+                        // Some rugged-phone camera HALs incorrectly report MONO for every
+                        // rear sensor. On the WP19-class multi-camera layout, prefer the
+                        // highest-resolution rear sensor (the main imaging camera) rather
+                        // than blindly selecting the first auxiliary night-vision module.
+                        val mainRearSensorId = facingIds.maxByOrNull { id ->
+                            runCatching {
+                                val size = camMgr.getCameraCharacteristics(id)
+                                    .get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
+                                if (size == null) 0L else size.width.toLong() * size.height.toLong()
+                            }.getOrDefault(0L)
+                        }
+                        listOf(mainRearSensorId ?: facingIds.minWithOrNull(compareBy<String> { it.toIntOrNull() ?: Int.MAX_VALUE })!!)
                     }
                 }
             } else {
