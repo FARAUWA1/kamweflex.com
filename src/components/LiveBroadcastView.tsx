@@ -60,6 +60,16 @@ import {
   resolveGiftVisualKey,
 } from './LiveGiftVisuals';
 import { useRegisterBackOverlay } from '../utils/backNavigation';
+
+const LIVE_COMMENT_AUTHOR_COLORS = ['#7DD3FC', '#F9A8D4', '#A7F3D0', '#FDE68A', '#C4B5FD', '#FCA5A5', '#67E8F9', '#BEF264'];
+
+function getLiveCommentAuthorColor(identity: string | undefined): string {
+  const value = String(identity || 'kamweflex-viewer');
+  let hash = 0;
+  for (let index = 0; index < value.length; index += 1) hash = ((hash << 5) - hash + value.charCodeAt(index)) | 0;
+  return LIVE_COMMENT_AUTHOR_COLORS[Math.abs(hash) % LIVE_COMMENT_AUTHOR_COLORS.length];
+}
+
 import { filterActiveLiveBroadcasts } from '../utils/liveBroadcastFilter';
 import {
   acquireWidePortraitCameraStream,
@@ -3475,7 +3485,7 @@ export const LiveBroadcastView: React.FC = () => {
                         className="w-6 h-6 rounded-full object-cover shrink-0 mt-0.5"
                       />
                       <div className="min-w-0 flex-1">
-                        <span className="font-extrabold text-[#1DB954] mr-1.5">{comment.senderName}</span>
+                        <span className="font-extrabold mr-1.5" style={{ color: getLiveCommentAuthorColor(comment.senderId || comment.senderName) }}>{comment.senderName}</span>
                         <span className="text-white/95 break-words">{comment.body}</span>
                       </div>
                     </button>
@@ -4588,7 +4598,7 @@ export const LiveBroadcastView: React.FC = () => {
                                   className="w-6 h-6 rounded-full object-cover shrink-0 mt-0.5"
                                 />
                                 <div className="min-w-0 flex-1">
-                                  <span className="font-extrabold text-[#1DB954] mr-1.5">
+                                  <span className="font-extrabold mr-1.5" style={{ color: getLiveCommentAuthorColor(comment.senderId || comment.senderName) }}>
                                     {comment.senderName}
                                   </span>
                                   <span className="text-white/95 break-words">{comment.body}</span>
