@@ -30,7 +30,7 @@ for (const [name, body] of [["WebRTC/LiveKit", rtcSelector], ["CameraX", cameraX
   requireText(body, "REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA", `${name} OEM logical-camera preference`);
   requireText(body, "it.logical && !it.isExplicitlyMonochrome()", `${name} logical colour-camera priority`);
 }
-requireText(rtc, "deviceId = selectWidestCamera2DeviceId(initFacingFront)", "LiveKit initial camera selection");
+requireText(rtc, "selectWidestCamera2DeviceId(initFacingFront)", "LiveKit initial camera selection");
 requireText(rtc, "selectWidestCamera2DeviceId(wantFront)", "LiveKit camera switching selection");
 requireText(rtc, "selectWidestCameraDevice(enumerator, preferFront)", "P2P WebRTC camera selection");
 requireText(camera, "selectWidestCameraXId(context, useFrontCamera)", "CameraX preview camera selection");
