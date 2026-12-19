@@ -829,8 +829,7 @@ class KamweflexLiveRtcManager(
             }
 
             if (facingIds.size == 1) return@runCatching facingIds.first()
-            val candidates = facingIds
-            candidates.maxByOrNull { id ->
+            facingIds.maxByOrNull { id ->
                 runCatching {
                     val chars = camMgr.getCameraCharacteristics(id)
                     val sensor = chars.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
@@ -845,51 +844,7 @@ class KamweflexLiveRtcManager(
                     } else 1.0
                     rawFov / minZoom
                 }.getOrDefault(-1.0)
-            } ?: candidates.first()
-        }.getOrNull()
-                }
-                val confirmedColorIds = ranked.filter { it.second == 2 }.map { it.first }
-                if (confirmedColorIds.isNotEmpty()) confirmedColorIds
-                else {
-                    val metadataUnknownIds = ranked.filter { it.second == 1 }.map { it.first }
-                    if (metadataUnknownIds.isNotEmpty()) {
-                        listOf(metadataUnknownIds.minWithOrNull(compareBy<String> { it.toIntOrNull() ?: Int.MAX_VALUE })!!)
-                    } else {
-                        // Some rugged-phone camera HALs incorrectly report MONO for every
-                        // rear sensor. On the WP19-class multi-camera layout, prefer the
-                        // highest-resolution rear sensor (the main imaging camera) rather
-                        // than blindly selecting the first auxiliary night-vision module.
-                        val mainRearSensorId = facingIds.maxByOrNull { id ->
-                            runCatching {
-                                val size = camMgr.getCameraCharacteristics(id)
-                                    .get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
-                                if (size == null) 0L else size.width.toLong() * size.height.toLong()
-                            }.getOrDefault(0L)
-                        }
-                        listOf(mainRearSensorId ?: facingIds.minWithOrNull(compareBy<String> { it.toIntOrNull() ?: Int.MAX_VALUE })!!)
-                    }
-                }
-            } else {
-                facingIds
-            }
-
-            if (candidates.size == 1) return@runCatching candidates.first()
-            candidates.maxByOrNull { id ->
-                runCatching {
-                    val chars = camMgr.getCameraCharacteristics(id)
-                    val sensor = chars.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
-                    val focal = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
-                        ?.minOrNull()?.takeIf { it > 0f }
-                    if (sensor == null || focal == null) return@runCatching -1.0
-                    val diagonal = hypot(sensor.width.toDouble(), sensor.height.toDouble())
-                    val rawFov = 2.0 * atan2(diagonal, 2.0 * focal.toDouble())
-                    val minZoom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
-                            ?.lower?.toDouble()?.coerceIn(0.4, 1.0) ?: 1.0
-                    } else 1.0
-                    rawFov / minZoom
-                }.getOrDefault(-1.0)
-            } ?: candidates.first()
+            } ?: facingIds.first()
         }.getOrNull()
     }
 
