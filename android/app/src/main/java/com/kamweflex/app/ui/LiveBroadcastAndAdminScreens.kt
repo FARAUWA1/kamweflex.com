@@ -416,7 +416,7 @@ fun LiveTvScreen(
             val isKeyboardVisible = WindowInsets.ime.getBottom(density) > 0
             LaunchedEffect(comments.size, room.id) {
                 if (room.id == activeRoom.id && comments.isNotEmpty()) {
-                    runCatching { commentsListState.animateScrollToItem(comments.lastIndex) }
+                    runCatching { commentsListState.animateScrollToItem(minOf(comments.lastIndex, 14)) }
                 }
             }
             val isHost = currentUid.isNotBlank() && currentUid == room.artistId
