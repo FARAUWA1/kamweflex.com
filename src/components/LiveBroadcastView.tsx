@@ -61,7 +61,7 @@ import {
 } from './LiveGiftVisuals';
 import { useRegisterBackOverlay } from '../utils/backNavigation';
 
-const LIVE_COMMENT_AUTHOR_COLORS = ['#7DD3FC', '#F9A8D4', '#A7F3D0', '#FDE68A', '#C4B5FD', '#FCA5A5', '#67E8F9', '#BEF264'];
+const LIVE_COMMENT_AUTHOR_COLORS = ['#FF3B30', '#2196F3', '#FFEB3B', '#00C853', '#9C27B0', '#FF9800', '#39FF14', '#00BCD4', '#E91E63'];
 
 function getLiveCommentAuthorColor(identity: string | undefined): string {
   const value = String(identity || 'kamweflex-viewer');
@@ -3459,7 +3459,7 @@ export const LiveBroadcastView: React.FC = () => {
                   Viewers joining your stream can chat and send gifts here in real time.
                 </div>
               ) : (
-                (commentComposerFocused ? broadcastComments.slice(-2) : broadcastComments.slice(-5)).map((comment) =>
+                broadcastComments.map((comment, commentIndex) =>
                   comment.kind === 'gift' ? (
                     <div
                       key={comment.id}
@@ -3485,7 +3485,7 @@ export const LiveBroadcastView: React.FC = () => {
                         className="w-6 h-6 rounded-full object-cover shrink-0 mt-0.5"
                       />
                       <div className="min-w-0 flex-1">
-                        <span className="font-extrabold mr-1.5" style={{ color: getLiveCommentAuthorColor(comment.senderId || comment.senderName) }}>{comment.senderName}</span>
+                        <span className="font-extrabold mr-1.5" style={{ color: LIVE_COMMENT_AUTHOR_COLORS[commentIndex % LIVE_COMMENT_AUTHOR_COLORS.length] }}>{comment.senderName}</span>
                         <span className="text-white/95 break-words">{comment.body}</span>
                       </div>
                     </button>
