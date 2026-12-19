@@ -800,10 +800,9 @@ class KamweflexLiveRtcManager(
             }
             if (facingIds.isEmpty()) return@runCatching camMgr.cameraIdList.firstOrNull()
 
-            // Select the first confirmed Bayer rear sensor. Re-ranking Bayer
-            // sensors by field-of-view can still pick a secondary monochrome module
-            // exposed incorrectly by some rugged-device camera HALs.
-            if (!preferFront) {
+            // Prefer a confirmed Bayer sensor for the rear camera so a secondary
+            // monochrome module is not selected when the device exposes multiple lenses.
+            val candidates = if (!preferFront) {
                 val ranked = facingIds.mapNotNull { id ->
                     runCatching {
                         val arrangement = camMgr.getCameraCharacteristics(id)
@@ -819,25 +818,19 @@ class KamweflexLiveRtcManager(
                         id to rank
                     }.getOrNull()
                 }
-                ranked.firstOrNull { it.second == 2 }?.first
-                    ?: ranked.firstOrNull { it.second == 1 }?.first
-                    ?: facingIds.firstOrNull()
-            } else facingIds.firstOrNull()
-        }.getOrNull()
-                }
                 val confirmedColorIds = ranked.filter { it.second == 2 }.map { it.first }
                 if (confirmedColorIds.isNotEmpty()) confirmedColorIds
                 else {
                     val metadataUnknownIds = ranked.filter { it.second == 1 }.map { it.first }
                     if (metadataUnknownIds.isNotEmpty()) {
-                        // Prefer the primary rear sensor when colour metadata is absent;
-                        // do not select a secondary lens just because it has a wider FOV.
                         listOf(metadataUnknownIds.minWithOrNull(compareBy<String> { it.toIntOrNull() ?: Int.MAX_VALUE })!!)
                     } else {
                         listOf(facingIds.minWithOrNull(compareBy<String> { it.toIntOrNull() ?: Int.MAX_VALUE })!!)
                     }
                 }
-            } else facingIds
+            } else {
+                facingIds
+            }
 
             if (candidates.size == 1) return@runCatching candidates.first()
             candidates.maxByOrNull { id ->
