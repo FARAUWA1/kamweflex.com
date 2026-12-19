@@ -124,7 +124,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -382,6 +384,9 @@ fun LiveTvScreen(
             val room = pagerRooms[pageIdx]
             val commentsListState = rememberLazyListState()
             val liveBottomScrollState = rememberScrollState()
+            var commentInputFocused by remember(room.id) { mutableStateOf(false) }
+            val liveScreenConfig = LocalConfiguration.current
+            val compactLiveLayout = liveScreenConfig.screenHeightDp < 700 || liveScreenConfig.screenWidthDp < 360
             LaunchedEffect(comments.size, room.id) {
                 if (room.id == activeRoom.id && comments.isNotEmpty()) {
                     runCatching { commentsListState.animateScrollToItem(comments.lastIndex) }
@@ -1689,7 +1694,7 @@ fun LiveTvScreen(
                                 verticalArrangement = Arrangement.spacedBy(5.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 68.dp, max = 152.dp)
+                                    .heightIn(min = 48.dp, max = if (commentInputFocused) 88.dp else if (compactLiveLayout) 112.dp else 152.dp)
                             ) {
                                 if (comments.isEmpty()) {
                                     item {
@@ -1704,7 +1709,7 @@ fun LiveTvScreen(
                                         )
                                     }
                                 } else {
-                                    items(comments, key = { it.id }) { msg ->
+                                    items(if (commentInputFocused) comments.takeLast(5) else comments, key = { it.id }) { msg ->
                                         val isGift = msg.type == "gift"
                                         val isSystem = msg.type == "system"
                                         Row(
@@ -1748,8 +1753,8 @@ fun LiveTvScreen(
                         // Right TikTok Compact Vertical Action Rail (Sized cleanly so nothing overlaps Top HUD)
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(7.dp),
-                            modifier = Modifier.width(50.dp)
+                            verticalArrangement = Arrangement.spacedBy(if (compactLiveLayout) 4.dp else 7.dp),
+                            modifier = Modifier.width(if (compactLiveLayout) 42.dp else 50.dp)
                         ) {
                             LiveRailActionButton(
                                 icon = Icons.Default.Favorite,
@@ -1872,7 +1877,7 @@ fun LiveTvScreen(
                                 focusedBorderColor = Color.Transparent,
                                 unfocusedBorderColor = Color.Transparent
                             ),
-                            modifier = Modifier.weight(1f).widthIn(min = 112.dp).heightIn(min = 52.dp)
+                            modifier = Modifier.weight(1f).widthIn(min = 84.dp).heightIn(min = if (compactLiveLayout) 44.dp else 52.dp).onFocusChanged { commentInputFocused = it.isFocused }
                         )
                         if (!isHost && myGuest == null) {
                             IconButton(
