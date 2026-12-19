@@ -3486,7 +3486,7 @@ export const LiveBroadcastView: React.FC = () => {
                       />
                       <div className="min-w-0 flex-1">
                         <span className="font-extrabold mr-1.5" style={{ color: LIVE_COMMENT_AUTHOR_COLORS[commentIndex % LIVE_COMMENT_AUTHOR_COLORS.length] }}>{comment.senderName}</span>
-                        <span className="text-white/95 break-words">{comment.body}</span>
+                        <span className="break-words" style={{ color: LIVE_COMMENT_AUTHOR_COLORS[commentIndex % LIVE_COMMENT_AUTHOR_COLORS.length] }}>{comment.body}</span>
                       </div>
                     </button>
                   )
