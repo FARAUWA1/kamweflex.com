@@ -1691,9 +1691,9 @@ fun LiveTvScreen(
                                                 .clip(RoundedCornerShape(10.dp))
                                                 .background(
                                                     when {
-                                                        isGift -> palette.secondaryAccent.copy(alpha = 0.25f)
-                                                        isSystem -> palette.primaryAccent.copy(alpha = 0.22f)
-                                                        else -> Color(0xCC000000)
+                                                        isGift -> palette.secondaryAccent.copy(alpha = 0.16f)
+                                                        isSystem -> palette.primaryAccent.copy(alpha = 0.14f)
+                                                        else -> Color(0x55000000)
                                                     }
                                                 )
                                                 .clickable {
