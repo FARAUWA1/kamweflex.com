@@ -469,7 +469,17 @@ private fun selectWidestCameraXId(context: Context, preferFront: Boolean): Strin
             }
             val confirmedColour = ranked.firstOrNull { it.second == 2 }?.first
             val metadataUnknown = ranked.firstOrNull { it.second == 1 }?.first
-            return@runCatching confirmedColour ?: metadataUnknown ?: ranked.firstOrNull()?.first ?: ids.firstOrNull()
+            // If the HAL labels every rear sensor MONO, use the largest pixel array.
+            // This avoids accidentally preferring a lower-resolution IR/night-vision
+            // auxiliary camera over the primary rear imaging sensor on rugged phones.
+            val highestResolutionRear = ids.maxByOrNull { id ->
+                runCatching {
+                    val size = camMgr.getCameraCharacteristics(id)
+                        .get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
+                    if (size == null) 0L else size.width.toLong() * size.height.toLong()
+                }.getOrDefault(0L)
+            }
+            return@runCatching confirmedColour ?: metadataUnknown ?: highestResolutionRear ?: ids.firstOrNull()
         }
         if (ids.size <= 1) return@runCatching ids.firstOrNull()
         var bestId = ids.first()
