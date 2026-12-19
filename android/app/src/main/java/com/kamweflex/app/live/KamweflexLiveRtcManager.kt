@@ -800,21 +800,36 @@ class KamweflexLiveRtcManager(
             }
             if (facingIds.isEmpty()) return@runCatching camMgr.cameraIdList.firstOrNull()
 
-            // Never select a known monochrome rear sensor when a color sensor is available.
-            // Some rugged phones expose extra monochrome/depth rear modules; choosing the
-            // widest field of view across every rear ID can accidentally publish grayscale.
+            // Prefer a sensor that explicitly advertises a Bayer colour filter.
+            // Rugged phones often expose auxiliary monochrome/depth modules whose
+            // metadata is incomplete; unknown must not outrank a confirmed colour sensor.
             val candidates = if (!preferFront) {
-                val colorIds = facingIds.filter { id ->
+                val ranked = facingIds.mapNotNull { id ->
                     runCatching {
-                        camMgr.getCameraCharacteristics(id)
-                            .get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT) !=
-                            CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_MONO
-                    }.getOrDefault(true)
+                        val arrangement = camMgr.getCameraCharacteristics(id)
+                            .get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT)
+                        val rank = when (arrangement) {
+                            CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_RGGB,
+                            CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_GRBG,
+                            CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_GBRG,
+                            CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_BGGR -> 2
+                            CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_MONO -> 0
+                            else -> 1
+                        }
+                        id to rank
+                    }.getOrNull()
                 }
-                // If the vendor reports every rear module as monochrome/unknown, use the
-                // primary (lowest numeric ID) rear camera instead of a secondary auxiliary lens.
-                colorIds.ifEmpty {
-                    facingIds.sortedWith(compareBy<String> { it.toIntOrNull() ?: Int.MAX_VALUE }).take(1)
+                val confirmedColorIds = ranked.filter { it.second == 2 }.map { it.first }
+                if (confirmedColorIds.isNotEmpty()) confirmedColorIds
+                else {
+                    val metadataUnknownIds = ranked.filter { it.second == 1 }.map { it.first }
+                    if (metadataUnknownIds.isNotEmpty()) {
+                        // Prefer the primary rear sensor when colour metadata is absent;
+                        // do not select a secondary lens just because it has a wider FOV.
+                        listOf(metadataUnknownIds.minWithOrNull(compareBy<String> { it.toIntOrNull() ?: Int.MAX_VALUE })!!)
+                    } else {
+                        listOf(facingIds.minWithOrNull(compareBy<String> { it.toIntOrNull() ?: Int.MAX_VALUE })!!)
+                    }
                 }
             } else facingIds
 
