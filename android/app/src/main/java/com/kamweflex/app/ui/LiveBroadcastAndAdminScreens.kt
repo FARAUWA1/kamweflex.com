@@ -194,6 +194,17 @@ private data class GiftRecipientOption(
     val roleLabel: String
 )
 
+private val LIVE_COMMENT_AUTHOR_COLORS = listOf(
+    Color(0xFF7DD3FC), Color(0xFFF9A8D4), Color(0xFFA7F3D0),
+    Color(0xFFFDE68A), Color(0xFFC4B5FD), Color(0xFFFCA5A5),
+    Color(0xFF67E8F9), Color(0xFFBEF264)
+)
+
+private fun liveCommentAuthorColor(userId: String): Color {
+    val index = Math.floorMod(userId.ifBlank { "kamweflex-viewer" }.hashCode(), LIVE_COMMENT_AUTHOR_COLORS.size)
+    return LIVE_COMMENT_AUTHOR_COLORS[index]
+}
+
 @Composable
 fun LiveTvScreen(
     vm: KamweflexViewModel,
@@ -1757,7 +1768,7 @@ fun LiveTvScreen(
                                                 color = when {
                                                     isGift -> palette.secondaryAccent
                                                     isSystem -> palette.primaryAccent
-                                                    else -> Color.White
+                                                    else -> liveCommentAuthorColor(msg.userId)
                                                 },
                                                 fontWeight = if (isGift || isSystem) FontWeight.Bold else FontWeight.Normal,
                                                 fontSize = 11.sp
