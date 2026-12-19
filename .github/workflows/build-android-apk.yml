@@ -74,6 +74,21 @@ jobs:
         run: |
           gradle :app:testDebugUnitTest -PKAMWEFLEX_API_BASE_URL=https://kamweflex-backend.kamweflex.workers.dev -PKAMWEFLEX_MEDIA_BASE_URL=https://kamweflex-bf4ae.web.app --no-daemon
 
+      - name: Build installable debug APK for pull request verification
+        if: github.event_name == 'pull_request'
+        working-directory: android
+        run: |
+          gradle :app:assembleDebug -PKAMWEFLEX_API_BASE_URL=https://kamweflex-backend.kamweflex.workers.dev -PKAMWEFLEX_MEDIA_BASE_URL=https://kamweflex-bf4ae.web.app --no-daemon
+
+      - name: Upload pull request APK artifact
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: kamweflex-live-room-test-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Build signed release APK (main branch release only)
         if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
         working-directory: android
