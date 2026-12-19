@@ -450,8 +450,14 @@ private fun selectWidestCameraXId(context: Context, preferFront: Boolean): Strin
             }.getOrDefault(false)
         }
         if (!preferFront) {
-            // Use the primary rear colour sensor. Selecting the largest pixel array can
-            // choose a dedicated monochrome/depth module on multi-camera rugged phones.
+            // Select the highest-resolution confirmed Bayer/RGB rear sensor. This
+            // favours the primary normal-light camera over auxiliary IR/mono modules.
+            fun pixelCount(id: String): Long = runCatching {
+                val size = camMgr.getCameraCharacteristics(id)
+                    .get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
+                if (size == null) 0L else size.width.toLong() * size.height.toLong()
+            }.getOrDefault(0L)
+
             val ranked = ids.mapNotNull { id ->
                 runCatching {
                     val arrangement = camMgr.getCameraCharacteristics(id)
@@ -464,22 +470,16 @@ private fun selectWidestCameraXId(context: Context, preferFront: Boolean): Strin
                         CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_MONO -> 0
                         else -> 1
                     }
-                    id to rank
+                    Triple(id, rank, pixelCount(id))
                 }.getOrNull()
             }
-            val confirmedColour = ranked.firstOrNull { it.second == 2 }?.first
-            val metadataUnknown = ranked.firstOrNull { it.second == 1 }?.first
-            // If the HAL labels every rear sensor MONO, use the largest pixel array.
-            // This avoids accidentally preferring a lower-resolution IR/night-vision
-            // auxiliary camera over the primary rear imaging sensor on rugged phones.
-            val highestResolutionRear = ids.maxByOrNull { id ->
-                runCatching {
-                    val size = camMgr.getCameraCharacteristics(id)
-                        .get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
-                    if (size == null) 0L else size.width.toLong() * size.height.toLong()
-                }.getOrDefault(0L)
-            }
-            return@runCatching confirmedColour ?: metadataUnknown ?: highestResolutionRear ?: ids.firstOrNull()
+            val confirmedRgb = ranked.filter { it.second == 2 }
+                .maxWithOrNull(compareBy<Triple<String, Int, Long>> { it.third }
+                    .thenByDescending { it.first.toIntOrNull() ?: Int.MAX_VALUE })?.first
+            val metadataUnknown = ranked.filter { it.second == 1 }
+                .maxByOrNull { it.third }?.first
+            val largestRear = ranked.maxByOrNull { it.third }?.first
+            return@runCatching confirmedRgb ?: metadataUnknown ?: largestRear ?: ids.firstOrNull()
         }
         if (ids.size <= 1) return@runCatching ids.firstOrNull()
         var bestId = ids.first()
