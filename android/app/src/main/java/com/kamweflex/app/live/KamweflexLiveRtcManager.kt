@@ -825,7 +825,12 @@ class KamweflexLiveRtcManager(
                 val confirmedRgb = ranked.filter { it.second == 2 }.maxByOrNull { it.third }?.first
                 val metadataUnknown = ranked.filter { it.second == 1 }.maxByOrNull { it.third }?.first
                 val largestRear = ranked.maxByOrNull { it.third }?.first
-                return@runCatching confirmedRgb ?: metadataUnknown ?: largestRear ?: facingIds.firstOrNull()
+                // Do not force an explicitly monochrome sensor when no Bayer or
+                // metadata-unknown rear sensor is exposed. A null deviceId lets
+                // LiveKit/WebRTC use the platform's logical default rear camera.
+                return@runCatching confirmedRgb ?: metadataUnknown ?: facingIds.firstOrNull { id ->
+                    ranked.none { it.first == id && it.second == 0 }
+                }
             }
 
             if (facingIds.size == 1) return@runCatching facingIds.first()
