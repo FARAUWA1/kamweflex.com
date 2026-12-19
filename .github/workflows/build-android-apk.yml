@@ -62,6 +62,9 @@ jobs:
       - name: Verify locked native Android app view & GitHub connection integrity
         run: node scripts/verify-native-app-view-lock.mjs
 
+      - name: Verify locked live camera selection integrity
+        run: node scripts/verify-live-camera-selection-lock.mjs
+
       - name: Cache fallback Android release keystore
         uses: actions/cache@v4
         with:
