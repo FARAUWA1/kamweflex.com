@@ -1455,11 +1455,11 @@ export const LiveBroadcastView: React.FC = () => {
         ? 'grid-cols-1 grid-rows-2'
         : totalBoxes <= 4
         ? 'grid-cols-2 grid-rows-2'
-        : 'grid-cols-2 auto-rows-[minmax(145px,1fr)] overflow-y-auto';
+        : 'grid-cols-2 auto-rows-[minmax(clamp(105px,17dvh,170px),1fr)] overflow-y-auto';
 
     return (
       <div
-        className={`absolute inset-0 bg-[#0A0A0A] pt-24 pb-44 px-2 grid ${gridClass} gap-2`}
+        className={`absolute inset-0 bg-[#0A0A0A] pt-[clamp(5.5rem,14dvh,7.5rem)] pb-[clamp(10.5rem,26dvh,14rem)] px-1.5 sm:px-2 grid ${gridClass} gap-1.5 sm:gap-2`}
       >
         {/* Host Box */}
         <div className="relative rounded-2xl overflow-hidden bg-zinc-950 border border-[#1DB954]/55 shadow-lg">
@@ -3248,8 +3248,8 @@ export const LiveBroadcastView: React.FC = () => {
           </div>
 
           {/* Host Vertical Control Rail */}
-          <div className="relative z-20 flex-1 flex items-end justify-end px-3 pb-2 pointer-events-none">
-            <div className="flex flex-col items-center gap-2 pointer-events-auto">
+          <div className="relative z-20 flex-1 min-h-0 flex items-end justify-end px-2 sm:px-3 pb-1 sm:pb-2 pointer-events-none">
+            <div className="flex flex-col items-center gap-1 sm:gap-2 pointer-events-auto max-h-full overflow-y-auto overscroll-contain no-scrollbar py-1">
               <button
                 type="button"
                 onClick={() => setShowStageBoardSheet(true)}
@@ -3426,7 +3426,7 @@ export const LiveBroadcastView: React.FC = () => {
                 value={commentInput}
                 onChange={(e) => setCommentInput(e.target.value)}
                 placeholder="Chat with your viewers..."
-                className="flex-1 min-h-[44px] px-3.5 py-2 rounded-full bg-white/15 backdrop-blur-md border border-white/20 text-xs sm:text-sm text-white placeholder:text-zinc-300 focus:outline-none focus:border-[#1DB954]"
+                className="flex-1 min-w-0 min-h-[40px] sm:min-h-[44px] px-3 sm:px-3.5 py-2 rounded-full bg-white/15 backdrop-blur-md border border-white/20 text-xs sm:text-sm text-white placeholder:text-zinc-300 focus:outline-none focus:border-[#1DB954]"
               />
               <button
                 type="submit"
@@ -3984,7 +3984,7 @@ export const LiveBroadcastView: React.FC = () => {
                 <div
                   onPointerDown={isActiveSlide ? handleStagePointerDown : undefined}
                   onClick={isActiveSlide ? handleStageTap : undefined}
-                  className="relative w-full h-full sm:h-[94dvh] sm:w-auto sm:aspect-[9/16] sm:max-w-[460px] sm:rounded-3xl overflow-hidden bg-[#121212] sm:border sm:border-[#282828] shadow-2xl flex flex-col justify-between"
+                  className="relative w-full h-full min-h-0 sm:h-[94dvh] sm:w-auto sm:aspect-[9/16] sm:max-w-[460px] sm:rounded-3xl overflow-hidden bg-[#121212] sm:border sm:border-[#282828] shadow-2xl flex flex-col justify-between [padding-bottom:env(safe-area-inset-bottom)]"
                 >
                   {/* Video / Signed-Out Poster / Multi-Guest Stage Boxes */}
                   {!firebaseUser ? (
@@ -4117,7 +4117,7 @@ export const LiveBroadcastView: React.FC = () => {
                   )}
 
                   {/* Top Broadcaster Identity Pill (positioned neatly below global feed bar) */}
-                  <div className="relative z-20 pt-28 sm:pt-18 px-3.5 flex items-center justify-between gap-2">
+                  <div className="relative z-20 shrink-0 pt-[max(5.5rem,env(safe-area-inset-top))] sm:pt-20 px-2.5 sm:px-3.5 flex items-center justify-between gap-1.5 sm:gap-2">
                     <div className="flex items-center gap-2 min-w-0 bg-black/50 backdrop-blur-md border border-white/15 rounded-full p-1 pr-2.5 max-w-[75%]">
                       <button
                         type="button"
@@ -4270,39 +4270,39 @@ export const LiveBroadcastView: React.FC = () => {
                             type="button"
                             onClick={() => void flipLiveBroadcastCamera()}
                             aria-label="Flip Stage Camera"
-                            className="w-11 h-11 rounded-full bg-black/65 border border-white/20 text-white flex items-center justify-center cursor-pointer"
+                            className="w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-black/65 border border-white/20 text-white flex items-center justify-center cursor-pointer"
                           >
-                            <SwitchCamera className="w-5 h-5" />
+                            <SwitchCamera className="w-4 h-4 sm:w-5 sm:h-5" />
                           </button>
                           <button
                             type="button"
                             onClick={toggleBroadcastMic}
                             aria-label={broadcastMicMuted ? 'Unmute Stage Mic' : 'Mute Stage Mic'}
-                            className={`w-11 h-11 rounded-full border flex items-center justify-center cursor-pointer ${
+                            className={`w-9 h-9 sm:w-11 sm:h-11 rounded-full border flex items-center justify-center cursor-pointer ${
                               broadcastMicMuted
                                 ? 'bg-rose-600 border-rose-400 text-white'
                                 : 'bg-black/65 border-white/20 text-emerald-400'
                             }`}
                           >
-                            {broadcastMicMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+                            {broadcastMicMuted ? <MicOff className="w-4 h-4 sm:w-5 sm:h-5" /> : <Mic className="w-4 h-4 sm:w-5 sm:h-5" />}
                           </button>
                           <button
                             type="button"
                             onClick={toggleBroadcastCamera}
                             aria-label={broadcastCameraOff ? 'Enable Stage Cam' : 'Disable Stage Cam'}
-                            className={`w-11 h-11 rounded-full border flex items-center justify-center cursor-pointer ${
+                            className={`w-9 h-9 sm:w-11 sm:h-11 rounded-full border flex items-center justify-center cursor-pointer ${
                               broadcastCameraOff
                                 ? 'bg-amber-500 border-amber-300 text-black'
                                 : 'bg-black/65 border-white/20 text-cyan-300'
                             }`}
                           >
-                            {broadcastCameraOff ? <VideoOff className="w-5 h-5" /> : <Video className="w-5 h-5" />}
+                            {broadcastCameraOff ? <VideoOff className="w-4 h-4 sm:w-5 sm:h-5" /> : <Video className="w-4 h-4 sm:w-5 sm:h-5" />}
                           </button>
                           <button
                             type="button"
                             onClick={() => setShowCameraToolsSheet(true)}
                             aria-label="Camera Zoom & Stage Filters"
-                            className="w-11 h-11 rounded-full bg-black/65 border border-white/20 text-white flex items-center justify-center cursor-pointer"
+                            className="w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-black/65 border border-white/20 text-white flex items-center justify-center cursor-pointer"
                           >
                             <Sliders className="w-4 h-4" />
                           </button>
@@ -4314,7 +4314,7 @@ export const LiveBroadcastView: React.FC = () => {
                         onClick={() => setShowStageBoardSheet(true)}
                         aria-label="Co-Host Stage Boxes"
                         title="Co-Host Stage & Request Seat"
-                        className={`relative w-11 h-11 rounded-full border flex items-center justify-center cursor-pointer ${
+                        className={`relative w-9 h-9 sm:w-11 sm:h-11 rounded-full border flex items-center justify-center cursor-pointer ${
                           currentUserOnStage
                             ? 'bg-[#1DB954] border-[#1DB954] text-black'
                             : 'bg-black/60 hover:bg-black/80 border-white/20 text-white'
@@ -4332,7 +4332,7 @@ export const LiveBroadcastView: React.FC = () => {
                         type="button"
                         onClick={() => setShowMusicDeckSheet(true)}
                         aria-label="Music Deck & Song Requests"
-                        className="w-11 h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-cyan-300 flex items-center justify-center cursor-pointer"
+                        className="w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-cyan-300 flex items-center justify-center cursor-pointer"
                       >
                         <Disc3 className="w-4 h-4" />
                       </button>
@@ -4342,7 +4342,7 @@ export const LiveBroadcastView: React.FC = () => {
                           type="button"
                           onClick={() => setShowChallengeSheet(true)}
                           aria-label="Live Music Challenges"
-                          className="w-11 h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-[#FFD000] flex items-center justify-center cursor-pointer"
+                          className="w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-[#FFD000] flex items-center justify-center cursor-pointer"
                         >
                           <Swords className="w-4 h-4" />
                         </button>
@@ -4363,7 +4363,7 @@ export const LiveBroadcastView: React.FC = () => {
                             ? 'Wide Portrait (Full Head & Shoulders)'
                             : 'Zoom Fill'
                         }
-                        className={`w-11 h-11 rounded-full border flex items-center justify-center cursor-pointer ${
+                        className={`w-9 h-9 sm:w-11 sm:h-11 rounded-full border flex items-center justify-center cursor-pointer ${
                           wideFramingMode === 'wide'
                             ? 'bg-black/60 border-[#1DB954]/60 text-[#1DB954]'
                             : 'bg-black/60 border-white/20 text-white'
@@ -4385,12 +4385,12 @@ export const LiveBroadcastView: React.FC = () => {
                         }}
                         aria-label={viewerAudioMuted ? 'Unmute Audio' : 'Mute Audio'}
                         title={viewerAudioMuted ? 'Unmute Audio' : 'Mute Audio'}
-                        className="kfx-live-control w-11 h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center cursor-pointer"
+                        className="kfx-live-control w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center cursor-pointer"
                       >
                         {viewerAudioMuted ? (
-                          <VolumeX className="w-5 h-5 text-rose-400" />
+                          <VolumeX className="w-4 h-4 sm:w-5 sm:h-5 text-rose-400" />
                         ) : (
-                          <Volume2 className="w-5 h-5 text-emerald-400" />
+                          <Volume2 className="w-4 h-4 sm:w-5 sm:h-5 text-emerald-400" />
                         )}
                       </button>
 
@@ -4405,9 +4405,9 @@ export const LiveBroadcastView: React.FC = () => {
                             sendBroadcastReaction('❤️');
                           }}
                           aria-label="Send Heart Tap"
-                          className="w-11 h-11 rounded-full bg-rose-600/85 hover:bg-rose-500 active:scale-90 transition-transform border border-rose-300/40 text-white flex items-center justify-center cursor-pointer shadow-lg"
+                          className="w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-rose-600/85 hover:bg-rose-500 active:scale-90 transition-transform border border-rose-300/40 text-white flex items-center justify-center cursor-pointer shadow-lg"
                         >
-                          <Heart className="w-5 h-5 fill-current" />
+                          <Heart className="w-4 h-4 sm:w-5 sm:h-5 fill-current" />
                         </button>
                         <span className="text-[10px] font-mono-num font-extrabold text-white drop-shadow">
                           {(stream.totalLikes || 0).toLocaleString()}
@@ -4424,9 +4424,9 @@ export const LiveBroadcastView: React.FC = () => {
                             })
                           }
                           aria-label="Send Virtual Gift"
-                          className="kfx-warm-btn w-11 h-11 rounded-full bg-gradient-to-br from-[#FFD000] to-[#FFA42B] text-[#050505] border border-[#FFD000]/60 flex items-center justify-center shadow-lg cursor-pointer"
+                          className="kfx-warm-btn w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-gradient-to-br from-[#FFD000] to-[#FFA42B] text-[#050505] border border-[#FFD000]/60 flex items-center justify-center shadow-lg cursor-pointer"
                         >
-                          <Gift className="w-5 h-5" />
+                          <Gift className="w-4 h-4 sm:w-5 sm:h-5" />
                         </button>
                       )}
 
@@ -4434,7 +4434,7 @@ export const LiveBroadcastView: React.FC = () => {
                         type="button"
                         onClick={() => void handleShareBroadcast(stream)}
                         aria-label="Share Broadcast"
-                        className="kfx-live-control w-11 h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center cursor-pointer"
+                        className="kfx-live-control w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center cursor-pointer"
                       >
                         <Share2 className="w-4 h-4" />
                       </button>
@@ -4443,15 +4443,15 @@ export const LiveBroadcastView: React.FC = () => {
                         type="button"
                         onClick={() => setMoreActionsBroadcast(stream)}
                         aria-label="Report or Block Broadcaster"
-                        className="w-11 h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-zinc-200 flex items-center justify-center cursor-pointer"
+                        className="w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-zinc-200 flex items-center justify-center cursor-pointer"
                       >
-                        <MoreHorizontal className="w-5 h-5" />
+                        <MoreHorizontal className="w-4 h-4 sm:w-5 sm:h-5" />
                       </button>
                     </div>
                   </div>
 
                   {/* Bottom Scrim: Caption, Pinned Comment, Scrolling Live Chat, Reactions & Input */}
-                  <div className="relative z-20 bg-gradient-to-t from-black/95 via-black/70 to-transparent px-3.5 pt-5 pb-4 space-y-2">
+                  <div className="relative z-20 shrink-0 bg-gradient-to-t from-black/95 via-black/70 to-transparent px-2.5 sm:px-3.5 pt-2.5 sm:pt-5 pb-[max(.65rem,env(safe-area-inset-bottom))] sm:pb-4 space-y-1.5 sm:space-y-2">
                     <div className="text-xs font-extrabold text-white truncate pr-14">
                       {stream.title}
                     </div>
@@ -4485,7 +4485,7 @@ export const LiveBroadcastView: React.FC = () => {
                       <div
                         ref={commentsFeedRef}
                         data-live-interactive="true"
-                        className="max-h-36 overflow-y-auto space-y-1.5 pr-1"
+                        className="max-h-[clamp(2.75rem,15dvh,7.5rem)] overflow-y-auto overscroll-contain space-y-1 pr-1"
                       >
                         {broadcastComments.length === 0 ? (
                           <div className="text-[11px] text-zinc-300/80 py-1">
@@ -4568,7 +4568,7 @@ export const LiveBroadcastView: React.FC = () => {
                       <form
                         onSubmit={handleSendCommentSubmit}
                         data-live-interactive="true"
-                        className="flex items-center gap-2"
+                        className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0"
                       >
                         <input
                           type="text"

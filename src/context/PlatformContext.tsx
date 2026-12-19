@@ -14202,6 +14202,41 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [firebaseUser, currentProfile, isAdmin]
   );
 
+  // Apply host-issued stage media controls on the guest's own device.
+  // The host updates the guest document; this listener applies the requested state
+  // to the guest's local tracks and LiveKit publications without trying to mutate
+  // another participant's media track remotely.
+  useEffect(() => {
+    if (!currentUserOnStage || !currentProfile?.uid) return;
+    const selfGuest = liveStageGuests.find((guest) => guest.uid === currentProfile.uid);
+    const stream = localBroadcastStreamRef.current;
+    if (!selfGuest || !stream) return;
+
+    const cameraEnabled = selfGuest.cameraEnabled !== false;
+    const microphoneEnabled = selfGuest.micMuted !== true;
+    stream.getVideoTracks().forEach((track) => {
+      track.enabled = cameraEnabled;
+    });
+    stream.getAudioTracks().forEach((track) => {
+      track.enabled = microphoneEnabled;
+    });
+
+    const room = liveKitBroadcastRoomRef.current;
+    if (room) {
+      room.localParticipant.trackPublications.forEach((publication) => {
+        if (publication.track?.kind === 'video') {
+          if (cameraEnabled) void publication.unmute().catch(() => {});
+          else void publication.mute().catch(() => {});
+        } else if (publication.track?.kind === 'audio') {
+          if (microphoneEnabled) void publication.unmute().catch(() => {});
+          else void publication.mute().catch(() => {});
+        }
+      });
+    }
+    setBroadcastCameraOff(!cameraEnabled);
+    setBroadcastMicMuted(!microphoneEnabled);
+  }, [currentUserOnStage, currentProfile?.uid, liveStageGuests]);
+
   const removeStageGuest = useCallback(
     async (targetUid: string): Promise<boolean> => {
       if (!firebaseUser || !currentProfile) return false;
