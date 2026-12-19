@@ -3177,6 +3177,7 @@ class KamweflexRepository(
             db.collection("liveBroadcasts").document(broadcast.id).update(
                 mapOf(
                     "status" to "live",
+                    "startedAtMs" to nowMs,
                     "endedAtMs" to FieldValue.delete(),
                     "endedAt" to FieldValue.delete(),
                     "endedReason" to FieldValue.delete(),
@@ -3188,6 +3189,7 @@ class KamweflexRepository(
             ).await()
             val resumed = broadcast.copy(
                 status = "live",
+                startedAtMs = nowMs,
                 endedAtMs = 0L,
                 endedReason = "",
                 durationSec = 0L,
@@ -3967,42 +3969,19 @@ class KamweflexRepository(
                 val sponsorRef = db.collection("users").document(sponsorUid)
 
                 val ranked = contestantIds.mapIndexed { index, uid ->
-                    Triple(uid, contestantNames.getOrNull(index).orEmpty().ifBlank { "Contestant" }, voteMap[uid] ?: 0)
-                }.sortedByDescending { it.third }
-                val highestVotes = ranked.firstOrNull()?.third ?: 0
-                val payoutShares = linkedMapOf<String, Pair<String, Double>>()
-
-                if (highestVotes > 0 && prize > 0.0) {
-                    val tiedFirst = ranked.takeWhile { it.third == highestVotes }
-                    if (tiedFirst.size > 1) {
-                        val each = prize / tiedFirst.size
-                        var allocated = 0.0
-                        tiedFirst.forEachIndexed { index, contestant ->
-                            val amount = if (index == tiedFirst.lastIndex) prize - allocated else each
-                            payoutShares[contestant.first] = contestant.second to amount
-                            allocated += amount
-                        }
-                    } else {
-                        val first = ranked.first()
-                        val secondVotes = ranked.getOrNull(1)?.third ?: 0
-                        val totalTopVotes = first.third + secondVotes
-                        val firstShare = if (totalTopVotes > 0) prize * first.third / totalTopVotes else prize
-                        payoutShares[first.first] = first.second to firstShare
-                        if (secondVotes > 0) {
-                            val tiedSecond = ranked.drop(1).takeWhile { it.third == secondVotes }
-                            val secondTotal = prize - firstShare
-                            var allocated = 0.0
-                            tiedSecond.forEachIndexed { index, contestant ->
-                                val amount = if (index == tiedSecond.lastIndex) secondTotal - allocated
-                                    else secondTotal / tiedSecond.size
-                                payoutShares[contestant.first] = contestant.second to amount
-                                allocated += amount
-                            }
-                        } else {
-                            payoutShares[first.first] = first.second to prize
-                        }
-                    }
+                    LiveBattleContestantVotes(
+                        uid = uid,
+                        name = contestantNames.getOrNull(index).orEmpty().ifBlank { "Contestant" },
+                        raisedHands = voteMap[uid] ?: 0
+                    )
                 }
+                // The battle rule is a two-person podium: only the two highest hand
+                // counts receive a share. Ties are resolved by the original contestant
+                // order so a third tied contestant cannot dilute either payout.
+                val payoutShares = calculateLiveBattlePrizeShares(ranked, prize)
+                    .associateTo(linkedMapOf()) { share ->
+                        share.contestantUid to (share.contestantName to share.amountCoins)
+                    }
 
                 val rawPayoutTotal = payoutShares.values.sumOf { it.second }
                 if (rawPayoutTotal > prize && rawPayoutTotal > 0.0) {

@@ -732,6 +732,15 @@ class KamweflexLiveRtcManager(
         }
     }
 
+    private fun camera2IdFromEnumeratorName(name: String): String? {
+        // Camera2Enumerator commonly returns a bare ID; Camera1Enumerator may
+        // include descriptive text after the ID. Accept both naming formats.
+        return Regex("(?:Camera\\s+)?(\\d+)", RegexOption.IGNORE_CASE)
+            .find(name.trim())
+            ?.groupValues
+            ?.getOrNull(1)
+    }
+
     private fun selectWidestCamera2DeviceId(preferFront: Boolean): String? {
         return runCatching {
             val camMgr = appContext.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
@@ -741,37 +750,43 @@ class KamweflexLiveRtcManager(
             } else {
                 CameraCharacteristics.LENS_FACING_BACK
             }
-            val ids = camMgr.cameraIdList.filter { id ->
+            val facingIds = camMgr.cameraIdList.filter { id ->
                 runCatching {
                     camMgr.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == desiredFacing
                 }.getOrDefault(false)
             }
-            if (ids.isEmpty()) return@runCatching camMgr.cameraIdList.firstOrNull()
-            if (ids.size == 1) return@runCatching ids.first()
+            if (facingIds.isEmpty()) return@runCatching camMgr.cameraIdList.firstOrNull()
 
-            var bestId = ids.first()
-            var bestEffectiveFov = -1.0
-            for (id in ids) {
-                val chars = camMgr.getCameraCharacteristics(id)
-                val sensorSize = chars.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
-                val focalLengths = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
-                val focal = focalLengths?.minOrNull()?.takeIf { it > 0f }
-                if (sensorSize != null && focal != null) {
-                    val diagMm = hypot(sensorSize.width.toDouble(), sensorSize.height.toDouble())
-                    val rawFov = 2.0 * atan2(diagMm, 2.0 * focal.toDouble())
-                    val minZoomRatio = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)?.lower?.toDouble()?.coerceIn(0.4, 1.0) ?: 1.0
-                    } else {
-                        1.0
-                    }
-                    val effectiveFov = rawFov / minZoomRatio
-                    if (effectiveFov > bestEffectiveFov) {
-                        bestEffectiveFov = effectiveFov
-                        bestId = id
-                    }
+            // Prefer color-capable rear cameras. Unknown color-filter metadata remains eligible;
+            // if every rear sensor is reported monochrome, retain the device's available fallback.
+            val candidates = if (!preferFront) {
+                val colorIds = facingIds.filter { id ->
+                    runCatching {
+                        camMgr.getCameraCharacteristics(id)
+                            .get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT) !=
+                            CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_MONO
+                    }.getOrDefault(true)
                 }
-            }
-            bestId
+                colorIds.ifEmpty { facingIds }
+            } else facingIds
+
+            if (candidates.size == 1) return@runCatching candidates.first()
+            candidates.maxByOrNull { id ->
+                runCatching {
+                    val chars = camMgr.getCameraCharacteristics(id)
+                    val sensor = chars.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+                    val focal = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+                        ?.minOrNull()?.takeIf { it > 0f }
+                    if (sensor == null || focal == null) return@runCatching -1.0
+                    val diagonal = hypot(sensor.width.toDouble(), sensor.height.toDouble())
+                    val rawFov = 2.0 * atan2(diagonal, 2.0 * focal.toDouble())
+                    val minZoom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
+                            ?.lower?.toDouble()?.coerceIn(0.4, 1.0) ?: 1.0
+                    } else 1.0
+                    rawFov / minZoom
+                }.getOrDefault(-1.0)
+            } ?: candidates.first()
         }.getOrNull()
     }
 
@@ -783,39 +798,33 @@ class KamweflexLiveRtcManager(
             if (preferFront) enumerator.isFrontFacing(name) else enumerator.isBackFacing(name)
         }
         if (candidates.isEmpty()) return enumerator.deviceNames.firstOrNull()
+
         val preferredCam2Id = selectWidestCamera2DeviceId(preferFront)
-        if (preferredCam2Id != null && candidates.contains(preferredCam2Id)) {
-            return preferredCam2Id
+        val preferredName = preferredCam2Id?.let { cameraId ->
+            candidates.firstOrNull { camera2IdFromEnumeratorName(it) == cameraId }
         }
+        if (preferredName != null) return preferredName
         if (candidates.size == 1) return candidates.first()
 
-        return runCatching {
-            val camMgr = appContext.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
-                ?: return@runCatching candidates.first()
-            var bestName = candidates.first()
-            var bestFovRad = -1.0
-            for (name in candidates) {
-                val chars = camMgr.getCameraCharacteristics(name)
-                val sensorSize = chars.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
-                val focalLengths = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
-                val focal = focalLengths?.minOrNull()?.takeIf { it > 0f }
-                if (sensorSize != null && focal != null) {
-                    val diagOrWidth = hypot(sensorSize.width.toDouble(), sensorSize.height.toDouble())
-                    val rawFov = 2.0 * atan2(diagOrWidth, 2.0 * focal.toDouble())
-                    val minZoomRatio = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)?.lower?.toDouble()?.coerceIn(0.4, 1.0) ?: 1.0
-                    } else {
-                        1.0
-                    }
-                    val fov = rawFov / minZoomRatio
-                    if (fov > bestFovRad) {
-                        bestFovRad = fov
-                        bestName = name
-                    }
-                }
-            }
-            bestName
-        }.getOrElse { candidates.first() }
+        val camMgr = appContext.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+            ?: return candidates.first()
+        return candidates.maxByOrNull { name ->
+            val cameraId = camera2IdFromEnumeratorName(name) ?: return@maxByOrNull -1.0
+            runCatching {
+                val chars = camMgr.getCameraCharacteristics(cameraId)
+                val sensor = chars.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+                val focal = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+                    ?.minOrNull()?.takeIf { it > 0f }
+                if (sensor == null || focal == null) return@runCatching -1.0
+                val diagonal = hypot(sensor.width.toDouble(), sensor.height.toDouble())
+                val rawFov = 2.0 * atan2(diagonal, 2.0 * focal.toDouble())
+                val minZoom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
+                        ?.lower?.toDouble()?.coerceIn(0.4, 1.0) ?: 1.0
+                } else 1.0
+                rawFov / minZoom
+            }.getOrDefault(-1.0)
+        } ?: candidates.first()
     }
 
     private fun selectWide43CaptureSize(

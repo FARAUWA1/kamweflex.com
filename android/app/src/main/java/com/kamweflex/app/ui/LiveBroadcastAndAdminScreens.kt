@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -100,6 +102,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.Lifecycle
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -127,6 +133,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -205,8 +212,18 @@ fun LiveTvScreen(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val density = LocalDensity.current
+    val focusManager = LocalFocusManager.current
     val clipboardManager = LocalClipboardManager.current
     val currentUid = currentProfile?.uid.orEmpty()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    // Restore active host camera resources when returning from background or another app.
+    DisposableEffect(lifecycleOwner, vm) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) vm.onAppForegrounded()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val activeTapNames by vm.activeBroadcastTapNames.collectAsState()
     val rtcEglContext by vm.rtcEglContext.collectAsState()
     val rtcLocalVideoTrack by vm.rtcLocalVideoTrack.collectAsState()
@@ -252,11 +269,10 @@ fun LiveTvScreen(
     // Native Portrait Wide-Camera & TikTok Stage Look State
     var wideFramingEnabled by remember { mutableStateOf(true) }
     var selfieMirrorEnabled by remember { mutableStateOf(false) }
-    var liveStageZoomScale by remember { mutableFloatStateOf(0.88f) }
+    var liveStageZoomScale by remember { mutableFloatStateOf(1.30f) }
     var liveStageFilter by remember { mutableStateOf("Natural") }
     var stageGiftGoalCoins by remember(selectedBroadcastId) { mutableIntStateOf(500) }
     var preLiveWideFit by remember { mutableStateOf(true) }
-    var preLiveZoomMultiplier by remember { mutableFloatStateOf(0.75f) }
 
     // Go Live form state
     var goLiveTitle by remember { mutableStateOf("") }
@@ -382,9 +398,11 @@ fun LiveTvScreen(
             val room = pagerRooms[pageIdx]
             val commentsListState = rememberLazyListState()
             val liveBottomScrollState = rememberScrollState()
-            LaunchedEffect(comments.size, room.id) {
-                if (room.id == activeRoom.id && comments.isNotEmpty()) {
-                    runCatching { commentsListState.animateScrollToItem(comments.lastIndex) }
+            val isKeyboardVisible = WindowInsets.ime.getBottom(density) > 0
+            val visibleRecentComments = remember(comments, room.id) { comments.takeLast(2) }
+            LaunchedEffect(visibleRecentComments.size, room.id) {
+                if (room.id == activeRoom.id && visibleRecentComments.isNotEmpty()) {
+                    runCatching { commentsListState.animateScrollToItem(visibleRecentComments.lastIndex) }
                 }
             }
             val isHost = currentUid.isNotBlank() && currentUid == room.artistId
@@ -458,7 +476,7 @@ fun LiveTvScreen(
                     room.mode != "audio" &&
                     hostVideoTrack != null &&
                     rtcEglContext != null
-                val mirrorHost = false // Keep host preview identical to the unmirrored audience stream.
+                val mirrorHost = selfieMirrorEnabled && room.cameraFacing != "back"
                 val stageLookTint = when (liveStageFilter) {
                     "Warm Stage" -> Color(0x1FF59E0B)
                     "Studio Crisp" -> Color(0x181DB954)
@@ -649,7 +667,7 @@ fun LiveTvScreen(
                                             val canRenderLkGuestVideo = guest.cameraEnabled && lkGuestVideoTrack != null && liveKitRoom != null
                                             val guestVideoTrack = if (isSelfGuest) rtcLocalVideoTrack else rtcRemoteVideoTracks[guest.uid]
                                             val canRenderGuestVideo = guest.cameraEnabled && guestVideoTrack != null && rtcEglContext != null
-                                            val mirrorGuest = false // Keep stage preview identical to the unmirrored audience stream.
+                                            val mirrorGuest = selfieMirrorEnabled && guestUseFrontCamera
                                             Box(
                                                 modifier = Modifier
                                                     .weight(1f)
@@ -1139,18 +1157,18 @@ fun LiveTvScreen(
                                     Icon(Icons.Default.StopCircle, contentDescription = "End Live", tint = Color.White, modifier = Modifier.size(17.dp))
                                 }
                             }
-                            Box(
+                            IconButton(
+                                onClick = {
+                                    userExitedStage = true
+                                    categoryTab = "For You"
+                                    vm.minimizeLiveBroadcastRoom()
+                                },
                                 modifier = Modifier
-                                    .size(30.dp)
+                                    .size(40.dp)
                                     .clip(CircleShape)
                                     .background(Color(0xA6000000))
-                                    .clickable {
-                                        userExitedStage = true
-                                        vm.leaveLiveBroadcastRoom()
-                                    },
-                                contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Default.ArrowBack, contentDescription = "Exit Stage", tint = Color.White, modifier = Modifier.size(17.dp))
+                                Icon(Icons.Default.ArrowBack, contentDescription = "Exit Stage", tint = Color.White, modifier = Modifier.size(19.dp))
                             }
                         }
                     }
@@ -1607,7 +1625,7 @@ fun LiveTvScreen(
                                 .padding(end = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            if (isOnStageLocal) {
+                            if (isOnStageLocal && !isKeyboardVisible) {
                                 val camOn = if (isHost) room.mode != "audio" else (myGuest?.cameraEnabled == true)
                                 val micOn = if (isHost) room.hasAudio else (myGuest?.micMuted == false)
                                 Row(
@@ -1654,22 +1672,6 @@ fun LiveTvScreen(
                                             if (isHost) vm.toggleHostCameraFacing(room)
                                             else vm.toggleGuestCameraFacing()
                                         }
-                                        StageQuickControlPill(
-                                            icon = Icons.Default.AspectRatio,
-                                            label = if (wideFramingEnabled) "Wide 3:4" else "Fill",
-                                            active = wideFramingEnabled,
-                                            activeColor = palette.primaryAccent
-                                        ) {
-                                            wideFramingEnabled = !wideFramingEnabled
-                                        }
-                                        StageQuickControlIconButton(
-                                            icon = Icons.Default.Tune,
-                                            label = "Camera framing and looks",
-                                            active = showCameraToolsModal,
-                                            activeColor = palette.secondaryAccent
-                                        ) {
-                                            showCameraToolsModal = true
-                                        }
                                     }
                                     if (!isHost) {
                                         StageQuickControlPill(
@@ -1704,7 +1706,7 @@ fun LiveTvScreen(
                                         )
                                     }
                                 } else {
-                                    items(comments, key = { it.id }) { msg ->
+                                    items(visibleRecentComments, key = { it.id }) { msg ->
                                         val isGift = msg.type == "gift"
                                         val isSystem = msg.type == "system"
                                         Row(
@@ -1745,56 +1747,59 @@ fun LiveTvScreen(
                             }
                         }
 
-                        // Right TikTok Compact Vertical Action Rail (Sized cleanly so nothing overlaps Top HUD)
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(7.dp),
-                            modifier = Modifier.width(50.dp)
-                        ) {
-                            LiveRailActionButton(
-                                icon = Icons.Default.Favorite,
-                                label = formatCompactCount(displayLikes),
-                                iconTint = Color(0xFFFF2D55),
-                                containerColor = Color(0x99000000)
-                            ) { triggerHeartBurst(room, null) }
+                        if (!isKeyboardVisible) {
+                            // Right TikTok Compact Vertical Action Rail (Sized cleanly so nothing overlaps Top HUD)
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(7.dp),
+                                modifier = Modifier.width(50.dp)
+                            ) {
+                                LiveRailActionButton(
+                                    icon = Icons.Default.Favorite,
+                                    label = formatCompactCount(displayLikes),
+                                    iconTint = Color(0xFFFF2D55),
+                                    containerColor = Color(0x99000000)
+                                ) { triggerHeartBurst(room, null) }
 
-                            LiveRailActionButton(
-                                icon = Icons.Default.CardGiftcard,
-                                label = "Gift",
-                                iconTint = Color.Black,
-                                containerColor = palette.secondaryAccent,
-                                labelColor = palette.secondaryAccent
-                            ) { openGiftSheetFor(room.artistId, room.artistName) }
+                                LiveRailActionButton(
+                                    icon = Icons.Default.CardGiftcard,
+                                    label = "Gift",
+                                    iconTint = Color.Black,
+                                    containerColor = palette.secondaryAccent,
+                                    labelColor = palette.secondaryAccent
+                                ) { openGiftSheetFor(room.artistId, room.artistName) }
 
-                            LiveRailActionButton(
-                                icon = Icons.Default.Group,
-                                label = "Board ${onStageGuests.size}",
-                                iconTint = if (isHostOrAdmin && pendingRequests.isNotEmpty()) Color.Black else Color.White,
-                                containerColor = if (isHostOrAdmin && pendingRequests.isNotEmpty()) palette.primaryAccent else Color(0x99000000),
-                                labelColor = if (pendingRequests.isNotEmpty()) palette.primaryAccent else Color.White
-                            ) { showStageBoardSheet = true }
+                                LiveRailActionButton(
+                                    icon = Icons.Default.Group,
+                                    label = "Board ${onStageGuests.size}",
+                                    iconTint = if (isHostOrAdmin && pendingRequests.isNotEmpty()) Color.Black else Color.White,
+                                    containerColor = if (isHostOrAdmin && pendingRequests.isNotEmpty()) palette.primaryAccent else Color(0x99000000),
+                                    labelColor = if (pendingRequests.isNotEmpty()) palette.primaryAccent else Color.White
+                                ) { showStageBoardSheet = true }
 
-                            LiveRailActionButton(
-                                icon = Icons.Default.EmojiEvents,
-                                label = if (activeChallenge != null) "Battle!" else "Battle",
-                                iconTint = if (activeChallenge != null) Color.Black else palette.secondaryAccent,
-                                containerColor = if (activeChallenge != null) palette.secondaryAccent else Color(0x99000000),
-                                labelColor = palette.secondaryAccent
-                            ) { showChallengeModal = true }
+                                LiveRailActionButton(
+                                    icon = Icons.Default.EmojiEvents,
+                                    label = if (activeChallenge != null) "Battle!" else "Battle",
+                                    iconTint = if (activeChallenge != null) Color.Black else palette.secondaryAccent,
+                                    containerColor = if (activeChallenge != null) palette.secondaryAccent else Color(0x99000000),
+                                    labelColor = palette.secondaryAccent
+                                ) { showChallengeModal = true }
 
-                            LiveRailActionButton(
-                                icon = Icons.Default.MusicNote,
-                                label = if (songRequests.any { it.status == "pending" }) "Deck (${songRequests.count { it.status == "pending" }})" else "Music",
-                                iconTint = palette.primaryAccent,
-                                containerColor = Color(0x99000000)
-                            ) { showMusicDeckModal = true }
+                                LiveRailActionButton(
+                                    icon = Icons.Default.MusicNote,
+                                    label = if (songRequests.any { it.status == "pending" }) "Deck (${songRequests.count { it.status == "pending" }})" else "Music",
+                                    iconTint = palette.primaryAccent,
+                                    containerColor = Color(0x99000000)
+                                ) { showMusicDeckModal = true }
 
-                            LiveRailActionButton(
-                                icon = Icons.Default.MoreHoriz,
-                                label = "More",
-                                iconTint = Color.White,
-                                containerColor = Color(0x99000000)
-                            ) { showMoreActionsModal = true }
+                                LiveRailActionButton(
+                                    icon = Icons.Default.MoreHoriz,
+                                    label = "More",
+                                    iconTint = Color.White,
+                                    containerColor = Color(0x99000000)
+                                ) { showMoreActionsModal = true }
+                            }
+
                         }
                     }
 
@@ -3606,98 +3611,6 @@ fun LiveTvScreen(
                         }
                     }
 
-                    if (goLiveMode == "video") {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(3f / 4f)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Color.Black)
-                                .border(1.5.dp, palette.primaryAccent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
-                        ) {
-                            KamweflexPortraitCameraPreview(
-                                useFrontCamera = goLiveFacing == "front",
-                                enabled = !goLiveSubmitting && goLiveMode == "video",
-                                hasCameraPermission = mediaPermissions.hasCamera,
-                                onRequestPermission = mediaPermissions.requestPermissions,
-                                wideFit = preLiveWideFit,
-                                zoomMultiplier = preLiveZoomMultiplier,
-                                mirrorPreview = false,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .background(if (preLiveWideFit) palette.primaryAccent else Color(0xB8000000))
-                                        .clickable {
-                                            preLiveWideFit = !preLiveWideFit
-                                            wideFramingEnabled = preLiveWideFit
-                                        }
-                                        .padding(horizontal = 9.dp, vertical = 5.dp)
-                                ) {
-                                    Text(
-                                        text = if (preLiveWideFit) "Wide 3:4" else "Fill",
-                                        color = if (preLiveWideFit) Color.Black else Color.White,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 10.sp
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .background(Color(0xB8000000))
-                                        .clickable {
-                                            goLiveFacing = if (goLiveFacing == "front") "back" else "front"
-                                        }
-                                        .padding(horizontal = 9.dp, vertical = 5.dp)
-                                ) {
-                                    Text(
-                                        text = if (goLiveFacing == "front") "Front" else "Back",
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 10.sp
-                                    )
-                                }
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .fillMaxWidth()
-                                    .background(Color(0x9E000000))
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Wide Selfie View · Head, shoulders & background",
-                                    color = Color.White,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(
-                                    text = if (preLiveZoomMultiplier <= 0.85f) "0.75x" else "1.0x",
-                                    color = palette.secondaryAccent,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    modifier = Modifier
-                                        .clickable {
-                                            preLiveZoomMultiplier = if (preLiveZoomMultiplier <= 0.85f) 1.0f else 0.75f
-                                        }
-                                        .padding(start = 8.dp)
-                                )
-                            }
-                        }
-                    }
-
                     Text("Or Start a New Live", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     OutlinedTextField(
                         value = goLiveTitle,
@@ -3712,13 +3625,13 @@ fun LiveTvScreen(
                             onValueChange = {},
                             readOnly = true,
                             label = { Text("Category") },
-                            trailingIcon = {
-                                IconButton(onClick = { goLiveCategoryExpanded = !goLiveCategoryExpanded }) {
-                                    Icon(Icons.Default.Tune, contentDescription = "Choose live category", tint = palette.primaryAccent)
-                                }
-                            },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth().clickable { goLiveCategoryExpanded = true }
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .clickable { goLiveCategoryExpanded = true }
                         )
                         DropdownMenu(
                             expanded = goLiveCategoryExpanded,

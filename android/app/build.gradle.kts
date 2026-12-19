@@ -11,7 +11,11 @@ plugins {
 // Local builds retain the repository's current baseline version.
 val kamweflexBuildVersionCode = maxOf(
     256,
-    (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 255)
+    (
+        System.getenv("KAMWEFLEX_BUILD_VERSION_CODE")?.toIntOrNull()
+            ?: System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
+            ?: 255
+    )
 )
 
 val firebaseAppletConfigFile = rootProject.file("../firebase-applet-config.json")
@@ -95,6 +99,10 @@ android {
     }
 
     packaging {
+        // Compress native libraries in the APK without dropping any supported CPU ABI.
+        jniLibs {
+            useLegacyPackaging = true
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }

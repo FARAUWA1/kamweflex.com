@@ -83,32 +83,43 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          set -euo pipefail
+          # Build 331 is the latest published APK and was signed with this cached
+          # fallback certificate. Never generate a new key automatically.
+          FALLBACK_KEYSTORE="$HOME/.android/kamweflex-fallback-release.jks"
+          if [ ! -s "$FALLBACK_KEYSTORE" ]; then
+            echo "::error::The established KamweFlex signing key is unavailable. Refusing to create an APK that may not update existing installations."
+            exit 1
+          fi
+
+          keytool -exportcert -rfc \
+            -keystore "$FALLBACK_KEYSTORE" \
+            -storepass "kamweflex-fallback-store" \
+            -alias "kamweflex-fallback" > /tmp/kamweflex-established-cert.pem
+
           if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > /tmp/kamweflex-release.jks
+            keytool -exportcert -rfc \
+              -keystore /tmp/kamweflex-release.jks \
+              -storepass "$ANDROID_KEYSTORE_PASSWORD" \
+              -alias "$ANDROID_KEY_ALIAS" > /tmp/kamweflex-configured-cert.pem
+            if ! cmp -s /tmp/kamweflex-established-cert.pem /tmp/kamweflex-configured-cert.pem; then
+              echo "::error::Configured signing certificate differs from the certificate used by the latest published APK. Refusing to break update compatibility."
+              exit 1
+            fi
             SIGNING_KEYSTORE="/tmp/kamweflex-release.jks"
             SIGNING_STORE_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
             SIGNING_KEY_ALIAS="$ANDROID_KEY_ALIAS"
             SIGNING_KEY_PASSWORD="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
-            SIGNING_MODE="configured-release"
+            SIGNING_MODE="configured-release-same-certificate"
           else
-            echo "::warning::Release signing secrets are missing. Using the cached fallback key. This APK may NOT update an app signed with another certificate."
-            mkdir -p "$HOME/.android"
-            FALLBACK_KEYSTORE="$HOME/.android/kamweflex-fallback-release.jks"
-            if [ ! -f "$FALLBACK_KEYSTORE" ]; then
-              keytool -genkeypair -v \
-                -keystore "$FALLBACK_KEYSTORE" \
-                -storepass "kamweflex-fallback-store" \
-                -alias "kamweflex-fallback" \
-                -keypass "kamweflex-fallback-key" \
-                -keyalg RSA -keysize 2048 -validity 10000 \
-                -dname "CN=KamweFlex Fallback, OU=Android, O=KamweFlex, L=Unknown, ST=Unknown, C=NG"
-            fi
             SIGNING_KEYSTORE="$FALLBACK_KEYSTORE"
             SIGNING_STORE_PASSWORD="kamweflex-fallback-store"
             SIGNING_KEY_ALIAS="kamweflex-fallback"
             SIGNING_KEY_PASSWORD="kamweflex-fallback-store"
-            SIGNING_MODE="fallback"
+            SIGNING_MODE="cached-established-release"
           fi
+
           gradle :app:assembleRelease -PKAMWEFLEX_API_BASE_URL=https://kamweflex-backend.kamweflex.workers.dev -PKAMWEFLEX_MEDIA_BASE_URL=https://kamweflex-bf4ae.web.app --no-daemon
           UNSIGNED_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
           "$ANDROID_SDK_ROOT/build-tools/35.0.0/zipalign" -p -f 4 "$UNSIGNED_APK" /tmp/kamweflex-aligned.apk
@@ -119,6 +130,7 @@ jobs:
             --key-pass "pass:$SIGNING_KEY_PASSWORD" \
             --out /tmp/Kamweflex-Android.apk \
             /tmp/kamweflex-aligned.apk
+          "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner" verify --verbose /tmp/Kamweflex-Android.apk
           echo "BUILT_SIGNED_RELEASE=true" >> "$GITHUB_ENV"
           echo "APK_SIGNING_MODE=$SIGNING_MODE" >> "$GITHUB_ENV"
 
