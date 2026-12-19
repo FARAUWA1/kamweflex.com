@@ -1657,67 +1657,6 @@ fun LiveTvScreen(
                                 .padding(end = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            if (isOnStageLocal && !isKeyboardVisible) {
-                                val camOn = if (isHost) room.mode != "audio" else (myGuest?.cameraEnabled == true)
-                                val micOn = if (isHost) room.hasAudio else (myGuest?.micMuted == false)
-                                Row(
-                                    modifier = Modifier
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    StageQuickControlIconButton(
-                                        icon = if (micOn) Icons.Default.Mic else Icons.Default.MicOff,
-                                        label = if (micOn) "Microphone on" else "Microphone muted",
-                                        active = micOn,
-                                        activeColor = palette.primaryAccent
-                                    ) {
-                                        if (!mediaPermissions.hasAudio) {
-                                            mediaPermissions.requestPermissions()
-                                        } else if (isHost) {
-                                            vm.toggleHostMicMute(room)
-                                        } else {
-                                            vm.toggleGuestCamOrMic(room.id, currentUid, micMuted = micOn)
-                                        }
-                                    }
-                                    StageQuickControlIconButton(
-                                        icon = if (camOn) Icons.Default.Videocam else Icons.Default.VideocamOff,
-                                        label = if (camOn) "Camera on" else "Camera off",
-                                        active = camOn,
-                                        activeColor = palette.primaryAccent
-                                    ) {
-                                        if (!mediaPermissions.hasCamera) {
-                                            mediaPermissions.requestPermissions()
-                                        } else if (isHost) {
-                                            vm.toggleHostVideoCamera(room)
-                                        } else {
-                                            vm.toggleGuestCamOrMic(room.id, currentUid, cameraEnabled = !camOn)
-                                        }
-                                    }
-                                    if (camOn) {
-                                        StageQuickControlIconButton(
-                                            icon = Icons.Default.Cameraswitch,
-                                            label = "Flip camera",
-                                            active = true,
-                                            activeColor = Color.White
-                                        ) {
-                                            if (isHost) vm.toggleHostCameraFacing(room)
-                                            else vm.toggleGuestCameraFacing()
-                                        }
-                                    }
-                                    if (!isHost) {
-                                        StageQuickControlPill(
-                                            icon = Icons.Default.Close,
-                                            label = "Step Down",
-                                            active = false,
-                                            activeColor = palette.danger
-                                        ) {
-                                            vm.leaveStageSeat(room.id, currentUid)
-                                        }
-                                    }
-                                }
-                            }
-
                             LazyColumn(
                                 state = commentsListState,
                                 verticalArrangement = Arrangement.spacedBy(5.dp),
@@ -1784,8 +1723,52 @@ fun LiveTvScreen(
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(7.dp),
-                                modifier = Modifier.width(50.dp)
+                                modifier = Modifier.widthIn(min = 42.dp, max = 54.dp)
                             ) {
+                                if (isOnStageLocal && !isKeyboardVisible) {
+                                    val camOn = if (isHost) room.mode != "audio" else (myGuest?.cameraEnabled == true)
+                                    val micOn = if (isHost) room.hasAudio else (myGuest?.micMuted == false)
+                                    StageQuickControlIconButton(
+                                        icon = if (micOn) Icons.Default.Mic else Icons.Default.MicOff,
+                                        label = if (micOn) "Microphone on" else "Microphone muted",
+                                        active = micOn,
+                                        activeColor = palette.primaryAccent
+                                    ) {
+                                        if (!mediaPermissions.hasAudio) mediaPermissions.requestPermissions()
+                                        else if (isHost) vm.toggleHostMicMute(room)
+                                        else vm.toggleGuestCamOrMic(room.id, currentUid, micMuted = micOn)
+                                    }
+                                    StageQuickControlIconButton(
+                                        icon = if (camOn) Icons.Default.Videocam else Icons.Default.VideocamOff,
+                                        label = if (camOn) "Camera on" else "Camera off",
+                                        active = camOn,
+                                        activeColor = palette.primaryAccent
+                                    ) {
+                                        if (!mediaPermissions.hasCamera) mediaPermissions.requestPermissions()
+                                        else if (isHost) vm.toggleHostVideoCamera(room)
+                                        else vm.toggleGuestCamOrMic(room.id, currentUid, cameraEnabled = !camOn)
+                                    }
+                                    if (camOn) {
+                                        StageQuickControlIconButton(
+                                            icon = Icons.Default.Cameraswitch,
+                                            label = "Flip camera",
+                                            active = true,
+                                            activeColor = Color.White
+                                        ) {
+                                            if (isHost) vm.toggleHostCameraFacing(room)
+                                            else vm.toggleGuestCameraFacing()
+                                        }
+                                    }
+                                    if (!isHost) {
+                                        StageQuickControlPill(
+                                            icon = Icons.Default.Close,
+                                            label = "Step Down",
+                                            active = false,
+                                            activeColor = palette.danger
+                                        ) { vm.leaveStageSeat(room.id, currentUid) }
+                                    }
+                                }
+
                                 LiveRailActionButton(
                                     icon = Icons.Default.Favorite,
                                     label = formatCompactCount(displayLikes),
