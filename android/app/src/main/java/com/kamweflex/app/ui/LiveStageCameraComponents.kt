@@ -449,20 +449,27 @@ private fun selectWidestCameraXId(context: Context, preferFront: Boolean): Strin
                 camMgr.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == desiredFacing
             }.getOrDefault(false)
         }
-        // Exclude sensors explicitly reported as monochrome, then prefer the largest color-capable rear sensor.
         if (!preferFront) {
-            val colorCandidates = ids.filter { id ->
+            // Use the primary rear colour sensor. Selecting the largest pixel array can
+            // choose a dedicated monochrome/depth module on multi-camera rugged phones.
+            val ranked = ids.mapNotNull { id ->
                 runCatching {
-                    camMgr.getCameraCharacteristics(id).get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT) != CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_MONO
-                }.getOrDefault(true)
+                    val arrangement = camMgr.getCameraCharacteristics(id)
+                        .get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT)
+                    val rank = when (arrangement) {
+                        CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_RGGB,
+                        CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_GRBG,
+                        CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_GBRG,
+                        CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_BGGR -> 2
+                        CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_MONO -> 0
+                        else -> 1
+                    }
+                    id to rank
+                }.getOrNull()
             }
-            val candidates = colorCandidates.ifEmpty { ids }
-            return@runCatching candidates.maxByOrNull { id ->
-                runCatching {
-                    val size = camMgr.getCameraCharacteristics(id).get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
-                    size?.width?.toLong()?.times(size.height.toLong()) ?: 0L
-                }.getOrDefault(0L)
-            } ?: ids.firstOrNull()
+            val confirmedColour = ranked.firstOrNull { it.second == 2 }?.first
+            val metadataUnknown = ranked.firstOrNull { it.second == 1 }?.first
+            return@runCatching confirmedColour ?: metadataUnknown ?: ranked.firstOrNull()?.first ?: ids.firstOrNull()
         }
         if (ids.size <= 1) return@runCatching ids.firstOrNull()
         var bestId = ids.first()
