@@ -793,63 +793,51 @@ class KamweflexLiveRtcManager(
             } else {
                 CameraCharacteristics.LENS_FACING_BACK
             }
-            val facingIds = camMgr.cameraIdList.filter { id ->
-                runCatching {
-                    camMgr.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == desiredFacing
-                }.getOrDefault(false)
-            }
-            if (facingIds.isEmpty()) return@runCatching camMgr.cameraIdList.firstOrNull()
 
-            if (!preferFront) {
-                fun pixelCount(id: String): Long = runCatching {
-                    val size = camMgr.getCameraCharacteristics(id)
-                        .get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
-                    if (size == null) 0L else size.width.toLong() * size.height.toLong()
-                }.getOrDefault(0L)
-
-                val ranked = facingIds.mapNotNull { id ->
-                    runCatching {
-                        val arrangement = camMgr.getCameraCharacteristics(id)
-                            .get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT)
-                        val rank = when (arrangement) {
-                            CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_RGGB,
-                            CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_GRBG,
-                            CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_GBRG,
-                            CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_BGGR -> 2
-                            CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_MONO -> 0
-                            else -> 1
-                        }
-                        Triple(id, rank, pixelCount(id))
-                    }.getOrNull()
-                }
-                val confirmedRgb = ranked.filter { it.second == 2 }.maxByOrNull { it.third }?.first
-                val metadataUnknown = ranked.filter { it.second == 1 }.maxByOrNull { it.third }?.first
-                val largestRear = ranked.maxByOrNull { it.third }?.first
-                // Do not force an explicitly monochrome sensor when no Bayer or
-                // metadata-unknown rear sensor is exposed. A null deviceId lets
-                // LiveKit/WebRTC use the platform's logical default rear camera.
-                return@runCatching confirmedRgb ?: metadataUnknown ?: facingIds.firstOrNull { id ->
-                    ranked.none { it.first == id && it.second == 0 }
-                }
-            }
-
-            if (facingIds.size == 1) return@runCatching facingIds.first()
-            facingIds.maxByOrNull { id ->
+            // Follow Android's documented primary-camera ordering instead of ranking
+            // every rear module by megapixels. Auxiliary telephoto/IR/mono modules can
+            // have larger advertised arrays than the normal colour camera.
+            data class Candidate(val id: String, val colorFilter: Int?, val logical: Boolean)
+            val candidates = camMgr.cameraIdList.mapNotNull { id ->
                 runCatching {
                     val chars = camMgr.getCameraCharacteristics(id)
-                    val sensor = chars.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
-                    val focal = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
-                        ?.minOrNull()?.takeIf { it > 0f }
-                    if (sensor == null || focal == null) return@runCatching -1.0
-                    val diagonal = hypot(sensor.width.toDouble(), sensor.height.toDouble())
-                    val rawFov = 2.0 * atan2(diagonal, 2.0 * focal.toDouble())
-                    val minZoom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
-                            ?.lower?.toDouble()?.coerceIn(0.4, 1.0) ?: 1.0
-                    } else 1.0
-                    rawFov / minZoom
-                }.getOrDefault(-1.0)
-            } ?: facingIds.first()
+                    if (chars.get(CameraCharacteristics.LENS_FACING) != desiredFacing) {
+                        return@mapNotNull null
+                    }
+                    val capabilities = chars.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
+                    Candidate(
+                        id = id,
+                        colorFilter = chars.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT),
+                        logical = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                            capabilities?.contains(
+                                CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA
+                            ) == true
+                    )
+                }.getOrNull()
+            }
+            if (candidates.isEmpty()) return@runCatching null
+            if (preferFront) return@runCatching candidates.first().id
+
+            fun Candidate.isExplicitlyMonochrome(): Boolean {
+                return colorFilter == CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_MONO ||
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                        colorFilter == CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_NIR)
+            }
+
+            // Prefer a logical multi-camera device when exposed: Android routes it
+            // through the OEM's camera-fusion pipeline and chooses the appropriate
+            // physical lens. Never force one of its physical auxiliary children.
+            val logicalPrimary = candidates.firstOrNull {
+                it.logical && !it.isExplicitlyMonochrome()
+            }
+            val selected = logicalPrimary ?: candidates.firstOrNull {
+                !it.isExplicitlyMonochrome()
+            }
+
+            // A null deviceId is intentional when every exposed rear sensor is
+            // explicitly MONO/NIR. LiveKit/CameraX then use the platform default
+            // rear camera instead of us forcing a monochrome/IR auxiliary module.
+            selected?.id
         }.getOrNull()
     }
 
@@ -867,33 +855,12 @@ class KamweflexLiveRtcManager(
             candidates.firstOrNull { camera2IdFromEnumeratorName(it) == cameraId }
         }
         if (preferredName != null) return preferredName
-        if (preferredCam2Id != null) {
-            // Keep the CameraManager's color-aware choice. If its ID cannot be mapped to
-            // the enumerator name, fall back to the enumerator's primary facing camera;
-            // do not re-rank auxiliary lenses by field of view (which may be monochrome).
-            return candidates.first()
-        }
-        if (candidates.size == 1) return candidates.first()
 
-        val camMgr = appContext.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
-            ?: return candidates.first()
-        return candidates.maxByOrNull { name ->
-            val cameraId = camera2IdFromEnumeratorName(name) ?: return@maxByOrNull -1.0
-            runCatching {
-                val chars = camMgr.getCameraCharacteristics(cameraId)
-                val sensor = chars.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
-                val focal = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
-                    ?.minOrNull()?.takeIf { it > 0f }
-                if (sensor == null || focal == null) return@runCatching -1.0
-                val diagonal = hypot(sensor.width.toDouble(), sensor.height.toDouble())
-                val rawFov = 2.0 * atan2(diagonal, 2.0 * focal.toDouble())
-                val minZoom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
-                        ?.lower?.toDouble()?.coerceIn(0.4, 1.0) ?: 1.0
-                } else 1.0
-                rawFov / minZoom
-            }.getOrDefault(-1.0)
-        } ?: candidates.first()
+        // Match mainstream Android camera behaviour: use the first rear-facing
+        // device reported by the platform when a specific safe ID is unavailable.
+        // Do not fall back to field-of-view/megapixel ranking, which can select an
+        // auxiliary monochrome or IR module on rugged multi-camera phones.
+        return candidates.first()
     }
 
     private fun selectWide43CaptureSize(
