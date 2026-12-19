@@ -17,7 +17,7 @@ on:
       - "public/assets/aistudio/kamweflex_logo_transparent_under200kb_080900_3ba1cb22.webp"
       - "scripts/verify-android-launcher-icon.mjs"
       - "scripts/verify-visual-music-player-lock.mjs"
-      - "scripts/verify-native-app-view-lock.mjs"
+      - "scripts/verify-native-app-view-lock.mjs"\n      - "scripts/verify-live-camera-selection-lock.mjs"
       - "src/context/PlatformContext.tsx"
       - "src/firebase.ts"
       - "src/server/createApp.ts"
