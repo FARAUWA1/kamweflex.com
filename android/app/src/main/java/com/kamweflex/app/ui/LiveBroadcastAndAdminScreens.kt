@@ -1693,7 +1693,7 @@ fun LiveTvScreen(
                                                     when {
                                                         isGift -> palette.secondaryAccent.copy(alpha = 0.25f)
                                                         isSystem -> palette.primaryAccent.copy(alpha = 0.22f)
-                                                        else -> Color(0x88000000)
+                                                        else -> Color(0xCC000000)
                                                     }
                                                 )
                                                 .clickable {
