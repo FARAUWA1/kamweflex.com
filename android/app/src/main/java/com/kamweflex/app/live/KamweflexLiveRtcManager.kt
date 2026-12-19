@@ -800,9 +800,13 @@ class KamweflexLiveRtcManager(
             }
             if (facingIds.isEmpty()) return@runCatching camMgr.cameraIdList.firstOrNull()
 
-            // Prefer a confirmed Bayer sensor for the rear camera so a secondary
-            // monochrome module is not selected when the device exposes multiple lenses.
-            val candidates = if (!preferFront) {
+            if (!preferFront) {
+                fun pixelCount(id: String): Long = runCatching {
+                    val size = camMgr.getCameraCharacteristics(id)
+                        .get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
+                    if (size == null) 0L else size.width.toLong() * size.height.toLong()
+                }.getOrDefault(0L)
+
                 val ranked = facingIds.mapNotNull { id ->
                     runCatching {
                         val arrangement = camMgr.getCameraCharacteristics(id)
@@ -815,8 +819,34 @@ class KamweflexLiveRtcManager(
                             CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_MONO -> 0
                             else -> 1
                         }
-                        id to rank
+                        Triple(id, rank, pixelCount(id))
                     }.getOrNull()
+                }
+                val confirmedRgb = ranked.filter { it.second == 2 }.maxByOrNull { it.third }?.first
+                val metadataUnknown = ranked.filter { it.second == 1 }.maxByOrNull { it.third }?.first
+                val largestRear = ranked.maxByOrNull { it.third }?.first
+                return@runCatching confirmedRgb ?: metadataUnknown ?: largestRear ?: facingIds.firstOrNull()
+            }
+
+            if (facingIds.size == 1) return@runCatching facingIds.first()
+            val candidates = facingIds
+            candidates.maxByOrNull { id ->
+                runCatching {
+                    val chars = camMgr.getCameraCharacteristics(id)
+                    val sensor = chars.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+                    val focal = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+                        ?.minOrNull()?.takeIf { it > 0f }
+                    if (sensor == null || focal == null) return@runCatching -1.0
+                    val diagonal = hypot(sensor.width.toDouble(), sensor.height.toDouble())
+                    val rawFov = 2.0 * atan2(diagonal, 2.0 * focal.toDouble())
+                    val minZoom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
+                            ?.lower?.toDouble()?.coerceIn(0.4, 1.0) ?: 1.0
+                    } else 1.0
+                    rawFov / minZoom
+                }.getOrDefault(-1.0)
+            } ?: candidates.first()
+        }.getOrNull()
                 }
                 val confirmedColorIds = ranked.filter { it.second == 2 }.map { it.first }
                 if (confirmedColorIds.isNotEmpty()) confirmedColorIds
