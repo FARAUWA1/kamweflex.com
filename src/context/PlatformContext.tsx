@@ -480,6 +480,8 @@ interface PlatformContextValue {
     title: string;
     category?: LiveBroadcastCategory;
     description?: string;
+    visibility?: 'public' | 'private';
+    inviteeUids?: string[];
     roomId?: string;
     videoDeviceId?: string;
     audioDeviceId?: string;
@@ -881,6 +883,7 @@ interface PlatformContextValue {
   enablePushNotifications: () => Promise<boolean>;
   updateNotificationPreferences: (next: Partial<NotificationPreferences>) => Promise<void>;
   markUserNotificationRead: (notifId: string) => Promise<void>;
+  respondToPrivateLiveInvitation: (broadcastId: string, notificationId: string, accept: boolean) => Promise<boolean>;
   markAllUserNotificationsRead: () => Promise<void>;
   deleteUserNotifications: (notifIds: string[]) => Promise<void>;
   sendAdminBroadcastNotification: (input: {
@@ -2280,6 +2283,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const liveKitBroadcastRoomRef = useRef<LiveKitRoom | null>(null);
   const liveKitBroadcastActiveRef = useRef<boolean>(false);
   const liveKitSessionEpochRef = useRef<number>(0);
+  const liveKitReconnectInFlightRef = useRef<boolean>(false);
   const pendingBroadcastIceRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
   const broadcastSignalCursorRef = useRef<number>(0);
   const giftCelebrationTimerRef = useRef<number | null>(null);
@@ -3337,17 +3341,54 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
         room.on(LiveKitRoomEvent.Reconnected, () => {
           if (liveKitBroadcastRoomRef.current === room) {
+            liveKitReconnectInFlightRef.current = false;
             setBroadcastConnectionStatus('connected');
           }
         });
 
         room.on(LiveKitRoomEvent.Disconnected, () => {
-          if (liveKitBroadcastRoomRef.current === room) {
-            liveKitBroadcastActiveRef.current = false;
-            setIsLiveKitTransportActive(false);
-            liveKitBroadcastRoomRef.current = null;
-            setBroadcastConnectionStatus('disconnected');
-          }
+          if (liveKitBroadcastRoomRef.current !== room || liveKitSessionEpochRef.current !== epoch) return;
+          liveKitBroadcastActiveRef.current = false;
+          setIsLiveKitTransportActive(false);
+          liveKitBroadcastRoomRef.current = null;
+          setBroadcastConnectionStatus('disconnected');
+
+          // LiveKit performs its own short reconnect cycle. If it ultimately
+          // disconnects, make bounded fresh-token attempts while this same
+          // broadcast is still active. Manual room replacement/end is ignored
+          // by the session epoch and active broadcast checks.
+          if (liveKitReconnectInFlightRef.current) return;
+          liveKitReconnectInFlightRef.current = true;
+          void (async () => {
+            let expectedEpoch = epoch;
+            for (let attempt = 0; attempt < 5; attempt += 1) {
+              const delayMs = Math.min(1500 * (2 ** attempt), 15000);
+              await new Promise((resolve) => window.setTimeout(resolve, delayMs));
+              if (
+                activeLiveBroadcastRef.current?.id !== opts.broadcastId ||
+                liveKitSessionEpochRef.current !== expectedEpoch
+              ) {
+                liveKitReconnectInFlightRef.current = false;
+                return;
+              }
+              const localStream = opts.asBroadcaster
+                ? localBroadcastStreamRef.current || opts.localStream || null
+                : null;
+              const reconnected = await connectLiveKitBroadcastRoom({
+                ...opts,
+                localStream,
+              });
+              expectedEpoch = liveKitSessionEpochRef.current;
+              if (reconnected) {
+                liveKitReconnectInFlightRef.current = false;
+                return;
+              }
+            }
+            liveKitReconnectInFlightRef.current = false;
+            if (activeLiveBroadcastRef.current?.id === opts.broadcastId) {
+              setBroadcastConnectionStatus('disconnected');
+            }
+          })();
         });
 
         await room.connect(String(data.url), String(data.token));
@@ -3361,6 +3402,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
         liveKitBroadcastRoomRef.current = room;
         liveKitBroadcastActiveRef.current = true;
+        liveKitReconnectInFlightRef.current = false;
         setIsLiveKitTransportActive(true);
         broadcastBroadcasterPcsRef.current.forEach((pc) => {
           try {
@@ -6957,7 +6999,12 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           operationType: OperationType.LIST,
           path: 'liveBroadcasts',
           enabled: liveBcastFeedEnabled,
-          target: query(collection(db, 'liveBroadcasts'), where('status', '==', 'live'), limit(30)),
+          target: query(
+            collection(db, 'liveBroadcasts'),
+            where('status', '==', 'live'),
+            where('visibility', '==', 'public'),
+            limit(30)
+          ),
           onData: (rawSnap) => {
             const snap = rawSnap as import('firebase/firestore').QuerySnapshot<DocumentData>;
             const now = getServerNowMs();
@@ -6999,7 +7046,12 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           operationType: OperationType.LIST,
           path: 'liveBroadcasts/recent',
           enabled: liveBcastFeedEnabled,
-          target: query(collection(db, 'liveBroadcasts'), where('status', '==', 'ended'), limit(35)),
+          target: query(
+            collection(db, 'liveBroadcasts'),
+            where('status', '==', 'ended'),
+            where('visibility', '==', 'public'),
+            limit(35)
+          ),
           onData: (rawSnap) => {
             const snap = rawSnap as import('firebase/firestore').QuerySnapshot<DocumentData>;
             const now = getServerNowMs();
@@ -12907,6 +12959,8 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       title: string;
       category?: LiveBroadcastCategory;
       description?: string;
+      visibility?: 'public' | 'private';
+      inviteeUids?: string[];
       roomId?: string;
       videoDeviceId?: string;
       audioDeviceId?: string;
@@ -12915,6 +12969,13 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }): Promise<LiveBroadcastSession | null> => {
       if (!firebaseUser || !currentProfile) {
         setShowAuthModal(true);
+        return null;
+      }
+      const requestedPrivateInvitees = Array.from(new Set((input.inviteeUids || [])
+        .map((uid) => String(uid || '').trim())
+        .filter((uid) => /^[a-zA-Z0-9_-]{3,128}$/.test(uid) && uid !== currentProfile.uid))).slice(0, 30);
+      if (input.visibility === 'private' && requestedPrivateInvitees.length === 0) {
+        pushToast('Choose at least one person to invite to a private room.', 'warning');
         return null;
       }
       if (!isAdmin && currentProfile.role !== 'artist') {
@@ -12994,6 +13055,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             clientId,
             artistName,
             artistAvatarUrl,
+            visibility: input.visibility === 'private' ? 'private' : 'public',
             hasVideo: stream.getVideoTracks().length > 0,
             hasAudio: stream.getAudioTracks().length > 0,
           }),
@@ -13005,6 +13067,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
         const session: LiveBroadcastSession = {
           ...(data.broadcast as LiveBroadcastSession),
+          visibility: input.visibility === 'private' ? 'private' : 'public',
           cameraFacing: desiredFacing === 'environment' ? 'back' : 'front',
           maxStageGuests: 1000,
         };
@@ -13047,6 +13110,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             title: session.title,
             category: session.category || 'Music Showcase',
             ...(session.description ? { description: session.description } : {}),
+            visibility: input.visibility === 'private' ? 'private' : 'public',
             status: 'live',
             viewerCount: Number(session.viewerCount || 0),
             peakViewerCount: Number(session.peakViewerCount || 0),
@@ -13065,8 +13129,52 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             hasAudio: session.hasAudio !== false,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
-          }).catch((fsErr) => {
-            console.warn('Firestore liveBroadcasts create warning:', fsErr);
+          }).then(async () => {
+            if (input.visibility === 'private') {
+              const inviteBatch = writeBatch(db);
+              requestedPrivateInvitees.forEach((inviteeUid) => {
+                const notificationId = `live_invite_${session.id}_${inviteeUid}`.slice(0, 128);
+                inviteBatch.set(doc(db, 'liveBroadcasts', session.id, 'invites', inviteeUid), {
+                  id: inviteeUid,
+                  broadcastId: session.id,
+                  hostUid: session.artistId,
+                  inviteeUid,
+                  status: 'pending',
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                });
+                inviteBatch.set(doc(db, 'userNotifications', notificationId), {
+                  id: notificationId,
+                  recipientUid: inviteeUid,
+                  category: 'account_update',
+                  title: 'Private Live invitation',
+                  body: `${(currentProfile.stageName || currentProfile.displayName || 'A Kamweflex host').slice(0, 115)} invited you to a private live room: ${session.title.slice(0, 120)}`,
+                  deepLinkPage: 'live_invite',
+                  relatedTrackId: session.id,
+                  dedupeKey: notificationId,
+                  senderUid: session.artistId,
+                  senderName: (currentProfile.stageName || currentProfile.displayName || 'Kamweflex Host').slice(0, 115),
+                  read: false,
+                  createdAt: serverTimestamp(),
+                });
+              });
+              await inviteBatch.commit();
+            }
+          }).catch(async (fsErr) => {
+            // A room is not globally discoverable until its canonical Firestore
+            // document is committed. Never report a local/Worker-only room as LIVE:
+            // viewers on other devices discover public rooms from this collection.
+            console.error('Firestore liveBroadcasts create/invite failed:', fsErr);
+            const headers = await getFirebaseAuthHeaders().catch(() => ({}));
+            await fetch(resolveApiUrl(`/api/live-rooms/broadcasts/${encodeURIComponent(session.id)}/end`), {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', ...headers },
+            }).catch(() => {});
+            throw new Error(
+              input.visibility === 'private'
+                ? 'Private Live could not be saved with its invitations. The room was stopped; please try again.'
+                : 'Live could not be published to the shared discovery feed. The room was stopped; check your connection and try again.'
+            );
           });
         }
 
@@ -13526,6 +13634,85 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       emitWs,
       pushToast,
     ]
+  );
+
+  const respondToPrivateLiveInvitation = useCallback(
+    async (broadcastId: string, notificationId: string, accept: boolean): Promise<boolean> => {
+      if (!firebaseUser || !currentProfile?.uid || !broadcastId.trim()) {
+        setShowAuthModal(true);
+        return false;
+      }
+      try {
+        const inviteRef = doc(db, 'liveBroadcasts', broadcastId, 'invites', currentProfile.uid);
+        const inviteSnap = await getDoc(inviteRef);
+        const invite = inviteSnap.data();
+        const inviteStatus = String(invite?.status || '').toLowerCase();
+        if (
+          !inviteSnap.exists() ||
+          invite?.inviteeUid !== currentProfile.uid ||
+          (inviteStatus !== 'pending' && !(accept && inviteStatus === 'accepted'))
+        ) {
+          throw new Error('This private Live invitation is no longer available.');
+        }
+        const broadcastRef = doc(db, 'liveBroadcasts', broadcastId);
+        const broadcastSnap = await getDoc(broadcastRef);
+        if (!broadcastSnap.exists()) {
+          throw new Error('This private Live Room is no longer available.');
+        }
+        const broadcastData = broadcastSnap.data();
+        if (
+          String(broadcastData.visibility || '').toLowerCase() !== 'private' ||
+          String(broadcastData.status || '').toLowerCase() !== 'live'
+        ) {
+          throw new Error('This private Live Room has ended or is no longer private.');
+        }
+        if (inviteStatus === 'pending') {
+          await updateDoc(inviteRef, {
+            status: accept ? 'accepted' : 'declined',
+            updatedAt: serverTimestamp(),
+          });
+        }
+        if (notificationId) {
+          setReadNotifIds((prev) => {
+            const next = new Set(prev);
+            next.add(notificationId);
+            persistReadNotificationIds(next);
+            return next;
+          });
+          await updateDoc(doc(db, 'userNotifications', notificationId), { read: true }).catch(() => {});
+        }
+        if (!accept) {
+          pushToast('Private Live invitation declined.', 'info');
+          return true;
+        }
+        const session = { ...broadcastData, id: broadcastId } as LiveBroadcastSession;
+        openLiveBroadcastPage(broadcastId);
+        const joined = await joinLiveBroadcastStream(session);
+        if (!joined) {
+          if (notificationId) {
+            setReadNotifIds((prev) => {
+              const next = new Set(prev);
+              next.delete(notificationId);
+              persistReadNotificationIds(next);
+              return next;
+            });
+            await updateDoc(doc(db, 'userNotifications', notificationId), {
+              read: false,
+              title: 'Private Live invitation accepted',
+              body: 'Your invitation is accepted. Tap Retry Join to enter the private Live Room.',
+            }).catch(() => {});
+          }
+          pushToast('Invitation accepted, but the room could not be joined. Your invite remains available; tap Accept & Join to retry.', 'warning');
+          return false;
+        }
+        pushToast('Invitation accepted. Joining the private Live Room.', 'success');
+        return true;
+      } catch (error) {
+        pushToast(error instanceof Error ? error.message : 'Unable to respond to this invitation.', 'error');
+        return false;
+      }
+    },
+    [firebaseUser, currentProfile?.uid, openLiveBroadcastPage, joinLiveBroadcastStream, pushToast]
   );
 
   const leaveLiveBroadcastStream = useCallback(
@@ -25000,6 +25187,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     enablePushNotifications,
     updateNotificationPreferences,
     markUserNotificationRead,
+    respondToPrivateLiveInvitation,
     markAllUserNotificationsRead,
     deleteUserNotifications,
     sendAdminBroadcastNotification,

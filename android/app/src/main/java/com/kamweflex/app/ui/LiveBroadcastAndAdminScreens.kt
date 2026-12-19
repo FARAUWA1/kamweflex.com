@@ -194,6 +194,17 @@ private data class GiftRecipientOption(
     val roleLabel: String
 )
 
+private val LIVE_COMMENT_AUTHOR_COLORS = listOf(
+    Color(0xFFFF3B30), Color(0xFF2196F3), Color(0xFFFFEB3B),
+    Color(0xFF00C853), Color(0xFF9C27B0), Color(0xFFFF9800),
+    Color(0xFF39FF14), Color(0xFF00BCD4), Color(0xFFE91E63)
+)
+
+private fun liveCommentAuthorColor(userId: String): Color {
+    val index = Math.floorMod(userId.ifBlank { "kamweflex-viewer" }.hashCode(), LIVE_COMMENT_AUTHOR_COLORS.size)
+    return LIVE_COMMENT_AUTHOR_COLORS[index]
+}
+
 @Composable
 fun LiveTvScreen(
     vm: KamweflexViewModel,
@@ -405,7 +416,7 @@ fun LiveTvScreen(
             val isKeyboardVisible = WindowInsets.ime.getBottom(density) > 0
             LaunchedEffect(comments.size, room.id) {
                 if (room.id == activeRoom.id && comments.isNotEmpty()) {
-                    runCatching { commentsListState.animateScrollToItem(comments.takeLast(5).lastIndex) }
+                    runCatching { commentsListState.animateScrollToItem(minOf(comments.lastIndex, 14)) }
                 }
             }
             val isHost = currentUid.isNotBlank() && currentUid == room.artistId
@@ -1646,73 +1657,15 @@ fun LiveTvScreen(
                                 .padding(end = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            if (isOnStageLocal && !isKeyboardVisible) {
-                                val camOn = if (isHost) room.mode != "audio" else (myGuest?.cameraEnabled == true)
-                                val micOn = if (isHost) room.hasAudio else (myGuest?.micMuted == false)
-                                Row(
-                                    modifier = Modifier
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    StageQuickControlIconButton(
-                                        icon = if (micOn) Icons.Default.Mic else Icons.Default.MicOff,
-                                        label = if (micOn) "Microphone on" else "Microphone muted",
-                                        active = micOn,
-                                        activeColor = palette.primaryAccent
-                                    ) {
-                                        if (!mediaPermissions.hasAudio) {
-                                            mediaPermissions.requestPermissions()
-                                        } else if (isHost) {
-                                            vm.toggleHostMicMute(room)
-                                        } else {
-                                            vm.toggleGuestCamOrMic(room.id, currentUid, micMuted = micOn)
-                                        }
-                                    }
-                                    StageQuickControlIconButton(
-                                        icon = if (camOn) Icons.Default.Videocam else Icons.Default.VideocamOff,
-                                        label = if (camOn) "Camera on" else "Camera off",
-                                        active = camOn,
-                                        activeColor = palette.primaryAccent
-                                    ) {
-                                        if (!mediaPermissions.hasCamera) {
-                                            mediaPermissions.requestPermissions()
-                                        } else if (isHost) {
-                                            vm.toggleHostVideoCamera(room)
-                                        } else {
-                                            vm.toggleGuestCamOrMic(room.id, currentUid, cameraEnabled = !camOn)
-                                        }
-                                    }
-                                    if (camOn) {
-                                        StageQuickControlIconButton(
-                                            icon = Icons.Default.Cameraswitch,
-                                            label = "Flip camera",
-                                            active = true,
-                                            activeColor = Color.White
-                                        ) {
-                                            if (isHost) vm.toggleHostCameraFacing(room)
-                                            else vm.toggleGuestCameraFacing()
-                                        }
-                                    }
-                                    if (!isHost) {
-                                        StageQuickControlPill(
-                                            icon = Icons.Default.Close,
-                                            label = "Step Down",
-                                            active = false,
-                                            activeColor = palette.danger
-                                        ) {
-                                            vm.leaveStageSeat(room.id, currentUid)
-                                        }
-                                    }
-                                }
-                            }
-
                             LazyColumn(
                                 state = commentsListState,
                                 verticalArrangement = Arrangement.spacedBy(5.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 68.dp, max = 152.dp)
+                                    // Keep the newest 15 chat rows visible above the bottom
+                                    // reaction/input controls. The larger viewport prevents the
+                                    // first row from being clipped by the compact chat container.
+                                    .heightIn(min = 68.dp, max = 400.dp)
                             ) {
                                 if (comments.isEmpty()) {
                                     item {
@@ -1727,7 +1680,9 @@ fun LiveTvScreen(
                                         )
                                     }
                                 } else {
-                                    items(comments.takeLast(5), key = { it.id }) { msg ->
+                                    items(comments.takeLast(15).mapIndexed { index, message -> index to message }, key = { it.second.id }) { indexedMessage ->
+                                        val commentIndex = indexedMessage.first
+                                        val msg = indexedMessage.second
                                         val isGift = msg.type == "gift"
                                         val isSystem = msg.type == "system"
                                         Row(
@@ -1736,9 +1691,9 @@ fun LiveTvScreen(
                                                 .clip(RoundedCornerShape(10.dp))
                                                 .background(
                                                     when {
-                                                        isGift -> palette.secondaryAccent.copy(alpha = 0.25f)
-                                                        isSystem -> palette.primaryAccent.copy(alpha = 0.22f)
-                                                        else -> Color(0x88000000)
+                                                        isGift -> palette.secondaryAccent.copy(alpha = 0.16f)
+                                                        isSystem -> palette.primaryAccent.copy(alpha = 0.14f)
+                                                        else -> Color(0x55000000)
                                                     }
                                                 )
                                                 .clickable {
@@ -1757,7 +1712,7 @@ fun LiveTvScreen(
                                                 color = when {
                                                     isGift -> palette.secondaryAccent
                                                     isSystem -> palette.primaryAccent
-                                                    else -> Color.White
+                                                    else -> LIVE_COMMENT_AUTHOR_COLORS[commentIndex % LIVE_COMMENT_AUTHOR_COLORS.size]
                                                 },
                                                 fontWeight = if (isGift || isSystem) FontWeight.Bold else FontWeight.Normal,
                                                 fontSize = 11.sp
@@ -1773,8 +1728,52 @@ fun LiveTvScreen(
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(7.dp),
-                                modifier = Modifier.width(50.dp)
+                                modifier = Modifier.widthIn(min = 42.dp, max = 54.dp)
                             ) {
+                                if (isOnStageLocal && !isKeyboardVisible) {
+                                    val camOn = if (isHost) room.mode != "audio" else (myGuest?.cameraEnabled == true)
+                                    val micOn = if (isHost) room.hasAudio else (myGuest?.micMuted == false)
+                                    StageQuickControlIconButton(
+                                        icon = if (micOn) Icons.Default.Mic else Icons.Default.MicOff,
+                                        label = if (micOn) "Microphone on" else "Microphone muted",
+                                        active = micOn,
+                                        activeColor = palette.primaryAccent
+                                    ) {
+                                        if (!mediaPermissions.hasAudio) mediaPermissions.requestPermissions()
+                                        else if (isHost) vm.toggleHostMicMute(room)
+                                        else vm.toggleGuestCamOrMic(room.id, currentUid, micMuted = micOn)
+                                    }
+                                    StageQuickControlIconButton(
+                                        icon = if (camOn) Icons.Default.Videocam else Icons.Default.VideocamOff,
+                                        label = if (camOn) "Camera on" else "Camera off",
+                                        active = camOn,
+                                        activeColor = palette.primaryAccent
+                                    ) {
+                                        if (!mediaPermissions.hasCamera) mediaPermissions.requestPermissions()
+                                        else if (isHost) vm.toggleHostVideoCamera(room)
+                                        else vm.toggleGuestCamOrMic(room.id, currentUid, cameraEnabled = !camOn)
+                                    }
+                                    if (camOn) {
+                                        StageQuickControlIconButton(
+                                            icon = Icons.Default.Cameraswitch,
+                                            label = "Flip camera",
+                                            active = true,
+                                            activeColor = Color.White
+                                        ) {
+                                            if (isHost) vm.toggleHostCameraFacing(room)
+                                            else vm.toggleGuestCameraFacing()
+                                        }
+                                    }
+                                    if (!isHost) {
+                                        StageQuickControlPill(
+                                            icon = Icons.Default.Close,
+                                            label = "Step Down",
+                                            active = false,
+                                            activeColor = palette.danger
+                                        ) { vm.leaveStageSeat(room.id, currentUid) }
+                                    }
+                                }
+
                                 LiveRailActionButton(
                                     icon = Icons.Default.Favorite,
                                     label = formatCompactCount(displayLikes),

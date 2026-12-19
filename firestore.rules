@@ -3009,6 +3009,25 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(reportId);
     }
 
+    // Admins may read the audit trail, but private room content itself is only
+    // available through the audited Worker service-account inspection route.
+    match /liveRoomAdminAudit/{auditId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() &&
+        isValidId(auditId) &&
+        incoming().keys().hasAll(['id', 'adminUid', 'adminEmail', 'broadcastId', 'broadcastTitle', 'visibility', 'action', 'createdAt']) &&
+        incoming().keys().hasOnly(['id', 'adminUid', 'adminEmail', 'broadcastId', 'broadcastTitle', 'visibility', 'action', 'targetUid', 'createdAt']) &&
+        incoming().id == auditId &&
+        incoming().adminUid == request.auth.uid &&
+        incoming().broadcastId is string &&
+        incoming().broadcastId.size() <= 128 &&
+        incoming().visibility in ['public', 'private'] &&
+        incoming().action in ['inspect', 'mute', 'unmute', 'block', 'unblock'] &&
+        (incoming().action == 'inspect' || (incoming().targetUid is string && incoming().targetUid.size() >= 3 && incoming().targetUid.size() <= 128)) &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
     // 27. /distributionReleases/{trackId} (Global 16-DSP Music Distribution Registry)
     match /distributionReleases/{trackId} {
   function isValidDistributionRelease(data) {

@@ -57,6 +57,7 @@ import {
   resolvePlayableMediaUrl,
   testFirestoreConnection,
 } from '../firebase';
+import { AdminLiveRoomManagementPanel } from './AdminLiveRoomManagementPanel';
 import { UploadProgressPanel } from './UploadProgressPanel';
 import { ResilientImage } from './ResilientImage';
 import { MUSIC_STYLES_LIST } from '../constants/seedData';
@@ -1435,6 +1436,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const renderLiveBroadcastAndGiftPanels = () => {
     return (
       <div className="space-y-5">
+        <AdminLiveRoomManagementPanel />
         {/* LIVE BROADCAST & GIFT REVENUE SUMMARY BANNER */}
         <div className="rounded-3xl bg-gradient-to-r from-zinc-950 via-stone-950 to-emerald-950 text-white p-5 sm:p-6 border border-emerald-500/30 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1">

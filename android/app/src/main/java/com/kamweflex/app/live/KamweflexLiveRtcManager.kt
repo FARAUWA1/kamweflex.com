@@ -126,6 +126,9 @@ class KamweflexLiveRtcManager(
     private var lkAppliedCameraEnabled: Boolean = false
     private var lkUpgradeAttempts: Int = 0
     private var lastLkUpgradeAttemptMs: Long = 0L
+    // After LiveKit exhausts its built-in reconnect cycle, fetch a fresh token and
+    // rejoin once before falling back to the existing P2P WebRTC path.
+    private var lkTerminalReconnectAttempts: Int = 0
 
     private data class PeerEntry(
         val remoteUid: String,
@@ -424,11 +427,50 @@ class KamweflexLiveRtcManager(
                                 _peerConnectionState.value = "reconnecting"
                             }
                             is RoomEvent.Reconnected -> {
+                                lkTerminalReconnectAttempts = 0
                                 _peerConnectionState.value = "connected"
                             }
                             is RoomEvent.Disconnected -> {
-                                if (lkActiveRoom === room) {
-                                    _peerConnectionState.value = "waiting"
+                                if (lkActiveRoom === room && !lkDeciding) {
+                                    val nextAttempt = lkTerminalReconnectAttempts + 1
+                                    _peerConnectionState.value = if (nextAttempt <= 1) "reconnecting" else "waiting"
+                                    lkDeciding = true
+                                    lkTerminalReconnectAttempts = nextAttempt
+                                    if (nextAttempt <= 1) {
+                                        // The SDK already attempted its own recovery. Rejoin
+                                        // with a fresh token after a short backoff; this also
+                                        // recovers after Wi-Fi/mobile-network handover.
+                                        lkScope.launch {
+                                            kotlinx.coroutines.delay(900L)
+                                            executor.execute {
+                                                if (sessionEpoch == epoch &&
+                                                    activeBroadcastId == broadcastId &&
+                                                    activeUserId == uid &&
+                                                    lkActiveRoom === room
+                                                ) {
+                                                    teardownLiveKitOnly()
+                                                    lkTerminalReconnectAttempts = nextAttempt
+                                                    lkDeciding = true
+                                                    _peerConnectionState.value = "reconnecting"
+                                                    startLiveKitConnectAsync(broadcastId, uid, epoch)
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        // Do not loop forever on a dead connection. Fall back
+                                        // to the already-supported P2P WebRTC transport.
+                                        executor.execute {
+                                            if (sessionEpoch == epoch &&
+                                                activeBroadcastId == broadcastId &&
+                                                activeUserId == uid &&
+                                                lkActiveRoom === room
+                                            ) {
+                                                teardownLiveKitOnly()
+                                                lkTerminalReconnectAttempts = 0
+                                                startP2PSessionOnExecutor(broadcastId, uid)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             else -> Unit
@@ -486,6 +528,7 @@ class KamweflexLiveRtcManager(
                     return@execute
                 }
                 lkDeciding = false
+                lkTerminalReconnectAttempts = 0
                 lkModeActive = true
                 _liveKitModeActive.value = true
                 lkCanPublish = tokenRes.canPublish
@@ -757,26 +800,41 @@ class KamweflexLiveRtcManager(
             }
             if (facingIds.isEmpty()) return@runCatching camMgr.cameraIdList.firstOrNull()
 
-            // Never select a known monochrome rear sensor when a color sensor is available.
-            // Some rugged phones expose extra monochrome/depth rear modules; choosing the
-            // widest field of view across every rear ID can accidentally publish grayscale.
-            val candidates = if (!preferFront) {
-                val colorIds = facingIds.filter { id ->
-                    runCatching {
-                        camMgr.getCameraCharacteristics(id)
-                            .get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT) !=
-                            CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_MONO
-                    }.getOrDefault(true)
-                }
-                // If the vendor reports every rear module as monochrome/unknown, use the
-                // primary (lowest numeric ID) rear camera instead of a secondary auxiliary lens.
-                colorIds.ifEmpty {
-                    facingIds.sortedWith(compareBy<String> { it.toIntOrNull() ?: Int.MAX_VALUE }).take(1)
-                }
-            } else facingIds
+            if (!preferFront) {
+                fun pixelCount(id: String): Long = runCatching {
+                    val size = camMgr.getCameraCharacteristics(id)
+                        .get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
+                    if (size == null) 0L else size.width.toLong() * size.height.toLong()
+                }.getOrDefault(0L)
 
-            if (candidates.size == 1) return@runCatching candidates.first()
-            candidates.maxByOrNull { id ->
+                val ranked = facingIds.mapNotNull { id ->
+                    runCatching {
+                        val arrangement = camMgr.getCameraCharacteristics(id)
+                            .get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT)
+                        val rank = when (arrangement) {
+                            CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_RGGB,
+                            CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_GRBG,
+                            CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_GBRG,
+                            CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_BGGR -> 2
+                            CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_MONO -> 0
+                            else -> 1
+                        }
+                        Triple(id, rank, pixelCount(id))
+                    }.getOrNull()
+                }
+                val confirmedRgb = ranked.filter { it.second == 2 }.maxByOrNull { it.third }?.first
+                val metadataUnknown = ranked.filter { it.second == 1 }.maxByOrNull { it.third }?.first
+                val largestRear = ranked.maxByOrNull { it.third }?.first
+                // Do not force an explicitly monochrome sensor when no Bayer or
+                // metadata-unknown rear sensor is exposed. A null deviceId lets
+                // LiveKit/WebRTC use the platform's logical default rear camera.
+                return@runCatching confirmedRgb ?: metadataUnknown ?: facingIds.firstOrNull { id ->
+                    ranked.none { it.first == id && it.second == 0 }
+                }
+            }
+
+            if (facingIds.size == 1) return@runCatching facingIds.first()
+            facingIds.maxByOrNull { id ->
                 runCatching {
                     val chars = camMgr.getCameraCharacteristics(id)
                     val sensor = chars.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
@@ -791,7 +849,7 @@ class KamweflexLiveRtcManager(
                     } else 1.0
                     rawFov / minZoom
                 }.getOrDefault(-1.0)
-            } ?: candidates.first()
+            } ?: facingIds.first()
         }.getOrNull()
     }
 
@@ -1523,6 +1581,7 @@ class KamweflexLiveRtcManager(
         activeViewerUids = emptySet()
         lkUpgradeAttempts = 0
         lastLkUpgradeAttemptMs = 0L
+        lkTerminalReconnectAttempts = 0
         _liveKitModeActive.value = false
         _remoteVideoTracks.value = emptyMap()
         _localVideoTrack.value = null

@@ -449,20 +449,42 @@ private fun selectWidestCameraXId(context: Context, preferFront: Boolean): Strin
                 camMgr.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == desiredFacing
             }.getOrDefault(false)
         }
-        // Exclude sensors explicitly reported as monochrome, then prefer the largest color-capable rear sensor.
         if (!preferFront) {
-            val colorCandidates = ids.filter { id ->
+            // Select the highest-resolution confirmed Bayer/RGB rear sensor. This
+            // favours the primary normal-light camera over auxiliary IR/mono modules.
+            fun pixelCount(id: String): Long = runCatching {
+                val size = camMgr.getCameraCharacteristics(id)
+                    .get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
+                if (size == null) 0L else size.width.toLong() * size.height.toLong()
+            }.getOrDefault(0L)
+
+            val ranked = ids.mapNotNull { id ->
                 runCatching {
-                    camMgr.getCameraCharacteristics(id).get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT) != CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_MONO
-                }.getOrDefault(true)
+                    val arrangement = camMgr.getCameraCharacteristics(id)
+                        .get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT)
+                    val rank = when (arrangement) {
+                        CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_RGGB,
+                        CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_GRBG,
+                        CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_GBRG,
+                        CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_BGGR -> 2
+                        CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_MONO -> 0
+                        else -> 1
+                    }
+                    Triple(id, rank, pixelCount(id))
+                }.getOrNull()
             }
-            val candidates = colorCandidates.ifEmpty { ids }
-            return@runCatching candidates.maxByOrNull { id ->
-                runCatching {
-                    val size = camMgr.getCameraCharacteristics(id).get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
-                    size?.width?.toLong()?.times(size.height.toLong()) ?: 0L
-                }.getOrDefault(0L)
-            } ?: ids.firstOrNull()
+            val confirmedRgb = ranked.filter { it.second == 2 }
+                .maxWithOrNull(compareBy<Triple<String, Int, Long>> { it.third }
+                    .thenByDescending { it.first.toIntOrNull() ?: Int.MAX_VALUE })?.first
+            val metadataUnknown = ranked.filter { it.second == 1 }
+                .maxByOrNull { it.third }?.first
+            val largestRear = ranked.maxByOrNull { it.third }?.first
+            // Never deliberately select a sensor explicitly identified as monochrome.
+            // If the HAL exposes no Bayer/unknown rear sensor, let CameraX choose its
+            // logical default rear camera instead of binding an auxiliary IR module.
+            return@runCatching confirmedRgb ?: metadataUnknown ?: ids.firstOrNull { id ->
+                ranked.none { it.first == id && it.second == 0 }
+            }
         }
         if (ids.size <= 1) return@runCatching ids.firstOrNull()
         var bestId = ids.first()
