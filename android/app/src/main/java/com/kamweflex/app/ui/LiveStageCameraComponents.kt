@@ -479,7 +479,12 @@ private fun selectWidestCameraXId(context: Context, preferFront: Boolean): Strin
             val metadataUnknown = ranked.filter { it.second == 1 }
                 .maxByOrNull { it.third }?.first
             val largestRear = ranked.maxByOrNull { it.third }?.first
-            return@runCatching confirmedRgb ?: metadataUnknown ?: largestRear ?: ids.firstOrNull()
+            // Never deliberately select a sensor explicitly identified as monochrome.
+            // If the HAL exposes no Bayer/unknown rear sensor, let CameraX choose its
+            // logical default rear camera instead of binding an auxiliary IR module.
+            return@runCatching confirmedRgb ?: metadataUnknown ?: ids.firstOrNull { id ->
+                ranked.none { it.first == id && it.second == 0 }
+            }
         }
         if (ids.size <= 1) return@runCatching ids.firstOrNull()
         var bestId = ids.first()
