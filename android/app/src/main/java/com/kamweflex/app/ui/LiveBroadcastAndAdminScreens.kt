@@ -399,7 +399,12 @@ fun LiveTvScreen(
             activeRoom.nowPlayingPaused,
             stageAudioSyncEnabled
         ) {
-            vm.syncStageTrackForParticipant(activeRoom, stageAudioSyncEnabled)
+            // Reconcile against the shared broadcast timeline periodically so small
+            // network/device playback drift does not accumulate during a long live.
+            while (true) {
+                vm.syncStageTrackForParticipant(activeRoom, stageAudioSyncEnabled)
+                delay(4_000L)
+            }
         }
 
         val pagerRooms = remember(visibleBroadcasts, activeRoom.id) {
