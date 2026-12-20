@@ -387,7 +387,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'id', 'roomId', 'artistId', 'artistName', 'artistAvatarUrl', 'broadcasterClientId',
           'title', 'category', 'description', 'status', 'viewerCount', 'peakViewerCount',
-          'totalGiftsCoins', 'platformCommissionCoins', 'creatorEarnedCoins', 'giftsCount', 'totalLikes', 'followersCount', 'lastGiftAtMs',
+          'totalGiftsCoins', 'platformCommissionCoins', 'creatorEarnedCoins', 'giftsCount', 'totalLikes', 'lastGiftAtMs',
           'pinnedCommentId', 'pinnedCommentText', 'pinnedCommentAuthor', 'mutedUserIds', 'blockedUserIds',
           'startedAtMs', 'endedAtMs', 'lastHeartbeatMs', 'hasVideo', 'hasAudio', 'endedReason',
           'durationSec', 'commentsCount', 'challengesCount', 'guestsCount', 'songRequestsCount',
@@ -409,7 +409,6 @@ service cloud.firestore {
         (!('platformCommissionCoins' in data) || (data.platformCommissionCoins is number && data.platformCommissionCoins >= 0 && data.platformCommissionCoins <= 100000000)) &&
         (!('creatorEarnedCoins' in data) || (data.creatorEarnedCoins is number && data.creatorEarnedCoins >= 0 && data.creatorEarnedCoins <= 100000000)) &&
         (!('totalLikes' in data) || (data.totalLikes is number && data.totalLikes >= 0)) &&
-        (!('followersCount' in data) || (data.followersCount is number && data.followersCount >= 0 && data.followersCount <= 1000000000)) &&
         (!('durationSec' in data) || (data.durationSec is number && data.durationSec >= 0)) &&
         (!('commentsCount' in data) || (data.commentsCount is number && data.commentsCount >= 0)) &&
         (!('challengesCount' in data) || (data.challengesCount is number && data.challengesCount >= 0)) &&
@@ -503,19 +502,22 @@ service cloud.firestore {
 
     function isValidLiveMusicChallenge(d) {
       return d.keys().hasAll(['id', 'broadcastId', 'creatorId', 'creatorName', 'title', 'category', 'status', 'giftId', 'giftName', 'giftEmoji', 'prizeCoins', 'contestantUids', 'contestantNames', 'createdAtMs', 'createdAt', 'updatedAt']) &&
-        d.keys().hasOnly(['id', 'broadcastId', 'creatorId', 'creatorName', 'title', 'category', 'status', 'giftId', 'giftName', 'giftEmoji', 'prizeCoins', 'contestantUids', 'contestantNames', 'contestantVotes', 'voterSelections', 'winnerUid', 'winnerName', 'createdAtMs', 'completedAtMs', 'createdAt', 'updatedAt']) &&
-        isNonEmptyId(d.id) && isNonEmptyId(d.broadcastId) && isNonEmptyId(d.creatorId) &&
-        d.creatorName is string && d.creatorName.size() <= 120 &&
+        d.keys().hasOnly([
+          'id', 'broadcastId', 'creatorId', 'creatorName', 'title', 'category', 'status',
+          'giftId', 'giftName', 'giftEmoji', 'prizeCoins', 'contestantUids', 'contestantNames',
+          'contestantVotes', 'contestantLikes', 'voterSelections',
+          'winnerUid', 'winnerName', 'winnerUids', 'winnerShares', 'payoutTotalCoins',
+          'durationSeconds', 'endsAtMs', 'createdAtMs', 'completedAtMs', 'createdAt', 'updatedAt'
+        ]) &&
+        isNonEmptyId(d.id) && isNonEmptyId(d.creatorId) &&
         d.title is string && d.title.size() >= 1 && d.title.size() <= 120 &&
-        d.category in ['Freestyle', 'Vocal Duel', 'Beat Battle', 'Acoustic Cover', 'Lyric Clash'] &&
         d.status in ['active', 'completed', 'cancelled'] &&
-        isNonEmptyId(d.giftId) && d.giftName is string && d.giftName.size() <= 80 &&
-        d.giftEmoji is string && d.giftEmoji.size() <= 24 &&
         d.prizeCoins is number && d.prizeCoins >= 1 && d.prizeCoins <= 1000000 &&
-        d.contestantUids is list && d.contestantUids.size() >= 2 && d.contestantUids.size() <= 3 &&
-        d.contestantNames is list && d.contestantNames.size() >= 2 && d.contestantNames.size() <= 3 &&
-        (!('contestantVotes' in d) || (d.contestantVotes is map && d.contestantVotes.keys().size() <= 3)) &&
-        (!('voterSelections' in d) || (d.voterSelections is map && d.voterSelections.keys().size() <= 10000)) &&
+        d.contestantUids is list && d.contestantUids.size() >= 2 && d.contestantUids.size() <= 4 &&
+        d.contestantNames is list && d.contestantNames.size() == d.contestantUids.size() &&
+        (!('contestantVotes' in d) || (d.contestantVotes is map && d.contestantVotes.size() <= 4)) &&
+        (!('contestantLikes' in d) || (d.contestantLikes is map && d.contestantLikes.size() <= 4)) &&
+        (!('voterSelections' in d) || (d.voterSelections is map && d.voterSelections.size() <= 10000)) &&
         d.createdAtMs is number && d.createdAtMs > 0 && d.createdAt is timestamp && d.updatedAt is timestamp;
     }
 
@@ -2924,8 +2926,15 @@ service cloud.firestore {
                 (
                   existing().status == 'active' &&
                   canTapLiveBroadcast(broadcastId) &&
-                  incoming().diff(existing()).affectedKeys().hasOnly(['contestantVotes', 'voterSelections', 'updatedAt']) &&
-                  isValidChallengeVote(incoming(), existing())
+                  (
+                    (
+                      incoming().diff(existing()).affectedKeys().hasOnly(['contestantVotes', 'voterSelections', 'updatedAt']) &&
+                      isValidChallengeVote(incoming(), existing())
+                    ) || (
+                      incoming().diff(existing()).affectedKeys().hasOnly(['contestantLikes', 'updatedAt']) &&
+                      incoming().contestantLikes.diff(existing().get('contestantLikes', {})).affectedKeys().hasOnly(existing().contestantUids)
+                    )
+                  )
                 )
               )
             )
@@ -3007,25 +3016,6 @@ service cloud.firestore {
         hasServerUpdatedAt();
 
       allow delete: if isAdmin() && isValidId(reportId);
-    }
-
-    // Admins may read the audit trail, but private room content itself is only
-    // available through the audited Worker service-account inspection route.
-    match /liveRoomAdminAudit/{auditId} {
-      allow get, list: if isAdmin();
-      allow create: if isAdmin() &&
-        isValidId(auditId) &&
-        incoming().keys().hasAll(['id', 'adminUid', 'adminEmail', 'broadcastId', 'broadcastTitle', 'visibility', 'action', 'createdAt']) &&
-        incoming().keys().hasOnly(['id', 'adminUid', 'adminEmail', 'broadcastId', 'broadcastTitle', 'visibility', 'action', 'targetUid', 'createdAt']) &&
-        incoming().id == auditId &&
-        incoming().adminUid == request.auth.uid &&
-        incoming().broadcastId is string &&
-        incoming().broadcastId.size() <= 128 &&
-        incoming().visibility in ['public', 'private'] &&
-        incoming().action in ['inspect', 'mute', 'unmute', 'block', 'unblock'] &&
-        (incoming().action == 'inspect' || (incoming().targetUid is string && incoming().targetUid.size() >= 3 && incoming().targetUid.size() <= 128)) &&
-        incoming().createdAt == request.time;
-      allow update, delete: if false;
     }
 
     // 27. /distributionReleases/{trackId} (Global 16-DSP Music Distribution Registry)
