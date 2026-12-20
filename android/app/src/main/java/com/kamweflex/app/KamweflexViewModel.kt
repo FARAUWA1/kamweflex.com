@@ -402,6 +402,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
 
     override fun onCleared() {
         KamweflexFirebase.auth.removeAuthStateListener(fcmAuthStateListener)
+        livePreviewController.stop()
         liveRtcManager.leaveSession()
         repository.stop()
         realtimeSync.stop()
