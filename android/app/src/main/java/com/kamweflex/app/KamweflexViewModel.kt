@@ -575,6 +575,26 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    /** Hide the full Live Room UI without ending the host stream or stopping its heartbeat/RTC session. */
+    fun minimizeLiveBroadcastRoom(broadcastId: String) {
+        if (broadcastId.isBlank()) return
+        if (liveJoinedBroadcastId != broadcastId) {
+            joinLiveBroadcast(broadcastId)
+            return
+        }
+        _selectedBroadcastId.value = null
+    }
+
+    /** Restore a minimized Live Room using the still-active RTC session when possible. */
+    fun restoreMinimizedLiveBroadcastRoom(broadcastId: String) {
+        if (broadcastId.isBlank()) return
+        if (liveJoinedBroadcastId == broadcastId) {
+            _selectedBroadcastId.value = broadcastId
+        } else {
+            joinLiveBroadcast(broadcastId)
+        }
+    }
+
     fun leaveLiveBroadcastRoom(markHostPaused: Boolean = true) {
         flushPendingHeartTaps()
         val prevId = liveJoinedBroadcastId ?: _selectedBroadcastId.value
@@ -1786,24 +1806,34 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         }
         val econ = coinEconomy.value
         viewModelScope.launch {
-            val init = paymentEngine.initializeDepositNaira(
-                amountNaira = amountNaira,
-                channels = channels,
-                email = user.email ?: "user@kamweflex.com",
-                displayName = prof.effectiveName,
-                uid = user.uid,
-                economy = econ
-            )
-            if (init.ok && init.authorizationUrl.isNotBlank()) {
-                _pendingPaystackRef.value = init.reference
-                onResult(init)
-            } else {
-                onResult(
-                    init.copy(
-                        ok = false,
-                        error = init.error.ifBlank { "Unable to initialize Paystack checkout." }
-                    )
+            try {
+                val init = paymentEngine.initializeDepositNaira(
+                    amountNaira = amountNaira,
+                    channels = channels,
+                    email = user.email ?: "user@kamweflex.com",
+                    displayName = prof.effectiveName,
+                    uid = user.uid,
+                    economy = econ
                 )
+                if (init.ok && init.authorizationUrl.isNotBlank()) {
+                    _pendingPaystackRef.value = init.reference
+                    onResult(init)
+                } else {
+                    onResult(
+                        init.copy(
+                            ok = false,
+                            error = init.error.ifBlank { "Unable to initialize Paystack checkout." }
+                        )
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                val message = KamweflexFirebase.sanitizeErrorMessage(
+                    error.message,
+                    "Could not start Paystack checkout. Check your internet connection and try again."
+                )
+                onResult(PaystackInitResult(ok = false, error = message))
             }
         }
     }
