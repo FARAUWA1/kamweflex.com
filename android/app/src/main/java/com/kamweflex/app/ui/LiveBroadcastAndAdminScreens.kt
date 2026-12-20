@@ -566,7 +566,7 @@ fun LiveTvScreen(
                     room.mode != "audio" &&
                     hostVideoTrack != null &&
                     rtcEglContext != null
-                val mirrorHost = false // Keep host preview identical to the unmirrored audience stream.
+                val mirrorHost = isHost && selfieMirrorEnabled // Mirror only the local self-preview when explicitly enabled.
                 val stageLookTint = when (liveStageFilter) {
                     "Warm Stage" -> Color(0x1FF59E0B)
                     "Studio Crisp" -> Color(0x181DB954)
@@ -608,6 +608,7 @@ fun LiveTvScreen(
                             enabled = true,
                             hasCameraPermission = false,
                             onRequestPermission = mediaPermissions.requestPermissions,
+                            mirrorPreview = selfieMirrorEnabled,
                             modifier = Modifier.fillMaxSize()
                         )
                     } else if (room.thumbnailUrl.isNotBlank()) {
@@ -1360,6 +1361,7 @@ fun LiveTvScreen(
                                                             hasCameraPermission = false,
                                                             onRequestPermission = mediaPermissions.requestPermissions,
                                                             compactTile = true,
+                                                            mirrorPreview = selfieMirrorEnabled,
                                                             modifier = Modifier.fillMaxSize()
                                                         )
                                                     } else {
@@ -1435,11 +1437,11 @@ fun LiveTvScreen(
                                                         }
                                                 ) {
                                                     if (canRenderLkGuestVideo) {
-                                                        KamweflexLiveKitVideoSurface(room = liveKitRoom, videoTrack = lkGuestVideoTrack, mirror = false, useTextureOverlay = true, wideFit = wideFramingEnabled, modifier = Modifier.fillMaxSize())
+                                                        KamweflexLiveKitVideoSurface(room = liveKitRoom, videoTrack = lkGuestVideoTrack, mirror = isSelfGuest && selfieMirrorEnabled, useTextureOverlay = true, wideFit = wideFramingEnabled, modifier = Modifier.fillMaxSize())
                                                     } else if (canRenderGuestVideo) {
                                                         KamweflexWebRtcVideoSurface(videoTrack = guestVideoTrack, eglContext = rtcEglContext, mirror = false, useTextureOverlay = true, wideFit = wideFramingEnabled, modifier = Modifier.fillMaxSize())
                                                     } else if (isSelfGuest && guest.cameraEnabled && !mediaPermissions.hasCamera) {
-                                                        KamweflexPortraitCameraPreview(useFrontCamera = guestUseFrontCamera, enabled = true, hasCameraPermission = false, onRequestPermission = mediaPermissions.requestPermissions, compactTile = true, modifier = Modifier.fillMaxSize())
+                                                        KamweflexPortraitCameraPreview(useFrontCamera = guestUseFrontCamera, enabled = true, hasCameraPermission = false, onRequestPermission = mediaPermissions.requestPermissions, compactTile = true, mirrorPreview = selfieMirrorEnabled, modifier = Modifier.fillMaxSize())
                                                     } else {
                                                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                                             Box(
