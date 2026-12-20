@@ -3728,6 +3728,11 @@ fun LiveTvScreen(
                     .aspectRatio(1f)
                     .clip(RoundedCornerShape(14.dp))
                     .background(Color(0xFF090B09))
+                    // Tapping anywhere on the live camera card joins the broadcast.
+                    .clickable {
+                        userExitedStage = false
+                        vm.joinLiveBroadcast(featuredLivePreview.id)
+                    }
             ) {
                 if (preview?.videoTrack != null) {
                     KamweflexLiveKitVideoSurface(
