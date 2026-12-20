@@ -3661,6 +3661,16 @@ class KamweflexRepository(
             ?: 1000
         val nowMs = System.currentTimeMillis()
         val safeRole = targetRole.takeIf { it in listOf("listener", "artist", "admin") } ?: "listener"
+
+        // A paid stage approval is authorized and charged atomically by the trusted Worker.
+        // Never write "on_stage" from the Android client before that payment succeeds.
+        if (putDirectlyOnStage) {
+            val payment = apiClient.approveLiveStageRequest(broadcast.id, targetUid, seatIndex)
+            if (!payment.ok) {
+                return Result.failure(IllegalStateException(payment.error))
+            }
+        }
+
         val payload = mutableMapOf<String, Any>(
             "uid" to targetUid,
             "broadcastId" to broadcast.id,
@@ -3692,9 +3702,11 @@ class KamweflexRepository(
         _activeBroadcastGuests.value = (previousGuests.filterNot { it.uid == targetUid } + optimisticGuest)
             .sortedWith(compareBy<LiveStageGuest> { it.seatIndex }.thenBy { it.joinedAtMs })
         return try {
-            db.collection("liveBroadcasts").document(broadcast.id)
-                .collection("guests").document(targetUid)
-                .set(payload).await()
+            if (!putDirectlyOnStage) {
+                db.collection("liveBroadcasts").document(broadcast.id)
+                    .collection("guests").document(targetUid)
+                    .set(payload).await()
+            }
             Result.success(seatIndex)
         } catch (t: Throwable) {
             _activeBroadcastGuests.value = previousGuests
