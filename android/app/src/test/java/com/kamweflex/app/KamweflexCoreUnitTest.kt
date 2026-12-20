@@ -1,5 +1,6 @@
 package com.kamweflex.app
 
+import com.kamweflex.app.ui.shouldMirrorCameraPreview
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
