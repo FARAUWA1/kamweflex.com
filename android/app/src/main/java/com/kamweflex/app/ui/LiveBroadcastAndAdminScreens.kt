@@ -2005,7 +2005,10 @@ fun LiveTvScreen(
                                         .clip(RoundedCornerShape(50))
                                         .background(Color.Black)
                                         .clickable {
-                                            mediaPermissions.requestPermissions()
+                                            if (!mediaPermissions.hasCamera || !mediaPermissions.hasAudio) {
+                                                mediaPermissions.requestPermissions()
+                                                return@clickable
+                                            }
                                             vm.acceptStageInvite(room.id, currentUid)
                                         }
                                         .padding(horizontal = 9.dp, vertical = 4.dp)
@@ -3697,7 +3700,6 @@ fun LiveTvScreen(
                 if (currentProfile != null && (currentProfile.role == "artist" || currentProfile.isPrivilegedAdmin || currentProfile.artistVerified)) {
                     Button(
                         onClick = {
-                            mediaPermissions.requestPermissions()
                             showGoLiveModal = true
                         },
                         shape = RoundedCornerShape(50),
