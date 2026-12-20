@@ -191,13 +191,13 @@ import kotlin.math.roundToInt
 
 private fun liveCommenterNameColor(userId: String): Color {
     val palette = listOf(
-        Color(0xFF80DEEA),
-        Color(0xFFFFAB91),
-        Color(0xFFB39DDB),
-        Color(0xFFA5D6A7),
-        Color(0xFFFFCC80),
-        Color(0xFFF48FB1),
-        Color(0xFF90CAF9)
+        Color(0xFFFF6B6B),
+        Color(0xFFFFA726),
+        Color(0xFFFFEE58),
+        Color(0xFF66BB6A),
+        Color(0xFF26C6DA),
+        Color(0xFF42A5F5),
+        Color(0xFFAB47BC)
     )
     val stableIndex = (userId.ifBlank { "kamweflex" }.hashCode() and Int.MAX_VALUE) % palette.size
     return palette[stableIndex]
