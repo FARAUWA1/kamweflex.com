@@ -3500,6 +3500,7 @@ class KamweflexRepository(
                 "nowPlayingArtistName" to track.artistName.take(140),
                 "nowPlayingCoverUrl" to track.resolvedCoverUrl.take(5000),
                 "nowPlayingStartedAtMs" to nowMs,
+                "nowPlayingPositionMs" to 0L,
                 "nowPlayingPaused" to false,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -3510,6 +3511,7 @@ class KamweflexRepository(
                 "nowPlayingArtistName" to "",
                 "nowPlayingCoverUrl" to "",
                 "nowPlayingStartedAtMs" to 0L,
+                "nowPlayingPositionMs" to 0L,
                 "nowPlayingPaused" to true,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -3524,6 +3526,7 @@ class KamweflexRepository(
                     nowPlayingArtistName = track.artistName,
                     nowPlayingCoverUrl = track.resolvedCoverUrl,
                     nowPlayingStartedAtMs = nowMs,
+                    nowPlayingPositionMs = 0L,
                     nowPlayingPaused = false
                 )
             } else {
@@ -3533,6 +3536,7 @@ class KamweflexRepository(
                     nowPlayingArtistName = "",
                     nowPlayingCoverUrl = "",
                     nowPlayingStartedAtMs = 0L,
+                    nowPlayingPositionMs = 0L,
                     nowPlayingPaused = true
                 )
             }
@@ -3546,16 +3550,25 @@ class KamweflexRepository(
         }
     }
 
-    suspend fun toggleLiveStageTrackPause(broadcastId: String, paused: Boolean): Result<Unit> {
+    suspend fun toggleLiveStageTrackPause(broadcastId: String, paused: Boolean, positionMs: Long = 0L): Result<Unit> {
         if (broadcastId.isBlank() || auth.currentUser == null) return Result.failure(IllegalStateException("Not live."))
+        val nowMs = System.currentTimeMillis()
+        val safePosition = positionMs.coerceAtLeast(0L)
         val previousList = _liveBroadcasts.value
+        val existingStart = previousList.firstOrNull { it.id == broadcastId }?.nowPlayingStartedAtMs ?: 0L
         _liveBroadcasts.value = previousList.map { room ->
-            if (room.id == broadcastId) room.copy(nowPlayingPaused = paused) else room
+            if (room.id == broadcastId) room.copy(
+                nowPlayingPaused = paused,
+                nowPlayingPositionMs = safePosition,
+                nowPlayingStartedAtMs = if (paused) room.nowPlayingStartedAtMs else nowMs - safePosition
+            ) else room
         }
         return try {
             db.collection("liveBroadcasts").document(broadcastId).update(
                 mapOf(
                     "nowPlayingPaused" to paused,
+                    "nowPlayingPositionMs" to safePosition,
+                    "nowPlayingStartedAtMs" to if (paused) existingStart else nowMs - safePosition,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -5683,7 +5696,8 @@ class KamweflexRepository(
             nowPlayingTrackTitle = doc.getString("nowPlayingTrackTitle") ?: "",
             nowPlayingArtistName = doc.getString("nowPlayingArtistName") ?: "",
             nowPlayingCoverUrl = resolveKamweflexUrl(doc.getString("nowPlayingCoverUrl")),
-            nowPlayingStartedAtMs = safeLong(doc, "nowPlayingStartedAtMs", 0L),
+            n
+            nowPlayingPositionMs = safeLong(doc, "nowPlayingPositionMs", 0L),
             nowPlayingPaused = doc.getBoolean("nowPlayingPaused") ?: false,
             activeChallengeId = doc.getString("activeChallengeId") ?: "",
             maxStageGuests = safeLong(doc, "maxStageGuests", 1000L).toInt().coerceIn(1, 1000),
