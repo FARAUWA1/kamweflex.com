@@ -945,8 +945,11 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
             }
             return
         }
-        val sharedPosition = if (broadcast.nowPlayingPaused) broadcast.nowPlayingPositionMs.coerceAtLeast(0L)
-            else (System.currentTimeMillis() - broadcast.nowPlayingStartedAtMs).coerceAtLeast(0L).coerceAtMost(21_600_000L)
+        val sharedPosition = calculateLiveStagePlaybackPositionMs(
+            startedAtMs = broadcast.nowPlayingStartedAtMs,
+            paused = broadcast.nowPlayingPaused,
+            pausedPositionMs = broadcast.nowPlayingPositionMs
+        )
         val snapshot = playerSnapshot.value
         val isSameTrack = snapshot.currentTrack?.id == tid
         val driftMs = if (isSameTrack) kotlin.math.abs(snapshot.positionMs - sharedPosition) else Long.MAX_VALUE
