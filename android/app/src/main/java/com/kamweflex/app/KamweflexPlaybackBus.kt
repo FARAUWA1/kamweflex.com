@@ -58,6 +58,7 @@ object KamweflexPlaybackBus {
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     private var queueTracks: List<Track> = emptyList()
+    private var pendingPlaybackTracks: List<Track>? = null
  
     private var pendingStartPositionMs: Long = 0L
     private var currentSessionId: String = ""
@@ -114,7 +115,8 @@ object KamweflexPlaybackBus {
             }
         }.take(80)
 
-  "kfx_${track.id}_${System.currentTimeMillis()}"
+        queueTracks = playableList
+        currentSessionId = "kfx_${track.id}_${System.currentTimeMillis()}"
         lastTickTrackId = track.id
         lastTickPosMs = 0L
         lastTickWallMs = 0L
