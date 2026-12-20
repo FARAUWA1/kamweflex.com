@@ -828,9 +828,9 @@ fun LiveTvScreen(
                                     }
                                 }
                                 Text(
-                                    text = "${formatCompactCount(displayLikes)} likes",
+                                    text = "${formatCompactCount(room.followersCount.toLong())} followers · ${formatCompactCount(displayLikes)} likes",
                                     color = Color(0xFFE4E4E7),
-                                    fontSize = if (isSmallWidth) 10.sp else 11.sp,
+                                    fontSize = if (isSmallWidth) 9.sp else 10.sp,
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = TextOverflow.Ellipsis,
