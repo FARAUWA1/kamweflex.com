@@ -13,6 +13,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.UserProfileChangeRequest
 import com.google.firebase.messaging.FirebaseMessaging
 import com.kamweflex.app.live.KamweflexLiveRtcManager
+import com.kamweflex.app.live.KamweflexLivePreviewController
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -56,6 +57,20 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
             apiClient.fetchLiveKitToken(broadcastId, profName)
         }
     )
+    private val livePreviewController = KamweflexLivePreviewController(application) { broadcastId ->
+        val participantName = repository.currentProfile.value?.let { p ->
+            p.stageName.ifBlank { p.displayName }
+        }.orEmpty().ifBlank { "Live Preview" }
+        apiClient.fetchLiveKitToken(broadcastId, participantName)
+    }
+    val liveKitBroadcastPreview = livePreviewController.preview
+    fun showLiveBroadcastPreview(broadcastId: String, artistUid: String) {
+        livePreviewController.show(broadcastId, artistUid)
+    }
+    fun stopLiveBroadcastPreview() {
+        livePreviewController.stop()
+    }
+
     val rtcEglContext = liveRtcManager.eglContext
     val rtcLocalVideoTrack = liveRtcManager.localVideoTrack
     val rtcRemoteVideoTracks = liveRtcManager.remoteVideoTracks
@@ -545,6 +560,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun joinLiveBroadcast(broadcastId: String) {
+        livePreviewController.stop()
         val prevId = liveJoinedBroadcastId
         if (!prevId.isNullOrBlank() && prevId != broadcastId) {
             val previousRoom = liveBroadcasts.value.firstOrNull { it.id == prevId }
