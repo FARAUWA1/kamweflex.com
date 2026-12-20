@@ -2171,28 +2171,7 @@ fun LiveTvScreen(
                             }
                         }
 
-                        // Compact Bottom Gift shortcut
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .width(bottomActionColWidth)
-                                .clickable {
-                                    if (isHost) openGiftSheetFor("", "")
-                                    else openGiftSheetFor(room.artistId, room.artistName)
-                                }
-                        ) {
-                            RefGiftBoxIcon(modifier = Modifier.size(if (isSmallWidth) 22.dp else 25.dp))
-                            Spacer(Modifier.height(1.dp))
-                            Text(
-                                text = "Gift",
-                                color = Color.White,
-                                fontSize = if (isSmallWidth) 9.sp else 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                softWrap = false,
-                                style = TextStyle(shadow = refTextShadow)
-                            )
-                        }
+                        // Gift is shown once in the right-side interaction rail.
 
                         // Bottom-Right Recharge Coin shortcut
                         Column(
