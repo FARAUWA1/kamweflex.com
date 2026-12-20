@@ -191,13 +191,21 @@ import kotlin.math.roundToInt
 
 private fun liveCommenterNameColor(userId: String): Color {
     val palette = listOf(
-        Color(0xFFFF6B6B),
-        Color(0xFFFFA726),
-        Color(0xFFFFEE58),
-        Color(0xFF66BB6A),
-        Color(0xFF26C6DA),
-        Color(0xFF42A5F5),
-        Color(0xFFAB47BC)
+        Color(0xFFFF4D6D), // vivid rose
+        Color(0xFFFF8A3D), // tangerine
+        Color(0xFFFFC857), // golden amber
+        Color(0xFFE6F14A), // electric lime
+        Color(0xFF7DDE3A), // neon green
+        Color(0xFF22C55E), // emerald
+        Color(0xFF18D6A5), // mint
+        Color(0xFF20C8D8), // turquoise
+        Color(0xFF36A3FF), // bright blue
+        Color(0xFF596BFF), // indigo
+        Color(0xFF9B6BFF), // violet
+        Color(0xFFD66BFF), // orchid
+        Color(0xFFFF5BCB), // hot pink
+        Color(0xFFFF6F91), // coral pink
+        Color(0xFFB8E986)  // fresh chartreuse
     )
     val stableIndex = (userId.ifBlank { "kamweflex" }.hashCode() and Int.MAX_VALUE) % palette.size
     return palette[stableIndex]
@@ -294,7 +302,7 @@ fun LiveTvScreen(
 
     // Native Portrait Wide-Camera & TikTok Stage Look State
     var wideFramingEnabled by remember { mutableStateOf(true) }
-    var selfieMirrorEnabled by remember { mutableStateOf(false) }
+    var selfieMirrorEnabled by remember { mutableStateOf(true) }
     var liveStageZoomScale by remember { mutableFloatStateOf(0.88f) }
     var liveStageFilter by remember { mutableStateOf("Natural") }
     var stageGiftGoalCoins by remember(selectedBroadcastId) { mutableIntStateOf(500) }
@@ -704,10 +712,10 @@ fun LiveTvScreen(
                 // LAYER 2: EXACT REFERENCE LIVE ROOM OVERLAY
                 // Edge-to-edge full-screen composition overlaying the live video feed.
                 val commentInputFocusRequester = remember { FocusRequester() }
-                val refPink = Color(0xFFFE2C55)
-                val refCharcoal = Color(0x9E16161B)
-                val refPillDark = Color(0x78000000)
-                val refInputBg = Color(0x9C2B2B30)
+                val refPink = palette.primaryAccent
+                val refCharcoal = palette.surfaceElevated.copy(alpha = 0.94f)
+                val refPillDark = palette.background.copy(alpha = 0.76f)
+                val refInputBg = palette.surfaceElevated.copy(alpha = 0.90f)
                 val refTextShadow = Shadow(color = Color(0xCC000000), offset = Offset(0f, 1.5f), blurRadius = 4f)
                 val headerAvatarSize = if (isSmallWidth) 34.dp else 40.dp
                 val railMainAvatarSize = if (isSmallWidth) 40.dp else 46.dp
@@ -1030,43 +1038,7 @@ fun LiveTvScreen(
                             }
                         }
 
-                        Spacer(Modifier.width(4.dp))
 
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(refPillDark)
-                                .clickable {
-                                    userExitedStage = true
-                                    vm.leaveLiveBroadcastRoom()
-                                }
-                                .padding(
-                                    start = if (isSmallWidth) 6.dp else 8.dp,
-                                    end = if (isSmallWidth) 4.dp else 6.dp,
-                                    top = 5.dp,
-                                    bottom = 5.dp
-                                )
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(12.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        Brush.linearGradient(listOf(Color(0xFFFF4D9E), Color(0xFFC026D3)))
-                                    )
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = "Explore",
-                                color = Color.White,
-                                fontSize = if (isSmallWidth) 10.sp else 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                            Icon(Icons.Default.ChevronRight, null, tint = Color.White, modifier = Modifier.size(14.dp))
-                        }
                     }
 
                     // 3. FLOATING WEEKLY RANKING CARD (Upper-right, below discovery row)
@@ -1094,14 +1066,6 @@ fun LiveTvScreen(
                                         buttonSize = 30.dp,
                                         iconSize = 15.dp
                                     ) { showStageBoardSheet = true }
-                                    StageQuickControlIconButton(
-                                        icon = Icons.Default.Tune,
-                                        label = "Camera looks",
-                                        active = showCameraToolsModal,
-                                        activeColor = palette.secondaryAccent,
-                                        buttonSize = 30.dp,
-                                        iconSize = 15.dp
-                                    ) { showCameraToolsModal = true }
                                     if (isHostOrAdmin) {
                                         StageQuickControlPill(
                                             icon = Icons.Default.StopCircle,
@@ -1138,24 +1102,7 @@ fun LiveTvScreen(
                                     }
                                     .padding(horizontal = if (isSmallWidth) 8.dp else 10.dp, vertical = 6.dp)
                             ) {
-                                Column {
-                                    Text(
-                                        text = "Kamweflex LIVE",
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = if (isSmallWidth) 10.sp else 11.sp,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                    Text(
-                                        text = "Weekly Ranking",
-                                        color = Color(0xFFD4D4D8),
-                                        fontSize = if (isSmallWidth) 9.sp else 10.sp,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                                RefTrophyIcon(modifier = Modifier.size(if (isSmallWidth) 20.dp else 24.dp))
+                                RefTrophyIcon(modifier = Modifier.size(if (isSmallWidth) 24.dp else 28.dp))
                             }
                         }
                     } else if (isOnStageLocal && !isTypingComment) {
@@ -2227,7 +2174,7 @@ fun LiveTvScreen(
                             RefRechargeCoinIcon(modifier = Modifier.size(if (isSmallWidth) 22.dp else 25.dp))
                             Spacer(Modifier.height(1.dp))
                             Text(
-                                text = "Recharge",
+                                text = "Top Up",
                                 color = Color.White,
                                 fontSize = if (isSmallWidth) 9.sp else 10.sp,
                                 fontWeight = FontWeight.SemiBold,
