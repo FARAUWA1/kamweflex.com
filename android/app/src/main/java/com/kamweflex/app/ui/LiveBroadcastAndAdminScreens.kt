@@ -1781,7 +1781,7 @@ fun LiveTvScreen(
                             }
 
                             // B. Host/guest media controls stay in a compact vertical stack above viewer actions.
-                            if (isOnStageLocal && !isTypingComment) {
+                            if (isOnStageLocal) {
                                 val camOn = if (isHost) room.mode != "audio" else (myGuest?.cameraEnabled == true)
                                 val micOn = if (isHost) room.hasAudio else (myGuest?.micMuted == false)
                                 StageQuickControlIconButton(
