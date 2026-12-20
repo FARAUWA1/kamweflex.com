@@ -48,6 +48,15 @@ data class DownloadAuthResult(
     val error: String = ""
 )
 
+data class LiveStagePaymentResult(
+    val ok: Boolean,
+    val alreadyPaid: Boolean = false,
+    val feeCoins: Double = 2.0,
+    val hostCoins: Double = 1.4,
+    val platformCoins: Double = 0.6,
+    val error: String = ""
+)
+
 data class LiveKitTokenResult(
     val ok: Boolean,
     val enabled: Boolean = false,
@@ -668,6 +677,33 @@ class KamweflexApiClient(
                 )
             )
         }
+    }
+
+    suspend fun approveLiveStageRequest(
+        broadcastId: String,
+        guestUid: String,
+        seatIndex: Int
+    ): LiveStagePaymentResult {
+        val cleanBroadcastId = broadcastId.trim()
+        val cleanGuestUid = guestUid.trim()
+        if (cleanBroadcastId.isEmpty() || cleanGuestUid.isEmpty()) {
+            return LiveStagePaymentResult(ok = false, error = "Invalid live stage request.")
+        }
+        val body = JSONObject().apply {
+            put("broadcastId", cleanBroadcastId)
+            put("guestUid", cleanGuestUid)
+            put("seatIndex", seatIndex.coerceIn(1, 1000))
+        }
+        val resp = authorizedJsonPost("/api/live/stage/approve", body)
+            ?: return LiveStagePaymentResult(ok = false, error = "Could not contact the live stage payment service.")
+        return LiveStagePaymentResult(
+            ok = resp.optBoolean("ok", false),
+            alreadyPaid = resp.optBoolean("alreadyPaid", false),
+            feeCoins = resp.optDouble("feeCoins", 2.0),
+            hostCoins = resp.optDouble("hostCoins", 1.4),
+            platformCoins = resp.optDouble("platformCoins", 0.6),
+            error = resp.optString("error").ifBlank { "The guest could not be approved for the paid stage." }
+        )
     }
 
     suspend fun fetchLiveKitToken(
