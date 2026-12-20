@@ -1552,7 +1552,7 @@ fun LiveTvScreen(
                         var battleNowMs by remember(activeChallenge.id) { mutableStateOf(System.currentTimeMillis()) }
                         var battleAutoAwarded by remember(activeChallenge.id) { mutableStateOf(false) }
                         val battleSecondsLeft = if (activeChallenge.endsAtMs > 0L) ((activeChallenge.endsAtMs - battleNowMs).coerceAtLeast(0L) / 1000L).toInt() else 0
-                        LaunchedEffect(activeChallenge.id, activeChallenge.endsAtMs, room.id, currentUid) {
+                        LaunchedEffect(activeChallenge.id, activeChallenge.endsAtMs, room.id, currentUid, battleAutoAwarded) {
                             while (activeChallenge.endsAtMs > 0L && System.currentTimeMillis() < activeChallenge.endsAtMs) {
                                 battleNowMs = System.currentTimeMillis()
                                 kotlinx.coroutines.delay(1000L)
@@ -1565,7 +1565,14 @@ fun LiveTvScreen(
                                 val winnerName = winnerIndex?.let { activeChallenge.contestantNames.getOrNull(it) }.orEmpty()
                                 if (winnerUid.isNotBlank()) {
                                     battleAutoAwarded = true
-                                    vm.awardChallengeWinner(room, activeChallenge, winnerUid, winnerName)
+                                    vm.awardChallengeWinner(room, activeChallenge, winnerUid, winnerName) { settled ->
+                                        if (!settled) {
+                                            scope.launch {
+                                                kotlinx.coroutines.delay(5_000L)
+                                                battleAutoAwarded = false
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
