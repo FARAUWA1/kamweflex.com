@@ -3346,6 +3346,26 @@ class KamweflexRepository(
         } else {
             "Gifted $recipientName ${gift.iconEmoji} ${gift.name} (${gift.priceCoins.toInt()} KM)"
         }
+        val commentDoc = mutableMapOf<String, Any>(
+            "id" to cId,
+            "broadcastId" to broadcast.id,
+            "senderId" to user.uid,
+            "senderName" to prof.effectiveName.take(120),
+            "senderRole" to safeRole,
+            "kind" to "gift",
+            "body" to giftCommentBody.take(500),
+            "giftId" to gift.id,
+            "giftName" to gift.name,
+            "giftEmoji" to gift.iconEmoji,
+            "giftCoins" to gift.priceCoins,
+            "recipientUid" to recipientUid,
+            "recipientName" to recipientName.take(120),
+            "createdAtMs" to nowMs,
+            "createdAt" to FieldValue.serverTimestamp()
+        )
+        if (prof.avatarUrl.isNotBlank()) {
+            commentDoc["senderAvatarUrl"] = prof.avatarUrl.take(500)
+        }
         return try {
             val senderRef = db.collection("users").document(user.uid)
             val recipientRef = db.collection("users").document(recipientUid)
