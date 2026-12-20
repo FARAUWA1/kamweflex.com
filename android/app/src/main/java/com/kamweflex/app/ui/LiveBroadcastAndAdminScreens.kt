@@ -1439,7 +1439,7 @@ fun LiveTvScreen(
                                                     if (canRenderLkGuestVideo) {
                                                         KamweflexLiveKitVideoSurface(room = liveKitRoom, videoTrack = lkGuestVideoTrack, mirror = isSelfGuest && selfieMirrorEnabled && guestUseFrontCamera, useTextureOverlay = true, wideFit = wideFramingEnabled, modifier = Modifier.fillMaxSize())
                                                     } else if (canRenderGuestVideo) {
-                                                        KamweflexWebRtcVideoSurface(videoTrack = guestVideoTrack, eglContext = rtcEglContext, mirror = false, useTextureOverlay = true, wideFit = wideFramingEnabled, modifier = Modifier.fillMaxSize())
+                                                        KamweflexWebRtcVideoSurface(videoTrack = guestVideoTrack, eglContext = rtcEglContext, mirror = isSelfGuest && selfieMirrorEnabled && guestUseFrontCamera, useTextureOverlay = true, wideFit = wideFramingEnabled, modifier = Modifier.fillMaxSize())
                                                     } else if (isSelfGuest && guest.cameraEnabled && !mediaPermissions.hasCamera) {
                                                         KamweflexPortraitCameraPreview(useFrontCamera = guestUseFrontCamera, enabled = true, hasCameraPermission = false, onRequestPermission = mediaPermissions.requestPermissions, compactTile = true, mirrorPreview = selfieMirrorEnabled && guestUseFrontCamera, modifier = Modifier.fillMaxSize())
                                                     } else {
