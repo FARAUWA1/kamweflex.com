@@ -392,7 +392,7 @@ service cloud.firestore {
           'startedAtMs', 'endedAtMs', 'lastHeartbeatMs', 'hasVideo', 'hasAudio', 'endedReason',
           'durationSec', 'commentsCount', 'challengesCount', 'guestsCount', 'songRequestsCount',
           'cameraFacing', 'nowPlayingTrackId', 'nowPlayingTrackTitle', 'nowPlayingArtistName',
-          'nowPlayingCoverUrl', 'nowPlayingStartedAtMs', 'nowPlayingPaused', 'activeChallengeId', 'maxStageGuests',
+          'nowPlayingCoverUrl', 'nowPlayingStartedAtMs', 'nowPlayingPositionMs', 'nowPlayingPaused', 'activeChallengeId', 'maxStageGuests',
           'visibility', 'createdAt', 'updatedAt'
         ]) &&
         isNonEmptyId(data.id) &&
@@ -421,6 +421,7 @@ service cloud.firestore {
         (!('nowPlayingArtistName' in data) || data.nowPlayingArtistName is string) &&
         (!('nowPlayingCoverUrl' in data) || (data.nowPlayingCoverUrl is string && data.nowPlayingCoverUrl.size() <= 5000)) &&
         (!('nowPlayingStartedAtMs' in data) || (data.nowPlayingStartedAtMs is number && data.nowPlayingStartedAtMs >= 0)) &&
+        (!('nowPlayingPositionMs' in data) || (data.nowPlayingPositionMs is number && data.nowPlayingPositionMs >= 0 && data.nowPlayingPositionMs <= 21600000)) &&
         (!('nowPlayingPaused' in data) || data.nowPlayingPaused is bool) &&
         (!('activeChallengeId' in data) || data.activeChallengeId is string) &&
         (!('maxStageGuests' in data) || (data.maxStageGuests is number && data.maxStageGuests >= 1 && data.maxStageGuests <= 1000)) &&
