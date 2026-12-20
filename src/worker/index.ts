@@ -1853,6 +1853,143 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
     }
   }
 
+  if (request.method === "POST" && path === "/api/live/stage/approve") {
+    const caller = await firebaseCaller(request, env);
+    if (!caller) return json({ ok: false, code: "UNAUTHORIZED", error: "Authentication required." }, 401);
+    const body = await request.json().catch(() => ({})) as Record<string, any>;
+    const broadcastId = String(body.broadcastId || "").trim();
+    const guestUid = String(body.guestUid || "").trim();
+    if (!/^[a-zA-Z0-9_-]{3,128}$/.test(broadcastId) || !/^[a-zA-Z0-9_-]{3,128}$/.test(guestUid)) {
+      return json({ ok: false, code: "INVALID_REQUEST", error: "Valid broadcast and guest IDs are required." }, 400);
+    }
+    if (guestUid === caller.uid) {
+      return json({ ok: false, code: "INVALID_GUEST", error: "The host cannot pay to join their own stage." }, 400);
+    }
+    const paymentId = `live_stage_${broadcastId}_${guestUid}`;
+    try {
+      const { token: fsToken } = await getGoogleAccessToken(env);
+      const base = firestoreBase(env);
+      const [broadcastDoc, guestDoc, guestUserDoc, hostUserDoc, existingPayment] = await Promise.all([
+        firestoreRequest(`${base}/liveBroadcasts/${encodeURIComponent(broadcastId)}`, fsToken).catch(() => null),
+        firestoreRequest(`${base}/liveBroadcasts/${encodeURIComponent(broadcastId)}/guests/${encodeURIComponent(guestUid)}`, fsToken).catch(() => null),
+        firestoreRequest(`${base}/users/${encodeURIComponent(guestUid)}`, fsToken).catch(() => null),
+        firestoreRequest(`${base}/users/${encodeURIComponent(caller.uid)}`, fsToken).catch(() => null),
+        firestoreRequest(`${base}/transactions/${encodeURIComponent(paymentId)}`, fsToken).catch(() => null),
+      ]);
+      if (existingPayment?.fields) {
+        return json({ ok: true, alreadyPaid: true, paymentId, feeCoins: 2, hostCoins: 1.4, platformCoins: 0.6 });
+      }
+      if (!broadcastDoc?.fields || !guestDoc?.fields || !guestUserDoc?.fields || !hostUserDoc?.fields) {
+        return json({ ok: false, code: "STAGE_REQUEST_NOT_FOUND", error: "The live room, request, or wallet account could not be found." }, 404);
+      }
+      const broadcast = readFirestoreDocFields(broadcastDoc.fields);
+      const guest = readFirestoreDocFields(guestDoc.fields);
+      const guestUser = readFirestoreDocFields(guestUserDoc.fields);
+      const hostUser = readFirestoreDocFields(hostUserDoc.fields);
+      if (String(broadcast.artistId || "") !== caller.uid) {
+        return json({ ok: false, code: "HOST_ONLY", error: "Only the live host can approve a stage request." }, 403);
+      }
+      if (String(broadcast.status || "").toLowerCase() !== "live") {
+        return json({ ok: false, code: "ROOM_NOT_LIVE", error: "This live broadcast has ended." }, 409);
+      }
+      if (String(guest.status || "").toLowerCase() !== "requested" && String(guest.status || "").toLowerCase() !== "invited") {
+        if (String(guest.status || "").toLowerCase() === "on_stage" && guest.stageEntryPaid === true) {
+          return json({ ok: true, alreadyPaid: true, paymentId, feeCoins: 2, hostCoins: 1.4, platformCoins: 0.6 });
+        }
+        return json({ ok: false, code: "REQUEST_NOT_PENDING", error: "This stage request is no longer pending." }, 409);
+      }
+      if (String(guestUser.status || "active").toLowerCase() !== "active" || String(hostUser.status || "active").toLowerCase() !== "active") {
+        return json({ ok: false, code: "ACCOUNT_INACTIVE", error: "An account involved in this stage request is not active." }, 403);
+      }
+      const balance = Number(guestUser.kmCoins || 0);
+      if (!Number.isFinite(balance) || balance < 2) {
+        return json({ ok: false, code: "INSUFFICIENT_KM_COINS", error: "The guest needs 2 KM Coins to join this stage." }, 402);
+      }
+      const hostBalance = Number(hostUser.kmCoins || 0);
+      const broadcastCommission = Number(broadcast.platformCommissionCoins || 0);
+      const creatorEarnings = Number(broadcast.creatorEarnedCoins || 0);
+      const now = new Date().toISOString();
+      const seatIndex = Math.max(1, Math.min(1000, Number(guest.seatIndex || 1)));
+      const docName = (collection: string, id: string) => `${base}/${collection}/${encodeURIComponent(id)}`;
+      const updateWrite = (name: string, fields: Record<string, any>, fieldPaths: string[], updateTime: string) => ({
+        update: { name, fields },
+        updateMask: { fieldPaths },
+        currentDocument: { updateTime },
+      });
+      const transactionFields = {
+        id: firestoreValue(paymentId),
+        userId: firestoreValue(guestUid),
+        userName: firestoreValue(String(guest.displayName || guestUser.displayName || "Live guest").slice(0, 120)),
+        type: firestoreValue("live_stage_entry"),
+        amountCoins: firestoreValue(2),
+        amountNaira: firestoreValue(0),
+        status: firestoreValue("completed"),
+        reference: firestoreValue(paymentId),
+        recipientId: firestoreValue(caller.uid),
+        broadcastId: firestoreValue(broadcastId),
+        commissionCoins: firestoreValue(0.6),
+        netRecipientCoins: firestoreValue(1.4),
+        createdAt: { timestampValue: now },
+        updatedAt: { timestampValue: now },
+      };
+      const platformFields = {
+        id: firestoreValue(paymentId),
+        type: firestoreValue("live_stage_entry_commission"),
+        broadcastId: firestoreValue(broadcastId),
+        payerUid: firestoreValue(guestUid),
+        hostUid: firestoreValue(caller.uid),
+        amountCoins: firestoreValue(0.6),
+        sourceTransactionId: firestoreValue(paymentId),
+        createdAt: { timestampValue: now },
+      };
+      const writes = [
+        updateWrite(docName("users", guestUid), {
+          kmCoins: firestoreValue(balance - 2),
+          lastWalletTxId: firestoreValue(paymentId),
+          updatedAt: { timestampValue: now },
+        }, ["kmCoins", "lastWalletTxId", "updatedAt"], guestUserDoc.updateTime),
+        updateWrite(docName("users", caller.uid), {
+          kmCoins: firestoreValue(hostBalance + 1.4),
+          creatorStageEntryEarningsCoins: firestoreValue(Number(hostUser.creatorStageEntryEarningsCoins || 0) + 1.4),
+          updatedAt: { timestampValue: now },
+        }, ["kmCoins", "creatorStageEntryEarningsCoins", "updatedAt"], hostUserDoc.updateTime),
+        updateWrite(docName("liveBroadcasts", broadcastId), {
+          platformCommissionCoins: firestoreValue(broadcastCommission + 0.6),
+          creatorEarnedCoins: firestoreValue(creatorEarnings + 1.4),
+          updatedAt: { timestampValue: now },
+        }, ["platformCommissionCoins", "creatorEarnedCoins", "updatedAt"], broadcastDoc.updateTime),
+        updateWrite(`${base}/liveBroadcasts/${encodeURIComponent(broadcastId)}/guests/${encodeURIComponent(guestUid)}`, {
+          status: firestoreValue("on_stage"),
+          stageEntryPaid: firestoreValue(true),
+          stageEntryFeeCoins: firestoreValue(2),
+          stageEntryPaymentId: firestoreValue(paymentId),
+          stageEntryPaidAt: { timestampValue: now },
+          seatIndex: firestoreValue(seatIndex),
+          updatedAt: { timestampValue: now },
+        }, ["status", "stageEntryPaid", "stageEntryFeeCoins", "stageEntryPaymentId", "stageEntryPaidAt", "seatIndex", "updatedAt"], guestDoc.updateTime),
+        {
+          update: { name: docName("transactions", paymentId), fields: transactionFields },
+          currentDocument: { exists: false },
+        },
+        {
+          update: { name: docName("platformRevenue", paymentId), fields: platformFields },
+          currentDocument: { exists: false },
+        },
+      ];
+      await firestoreRequest(`${base}:commit`, fsToken, {
+        method: "POST",
+        body: JSON.stringify({ writes }),
+      });
+      return json({ ok: true, alreadyPaid: false, paymentId, feeCoins: 2, hostCoins: 1.4, platformCoins: 0.6 });
+    } catch (error: any) {
+      const status = Number(error?.status || 0);
+      if (status === 409 || status === 400 || status === 412) {
+        return json({ ok: false, code: "STAGE_PAYMENT_CONFLICT", error: "The stage request or wallet changed. Refresh the live room and try again." }, 409);
+      }
+      return json({ ok: false, code: "STAGE_PAYMENT_FAILED", error: "The 2 KM Coin stage payment could not be completed. No stage admission was granted." }, 503);
+    }
+  }
+
   if (request.method === "POST" && path === "/api/livekit/token") {
     const caller = await firebaseCaller(request, env);
     if (!caller) {
