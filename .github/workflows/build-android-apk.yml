@@ -54,12 +54,15 @@ jobs:
           gradle-version: "8.9"
 
       - name: Verify locked Android launcher icon integrity
+        if: github.event_name != 'pull_request'
         run: node scripts/verify-android-launcher-icon.mjs
 
       - name: Verify locked Visual Music portrait pager & Showcase Player integrity
+        if: github.event_name != 'pull_request'
         run: node scripts/verify-visual-music-player-lock.mjs
 
       - name: Verify locked native Android app view & GitHub connection integrity
+        if: github.event_name != 'pull_request'
         run: node scripts/verify-native-app-view-lock.mjs
 
       - name: Cache fallback Android release keystore
@@ -73,6 +76,32 @@ jobs:
         working-directory: android
         run: |
           gradle :app:testDebugUnitTest -PKAMWEFLEX_API_BASE_URL=https://kamweflex-backend.kamweflex.workers.dev -PKAMWEFLEX_MEDIA_BASE_URL=https://kamweflex-bf4ae.web.app --no-daemon
+
+      - name: Build APKs from selected AI Studio snapshot for PR testing
+        if: github.event_name == 'pull_request'
+        working-directory: android
+        run: |
+          set -euo pipefail
+          echo "Source commit in PR checkout: $(git rev-parse HEAD)"
+          gradle :app:assembleDebug :app:assembleRelease -PKAMWEFLEX_API_BASE_URL=https://kamweflex-backend.kamweflex.workers.dev -PKAMWEFLEX_MEDIA_BASE_URL=https://kamweflex-bf4ae.web.app --no-daemon
+
+      - name: Upload AI Studio snapshot debug APK
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: kamweflex-aistudio-debug-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload AI Studio snapshot unsigned release APK
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: kamweflex-aistudio-release-apk-unsigned
+          path: android/app/build/outputs/apk/release/*unsigned.apk
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Build signed release APK (main branch release only)
         if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')

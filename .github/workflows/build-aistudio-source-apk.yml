@@ -1,0 +1,105 @@
+name: Build APK from Google AI Studio source snapshot
+
+on:
+  push:
+    branches:
+      - ai-studio-apk-test-b7916f6
+    paths:
+      - "android/**"
+      - "firebase-applet-config.json"
+      - ".github/workflows/build-aistudio-source-apk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build exact AI Studio snapshot
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout selected AI Studio source snapshot
+        uses: actions/checkout@v4
+        with:
+          ref: ai-studio-apk-test-b7916f6
+          fetch-depth: 1
+
+      - name: Confirm source revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Expected AI Studio source commit: b7916f6880c9f929897089d232ddf23dfa4c2311"
+          echo "Checked-out revision: $(git rev-parse HEAD)"
+          git log -1 --format='%H%n%cI%n%s'
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools platforms;android-35 build-tools;35.0.0
+          accept-android-sdk-licenses: true
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build debug APK for device testing
+        working-directory: android
+        run: gradle :app:assembleDebug -PKAMWEFLEX_API_BASE_URL=https://kamweflex-backend.kamweflex.workers.dev -PKAMWEFLEX_MEDIA_BASE_URL=https://kamweflex-bf4ae.web.app --no-daemon
+
+      - name: Build optimized release APK for size measurement
+        working-directory: android
+        run: gradle :app:assembleRelease -PKAMWEFLEX_API_BASE_URL=https://kamweflex-backend.kamweflex.workers.dev -PKAMWEFLEX_MEDIA_BASE_URL=https://kamweflex-bf4ae.web.app --no-daemon
+
+      - name: Report APK file sizes and checksums
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          mkdir -p build-report
+          {
+            echo "Source commit: $(git rev-parse HEAD)"
+            echo "Expected source commit: b7916f6880c9f929897089d232ddf23dfa4c2311"
+            echo
+            for apk in android/app/build/outputs/apk/debug/*.apk android/app/build/outputs/apk/release/*.apk; do
+              [ -f "$apk" ] || continue
+              echo "File: $apk"
+              stat -c 'Bytes: %s' "$apk"
+              sha256sum "$apk"
+              echo
+            done
+          } | tee build-report/apk-sizes.txt
+
+      - name: Upload installable debug APK
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kamweflex-aistudio-debug-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload optimized release APK (unsigned)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kamweflex-aistudio-release-apk-unsigned
+          path: android/app/build/outputs/apk/release/*unsigned.apk
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload APK size report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kamweflex-aistudio-apk-size-report
+          path: build-report/apk-sizes.txt
+          if-no-files-found: warn
+          retention-days: 14
