@@ -93,6 +93,9 @@ import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.sqrt
 
+internal fun shouldMirrorCameraPreview(useFrontCamera: Boolean, mirrorPreview: Boolean): Boolean =
+    useFrontCamera != mirrorPreview
+
 data class LiveMediaPermissionState(
     val hasCamera: Boolean,
     val hasAudio: Boolean,
@@ -659,7 +662,7 @@ fun KamweflexPortraitCameraPreview(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    scaleX = if (useFrontCamera != mirrorPreview) -1f else 1f
+                    scaleX = if (shouldMirrorCameraPreview(useFrontCamera, mirrorPreview)) -1f else 1f
                 }
         )
         if (cameraError != null && !compactTile) {
