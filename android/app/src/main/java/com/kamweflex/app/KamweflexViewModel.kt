@@ -437,9 +437,8 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
             _soundstageViewAllOpen.value = false
         }
         _activePage.value = page
-        if (page != KamweflexPage.LIVE_TV) {
-            leaveLiveBroadcastRoom()
-        }
+        // Navigating to Profile, Music, Home, or another page must not end a live
+        // broadcast. Only the explicit Live Room Exit action may stop the session.
         pushRealtimePresence(currentProfile.value, page, playerSnapshot.value.currentTrack)
     }
 
@@ -473,7 +472,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
             return true
         }
         if (_activePage.value == KamweflexPage.LIVE_TV && !_selectedBroadcastId.value.isNullOrBlank()) {
-            leaveLiveBroadcastRoom()
+            minimizeLiveBroadcastRoom(_selectedBroadcastId.value.orEmpty())
             return true
         }
         if (_activePage.value == KamweflexPage.ALBUMS && !_selectedAlbumName.value.isNullOrBlank()) {
@@ -485,9 +484,6 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
             _selectedArtistTarget.value = prev.artistTarget
             _selectedAlbumName.value = prev.albumName
             _activePage.value = prev.page
-            if (prev.page != KamweflexPage.LIVE_TV) {
-                leaveLiveBroadcastRoom()
-            }
             pushRealtimePresence(currentProfile.value, prev.page, playerSnapshot.value.currentTrack)
             return true
         }
