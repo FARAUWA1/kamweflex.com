@@ -1045,7 +1045,7 @@ fun LiveTvScreen(
                     }
 
                     // 3. FLOATING WEEKLY RANKING CARD (Upper-right, below discovery row)
-                    if (!isTypingComment && !hasStageBoxes) {
+                    if (!hasStageBoxes) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1061,6 +1061,35 @@ fun LiveTvScreen(
                                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    StageQuickControlIconButton(
+                                        icon = Icons.Default.Tune,
+                                        label = "Camera Controls",
+                                        active = showCameraToolsModal,
+                                        activeColor = Color(0xFF39FF14),
+                                        buttonSize = 30.dp,
+                                        iconSize = 15.dp
+                                    ) { showCameraToolsModal = true }
+                                    StageQuickControlIconButton(
+                                        icon = Icons.Default.Cameraswitch,
+                                        label = "Flip Camera",
+                                        active = false,
+                                        activeColor = Color(0xFF39FF14),
+                                        buttonSize = 30.dp,
+                                        iconSize = 15.dp
+                                    ) {
+                                        if (isHost) vm.toggleHostCameraFacing(room)
+                                        else vm.toggleGuestCameraFacing()
+                                    }
+                                    StageQuickControlPill(
+                                        icon = if (isHost && room.hasAudio || !isHost && myGuest?.micMuted == false) Icons.Default.Mic else Icons.Default.MicOff,
+                                        label = if (isHost && room.hasAudio || !isHost && myGuest?.micMuted == false) "Mute" else "Unmute",
+                                        active = true,
+                                        activeColor = Color(0xFF39FF14),
+                                        compact = true
+                                    ) {
+                                        if (isHost) vm.toggleHostMicMute(room)
+                                        else vm.toggleGuestCamOrMic(room.id, currentUid, micMuted = !(myGuest?.micMuted ?: true))
+                                    }
                                     StageQuickControlIconButton(
                                         icon = Icons.Default.Group,
                                         label = "Stage Board",
@@ -1696,7 +1725,7 @@ fun LiveTvScreen(
                                                     ) {
                                                         Text(
                                                             text = msg.userName,
-                                                            color = liveCommenterNameColor(msg.userId),
+                                                            color = liveCommenterNameColor(msg.id),
                                                             fontSize = if (isSmallWidth) 11.sp else 12.sp,
                                                             fontWeight = FontWeight.Medium,
                                                             maxLines = 1,
@@ -1739,7 +1768,7 @@ fun LiveTvScreen(
                                                     }
                                                     Text(
                                                         text = if (isGift && msg.giftIcon.isNotBlank()) "${msg.giftIcon} ${msg.text}" else msg.text,
-                                                        color = if (isGift) Color(0xFFFDE047) else liveCommenterNameColor(msg.userId),
+                                                        color = if (isGift) Color(0xFFFDE047) else liveCommenterNameColor(msg.id),
                                                         fontSize = if (isSmallWidth) 12.sp else 13.sp,
                                                         fontWeight = if (isGift) FontWeight.Bold else FontWeight.Medium,
                                                         lineHeight = if (isSmallWidth) 15.sp else 17.sp,
@@ -5369,8 +5398,8 @@ private fun RefGiftBoxIcon(modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val bodyColor = Color(0xFFFF2D7A)
-        val lidColor = Color(0xFFFF5C9B)
+        val bodyColor = Color(0xFF39FF14)
+        val lidColor = Color(0xFF7CFF5B)
         // Left & right bow loops
         drawOval(
             color = lidColor,
@@ -5398,9 +5427,9 @@ private fun RefGiftBoxIcon(modifier: Modifier = Modifier) {
             size = Size(w * 0.70f, h * 0.46f),
             cornerRadius = CornerRadius(w * 0.08f, w * 0.08f)
         )
-        // White center ribbon
+        // Neon-green center ribbon
         drawRect(
-            color = Color.White,
+            color = Color(0xFF0B3D0B),
             topLeft = Offset(w * 0.43f, h * 0.24f),
             size = Size(w * 0.14f, h * 0.66f)
         )
