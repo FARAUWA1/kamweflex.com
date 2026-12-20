@@ -3703,17 +3703,12 @@ fun LiveTvScreen(
                                     }
                                 }
                                 "For You" -> {
-                                    if (minimizedBroadcastId != null) {
-                                        userExitedStage = true
-                                    } else {
-                                        val firstLive = visibleBroadcasts.firstOrNull()
-                                        if (firstLive != null) {
-                                            userExitedStage = false
-                                            vm.joinLiveBroadcast(firstLive.id)
-                                        } else {
-                                            userExitedStage = true
-                                            // Empty discovery results must not end an active host session.
-                                        }
+                                    // For You is a discovery feed: show the live camera preview first.
+                                    // Do not auto-join a room just because the tab was selected.
+                                    userExitedStage = true
+                                    selectedBroadcastId?.takeIf { it.isNotBlank() }?.let { id ->
+                                        minimizedBroadcastId = id
+                                        vm.minimizeLiveBroadcastRoom(id)
                                     }
                                 }
                             }
