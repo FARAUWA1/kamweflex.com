@@ -2661,9 +2661,6 @@ fun LiveTvScreen(
             val candidatePeople = remember(activeRoom, guests, viewers) {
                 buildList<Pair<String, String>> {
                     guests.filter { it.status == "on_stage" }.forEach { g -> add(g.uid to "${g.displayName} (On Stage)") }
-                    viewers.filter { it.uid != activeRoom.artistId }.forEach { v ->
-                        if (none { it.first == v.uid }) add(v.uid to v.displayName)
-                    }
                     if (activeRoom.artistId.isNotBlank() && none { it.first == activeRoom.artistId }) {
                         add(activeRoom.artistId to "${activeRoom.artistName} (Host)")
                     }
@@ -2763,22 +2760,7 @@ fun LiveTvScreen(
                                         ) {
                                             Text("Raise Hand", color = palette.primaryAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                         }
-                                        if (isHostOrAdmin) {
-                                            Spacer(Modifier.width(4.dp))
-                                            Button(
-                                                enabled = challengeTimerDone,
-                                                onClick = {
-                                                    vm.awardChallengeWinner(activeRoom, currentChallenge, cUid, cName) { ok ->
-                                                        if (ok) showChallengeModal = false
-                                                    }
-                                                },
-                                                colors = ButtonDefaults.buttonColors(containerColor = palette.secondaryAccent, contentColor = Color.Black),
-                                                contentPadding = PaddingValues(horizontal = 8.dp),
-                                                modifier = Modifier.height(30.dp)
-                                            ) {
-                                                Text(if (challengeTimerDone) "🏆 Crown" else "Live", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
-                                            }
-                                        }
+
                                     }
                                 }
                                 if (isHostOrAdmin) {
