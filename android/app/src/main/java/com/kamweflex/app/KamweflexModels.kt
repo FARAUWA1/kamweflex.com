@@ -292,6 +292,17 @@ data class StreamChargeState(
 const val LIVE_BROADCAST_HEARTBEAT_STALE_MS: Long = 95_000L
 const val LIVE_VIEWER_STALE_MS: Long = 65_000L
 
+fun calculateLiveStagePlaybackPositionMs(
+    startedAtMs: Long,
+    paused: Boolean,
+    pausedPositionMs: Long,
+    nowMs: Long = System.currentTimeMillis()
+): Long {
+    if (paused) return pausedPositionMs.coerceAtLeast(0L).coerceAtMost(21_600_000L)
+    if (startedAtMs <= 0L) return 0L
+    return (nowMs - startedAtMs).coerceAtLeast(0L).coerceAtMost(21_600_000L)
+}
+
 data class LiveBroadcastSession(
     val id: String = "",
     val roomId: String = "",
