@@ -429,9 +429,7 @@ fun LiveTvScreen(
                     comments.filter { it.broadcastId.isBlank() || it.broadcastId == room.id }
                 } else emptyList()
             }
-            val displayedComments = remember(roomComments, isTypingComment) {
-                if (isTypingComment) roomComments.takeLast(5) else roomComments
-            }
+            val displayedComments = roomComments
             LaunchedEffect(displayedComments.size, room.id, isTypingComment) {
                 if (room.id == activeRoom.id && displayedComments.isNotEmpty()) {
                     runCatching { commentsListState.animateScrollToItem(displayedComments.lastIndex) }
@@ -1758,7 +1756,7 @@ fun LiveTvScreen(
                                                     }
                                                     Text(
                                                         text = if (isGift && msg.giftIcon.isNotBlank()) "${msg.giftIcon} ${msg.text}" else msg.text,
-                                                        color = if (isGift) Color(0xFFFDE047) else Color.White,
+                                                        color = if (isGift) Color(0xFFFDE047) else liveCommenterNameColor(msg.userId),
                                                         fontSize = if (isSmallWidth) 12.sp else 13.sp,
                                                         fontWeight = if (isGift) FontWeight.Bold else FontWeight.Medium,
                                                         lineHeight = if (isSmallWidth) 15.sp else 17.sp,
