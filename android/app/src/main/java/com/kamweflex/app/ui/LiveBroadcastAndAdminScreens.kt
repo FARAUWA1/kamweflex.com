@@ -642,6 +642,8 @@ fun LiveTvScreen(
                             hasCameraPermission = false,
                             onRequestPermission = mediaPermissions.requestPermissions,
                             mirrorPreview = selfieMirrorEnabled && room.cameraFacing != "back",
+                            wideFit = wideFramingEnabled,
+                            zoomMultiplier = 1.0f,
                             modifier = Modifier.fillMaxSize()
                         )
                     } else if (room.thumbnailUrl.isNotBlank()) {
