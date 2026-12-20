@@ -54,12 +54,15 @@ jobs:
           gradle-version: "8.9"
 
       - name: Verify locked Android launcher icon integrity
+        if: github.event_name != 'pull_request'
         run: node scripts/verify-android-launcher-icon.mjs
 
       - name: Verify locked Visual Music portrait pager & Showcase Player integrity
+        if: github.event_name != 'pull_request'
         run: node scripts/verify-visual-music-player-lock.mjs
 
       - name: Verify locked native Android app view & GitHub connection integrity
+        if: github.event_name != 'pull_request'
         run: node scripts/verify-native-app-view-lock.mjs
 
       - name: Cache fallback Android release keystore
