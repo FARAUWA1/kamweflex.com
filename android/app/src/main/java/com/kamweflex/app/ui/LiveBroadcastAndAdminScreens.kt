@@ -518,14 +518,6 @@ fun LiveTvScreen(
                     .fillMaxSize()
                     .background(Color(0xFF050505))
                     .onSizeChanged { stageSizePx = it }
-                    // Observe taps at the stage parent: child buttons and the comment
-                    // composer consume their own taps, while comment text/empty space
-                    // remains available for live-heart taps.
-                    .pointerInput(room.id) {
-                        detectTapGestures { tapOffset ->
-                            triggerHeartBurst(room, tapOffset)
-                        }
-                    }
             ) {
                 val isSmallWidth = maxWidth < 360.dp
                 val isCompactHeight = maxHeight < 680.dp || isTypingComment
@@ -602,6 +594,13 @@ fun LiveTvScreen(
                             val clamped = liveStageZoomScale.coerceIn(0.80f, 1.35f)
                             scaleX = clamped
                             scaleY = clamped
+                        }
+                        // Heart taps belong to the video surface only. Comment rows,
+                        // composer, profile and action controls keep their own gestures.
+                        .pointerInput(room.id) {
+                            detectTapGestures { tapOffset ->
+                                triggerHeartBurst(room, tapOffset)
+                            }
                         }
 
                     if (hasActiveLiveKitHostSurface) {
@@ -1327,9 +1326,6 @@ fun LiveTvScreen(
                                                         horizontalArrangement = Arrangement.SpaceBetween,
                                                         verticalAlignment = Alignment.CenterVertically
                                                     ) {
-                                                        Box(modifier = Modifier.clip(RoundedCornerShape(50)).background(palette.primaryAccent).padding(horizontal = 5.dp, vertical = 1.dp)) {
-                                                            Text("HOST", color = Color.Black, fontSize = 8.sp, fontWeight = FontWeight.Black, maxLines = 1, softWrap = false)
-                                                        }
                                                         Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                                                             if (!room.hasAudio) {
                                                                 Box(modifier = Modifier.size(stageBadgeSize).clip(CircleShape).background(palette.danger), contentAlignment = Alignment.Center) {
@@ -4131,7 +4127,11 @@ fun LiveTvScreen(
                         Box(
                             modifier = Modifier
                                 .matchParentSize()
-                                .clickable { goLiveCategoryExpanded = !goLiveCategoryExpanded }
+                                .zIndex(1f)
+                                .clickable(
+                                    indication = null,
+                                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                                ) { goLiveCategoryExpanded = !goLiveCategoryExpanded }
                         )
                         DropdownMenu(
                             expanded = goLiveCategoryExpanded,
