@@ -601,16 +601,13 @@ fun LiveTvScreen(
 
                 if (!hasStageBoxes) {
                     // Solo host camera is an edge-to-edge square, centered in the stage.
+                    // The live video occupies the complete stage bounds on every device.
+                    // Keep the source aspect ratio and let the renderer center-crop (cover)
+                    // rather than forcing a square tile or applying a hard-coded zoom.
+                    // Profile, comments, gifts and action controls remain separate overlays.
                     val videoFramingModifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(1f)
-                        .align(Alignment.Center)
+                        .fillMaxSize()
                         .clipToBounds()
-                        .graphicsLayer {
-                            val clamped = liveStageZoomScale.coerceIn(0.80f, 1.35f)
-                            scaleX = clamped
-                            scaleY = clamped
-                        }
                         // Heart taps belong to the video surface only. Comment rows,
                         // composer, profile and action controls keep their own gestures.
                         .pointerInput(room.id) {
