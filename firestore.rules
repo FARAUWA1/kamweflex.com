@@ -2926,13 +2926,13 @@ service cloud.firestore {
               incoming().id == challengeId && incoming().broadcastId == broadcastId &&
               incoming().creatorId == request.auth.uid && incoming().status == 'active' &&
               incoming().createdAt == request.time &&
-              (isBroadcastArtist(broadcastId) || isSuperAdminEmail())
+              (isBroadcastArtist(broadcastId) || isAdmin())
             ) || (
               resource != null &&
               incoming().id == existing().id && incoming().broadcastId == existing().broadcastId &&
               incoming().creatorId == existing().creatorId && hasUnchangedCreatedAt() && (
                 isBroadcastArtist(broadcastId) ||
-                isSuperAdminEmail() ||
+                isAdmin() ||
                 (
                   existing().status == 'active' &&
                   canTapLiveBroadcast(broadcastId) &&
@@ -2952,7 +2952,7 @@ service cloud.firestore {
 
         allow delete: if isAuthenticatedAccount() && (
           isBroadcastArtist(broadcastId) ||
-          isSuperAdminEmail()
+          isAdmin()
         );
       }
 
