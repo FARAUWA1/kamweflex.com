@@ -2524,13 +2524,15 @@ fun LiveTvScreen(
                     guests.filter { it.status == "on_stage" }.forEach { guest ->
                         add(guest.uid to "${guest.displayName} (On Stage)")
                     }
-                    val knownGuestUids = guests.map { it.uid }.toSet()
+                    val alreadyOnStage = guests.filter { it.status == "on_stage" }.map { it.uid }.toSet()
+                    // Every current viewer is selectable directly from the audience list.
+                    // A viewer with a pending stage request remains eligible for the artist's selection.
                     viewers.filter { viewer ->
                         viewer.uid.isNotBlank() &&
                             viewer.uid != activeRoom.artistId &&
-                            viewer.uid !in knownGuestUids
+                            viewer.uid !in alreadyOnStage
                     }.forEach { viewer ->
-                        add(viewer.uid to "${viewer.displayName} (Audience · invite to stage first)")
+                        add(viewer.uid to "${viewer.displayName} (Audience)")
                     }
                 }.distinctBy { it.first }
             }
@@ -2652,7 +2654,7 @@ fun LiveTvScreen(
                                     .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                listOf("Freestyle", "Vocal Duel", "Beat Battle", "Acoustic Cover", "Lyric Clash").forEach { cat ->
+                                listOf("Freestyle", "Vocal", "Duel", "Beat Battle", "Acoustic Cover", "Lyrics Clash").forEach { cat ->
                                     val selected = chalCategory == cat
                                     Box(
                                         modifier = Modifier
@@ -2665,10 +2667,10 @@ fun LiveTvScreen(
                                     }
                                 }
                             }
-                            Text("Pick 2 to 4 Contestants (${selectedContestantUids.size}/4)", color = palette.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text("Select 2 to 4 live participants (${selectedContestantUids.size}/4)", color = palette.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             if (candidatePeople.size < 2) {
                                 Text(
-                                    text = "Invite audience members onto the stage from Stage Board first. Only on-stage participants can be selected for a LIVE Match.",
+                                    text = "Audience members who join this live will appear here for the artist to select.",
                                     color = Color(0xFFFFB020),
                                     fontSize = 11.sp
                                 )
@@ -2681,11 +2683,10 @@ fun LiveTvScreen(
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(if (chosen) palette.primaryAccent.copy(alpha = 0.2f) else palette.surfaceElevated)
-                                            .clickable(enabled = uid == activeRoom.artistId || guests.any { it.uid == uid && it.status == "on_stage" }) {
+                                            .clickable {
                                                 if (chosen) selectedContestantUids.remove(uid)
                                                 else if (selectedContestantUids.size < 4) selectedContestantUids.add(uid)
                                             }
-                                            .alpha(if (uid == activeRoom.artistId || guests.any { it.uid == uid && it.status == "on_stage" }) 1f else 0.55f)
                                              .padding(horizontal = 10.dp, vertical = 7.dp)
                                     ) {
                                         Icon(
