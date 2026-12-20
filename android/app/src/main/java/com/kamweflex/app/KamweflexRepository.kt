@@ -3823,7 +3823,16 @@ class KamweflexRepository(
             )
             batch.commit().await()
             // Push delivery is best-effort and runs off the battle-start path.
-            scope.launch { runCatching { apiClient.notifyLiveBattleStarted(broadcast.id, challengeId) } }
+            // Retry once when the Worker reports a transient send failure; its claim
+            // prevents duplicate notifications if the first response was lost.
+            scope.launch {
+                runCatching {
+                    if (!apiClient.notifyLiveBattleStarted(broadcast.id, challengeId)) {
+                        delay(2_000L)
+                        apiClient.notifyLiveBattleStarted(broadcast.id, challengeId)
+                    }
+                }
+            }
             Result.success(
                 LiveMusicChallenge(
                     id = challengeId,
