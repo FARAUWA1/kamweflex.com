@@ -6,6 +6,7 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Clock,
   Coins,
@@ -31,6 +32,7 @@ import {
   Pin,
   PinOff,
   Play,
+  Plus,
   Radio,
   RefreshCw,
   Send,
@@ -235,6 +237,107 @@ function formatDurationClock(totalSec: number): string {
   return hrs > 0 ? `${hrs}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
+function formatCompactCount(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) return '0';
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, '')}K`;
+  return String(Math.floor(n));
+}
+
+const RefFlameSvg: React.FC<{ className?: string }> = ({ className = 'w-3.5 h-3.5' }) => (
+  <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+    <path
+      d="M12.4 2.2c.6 3.6 3.9 5.5 5.4 8.7 1.3 2.7.9 6.2-1.4 8.3-1.2 1.1-2.8 1.8-4.4 1.8-3.4 0-6.2-2.6-6.2-6.1 0-2.6 1.5-5.3 3.4-7.1-.1 1.7.8 2.9 1.9 3.2-.6-2.8.1-6.2 1.3-8.8Z"
+      fill="#FFD60A"
+    />
+    <path
+      d="M12.1 11.4c1.3 1.4 2.2 2.9 2.2 4.6 0 1.6-1.1 2.9-2.5 2.9s-2.5-1.2-2.5-2.8c0-1.4.8-2.6 2.8-4.7Z"
+      fill="#FF9F0A"
+    />
+  </svg>
+);
+
+const RefPlanetSvg: React.FC<{ className?: string }> = ({ className = 'w-3.5 h-3.5' }) => (
+  <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+    <circle cx="12" cy="12" r="6.2" fill="#C084FC" />
+    <circle cx="10.2" cy="9.8" r="2.2" fill="#E9D5FF" opacity="0.7" />
+    <ellipse
+      cx="12"
+      cy="12"
+      rx="10.2"
+      ry="3.1"
+      transform="rotate(-24 12 12)"
+      fill="none"
+      stroke="#E879F9"
+      strokeWidth="1.9"
+    />
+  </svg>
+);
+
+const RefTrophySvg: React.FC<{ className?: string }> = ({ className = 'w-6 h-6' }) => (
+  <svg viewBox="0 0 28 28" className={className} aria-hidden="true">
+    <path d="M8 5h12v6.5c0 3.6-2.7 6.5-6 6.5s-6-2.9-6-6.5V5Z" fill="#FFC800" />
+    <path d="M8 7H5.5C4.7 7 4 7.7 4 8.5v1.3C4 12 5.7 13.7 7.8 14" fill="none" stroke="#F59E0B" strokeWidth="2" strokeLinecap="round" />
+    <path d="M20 7h2.5c.8 0 1.5.7 1.5 1.5v1.3c0 2.2-1.7 3.9-3.8 4.2" fill="none" stroke="#F59E0B" strokeWidth="2" strokeLinecap="round" />
+    <rect x="12.2" y="17.8" width="3.6" height="4.2" rx="0.8" fill="#F59E0B" />
+    <rect x="8.8" y="21.6" width="10.4" height="3" rx="1.4" fill="#FFD60A" />
+    <circle cx="14" cy="11" r="2.6" fill="none" stroke="#FFFBEB" strokeWidth="1.3" opacity="0.75" />
+  </svg>
+);
+
+const RefCommentDotsSvg: React.FC<{ className?: string }> = ({ className = 'w-7 h-7' }) => (
+  <svg viewBox="0 0 28 28" className={className} aria-hidden="true">
+    <path
+      d="M14 4.2C8.1 4.2 3.4 8.4 3.4 13.6c0 2.3.9 4.4 2.5 6.1-.3 1.7-1.1 3.3-1.8 4.1 2.2-.1 4.3-.9 5.7-1.8 1.3.4 2.7.7 4.2.7 5.9 0 10.6-4.2 10.6-9.4S19.9 4.2 14 4.2Z"
+      fill="#FFFFFF"
+    />
+    <circle cx="9.6" cy="13.6" r="1.55" fill="#18181B" />
+    <circle cx="14" cy="13.6" r="1.55" fill="#18181B" />
+    <circle cx="18.4" cy="13.6" r="1.55" fill="#18181B" />
+  </svg>
+);
+
+const RefShareArrowSvg: React.FC<{ className?: string }> = ({ className = 'w-7 h-7' }) => (
+  <svg viewBox="0 0 28 28" className={className} aria-hidden="true">
+    <path
+      d="M15.8 5.4v5.2C9.2 10.9 5.2 14.9 3.6 22c2.8-3.7 6.8-5.6 12.2-5.6v5.2l9-8.1-9-8.1Z"
+      fill="#FFFFFF"
+    />
+  </svg>
+);
+
+const RefGiftBoxSvg: React.FC<{ className?: string }> = ({ className = 'w-7 h-7' }) => (
+  <svg viewBox="0 0 28 28" className={className} aria-hidden="true">
+    <path d="M9.4 7.6C7.5 7.6 6.7 5.2 8.6 4.4c1.9-.8 4.3 1.4 5.4 3.2Z" fill="#FF9EC4" />
+    <path d="M18.6 7.6c1.9 0 2.7-2.4.8-3.2-1.9-.8-4.3 1.4-5.4 3.2Z" fill="#FF9EC4" />
+    <rect x="4" y="8" width="20" height="5" rx="1.6" fill="#FF4D8D" />
+    <rect x="5.6" y="12.6" width="16.8" height="11.4" rx="2" fill="#EC1D6C" />
+    <rect x="12.2" y="8" width="3.6" height="16" fill="#FFD1E3" />
+    <rect x="5.6" y="12.6" width="16.8" height="1.2" fill="#BE185D" opacity="0.45" />
+  </svg>
+);
+
+const RefRechargeCoinSvg: React.FC<{ className?: string }> = ({ className = 'w-7 h-7' }) => (
+  <svg viewBox="0 0 28 28" className={className} aria-hidden="true">
+    <circle cx="13" cy="14" r="10.2" fill="#FFB800" stroke="#FDE68A" strokeWidth="1.5" />
+    <circle cx="13" cy="14" r="7.4" fill="none" stroke="#FFFBEB" strokeWidth="1.1" opacity="0.65" />
+    <polygon points="13,9.2 14.3,12.2 17.5,12.5 15,14.6 15.8,17.8 13,16.1 10.2,17.8 11,14.6 8.5,12.5 11.7,12.2" fill="#FFFBEB" />
+    <circle cx="21" cy="20.2" r="5.2" fill="#FE2C55" stroke="#09090B" strokeWidth="1.2" />
+    <path d="M21 17.7v5M18.5 20.2h5" stroke="#FFFFFF" strokeWidth="1.7" strokeLinecap="round" />
+  </svg>
+);
+
+const RefSmileySvg: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
+  <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
+    <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.8" />
+    <circle cx="9" cy="10" r="1.2" fill="currentColor" />
+    <circle cx="15" cy="10" r="1.2" fill="currentColor" />
+    <path d="M8.5 14.2c.9 1.6 2.1 2.3 3.5 2.3s2.6-.7 3.5-2.3" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+  </svg>
+);
+
+const QUICK_EMOJI_LIST = ['❤️', '🔥', '👏', '😂', '😍', '🙏', '💎', '🎵', '👑', '🎉', '💯', '✨'];
+
 export const LiveBroadcastView: React.FC = () => {
   const {
     firebaseUser,
@@ -355,12 +458,19 @@ export const LiveBroadcastView: React.FC = () => {
   const [viewerAudioMuted, setViewerAudioMuted] = useState(false);
   const [needsTapToUnmute, setNeedsTapToUnmute] = useState(false);
   const [commentInput, setCommentInput] = useState('');
+  const [commentComposerFocused, setCommentComposerFocused] = useState(false);
   const [sendingComment, setSendingComment] = useState(false);
   const [showViewersSheet, setShowViewersSheet] = useState(false);
   const [showStageBoardSheet, setShowStageBoardSheet] = useState(false);
   const [showMusicDeckSheet, setShowMusicDeckSheet] = useState(false);
   const [showChallengeSheet, setShowChallengeSheet] = useState(false);
   const [showCameraToolsSheet, setShowCameraToolsSheet] = useState(false);
+  const [showRankingSheet, setShowRankingSheet] = useState(false);
+  const [rankingTab, setRankingTab] = useState<'daily' | 'weekly'>('weekly');
+  const [showExploreSheet, setShowExploreSheet] = useState(false);
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const viewerCommentInputRef = useRef<HTMLInputElement | null>(null);
+  const hostCommentInputRef = useRef<HTMLInputElement | null>(null);
   const [showGiftDrawer, setShowGiftDrawer] = useState(false);
   const [giftRecipient, setGiftRecipient] = useState<{ uid: string; name: string } | null>(null);
   const [liveGiftGoalCoins, setLiveGiftGoalCoins] = useState(5000);
@@ -884,11 +994,16 @@ export const LiveBroadcastView: React.FC = () => {
     }
   }, [previewStream, studioOpen]);
 
+  const visibleBroadcastComments = useMemo(
+    () => (commentComposerFocused ? broadcastComments.slice(-5) : broadcastComments),
+    [broadcastComments, commentComposerFocused]
+  );
+
   useEffect(() => {
     if (commentsFeedRef.current) {
       commentsFeedRef.current.scrollTop = commentsFeedRef.current.scrollHeight;
     }
-  }, [broadcastComments.length]);
+  }, [visibleBroadcastComments.length, commentComposerFocused]);
 
   const handleExitLivePage = useCallback(async () => {
     if (isBroadcastingLive && activeLiveBroadcast) {
@@ -938,6 +1053,8 @@ export const LiveBroadcastView: React.FC = () => {
   useRegisterBackOverlay('broadcast_challenge_sheet', showChallengeSheet, () => setShowChallengeSheet(false), 84);
   useRegisterBackOverlay('broadcast_camera_tools_sheet', showCameraToolsSheet, () => setShowCameraToolsSheet(false), 84);
   useRegisterBackOverlay('broadcast_viewers_sheet', showViewersSheet, () => setShowViewersSheet(false), 84);
+  useRegisterBackOverlay('broadcast_ranking_sheet', showRankingSheet, () => setShowRankingSheet(false), 84);
+  useRegisterBackOverlay('broadcast_explore_sheet', showExploreSheet, () => setShowExploreSheet(false), 84);
   useRegisterBackOverlay(
     'broadcast_prelive_studio',
     studioOpen && !isBroadcastingLive,
@@ -2710,6 +2827,367 @@ export const LiveBroadcastView: React.FC = () => {
             </div>
           </div>
         )}
+
+        {/* Kamweflex LIVE Daily / Weekly Ranking Sheet */}
+        {showRankingSheet && (
+          <div
+            onClick={() => setShowRankingSheet(false)}
+            className="fixed inset-0 z-[88] bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="kfx-live-panel-enter w-full max-w-md max-h-[78dvh] rounded-t-3xl sm:rounded-3xl bg-[#141416] border border-white/15 p-4 flex flex-col gap-3 shadow-2xl"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <RefTrophySvg className="w-6 h-6 shrink-0" />
+                  <div>
+                    <div className="text-sm font-extrabold text-white">Kamweflex LIVE</div>
+                    <div className="text-[11px] text-zinc-400">
+                      {rankingTab === 'daily' ? 'Daily Ranking' : 'Weekly Ranking'}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowRankingSheet(false)}
+                  aria-label="Close Ranking"
+                  className="w-8 h-8 rounded-full bg-white/10 text-white flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5 bg-black/45 p-1 rounded-full">
+                {(['daily', 'weekly'] as const).map((tab) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    onClick={() => setRankingTab(tab)}
+                    className={`flex-1 h-8 rounded-full text-xs font-extrabold cursor-pointer transition ${
+                      rankingTab === tab
+                        ? 'bg-[#FE2C55] text-white'
+                        : 'text-zinc-300 hover:text-white'
+                    }`}
+                  >
+                    {tab === 'daily' ? 'Daily Ranking' : 'Weekly Ranking'}
+                  </button>
+                ))}
+              </div>
+
+              <div className="overflow-y-auto overscroll-contain space-y-2 pr-1">
+                {(() => {
+                  const ranked = [...liveBroadcasts].sort((a, b) => {
+                    const scoreA =
+                      rankingTab === 'weekly'
+                        ? (a.totalGiftsCoins || 0) * 10 + (a.totalLikes || 0)
+                        : (a.totalLikes || 0) + (a.totalGiftsCoins || 0) * 2;
+                    const scoreB =
+                      rankingTab === 'weekly'
+                        ? (b.totalGiftsCoins || 0) * 10 + (b.totalLikes || 0)
+                        : (b.totalLikes || 0) + (b.totalGiftsCoins || 0) * 2;
+                    return scoreB - scoreA;
+                  });
+                  if (ranked.length === 0) {
+                    return (
+                      <div className="py-8 text-center text-xs text-zinc-400">
+                        No active live rooms ranked right now.
+                      </div>
+                    );
+                  }
+                  return ranked.map((room, idx) => {
+                    const feedIdx = feedStreams.findIndex((s) => s.id === room.id);
+                    return (
+                      <button
+                        key={room.id}
+                        type="button"
+                        onClick={() => {
+                          setShowRankingSheet(false);
+                          if (feedIdx >= 0 && !isBroadcastingLive) {
+                            scrollToFeedIndex(feedIdx);
+                          }
+                        }}
+                        className="w-full flex items-center gap-2.5 p-2.5 rounded-2xl bg-white/5 hover:bg-white/10 text-left cursor-pointer"
+                      >
+                        <span
+                          className={`w-6 text-center text-xs font-extrabold font-mono-num ${
+                            idx === 0
+                              ? 'text-amber-400'
+                              : idx === 1
+                              ? 'text-zinc-200'
+                              : idx === 2
+                              ? 'text-orange-400'
+                              : 'text-zinc-400'
+                          }`}
+                        >
+                          {idx + 1}
+                        </span>
+                        <ResilientImage
+                          src={room.artistAvatarUrl}
+                          kind="avatar"
+                          alt={room.artistName}
+                          className="w-10 h-10 rounded-full object-cover shrink-0 ring-1 ring-white/20"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-extrabold text-white truncate">
+                            {room.artistName}
+                          </div>
+                          <div className="text-[10px] text-zinc-400 truncate">
+                            {room.title || room.category || 'Kamweflex Live'}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0 font-mono-num">
+                          <div className="text-[11px] font-extrabold text-amber-400">
+                            {formatCompactCount(
+                              rankingTab === 'weekly'
+                                ? room.totalGiftsCoins || 0
+                                : room.totalLikes || 0
+                            )}{' '}
+                            {rankingTab === 'weekly' ? 'coins' : 'likes'}
+                          </div>
+                          <div className="text-[10px] text-zinc-400">
+                            {formatCompactCount(room.viewerCount || 0)} watching
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  });
+                })()}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Explore & Live Room Actions Sheet (replaces floating top global header) */}
+        {showExploreSheet && (
+          <div
+            onClick={() => setShowExploreSheet(false)}
+            className="fixed inset-0 z-[88] bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="kfx-live-panel-enter w-full max-w-md max-h-[82dvh] rounded-t-3xl sm:rounded-3xl bg-[#141416] border border-white/15 p-4 flex flex-col gap-3.5 shadow-2xl overflow-y-auto"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="w-4 h-4 rounded-full bg-gradient-to-tr from-[#FE2C55] via-fuchsia-500 to-purple-500" />
+                  <div className="text-sm font-extrabold text-white">Explore Kamweflex LIVE</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowExploreSheet(false)}
+                  aria-label="Close Explore"
+                  className="w-8 h-8 rounded-full bg-white/10 text-white flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {!isBroadcastingLive && (
+                <>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(
+                      [
+                        { id: 'for_you', label: 'For You' },
+                        { id: 'following', label: 'Following' },
+                        { id: 'popular', label: 'Popular' },
+                        {
+                          id: 'recent',
+                          label: `Recent Lives${filteredRecentBroadcasts.length > 0 ? ` (${filteredRecentBroadcasts.length})` : ''}`,
+                        },
+                      ] as const
+                    ).map((tab) => {
+                      const active = feedTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => {
+                            setFeedTab(tab.id);
+                            setActiveFeedIndex(0);
+                            setShowExploreSheet(false);
+                            feedContainerRef.current?.scrollTo({ top: 0, behavior: 'auto' });
+                          }}
+                          className={`h-10 px-3 rounded-xl text-xs font-extrabold cursor-pointer transition ${
+                            active
+                              ? 'bg-[#FE2C55] text-white'
+                              : 'bg-white/8 hover:bg-white/15 text-zinc-200'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider">
+                      Categories
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(['All', ...BROADCAST_CATEGORIES] as const).map((cat) => {
+                        const active = selectedCategory === cat;
+                        return (
+                          <button
+                            key={cat}
+                            type="button"
+                            onClick={() => {
+                              setSelectedCategory(cat);
+                              setActiveFeedIndex(0);
+                              setShowExploreSheet(false);
+                              feedContainerRef.current?.scrollTo({ top: 0, behavior: 'auto' });
+                            }}
+                            className={`h-8 px-3 rounded-full text-xs font-bold cursor-pointer transition ${
+                              active
+                                ? 'bg-[#1DB954] text-black'
+                                : 'bg-white/8 hover:bg-white/15 text-zinc-200'
+                            }`}
+                          >
+                            {cat}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
+              )}
+
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider">
+                  Stage &amp; Controls
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowExploreSheet(false);
+                      setShowStageBoardSheet(true);
+                    }}
+                    className="h-10 px-3 rounded-xl bg-white/8 hover:bg-white/15 text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <UserPlus className="w-3.5 h-3.5 text-[#1DB954]" />
+                    <span>Co-Host Stage</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowExploreSheet(false);
+                      setShowMusicDeckSheet(true);
+                    }}
+                    className="h-10 px-3 rounded-xl bg-white/8 hover:bg-white/15 text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Disc3 className="w-3.5 h-3.5 text-cyan-300" />
+                    <span>Music Deck</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowExploreSheet(false);
+                      setShowViewersSheet(true);
+                    }}
+                    className="h-10 px-3 rounded-xl bg-white/8 hover:bg-white/15 text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Users className="w-3.5 h-3.5 text-sky-300" />
+                    <span>Viewers</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowExploreSheet(false);
+                      setShowChallengeSheet(true);
+                    }}
+                    className="h-10 px-3 rounded-xl bg-white/8 hover:bg-white/15 text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Swords className="w-3.5 h-3.5 text-amber-300" />
+                    <span>LIVE Match</span>
+                  </button>
+                  {!isBroadcastingLive && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setViewerAudioMuted((m) => !m);
+                        setNeedsTapToUnmute(false);
+                      }}
+                      className="h-10 px-3 rounded-xl bg-white/8 hover:bg-white/15 text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      {viewerAudioMuted ? (
+                        <VolumeX className="w-3.5 h-3.5 text-rose-400" />
+                      ) : (
+                        <Volume2 className="w-3.5 h-3.5 text-emerald-400" />
+                      )}
+                      <span>{viewerAudioMuted ? 'Unmute Audio' : 'Mute Audio'}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setWideFramingMode((m) => (m === 'wide' ? 'fill' : 'wide'))}
+                    className="h-10 px-3 rounded-xl bg-white/8 hover:bg-white/15 text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    {wideFramingMode === 'wide' ? (
+                      <Maximize2 className="w-3.5 h-3.5 text-[#1DB954]" />
+                    ) : (
+                      <Minimize2 className="w-3.5 h-3.5" />
+                    )}
+                    <span>{wideFramingMode === 'wide' ? 'Wide Fit' : 'Zoom Fill'}</span>
+                  </button>
+                  {!isBroadcastingLive && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowExploreSheet(false);
+                        void handleRefreshDiscovery();
+                      }}
+                      className="h-10 px-3 rounded-xl bg-white/8 hover:bg-white/15 text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${refreshingList ? 'animate-spin' : ''}`} />
+                      <span>Refresh Live</span>
+                    </button>
+                  )}
+                  {stageStream && stageStream.artistId !== currentProfile?.uid && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowExploreSheet(false);
+                        setMoreActionsBroadcast(stageStream);
+                      }}
+                      className="h-10 px-3 rounded-xl bg-white/8 hover:bg-white/15 text-xs font-bold text-rose-300 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Flag className="w-3.5 h-3.5" />
+                      <span>Report / Block</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowExploreSheet(false);
+                    void handleExitLivePage();
+                  }}
+                  className="flex-1 h-10 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-extrabold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>{isBroadcastingLive ? 'End Live Broadcast' : 'Exit Live Feed'}</span>
+                </button>
+                {canBroadcastLive && !isBroadcastingLive && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowExploreSheet(false);
+                      setStudioOpen(true);
+                    }}
+                    className="flex-1 h-10 rounded-xl bg-[#FE2C55] hover:bg-[#e11d48] text-xs font-extrabold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Video className="w-3.5 h-3.5" />
+                    <span>Go Live</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </>
     );
   };
@@ -3158,72 +3636,213 @@ export const LiveBroadcastView: React.FC = () => {
             ))}
           </div>
 
-          {/* Host Top Header */}
-          <div className="relative z-20 bg-gradient-to-b from-black/85 via-black/45 to-transparent px-3.5 pt-3.5 pb-6 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0 bg-black/50 backdrop-blur-md border border-white/15 rounded-full p-1 pr-3">
+          {/* Subtle top & bottom gradient scrims for legibility over real camera video */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute top-0 inset-x-0 h-44 z-10 bg-gradient-to-b from-black/70 via-black/30 to-transparent"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute bottom-0 inset-x-0 h-72 z-10 bg-gradient-to-t from-black/80 via-black/40 to-transparent"
+          />
+
+          {/* Host Top Header & Discovery Rows (Reference Replica) */}
+          <div className="relative z-20 shrink-0 px-2.5 sm:px-3 pt-[max(0.5rem,env(safe-area-inset-top))] space-y-1.5">
+            {/* Row 1: Streamer Profile Pill | Participant Avatars | Viewer Count | Close */}
+            <div className="flex items-center justify-between gap-1.5 min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0 bg-black/40 backdrop-blur-md rounded-full p-0.5 pr-2 max-w-[66%]">
                 <ResilientImage
                   src={activeLiveBroadcast.artistAvatarUrl}
                   kind="avatar"
                   alt={activeLiveBroadcast.artistName}
-                  className="w-9 h-9 rounded-full object-cover border border-[#1DB954] shrink-0"
+                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-full object-cover ring-[1.5px] ring-[#FE2C55]/85 shrink-0"
                 />
-                <div className="min-w-0">
-                  <div className="text-xs font-extrabold text-white truncate">
-                    {activeLiveBroadcast.artistName}
+                <div className="min-w-0 leading-tight">
+                  <div className="text-[12px] sm:text-[13px] font-bold text-white truncate flex items-center gap-1">
+                    <span className="truncate">{activeLiveBroadcast.artistName}</span>
+                    <CheckCircle2 className="w-3 h-3 text-[#25F4EE] shrink-0" />
                   </div>
-                  <div className="text-[10px] text-[#1DB954] truncate">
-                    {activeLiveBroadcast.category || 'Music Showcase'}
+                  <div className="text-[10px] text-white/80 font-mono-num truncate">
+                    {formatCompactCount(activeLiveBroadcast.totalLikes || 0)} likes
                   </div>
                 </div>
+                <span className="ml-0.5 px-2 py-1 rounded-full bg-[#FE2C55] text-white text-[10px] font-extrabold inline-flex items-center gap-1 shrink-0 font-mono-num">
+                  <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                  <span>{formatDurationClock(broadcastDurationSec)}</span>
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <div className="hidden min-[350px]:flex items-center -space-x-1.5">
+                  {broadcastViewers.slice(0, 2).map((v) => (
+                    <ResilientImage
+                      key={v.uid}
+                      src={v.avatarUrl}
+                      kind="avatar"
+                      alt={v.displayName}
+                      className="w-6 h-6 rounded-full object-cover ring-1 ring-amber-400/80 bg-zinc-800"
+                    />
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowViewersSheet(true)}
+                  className="h-7 px-2 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-md text-white text-[11px] font-mono-num font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Eye className="w-3.5 h-3.5 text-white/90" />
+                  <span>{formatCompactCount(broadcastViewers.length)}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleExitLivePage()}
+                  aria-label="End Live Broadcast"
+                  title="End Live Broadcast"
+                  className="w-8 h-8 rounded-full flex items-center justify-center text-white hover:bg-white/15 cursor-pointer shrink-0"
+                >
+                  <X className="w-6 h-6 stroke-[2.2]" />
+                </button>
+              </div>
+            </div>
+
+            {/* Row 2: Daily Ranking | LIVE Match | Explore > */}
+            <div className="flex items-center justify-between gap-1.5">
+              <div className="flex items-center gap-1.5 min-w-0 overflow-x-auto no-scrollbar">
+                <button
+                  type="button"
+                  data-live-interactive="true"
+                  onClick={() => {
+                    setRankingTab('daily');
+                    setShowRankingSheet(true);
+                  }}
+                  className="h-[26px] px-2.5 rounded-full bg-black/40 hover:bg-black/60 backdrop-blur-md text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <RefFlameSvg className="w-3.5 h-3.5" />
+                  <span>Daily Ranking</span>
+                </button>
+                <button
+                  type="button"
+                  data-live-interactive="true"
+                  onClick={() => setShowChallengeSheet(true)}
+                  className="h-[26px] px-2.5 rounded-full bg-black/40 hover:bg-black/60 backdrop-blur-md text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <RefPlanetSvg className="w-3.5 h-3.5" />
+                  <span>LIVE Match</span>
+                </button>
               </div>
 
               <button
                 type="button"
-                onClick={() => void handleExitLivePage()}
-                aria-label="End Live Broadcast"
-                className="min-h-[44px] px-3.5 py-2 rounded-full bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-lg cursor-pointer shrink-0"
+                data-live-interactive="true"
+                onClick={() => setShowExploreSheet(true)}
+                className="h-[26px] px-2.5 rounded-full bg-black/40 hover:bg-black/60 backdrop-blur-md text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <LogOut className="w-4 h-4" />
-                <span>End Live</span>
+                <span className="w-3.5 h-3.5 rounded-full bg-gradient-to-tr from-[#FE2C55] via-fuchsia-500 to-purple-500 shrink-0" />
+                <span>Explore</span>
+                <ChevronRight className="w-3.5 h-3.5 text-white/90 -ml-0.5" />
               </button>
             </div>
 
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-600 text-white text-[10px] font-extrabold font-mono-num">
-                  <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-                  <span>LIVE {formatDurationClock(broadcastDurationSec)}</span>
-                </span>
+            {/* Row 3: Compact Host Controls (Left) + Floating Kamweflex LIVE Weekly Ranking Card (Right) */}
+            <div className="flex items-start justify-between gap-2 pt-0.5">
+              <div
+                data-live-interactive="true"
+                className="flex items-center gap-1 bg-black/45 backdrop-blur-md rounded-full p-1 border border-white/10 max-w-[60%] overflow-x-auto no-scrollbar"
+              >
                 <button
                   type="button"
-                  onClick={() => setShowViewersSheet(true)}
-                  className="min-h-[34px] px-2.5 py-1 rounded-full bg-black/60 border border-white/15 text-white text-[11px] font-mono-num font-bold inline-flex items-center gap-1 cursor-pointer"
+                  onClick={toggleBroadcastMic}
+                  aria-label={broadcastMicMuted ? 'Unmute Microphone' : 'Mute Microphone'}
+                  className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 cursor-pointer ${
+                    broadcastMicMuted ? 'bg-[#FE2C55] text-white' : 'bg-white/10 text-white'
+                  }`}
                 >
-                  <Eye className="w-3.5 h-3.5 text-cyan-300" />
-                  <span>{broadcastViewers.length.toLocaleString()}</span>
+                  {broadcastMicMuted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleBroadcastCamera}
+                  aria-label={broadcastCameraOff ? 'Turn Camera On' : 'Turn Camera Off'}
+                  className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 cursor-pointer ${
+                    broadcastCameraOff ? 'bg-amber-500 text-black' : 'bg-white/10 text-white'
+                  }`}
+                >
+                  {broadcastCameraOff ? <VideoOff className="w-3.5 h-3.5" /> : <Video className="w-3.5 h-3.5" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void flipLiveBroadcastCamera()}
+                  aria-label="Flip Camera"
+                  className="w-7 h-7 rounded-full bg-white/10 text-white flex items-center justify-center shrink-0 cursor-pointer"
+                >
+                  <SwitchCamera className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowCameraToolsSheet(true)}
+                  aria-label="Camera Zoom & Stage Filters"
+                  className="w-7 h-7 rounded-full bg-white/10 text-white flex items-center justify-center shrink-0 cursor-pointer"
+                >
+                  <Sliders className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowStageBoardSheet(true)}
+                  aria-label="Co-Host Stage Board"
+                  className="relative w-7 h-7 rounded-full bg-white/10 text-white flex items-center justify-center shrink-0 cursor-pointer"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  {(onStageGuests.length > 0 || requestedStageGuests.length > 0) && (
+                    <span className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#FE2C55] text-[8px] font-black text-white flex items-center justify-center">
+                      {onStageGuests.length + requestedStageGuests.length}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowMusicDeckSheet(true)}
+                  aria-label="Music Backing & Requests"
+                  className="relative w-7 h-7 rounded-full bg-white/10 text-white flex items-center justify-center shrink-0 cursor-pointer"
+                >
+                  <Disc3 className="w-3.5 h-3.5" />
+                  {liveSongRequests.filter((r) => r.status === 'pending').length > 0 && (
+                    <span className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-amber-400 text-[8px] font-black text-black flex items-center justify-center">
+                      {liveSongRequests.filter((r) => r.status === 'pending').length}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleExitLivePage()}
+                  className="h-7 px-2 rounded-full bg-[#FE2C55] hover:bg-[#e11d48] text-white text-[10px] font-extrabold shrink-0 cursor-pointer"
+                >
+                  End
                 </button>
               </div>
-              <div
-                className={`px-2.5 py-1 rounded-full bg-black/55 border text-[10px] font-mono-num font-bold uppercase ${
-                  broadcastConnectionStatus === 'reconnecting'
-                    ? 'border-amber-400/60 text-amber-300 animate-pulse'
-                    : broadcastConnectionStatus === 'failed'
-                    ? 'border-rose-400/60 text-rose-300'
-                    : 'border-white/15 text-emerald-300'
-                }`}
-              >
-                {broadcastConnectionStatus === 'reconnecting'
-                  ? 'Reconnecting...'
-                  : broadcastConnectionStatus === 'failed'
-                  ? 'Signal Interrupted'
-                  : `LIVE · ${broadcastQuality.bitrateKbps} kbps`}
-              </div>
+
+              {!commentComposerFocused && (
+                <button
+                  type="button"
+                  data-live-interactive="true"
+                  onClick={() => {
+                    setRankingTab('weekly');
+                    setShowRankingSheet(true);
+                  }}
+                  className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-black/50 hover:bg-black/65 backdrop-blur-md text-left shrink-0 cursor-pointer shadow-lg"
+                >
+                  <div className="leading-tight">
+                    <div className="text-[11px] font-extrabold text-white tracking-tight">
+                      Kamweflex LIVE
+                    </div>
+                    <div className="text-[10px] text-white/80">Weekly Ranking</div>
+                  </div>
+                  <RefTrophySvg className="w-6 h-6 shrink-0" />
+                </button>
+              )}
             </div>
 
             {broadcastConnectionStatus === 'reconnecting' && (
-              <div className="px-3 py-1.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-[11px] font-bold text-amber-200 text-center">
-                Network hiccup detected — holding your Live Broadcast active while reconnecting...
+              <div className="px-3 py-1 rounded-full bg-amber-500/25 border border-amber-400/50 text-[10px] font-bold text-amber-200 text-center">
+                Reconnecting live broadcast...
               </div>
             )}
 
@@ -3232,213 +3851,278 @@ export const LiveBroadcastView: React.FC = () => {
                 type="button"
                 onClick={() => setShowMusicDeckSheet(true)}
                 data-live-interactive="true"
-                className="w-full px-3 py-1.5 rounded-full bg-black/65 border border-[#1DB954]/45 text-[11px] font-extrabold text-white flex items-center justify-between gap-2 cursor-pointer"
+                className="w-fit max-w-full px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-md text-[10px] font-bold text-white inline-flex items-center gap-1.5 cursor-pointer"
               >
-                <span className="inline-flex items-center gap-1.5 min-w-0">
-                  <Music2 className="w-3.5 h-3.5 text-[#1DB954] shrink-0" />
-                  <span className="truncate">{activeLiveBroadcast.nowPlayingTrackTitle}</span>
-                </span>
-                <span className="text-[10px] text-[#1DB954] shrink-0">
-                  {activeLiveBroadcast.nowPlayingPaused ? 'Paused' : 'Playing'}
-                </span>
+                <Music2 className="w-3 h-3 text-[#1DB954] shrink-0" />
+                <span className="truncate">{activeLiveBroadcast.nowPlayingTrackTitle}</span>
               </button>
             )}
 
             {renderLiveChallengeFloatingPill(activeLiveBroadcast)}
           </div>
 
-          {/* Host Vertical Control Rail */}
-          <div className="relative z-20 flex-1 min-h-0 flex items-end justify-end px-2 sm:px-3 pb-1 sm:pb-2 pointer-events-none">
-            <div className="flex flex-col items-center gap-1 sm:gap-2 pointer-events-auto max-h-full overflow-y-auto overscroll-contain no-scrollbar py-1">
-              <button
-                type="button"
-                onClick={() => setShowStageBoardSheet(true)}
-                aria-label="Co-Host Stage Board"
-                title="Co-Host Stage Boxes"
-                className="relative w-11 h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center cursor-pointer"
-              >
-                <UserPlus className="w-4 h-4 text-[#1DB954]" />
-                {(onStageGuests.length > 0 || requestedStageGuests.length > 0) && (
-                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-[10px] font-black text-white flex items-center justify-center">
-                    {onStageGuests.length + requestedStageGuests.length}
-                  </span>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowMusicDeckSheet(true)}
-                aria-label="Music Backing & Requests"
-                title="Music Deck & Requests"
-                className="relative w-11 h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center cursor-pointer"
-              >
-                <Disc3 className="w-4 h-4 text-cyan-300" />
-                {liveSongRequests.filter((r) => r.status === 'pending').length > 0 && (
-                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#FFD000] text-[10px] font-black text-black flex items-center justify-center">
-                    {liveSongRequests.filter((r) => r.status === 'pending').length}
-                  </span>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowChallengeSheet(true)}
-                aria-label="Live Music Challenges"
-                title="Music Battles & Challenges"
-                className="w-11 h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-[#FFD000] flex items-center justify-center cursor-pointer"
-              >
-                <Swords className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowCameraToolsSheet(true)}
-                aria-label="Camera Zoom & Stage Filters"
-                title="Camera Framing & Filters"
-                className="w-11 h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center cursor-pointer"
-              >
-                <Sliders className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => void flipLiveBroadcastCamera()}
-                aria-label="Flip Camera"
-                className="kfx-live-control w-11 h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center cursor-pointer"
-              >
-                <SwitchCamera className="w-5 h-5" />
-              </button>
-              <button
-                type="button"
-                onClick={toggleBroadcastMic}
-                aria-label={broadcastMicMuted ? 'Unmute Microphone' : 'Mute Microphone'}
-                className={`w-11 h-11 rounded-full border flex items-center justify-center cursor-pointer ${
-                  broadcastMicMuted
-                    ? 'bg-rose-600 border-rose-400 text-white'
-                    : 'bg-black/60 hover:bg-black/80 border-white/20 text-white'
-                }`}
-              >
-                {broadcastMicMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5 text-emerald-400" />}
-              </button>
-              <button
-                type="button"
-                onClick={toggleBroadcastCamera}
-                aria-label={broadcastCameraOff ? 'Turn Camera On' : 'Turn Camera Off'}
-                className={`w-11 h-11 rounded-full border flex items-center justify-center cursor-pointer ${
-                  broadcastCameraOff
-                    ? 'bg-amber-500 border-amber-300 text-black'
-                    : 'bg-black/60 hover:bg-black/80 border-white/20 text-white'
-                }`}
-              >
-                {broadcastCameraOff ? <VideoOff className="w-5 h-5" /> : <Video className="w-5 h-5 text-cyan-300" />}
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowViewersSheet(true)}
-                aria-label="Viewers & Moderation"
-                className="kfx-live-control w-11 h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center cursor-pointer"
-              >
-                <Users className="w-5 h-5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleShareBroadcast(activeLiveBroadcast)}
-                aria-label="Share Broadcast"
-                className="kfx-live-control w-11 h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center cursor-pointer"
-              >
-                <Share2 className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-
-          {/* Host Chat Footer */}
-          <div className="relative z-20 bg-gradient-to-t from-black/90 via-black/65 to-transparent px-3.5 pt-5 pb-4 space-y-2.5">
-            <div className="text-xs font-extrabold text-white/95 truncate pr-14">
-              {activeLiveBroadcast.title}
-            </div>
-
+          {/* Middle & Lower Region: Floating Left Comments + Right Vertical Interaction Rail */}
+          <div className="relative z-20 flex-1 min-h-0 flex flex-col justify-end px-2.5 sm:px-3 pb-[max(0.65rem,env(safe-area-inset-bottom))] gap-2">
             {activeLiveBroadcast.pinnedCommentText && (
-              <div className="px-3 py-2 rounded-2xl bg-[#1DB954]/15 backdrop-blur-md border border-[#1DB954]/45 flex items-start justify-between gap-2 text-xs">
-                <div className="flex items-start gap-2 min-w-0">
-                  <Pin className="w-3.5 h-3.5 text-[#1DB954] shrink-0 mt-0.5" />
-                  <div className="min-w-0">
-                    <span className="font-extrabold text-[#1DB954]">
-                      {activeLiveBroadcast.pinnedCommentAuthor || 'Pinned'}:{' '}
-                    </span>
-                    <span className="text-white break-words">{activeLiveBroadcast.pinnedCommentText}</span>
-                  </div>
+              <div className="max-w-[76%] px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-md flex items-center justify-between gap-2 text-[11px]">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <Pin className="w-3 h-3 text-[#FE2C55] shrink-0" />
+                  <span className="text-white truncate">
+                    <strong className="text-white/90 mr-1">{activeLiveBroadcast.pinnedCommentAuthor || 'Pinned'}</strong>
+                    {activeLiveBroadcast.pinnedCommentText}
+                  </span>
                 </div>
                 <button
                   type="button"
                   onClick={() => void pinBroadcastComment(null)}
                   aria-label="Unpin comment"
-                  className="text-zinc-200 hover:text-white shrink-0 cursor-pointer"
+                  className="text-white/75 hover:text-white shrink-0 cursor-pointer"
                 >
-                  <PinOff className="w-3.5 h-3.5" />
+                  <PinOff className="w-3 h-3" />
                 </button>
               </div>
             )}
 
-            <div ref={commentsFeedRef} className="max-h-40 overflow-y-auto space-y-1.5 pr-1">
-              {broadcastComments.length === 0 ? (
-                <div className="text-[11px] text-zinc-300/80 py-2">
-                  Viewers joining your stream can chat and send gifts here in real time.
-                </div>
-              ) : (
-                broadcastComments.map((comment) =>
-                  comment.kind === 'gift' ? (
-                    <div
-                      key={comment.id}
-                      className="kfx-live-chat-pop kfx-live-room-motion px-3 py-1.5 rounded-2xl bg-gradient-to-r from-[#FFD000]/25 to-[#FFA42B]/20 border border-[#FFD000]/45 text-xs text-white flex items-center gap-2"
-                    >
-                      <KamweflexGiftSvg
-                        visualKey={resolveGiftVisualKey(comment.giftSvgKey || comment.giftName)}
-                        className="w-5 h-5 shrink-0"
-                      />
-                      <span className="font-extrabold text-[#FFD000]">{comment.body}</span>
-                    </div>
-                  ) : (
-                    <button
-                      key={comment.id}
-                      type="button"
-                      onClick={() => setSelectedComment(comment)}
-                      className="kfx-live-chat-pop kfx-live-room-motion w-full text-left px-2.5 py-1.5 rounded-xl bg-black/45 hover:bg-black/65 border border-white/10 text-xs flex items-start gap-2 cursor-pointer"
-                    >
-                      <ResilientImage
-                        src={comment.senderAvatarUrl}
-                        kind="avatar"
-                        alt={comment.senderName}
-                        className="w-6 h-6 rounded-full object-cover shrink-0 mt-0.5"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <span className="font-extrabold text-[#1DB954] mr-1.5">{comment.senderName}</span>
-                        <span className="text-white/95 break-words">{comment.body}</span>
-                      </div>
-                    </button>
-                  )
-                )
-              )}
+            <div className="flex items-end justify-between gap-2 min-h-0">
+              {/* Lower-left Floating Live Comments (NO rectangular card boxes) */}
+              <div
+                ref={commentsFeedRef}
+                data-live-interactive="true"
+                className={`flex-1 min-w-0 ${
+                  commentComposerFocused
+                    ? 'max-h-[clamp(6rem,26dvh,12rem)]'
+                    : 'max-h-[clamp(8.5rem,33dvh,17rem)]'
+                } overflow-y-auto overscroll-contain no-scrollbar space-y-2 pr-1`}
+              >
+                {visibleBroadcastComments.length === 0 ? (
+                  <div className="flex items-center gap-2 text-[12px] text-white/75 [text-shadow:0_1px_4px_rgba(0,0,0,0.85)] py-1">
+                    <span className="w-7 h-7 rounded-full bg-black/45 flex items-center justify-center text-sm shrink-0">
+                      👋
+                    </span>
+                    <span>Waiting for viewers to chat...</span>
+                  </div>
+                ) : (
+                  visibleBroadcastComments.map((comment) => {
+                    if (comment.kind === 'system') {
+                      return (
+                        <div
+                          key={comment.id}
+                          className="kfx-live-chat-pop flex items-center gap-2 text-[12.5px] leading-snug [text-shadow:0_1px_4px_rgba(0,0,0,0.85)]"
+                        >
+                          <span className="w-7 h-7 rounded-full bg-black/45 backdrop-blur-xs flex items-center justify-center text-xs shrink-0">
+                            👋
+                          </span>
+                          <span className="text-white/80 font-medium truncate">
+                            <span className="text-white/70 font-semibold mr-1">{comment.senderName}</span>
+                            {comment.body}
+                          </span>
+                        </div>
+                      );
+                    }
+                    const isGift = comment.kind === 'gift';
+                    const isHostComment = comment.senderId === activeLiveBroadcast.artistId || comment.senderRole === 'artist';
+                    return (
+                      <button
+                        key={comment.id}
+                        type="button"
+                        onClick={() => setSelectedComment(comment)}
+                        className="kfx-live-chat-pop w-full text-left flex items-start gap-2 cursor-pointer [text-shadow:0_1px_4px_rgba(0,0,0,0.88)]"
+                      >
+                        <ResilientImage
+                          src={comment.senderAvatarUrl}
+                          kind="avatar"
+                          alt={comment.senderName}
+                          className="w-7 h-7 rounded-full object-cover shrink-0 mt-0.5 ring-1 ring-white/25"
+                        />
+                        <div className="min-w-0 flex-1 leading-snug">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-[12px] font-semibold text-white/75 truncate max-w-[150px]">
+                              {comment.senderName}
+                            </span>
+                            {isGift && (
+                              <span className="px-1.5 py-0.5 rounded-full bg-sky-500/75 text-white text-[9.5px] font-bold inline-flex items-center gap-0.5 leading-none">
+                                <span aria-hidden="true">💎</span>
+                                <span>{comment.giftCoins || 1}</span>
+                              </span>
+                            )}
+                            {!isGift && isHostComment && (
+                              <span className="px-1.5 py-0.5 rounded-full bg-[#FE2C55]/85 text-white text-[9.5px] font-bold inline-flex items-center gap-0.5 leading-none">
+                                <span aria-hidden="true">♥</span>
+                                <span>Host</span>
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[13px] font-medium text-white break-words">
+                            {isGift && comment.giftSvgKey && (
+                              <KamweflexGiftSvg
+                                visualKey={resolveGiftVisualKey(comment.giftSvgKey || comment.giftName)}
+                                className="inline-block w-4 h-4 mr-1 align-text-bottom"
+                              />
+                            )}
+                            <span>{comment.body}</span>
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Right-Side Vertical Interaction Rail (Exact Reference Order) */}
+              <div className="flex flex-col items-center gap-3 shrink-0 pb-1 max-h-full overflow-y-auto no-scrollbar">
+                {/* A. Host Avatar with White Ring + Pink + */}
+                <button
+                  type="button"
+                  onClick={() => setShowStageBoardSheet(true)}
+                  aria-label="Co-Host Stage Board"
+                  className="relative mb-1 cursor-pointer"
+                >
+                  <ResilientImage
+                    src={activeLiveBroadcast.artistAvatarUrl}
+                    kind="avatar"
+                    alt={activeLiveBroadcast.artistName}
+                    className="w-10 h-10 rounded-full object-cover ring-2 ring-white shadow-lg"
+                  />
+                  <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-5 h-5 rounded-full bg-[#FE2C55] text-white flex items-center justify-center shadow-md">
+                    <Plus className="w-3.5 h-3.5 stroke-[3]" />
+                  </span>
+                </button>
+
+                {/* B. White Heart + Count */}
+                <button
+                  type="button"
+                  onClick={() => sendBroadcastReaction('❤️')}
+                  aria-label="Send Heart"
+                  className="flex flex-col items-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
+                >
+                  <Heart className="w-7 h-7 fill-white text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.7)]" />
+                  <span className="text-[11px] font-bold text-white font-mono-num [text-shadow:0_1px_4px_rgba(0,0,0,0.85)]">
+                    {formatCompactCount(activeLiveBroadcast.totalLikes || 0)}
+                  </span>
+                </button>
+
+                {/* C. White Speech Bubble (3 dots) + Count */}
+                <button
+                  type="button"
+                  onClick={() => hostCommentInputRef.current?.focus()}
+                  aria-label="Focus Comment Input"
+                  className="flex flex-col items-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
+                >
+                  <RefCommentDotsSvg className="w-7 h-7 drop-shadow-[0_1px_4px_rgba(0,0,0,0.7)]" />
+                  <span className="text-[11px] font-bold text-white font-mono-num [text-shadow:0_1px_4px_rgba(0,0,0,0.85)]">
+                    {formatCompactCount(broadcastComments.length)}
+                  </span>
+                </button>
+
+                {/* D. White Curved Share Arrow + Share */}
+                <button
+                  type="button"
+                  onClick={() => void handleShareBroadcast(activeLiveBroadcast)}
+                  aria-label="Share Broadcast"
+                  className="flex flex-col items-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
+                >
+                  <RefShareArrowSvg className="w-7 h-7 drop-shadow-[0_1px_4px_rgba(0,0,0,0.7)]" />
+                  <span className="text-[11px] font-bold text-white [text-shadow:0_1px_4px_rgba(0,0,0,0.85)]">
+                    Share
+                  </span>
+                </button>
+
+                {/* E. Pink Gift Box + Gift */}
+                <button
+                  type="button"
+                  onClick={() => setShowGiftDrawer(true)}
+                  aria-label="Open Gifts"
+                  className="flex flex-col items-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
+                >
+                  <RefGiftBoxSvg className="w-7 h-7 drop-shadow-[0_1px_4px_rgba(0,0,0,0.7)]" />
+                  <span className="text-[11px] font-bold text-white [text-shadow:0_1px_4px_rgba(0,0,0,0.85)]">
+                    Gift
+                  </span>
+                </button>
+              </div>
             </div>
 
+            {/* Inline Emoji Picker */}
+            {showEmojiPicker && (
+              <div
+                data-live-interactive="true"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-black/75 backdrop-blur-md overflow-x-auto no-scrollbar"
+              >
+                {QUICK_EMOJI_LIST.map((emoji) => (
+                  <button
+                    key={emoji}
+                    type="button"
+                    onClick={() => {
+                      setCommentInput((prev) => `${prev}${emoji}`);
+                      setShowEmojiPicker(false);
+                      hostCommentInputRef.current?.focus();
+                    }}
+                    className="w-8 h-8 rounded-full hover:bg-white/15 flex items-center justify-center text-lg shrink-0 cursor-pointer"
+                  >
+                    {emoji}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Bottom Row: Add comment... capsule w/ Smiley | Gift | Recharge */}
             <form
               onSubmit={handleSendCommentSubmit}
               data-live-interactive="true"
-              className="flex items-center gap-2"
+              className="flex items-center gap-2.5 min-w-0 shrink-0"
             >
-              <input
-                type="text"
-                value={commentInput}
-                onChange={(e) => setCommentInput(e.target.value)}
-                placeholder="Chat with your viewers..."
-                className="flex-1 min-w-0 min-h-[40px] sm:min-h-[44px] px-3 sm:px-3.5 py-2 rounded-full bg-white/15 backdrop-blur-md border border-white/20 text-xs sm:text-sm text-white placeholder:text-zinc-300 focus:outline-none focus:border-[#1DB954]"
-              />
-              <button
-                type="submit"
-                disabled={sendingComment || !commentInput.trim()}
-                aria-label="Send Live Comment"
-                className="kfx-live-control kfx-neon-btn min-h-[44px] min-w-[44px] rounded-full bg-gradient-to-r from-[#1DB954] to-[#1ED760] hover:brightness-105 text-[#050505] flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-45"
-              >
-                {sendingComment ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
+              <div className="flex-1 min-w-0 h-10 rounded-full bg-[#1C1C1E]/80 backdrop-blur-md flex items-center pl-3.5 pr-1.5 gap-1.5">
+                <input
+                  ref={hostCommentInputRef}
+                  type="text"
+                  value={commentInput}
+                  onChange={(e) => setCommentInput(e.target.value)}
+                  onFocus={() => setCommentComposerFocused(true)}
+                  onBlur={() => setCommentComposerFocused(false)}
+                  placeholder="Add comment..."
+                  className="flex-1 min-w-0 bg-transparent text-[13px] text-white placeholder:text-white/65 focus:outline-none"
+                />
+                {commentInput.trim().length > 0 ? (
+                  <button
+                    type="submit"
+                    disabled={sendingComment}
+                    aria-label="Send Live Comment"
+                    className="w-7 h-7 rounded-full bg-[#FE2C55] text-white flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-50"
+                  >
+                    {sendingComment ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Send className="w-3.5 h-3.5" />
+                    )}
+                  </button>
                 ) : (
-                  <Send className="w-4 h-4" />
+                  <button
+                    type="button"
+                    onClick={() => setShowEmojiPicker((v) => !v)}
+                    aria-label="Open Emoji Picker"
+                    className="w-7 h-7 rounded-full text-white/85 hover:text-white flex items-center justify-center shrink-0 cursor-pointer"
+                  >
+                    <RefSmileySvg className="w-5 h-5" />
+                  </button>
                 )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowGiftDrawer(true)}
+                className="flex flex-col items-center justify-center gap-0.5 shrink-0 cursor-pointer min-w-[36px]"
+              >
+                <RefGiftBoxSvg className="w-6 h-6" />
+                <span className="text-[10px] font-semibold text-white leading-none">Gift</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openWalletToDeposit()}
+                className="flex flex-col items-center justify-center gap-0.5 shrink-0 cursor-pointer min-w-[44px]"
+              >
+                <RefRechargeCoinSvg className="w-6 h-6" />
+                <span className="text-[10px] font-semibold text-white leading-none">Recharge</span>
               </button>
             </form>
           </div>
@@ -3605,7 +4289,8 @@ export const LiveBroadcastView: React.FC = () => {
 @media (prefers-reduced-motion: reduce) { .kfx-live-room-motion, .kfx-live-stage-frame, .kfx-live-heart-burst { animation: none !important; } }
 `}</style>
       <div className="pointer-events-none absolute inset-0 z-0 bg-[radial-gradient(ellipse_at_50%_15%,rgba(57,255,20,0.10),transparent_55%)]" aria-hidden="true" />
-      {/* Compact Translucent Top Navigation & Filter Header */}
+      {/* Compact Translucent Top Navigation & Filter Header (hidden when watching live feed for exact full-bleed reference layout) */}
+      {(feedTab === 'recent' || feedStreams.length === 0) && (
       <header className="absolute top-0 inset-x-0 z-30 bg-gradient-to-b from-black/90 via-black/60 to-transparent px-3 sm:px-5 pt-3 pb-4 pointer-events-none">
         <div className="max-w-5xl mx-auto flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 pointer-events-auto">
           {/* Exit Home Button */}
@@ -3720,6 +4405,7 @@ export const LiveBroadcastView: React.FC = () => {
           </div>
         )}
       </header>
+      )}
 
       {/* Desktop Up / Down Vertical Swipe Controls */}
       {feedStreams.length > 1 && (
@@ -4116,35 +4802,439 @@ export const LiveBroadcastView: React.FC = () => {
                     </div>
                   )}
 
-                  {/* Top Broadcaster Identity Pill (positioned neatly below global feed bar) */}
-                  <div className="relative z-20 shrink-0 pt-[max(5.5rem,env(safe-area-inset-top))] sm:pt-20 px-2.5 sm:px-3.5 flex items-center justify-between gap-1.5 sm:gap-2">
-                    <div className="flex items-center gap-2 min-w-0 bg-black/50 backdrop-blur-md border border-white/15 rounded-full p-1 pr-2.5 max-w-[75%]">
+                  {/* Subtle top & bottom translucent gradient scrims for crisp legibility over live video */}
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-0 inset-x-0 h-44 z-10 bg-gradient-to-b from-black/70 via-black/28 to-transparent"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute bottom-0 inset-x-0 h-72 z-10 bg-gradient-to-t from-black/80 via-black/38 to-transparent"
+                  />
+
+                  {/* Top Section: Streamer Profile Header | Discovery Row | Floating Weekly Ranking Card */}
+                  <div className="relative z-20 shrink-0 pt-[max(0.5rem,env(safe-area-inset-top))] px-2.5 sm:px-3 space-y-1.5">
+                    {/* Row 1: Streamer Profile Header */}
+                    <div className="flex items-center justify-between gap-1.5 min-w-0">
+                      <div className="flex items-center gap-1.5 min-w-0 bg-black/40 backdrop-blur-md rounded-full p-0.5 pr-1 max-w-[66%]">
+                        <button
+                          type="button"
+                          onClick={() => setProfileSheetBroadcast(stream)}
+                          className="flex items-center gap-1.5 min-w-0 text-left cursor-pointer"
+                        >
+                          <ResilientImage
+                            src={stream.artistAvatarUrl}
+                            kind="avatar"
+                            alt={stream.artistName}
+                            className="w-8 h-8 sm:w-9 sm:h-9 rounded-full object-cover ring-[1.5px] ring-[#FE2C55]/85 shrink-0"
+                          />
+                          <div className="min-w-0 leading-tight pr-0.5">
+                            <div className="text-[12px] sm:text-[13px] font-bold text-white truncate flex items-center gap-1">
+                              <span className="truncate">{stream.artistName}</span>
+                              <CheckCircle2 className="w-3 h-3 text-[#25F4EE] shrink-0" />
+                            </div>
+                            <div className="text-[10px] text-white/80 font-mono-num truncate">
+                              {formatCompactCount(stream.totalLikes || 0)} likes
+                            </div>
+                          </div>
+                        </button>
+
+                        {currentProfile?.uid !== stream.artistId && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!firebaseUser) {
+                                setShowAuthModal(true);
+                                return;
+                              }
+                              void toggleFollowUser({
+                                uid: stream.artistId,
+                                displayName: stream.artistName,
+                                avatarUrl: stream.artistAvatarUrl,
+                              });
+                            }}
+                            className={`h-7 px-2.5 rounded-full text-[11px] font-bold inline-flex items-center gap-0.5 shrink-0 cursor-pointer transition ${
+                              isFollowingThis
+                                ? 'bg-white/20 text-white'
+                                : 'bg-[#FE2C55] hover:bg-[#e11d48] text-white shadow-sm'
+                            }`}
+                          >
+                            {isFollowingThis ? (
+                              <>
+                                <Check className="w-3 h-3" />
+                                <span>Following</span>
+                              </>
+                            ) : (
+                              <>
+                                <Plus className="w-3 h-3 stroke-[3]" />
+                                <span>Follow</span>
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Right Cluster: 2 participant avatars | eye viewer pill | large X close */}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="hidden min-[350px]:flex items-center -space-x-1.5">
+                          {(isConnectedToThis && broadcastViewers.length > 0
+                            ? broadcastViewers.slice(0, 2).map((v) => ({
+                                id: v.uid,
+                                url: v.avatarUrl,
+                                name: v.displayName,
+                              }))
+                            : onStageGuests.slice(0, 2).map((g) => ({
+                                id: g.uid,
+                                url: g.avatarUrl,
+                                name: g.displayName,
+                              }))
+                          ).map((p, idx) => (
+                            <ResilientImage
+                              key={p.id}
+                              src={p.url}
+                              kind="avatar"
+                              alt={p.name}
+                              className={`w-6 h-6 rounded-full object-cover bg-zinc-800 ${
+                                idx === 0 ? 'ring-1 ring-amber-400/90' : 'ring-1 ring-sky-400/90'
+                              }`}
+                            />
+                          ))}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => setShowViewersSheet(true)}
+                          className="h-7 px-2 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-md text-white text-[11px] font-mono-num font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5 text-white/90" />
+                          <span>
+                            {formatCompactCount(
+                              isConnectedToThis ? broadcastViewers.length : stream.viewerCount
+                            )}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => void handleExitLivePage()}
+                          aria-label="Close Live Room"
+                          className="w-8 h-8 rounded-full flex items-center justify-center text-white hover:bg-white/15 cursor-pointer shrink-0"
+                        >
+                          <X className="w-6 h-6 stroke-[2.2]" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Row 2: Daily Ranking | LIVE Match | Explore > */}
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-1.5 min-w-0 overflow-x-auto no-scrollbar">
+                        <button
+                          type="button"
+                          data-live-interactive="true"
+                          onClick={() => {
+                            setRankingTab('daily');
+                            setShowRankingSheet(true);
+                          }}
+                          className="h-[26px] px-2.5 rounded-full bg-black/40 hover:bg-black/60 backdrop-blur-md text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          <RefFlameSvg className="w-3.5 h-3.5" />
+                          <span>Daily Ranking</span>
+                        </button>
+                        <button
+                          type="button"
+                          data-live-interactive="true"
+                          onClick={() => setShowChallengeSheet(true)}
+                          className="h-[26px] px-2.5 rounded-full bg-black/40 hover:bg-black/60 backdrop-blur-md text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          <RefPlanetSvg className="w-3.5 h-3.5" />
+                          <span>LIVE Match</span>
+                        </button>
+                      </div>
+
                       <button
                         type="button"
-                        onClick={() => setProfileSheetBroadcast(stream)}
-                        className="flex items-center gap-2 min-w-0 text-left cursor-pointer"
+                        data-live-interactive="true"
+                        onClick={() => setShowExploreSheet(true)}
+                        className="h-[26px] px-2.5 rounded-full bg-black/40 hover:bg-black/60 backdrop-blur-md text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                       >
-                        <ResilientImage
-                          src={stream.artistAvatarUrl}
-                          kind="avatar"
-                          alt={stream.artistName}
-                          className="w-9 h-9 rounded-full object-cover border border-[#1DB954] shrink-0"
-                        />
-                        <div className="min-w-0">
-                          <div className="text-xs font-extrabold text-white truncate flex items-center gap-1">
-                            <span className="truncate">{stream.artistName}</span>
-                            <CheckCircle2 className="w-3.5 h-3.5 text-[#1DB954] shrink-0" />
-                          </div>
-                          <div className="text-[10px] text-[#1DB954] truncate">
-                            {stream.category || 'Music Showcase'}
-                          </div>
-                        </div>
+                        <span className="w-3.5 h-3.5 rounded-full bg-gradient-to-tr from-[#FE2C55] via-fuchsia-500 to-purple-500 shrink-0" />
+                        <span>Explore</span>
+                        <ChevronRight className="w-3.5 h-3.5 text-white/90 -ml-0.5" />
                       </button>
+                    </div>
 
-                      {currentProfile?.uid !== stream.artistId && (
+                    {/* Row 3: On-stage guest/host compact toolbar (left, only when on stage) + Floating Weekly Ranking card (right) */}
+                    <div className="flex items-start justify-between gap-2 pt-0.5">
+                      {isActiveSlide && (currentUserOnStage || isHostOrAdminOnStage) ? (
+                        <div
+                          data-live-interactive="true"
+                          className="flex items-center gap-1 bg-black/45 backdrop-blur-md rounded-full p-1 border border-white/10 max-w-[60%] overflow-x-auto no-scrollbar"
+                        >
+                          <button
+                            type="button"
+                            onClick={toggleBroadcastMic}
+                            aria-label={broadcastMicMuted ? 'Unmute Stage Mic' : 'Mute Stage Mic'}
+                            className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 cursor-pointer ${
+                              broadcastMicMuted ? 'bg-[#FE2C55] text-white' : 'bg-white/10 text-white'
+                            }`}
+                          >
+                            {broadcastMicMuted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={toggleBroadcastCamera}
+                            aria-label={broadcastCameraOff ? 'Enable Stage Cam' : 'Disable Stage Cam'}
+                            className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 cursor-pointer ${
+                              broadcastCameraOff ? 'bg-amber-500 text-black' : 'bg-white/10 text-white'
+                            }`}
+                          >
+                            {broadcastCameraOff ? <VideoOff className="w-3.5 h-3.5" /> : <Video className="w-3.5 h-3.5" />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void flipLiveBroadcastCamera()}
+                            aria-label="Flip Stage Camera"
+                            className="w-7 h-7 rounded-full bg-white/10 text-white flex items-center justify-center shrink-0 cursor-pointer"
+                          >
+                            <SwitchCamera className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setShowCameraToolsSheet(true)}
+                            aria-label="Camera Zoom & Stage Filters"
+                            className="w-7 h-7 rounded-full bg-white/10 text-white flex items-center justify-center shrink-0 cursor-pointer"
+                          >
+                            <Sliders className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setShowStageBoardSheet(true)}
+                            aria-label="Co-Host Stage Boxes"
+                            className="w-7 h-7 rounded-full bg-white/10 text-white flex items-center justify-center shrink-0 cursor-pointer"
+                          >
+                            <UserPlus className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setShowMusicDeckSheet(true)}
+                            aria-label="Music Deck & Song Requests"
+                            className="w-7 h-7 rounded-full bg-white/10 text-white flex items-center justify-center shrink-0 cursor-pointer"
+                          >
+                            <Disc3 className="w-3.5 h-3.5" />
+                          </button>
+                          {currentUserOnStage && (
+                            <button
+                              type="button"
+                              onClick={() => void leaveStageSeat()}
+                              className="h-7 px-2 rounded-full bg-[#FE2C55] text-white text-[10px] font-bold whitespace-nowrap shrink-0 cursor-pointer"
+                            >
+                              Step Down
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <div />
+                      )}
+
+                      {!commentComposerFocused && onStageGuests.length === 0 && (
+                        <button
+                          type="button"
+                          data-live-interactive="true"
+                          onClick={() => {
+                            setRankingTab('weekly');
+                            setShowRankingSheet(true);
+                          }}
+                          className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-black/50 hover:bg-black/65 backdrop-blur-md text-left shrink-0 cursor-pointer shadow-lg"
+                        >
+                          <div className="leading-tight">
+                            <div className="text-[11px] font-extrabold text-white tracking-tight">
+                              Kamweflex LIVE
+                            </div>
+                            <div className="text-[10px] text-white/80">Weekly Ranking</div>
+                          </div>
+                          <RefTrophySvg className="w-6 h-6 shrink-0" />
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Stage Invite Banner + Synced Track Pill + Live Battle Scoreboard */}
+                    {isActiveSlide && (
+                      <div className="space-y-1.5">
+                        {hasActiveBattle && (
+                          <button
+                            type="button"
+                            data-live-interactive="true"
+                            onClick={() => setShowChallengeSheet(true)}
+                            className="w-full min-h-[36px] px-3 py-1.5 rounded-xl bg-[#FFD000]/18 backdrop-blur-md border border-[#FFD000]/60 text-[#FFD000] text-[11px] font-extrabold flex items-center justify-center gap-2 shadow-lg cursor-pointer"
+                          >
+                            <span aria-hidden="true">⚔️</span>
+                            <span>LIVE BATTLE IS HAPPENING — JOIN NOW!</span>
+                          </button>
+                        )}
+                        {myStageGuest?.status === 'invited' && !currentUserOnStage && (
+                          <div
+                            data-live-interactive="true"
+                            className="px-3 py-2 rounded-2xl bg-[#1DB954]/20 backdrop-blur-md border border-[#1DB954]/60 flex items-center justify-between gap-2"
+                          >
+                            <span className="text-[11px] font-extrabold text-white">
+                              {stream.artistName} invited you on stage!
+                            </span>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => void acceptStageInvite()}
+                                className="min-h-[28px] px-2.5 py-1 rounded-full bg-[#1DB954] text-black text-[10px] font-extrabold cursor-pointer"
+                              >
+                                Join Stage
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void leaveStageSeat()}
+                                className="min-h-[28px] px-2 py-1 rounded-full bg-black/60 text-zinc-300 text-[10px] font-bold cursor-pointer"
+                              >
+                                Decline
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                        {stream.nowPlayingTrackTitle && (
+                          <button
+                            type="button"
+                            onClick={() => setShowMusicDeckSheet(true)}
+                            data-live-interactive="true"
+                            className="w-fit max-w-full px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-md text-[10px] font-bold text-white inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Music2 className="w-3 h-3 text-[#1DB954] shrink-0" />
+                            <span className="truncate">{stream.nowPlayingTrackTitle}</span>
+                          </button>
+                        )}
+                        {renderLiveChallengeFloatingPill(stream)}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Lower Section: Floating Left Comments + Right Vertical Interaction Rail + Bottom Bar */}
+                  <div className="relative z-20 flex-1 min-h-0 flex flex-col justify-end px-2.5 sm:px-3 pb-[max(0.65rem,env(safe-area-inset-bottom))] gap-2">
+                    {isActiveSlide && stream.pinnedCommentText && (
+                      <div className="max-w-[76%] px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-md flex items-center justify-between gap-2 text-[11px]">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <Pin className="w-3 h-3 text-[#FE2C55] shrink-0" />
+                          <span className="text-white truncate">
+                            <strong className="text-white/90 mr-1">{stream.pinnedCommentAuthor || 'Pinned'}</strong>
+                            {stream.pinnedCommentText}
+                          </span>
+                        </div>
+                        {isHostOrAdminOnStage && (
+                          <button
+                            type="button"
+                            onClick={() => void pinBroadcastComment(null)}
+                            aria-label="Unpin comment"
+                            className="text-white/75 hover:text-white shrink-0 cursor-pointer"
+                          >
+                            <PinOff className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="flex items-end justify-between gap-2 min-h-0">
+                      {/* Lower-left Floating Live Comments (NO rectangular card boxes) */}
+                      <div
+                        ref={isActiveSlide ? commentsFeedRef : undefined}
+                        data-live-interactive="true"
+                        className={`flex-1 min-w-0 ${
+                          commentComposerFocused
+                            ? 'max-h-[clamp(6rem,26dvh,12rem)]'
+                            : 'max-h-[clamp(8.5rem,33dvh,17rem)]'
+                        } overflow-y-auto overscroll-contain no-scrollbar space-y-2 pr-1`}
+                      >
+                        {isActiveSlide && (isConnectedToThis || activeLiveBroadcast?.id === stream.id) ? (
+                          visibleBroadcastComments.length === 0 ? (
+                            <div className="flex items-center gap-2 text-[12px] text-white/75 [text-shadow:0_1px_4px_rgba(0,0,0,0.85)] py-1">
+                              <span className="w-7 h-7 rounded-full bg-black/45 flex items-center justify-center text-sm shrink-0">
+                                👋
+                              </span>
+                              <span>Say hello to {stream.artistName}!</span>
+                            </div>
+                          ) : (
+                            visibleBroadcastComments.map((comment) => {
+                              if (comment.kind === 'system') {
+                                return (
+                                  <div
+                                    key={comment.id}
+                                    className="kfx-live-chat-pop flex items-center gap-2 text-[12.5px] leading-snug [text-shadow:0_1px_4px_rgba(0,0,0,0.85)]"
+                                  >
+                                    <span className="w-7 h-7 rounded-full bg-black/45 backdrop-blur-xs flex items-center justify-center text-xs shrink-0">
+                                      👋
+                                    </span>
+                                    <span className="text-white/80 font-medium truncate">
+                                      <span className="text-white/70 font-semibold mr-1">{comment.senderName}</span>
+                                      {comment.body}
+                                    </span>
+                                  </div>
+                                );
+                              }
+                              const isGift = comment.kind === 'gift';
+                              const isHostComment =
+                                comment.senderId === stream.artistId || comment.senderRole === 'artist';
+                              return (
+                                <button
+                                  key={comment.id}
+                                  type="button"
+                                  onClick={() => setSelectedComment(comment)}
+                                  className="kfx-live-chat-pop w-full text-left flex items-start gap-2 cursor-pointer [text-shadow:0_1px_4px_rgba(0,0,0,0.88)]"
+                                >
+                                  <ResilientImage
+                                    src={comment.senderAvatarUrl}
+                                    kind="avatar"
+                                    alt={comment.senderName}
+                                    className="w-7 h-7 rounded-full object-cover shrink-0 mt-0.5 ring-1 ring-white/25"
+                                  />
+                                  <div className="min-w-0 flex-1 leading-snug">
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <span className="text-[12px] font-semibold text-white/75 truncate max-w-[150px]">
+                                        {comment.senderName}
+                                      </span>
+                                      {isGift && (
+                                        <span className="px-1.5 py-0.5 rounded-full bg-sky-500/75 text-white text-[9.5px] font-bold inline-flex items-center gap-0.5 leading-none">
+                                          <span aria-hidden="true">💎</span>
+                                          <span>{comment.giftCoins || 1}</span>
+                                        </span>
+                                      )}
+                                      {!isGift && isHostComment && (
+                                        <span className="px-1.5 py-0.5 rounded-full bg-[#FE2C55]/85 text-white text-[9.5px] font-bold inline-flex items-center gap-0.5 leading-none">
+                                          <span aria-hidden="true">♥</span>
+                                          <span>Host</span>
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-[13px] font-medium text-white break-words">
+                                      {isGift && comment.giftSvgKey && (
+                                        <KamweflexGiftSvg
+                                          visualKey={resolveGiftVisualKey(comment.giftSvgKey || comment.giftName)}
+                                          className="inline-block w-4 h-4 mr-1 align-text-bottom"
+                                        />
+                                      )}
+                                      <span>{comment.body}</span>
+                                    </div>
+                                  </div>
+                                </button>
+                              );
+                            })
+                          )
+                        ) : null}
+                      </div>
+
+                      {/* Right-Side Vertical Interaction Rail (Exact Reference Order) */}
+                      <div className="flex flex-col items-center gap-3 shrink-0 pb-1 max-h-full overflow-y-auto no-scrollbar">
+                        {/* A. Streamer Avatar with White Ring + Pink + Follow Shortcut */}
                         <button
                           type="button"
                           onClick={() => {
+                            if (currentProfile?.uid === stream.artistId || isFollowingThis) {
+                              setProfileSheetBroadcast(stream);
+                              return;
+                            }
                             if (!firebaseUser) {
                               setShowAuthModal(true);
                               return;
@@ -4155,246 +5245,23 @@ export const LiveBroadcastView: React.FC = () => {
                               avatarUrl: stream.artistAvatarUrl,
                             });
                           }}
-                          className={`min-h-[30px] px-2.5 py-1 rounded-full text-[10px] font-extrabold inline-flex items-center gap-1 shrink-0 cursor-pointer transition ${
-                            isFollowingThis
-                              ? 'bg-white/15 text-white border border-white/25'
-                              : 'kfx-neon-btn bg-gradient-to-r from-[#1DB954] to-[#1ED760] text-[#050505]'
-                          }`}
+                          aria-label={isFollowingThis ? 'View Streamer Profile' : 'Follow Streamer'}
+                          className="relative mb-1 cursor-pointer"
                         >
-                          {isFollowingThis ? (
-                            <>
-                              <UserCheck className="w-3 h-3" />
-                              <span>Following</span>
-                            </>
-                          ) : (
-                            <>
-                              <UserPlus className="w-3 h-3" />
-                              <span>Follow</span>
-                            </>
+                          <ResilientImage
+                            src={stream.artistAvatarUrl}
+                            kind="avatar"
+                            alt={stream.artistName}
+                            className="w-10 h-10 rounded-full object-cover ring-2 ring-white shadow-lg"
+                          />
+                          {currentProfile?.uid !== stream.artistId && !isFollowingThis && (
+                            <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-5 h-5 rounded-full bg-[#FE2C55] text-white flex items-center justify-center shadow-md">
+                              <Plus className="w-3.5 h-3.5 stroke-[3]" />
+                            </span>
                           )}
                         </button>
-                      )}
-                    </div>
 
-                    {/* Live Badge + Viewer Count + Heart Taps Pill */}
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-rose-600 text-white text-[10px] font-extrabold uppercase">
-                        <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-                        <span>LIVE</span>
-                      </span>
-                      <span className="min-h-[32px] px-2 py-1 rounded-full bg-black/55 border border-rose-400/35 text-rose-300 text-[11px] font-mono-num font-bold inline-flex items-center gap-1">
-                        <Heart className="w-3.5 h-3.5 fill-current text-rose-400" />
-                        <span>{(stream.totalLikes || 0).toLocaleString()}</span>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setShowViewersSheet(true)}
-                        className="min-h-[32px] px-2.5 py-1 rounded-full bg-black/55 hover:bg-black/80 border border-white/15 text-white text-[11px] font-mono-num font-bold inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <Eye className="w-3.5 h-3.5 text-cyan-300" />
-                        <span>
-                          {isConnectedToThis
-                            ? broadcastViewers.length.toLocaleString()
-                            : stream.viewerCount.toLocaleString()}
-                        </span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Stage Invite Banner + Synced Track Pill + Live Battle Scoreboard */}
-                  {isActiveSlide && (
-                    <div className="relative z-20 space-y-1.5">
-                      {hasActiveBattle && (
-                        <button
-                          type="button"
-                          data-live-interactive="true"
-                          onClick={() => setShowChallengeSheet(true)}
-                          className="mx-3 w-[calc(100%-1.5rem)] min-h-[42px] px-3 py-2 rounded-xl bg-[#FFD000]/15 backdrop-blur-md border border-[#FFD000]/65 text-[#FFD000] text-[11px] font-extrabold flex items-center justify-center gap-2 shadow-lg cursor-pointer"
-                        >
-                          <span aria-hidden="true">⚔️</span>
-                          <span>LIVE BATTLE IS HAPPENING — JOIN NOW!</span>
-                        </button>
-                      )}
-                      {myStageGuest?.status === 'invited' && !currentUserOnStage && (
-                        <div
-                          data-live-interactive="true"
-                          className="mx-3 px-3 py-2 rounded-2xl bg-[#1DB954]/20 backdrop-blur-md border border-[#1DB954]/60 flex items-center justify-between gap-2"
-                        >
-                          <span className="text-[11px] font-extrabold text-white">
-                            {stream.artistName} invited you on stage!
-                          </span>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => void acceptStageInvite()}
-                              className="min-h-[30px] px-2.5 py-1 rounded-full bg-[#1DB954] text-black text-[10px] font-extrabold cursor-pointer"
-                            >
-                              Join Stage
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void leaveStageSeat()}
-                              className="min-h-[30px] px-2 py-1 rounded-full bg-black/60 text-zinc-300 text-[10px] font-bold cursor-pointer"
-                            >
-                              Decline
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                      {stream.nowPlayingTrackTitle && (
-                        <button
-                          type="button"
-                          onClick={() => setShowMusicDeckSheet(true)}
-                          data-live-interactive="true"
-                          className="mx-3 w-[calc(100%-1.5rem)] px-3 py-1.5 rounded-full bg-black/65 border border-[#1DB954]/45 text-[11px] font-extrabold text-white flex items-center justify-between gap-2 cursor-pointer"
-                        >
-                          <span className="inline-flex items-center gap-1.5 min-w-0">
-                            <Music2 className="w-3.5 h-3.5 text-[#1DB954] shrink-0" />
-                            <span className="truncate">{stream.nowPlayingTrackTitle}</span>
-                          </span>
-                          <span className="text-[10px] text-[#1DB954] shrink-0">
-                            {stream.nowPlayingPaused ? 'Paused' : 'Playing'}
-                          </span>
-                        </button>
-                      )}
-                      {renderLiveChallengeFloatingPill(stream)}
-                    </div>
-                  )}
-
-                  {/* Right Vertical Interaction Rail */}
-                  <div className="relative z-20 flex-1 flex items-end justify-end px-3 pb-2 pointer-events-none">
-                    <div className="flex flex-col items-center gap-2 pointer-events-auto">
-                      {currentUserOnStage && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => void flipLiveBroadcastCamera()}
-                            aria-label="Flip Stage Camera"
-                            className="w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-black/65 border border-white/20 text-white flex items-center justify-center cursor-pointer"
-                          >
-                            <SwitchCamera className="w-4 h-4 sm:w-5 sm:h-5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={toggleBroadcastMic}
-                            aria-label={broadcastMicMuted ? 'Unmute Stage Mic' : 'Mute Stage Mic'}
-                            className={`w-9 h-9 sm:w-11 sm:h-11 rounded-full border flex items-center justify-center cursor-pointer ${
-                              broadcastMicMuted
-                                ? 'bg-rose-600 border-rose-400 text-white'
-                                : 'bg-black/65 border-white/20 text-emerald-400'
-                            }`}
-                          >
-                            {broadcastMicMuted ? <MicOff className="w-4 h-4 sm:w-5 sm:h-5" /> : <Mic className="w-4 h-4 sm:w-5 sm:h-5" />}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={toggleBroadcastCamera}
-                            aria-label={broadcastCameraOff ? 'Enable Stage Cam' : 'Disable Stage Cam'}
-                            className={`w-9 h-9 sm:w-11 sm:h-11 rounded-full border flex items-center justify-center cursor-pointer ${
-                              broadcastCameraOff
-                                ? 'bg-amber-500 border-amber-300 text-black'
-                                : 'bg-black/65 border-white/20 text-cyan-300'
-                            }`}
-                          >
-                            {broadcastCameraOff ? <VideoOff className="w-4 h-4 sm:w-5 sm:h-5" /> : <Video className="w-4 h-4 sm:w-5 sm:h-5" />}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setShowCameraToolsSheet(true)}
-                            aria-label="Camera Zoom & Stage Filters"
-                            className="w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-black/65 border border-white/20 text-white flex items-center justify-center cursor-pointer"
-                          >
-                            <Sliders className="w-4 h-4" />
-                          </button>
-                        </>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={() => setShowStageBoardSheet(true)}
-                        aria-label="Co-Host Stage Boxes"
-                        title="Co-Host Stage & Request Seat"
-                        className={`relative w-9 h-9 sm:w-11 sm:h-11 rounded-full border flex items-center justify-center cursor-pointer ${
-                          currentUserOnStage
-                            ? 'bg-[#1DB954] border-[#1DB954] text-black'
-                            : 'bg-black/60 hover:bg-black/80 border-white/20 text-white'
-                        }`}
-                      >
-                        <UserPlus className="w-4 h-4" />
-                        {onStageGuests.length > 0 && (
-                          <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-[10px] font-black text-white flex items-center justify-center">
-                            {onStageGuests.length}
-                          </span>
-                        )}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setShowMusicDeckSheet(true)}
-                        aria-label="Music Deck & Song Requests"
-                        className="w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-cyan-300 flex items-center justify-center cursor-pointer"
-                      >
-                        <Disc3 className="w-4 h-4" />
-                      </button>
-
-                      {(activeChallenges.length > 0 || isHostOrAdminOnStage) && (
-                        <button
-                          type="button"
-                          onClick={() => setShowChallengeSheet(true)}
-                          aria-label="Live Music Challenges"
-                          className="w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-[#FFD000] flex items-center justify-center cursor-pointer"
-                        >
-                          <Swords className="w-4 h-4" />
-                        </button>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setWideFramingMode((prev) => (prev === 'wide' ? 'fill' : 'wide'))
-                        }
-                        aria-label={
-                          wideFramingMode === 'wide'
-                            ? 'Switch to zoomed fill'
-                            : 'Switch to wide portrait fit'
-                        }
-                        title={
-                          wideFramingMode === 'wide'
-                            ? 'Wide Portrait (Full Head & Shoulders)'
-                            : 'Zoom Fill'
-                        }
-                        className={`w-9 h-9 sm:w-11 sm:h-11 rounded-full border flex items-center justify-center cursor-pointer ${
-                          wideFramingMode === 'wide'
-                            ? 'bg-black/60 border-[#1DB954]/60 text-[#1DB954]'
-                            : 'bg-black/60 border-white/20 text-white'
-                        }`}
-                      >
-                        {wideFramingMode === 'wide' ? (
-                          <Maximize2 className="w-4 h-4" />
-                        ) : (
-                          <Minimize2 className="w-4 h-4" />
-                        )}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const nextMuted = !viewerAudioMuted;
-                          setViewerAudioMuted(nextMuted);
-                          setNeedsTapToUnmute(false);
-                        }}
-                        aria-label={viewerAudioMuted ? 'Unmute Audio' : 'Mute Audio'}
-                        title={viewerAudioMuted ? 'Unmute Audio' : 'Mute Audio'}
-                        className="kfx-live-control w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center cursor-pointer"
-                      >
-                        {viewerAudioMuted ? (
-                          <VolumeX className="w-4 h-4 sm:w-5 sm:h-5 text-rose-400" />
-                        ) : (
-                          <Volume2 className="w-4 h-4 sm:w-5 sm:h-5 text-emerald-400" />
-                        )}
-                      </button>
-
-                      <div className="flex flex-col items-center gap-0.5">
+                        {/* B. White Heart Icon + Compact Bold Like Count */}
                         <button
                           type="button"
                           onClick={() => {
@@ -4405,16 +5272,41 @@ export const LiveBroadcastView: React.FC = () => {
                             sendBroadcastReaction('❤️');
                           }}
                           aria-label="Send Heart Tap"
-                          className="w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-rose-600/85 hover:bg-rose-500 active:scale-90 transition-transform border border-rose-300/40 text-white flex items-center justify-center cursor-pointer shadow-lg"
+                          className="flex flex-col items-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
                         >
-                          <Heart className="w-4 h-4 sm:w-5 sm:h-5 fill-current" />
+                          <Heart className="w-7 h-7 fill-white text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.7)]" />
+                          <span className="text-[11px] font-bold text-white font-mono-num [text-shadow:0_1px_4px_rgba(0,0,0,0.85)]">
+                            {formatCompactCount(stream.totalLikes || 0)}
+                          </span>
                         </button>
-                        <span className="text-[10px] font-mono-num font-extrabold text-white drop-shadow">
-                          {(stream.totalLikes || 0).toLocaleString()}
-                        </span>
-                      </div>
 
-                      {stream.artistId !== currentProfile?.uid && (
+                        {/* C. White Speech-Bubble Icon (3 dark dots) + Comment Count */}
+                        <button
+                          type="button"
+                          onClick={() => viewerCommentInputRef.current?.focus()}
+                          aria-label="Open Comment Input"
+                          className="flex flex-col items-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
+                        >
+                          <RefCommentDotsSvg className="w-7 h-7 drop-shadow-[0_1px_4px_rgba(0,0,0,0.7)]" />
+                          <span className="text-[11px] font-bold text-white font-mono-num [text-shadow:0_1px_4px_rgba(0,0,0,0.85)]">
+                            {formatCompactCount(isConnectedToThis ? broadcastComments.length : 0)}
+                          </span>
+                        </button>
+
+                        {/* D. White Curved Share Arrow + Share */}
+                        <button
+                          type="button"
+                          onClick={() => void handleShareBroadcast(stream)}
+                          aria-label="Share Broadcast"
+                          className="flex flex-col items-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
+                        >
+                          <RefShareArrowSvg className="w-7 h-7 drop-shadow-[0_1px_4px_rgba(0,0,0,0.7)]" />
+                          <span className="text-[11px] font-bold text-white [text-shadow:0_1px_4px_rgba(0,0,0,0.85)]">
+                            Share
+                          </span>
+                        </button>
+
+                        {/* E. Prominent Pink Gift Box + Gift */}
                         <button
                           type="button"
                           onClick={() =>
@@ -4424,119 +5316,23 @@ export const LiveBroadcastView: React.FC = () => {
                             })
                           }
                           aria-label="Send Virtual Gift"
-                          className="kfx-warm-btn w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-gradient-to-br from-[#FFD000] to-[#FFA42B] text-[#050505] border border-[#FFD000]/60 flex items-center justify-center shadow-lg cursor-pointer"
+                          className="flex flex-col items-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
                         >
-                          <Gift className="w-4 h-4 sm:w-5 sm:h-5" />
+                          <RefGiftBoxSvg className="w-7 h-7 drop-shadow-[0_1px_4px_rgba(0,0,0,0.7)]" />
+                          <span className="text-[11px] font-bold text-white [text-shadow:0_1px_4px_rgba(0,0,0,0.85)]">
+                            Gift
+                          </span>
                         </button>
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={() => void handleShareBroadcast(stream)}
-                        aria-label="Share Broadcast"
-                        className="kfx-live-control w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center cursor-pointer"
-                      >
-                        <Share2 className="w-4 h-4" />
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setMoreActionsBroadcast(stream)}
-                        aria-label="Report or Block Broadcaster"
-                        className="w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-zinc-200 flex items-center justify-center cursor-pointer"
-                      >
-                        <MoreHorizontal className="w-4 h-4 sm:w-5 sm:h-5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Bottom Scrim: Caption, Pinned Comment, Scrolling Live Chat, Reactions & Input */}
-                  <div className="relative z-20 shrink-0 bg-gradient-to-t from-black/95 via-black/70 to-transparent px-2.5 sm:px-3.5 pt-2.5 sm:pt-5 pb-[max(.65rem,env(safe-area-inset-bottom))] sm:pb-4 space-y-1.5 sm:space-y-2">
-                    <div className="text-xs font-extrabold text-white truncate pr-14">
-                      {stream.title}
+                      </div>
                     </div>
 
-                    {isActiveSlide && stream.pinnedCommentText && (
-                      <div className="px-3 py-1.5 rounded-2xl bg-[#1DB954]/15 backdrop-blur-md border border-[#1DB954]/45 flex items-start justify-between gap-2 text-xs">
-                        <div className="flex items-start gap-1.5 min-w-0">
-                          <Pin className="w-3.5 h-3.5 text-[#1DB954] shrink-0 mt-0.5" />
-                          <div className="min-w-0">
-                            <span className="font-extrabold text-[#1DB954]">
-                              {stream.pinnedCommentAuthor || 'Pinned'}:{' '}
-                            </span>
-                            <span className="text-white break-words">{stream.pinnedCommentText}</span>
-                          </div>
-                        </div>
-                        {isHostOrAdminOnStage && (
-                          <button
-                            type="button"
-                            onClick={() => void pinBroadcastComment(null)}
-                            aria-label="Unpin comment"
-                            className="text-zinc-200 hover:text-white shrink-0 cursor-pointer"
-                          >
-                            <PinOff className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    )}
-
-                    {/* Live Comments (visible on active connected stream) */}
-                    {isActiveSlide && (isConnectedToThis || activeLiveBroadcast?.id === stream.id) && (
-                      <div
-                        ref={commentsFeedRef}
-                        data-live-interactive="true"
-                        className="max-h-[clamp(2.75rem,15dvh,7.5rem)] overflow-y-auto overscroll-contain space-y-1 pr-1"
-                      >
-                        {broadcastComments.length === 0 ? (
-                          <div className="text-[11px] text-zinc-300/80 py-1">
-                            Say hello to {stream.artistName} in live chat! Tap anywhere for ❤️
-                          </div>
-                        ) : (
-                          broadcastComments.map((comment) =>
-                            comment.kind === 'gift' ? (
-                              <div
-                                key={comment.id}
-                                className="kfx-live-chat-pop px-3 py-1.5 rounded-2xl bg-gradient-to-r from-[#FFD000]/25 to-[#FFA42B]/20 border border-[#FFD000]/45 text-xs text-white flex items-center gap-2"
-                              >
-                                <KamweflexGiftSvg
-                                  visualKey={resolveGiftVisualKey(comment.giftSvgKey || comment.giftName)}
-                                  className="w-5 h-5 shrink-0"
-                                />
-                                <span className="font-extrabold text-[#FFD000]">{comment.body}</span>
-                              </div>
-                            ) : (
-                              <button
-                                key={comment.id}
-                                type="button"
-                                onClick={() => setSelectedComment(comment)}
-                                className="kfx-live-chat-pop w-full text-left px-2.5 py-1.5 rounded-xl bg-black/45 hover:bg-black/65 border border-white/10 text-xs flex items-start gap-2 cursor-pointer"
-                              >
-                                <ResilientImage
-                                  src={comment.senderAvatarUrl}
-                                  kind="avatar"
-                                  alt={comment.senderName}
-                                  className="w-6 h-6 rounded-full object-cover shrink-0 mt-0.5"
-                                />
-                                <div className="min-w-0 flex-1">
-                                  <span className="font-extrabold text-[#1DB954] mr-1.5">
-                                    {comment.senderName}
-                                  </span>
-                                  <span className="text-white/95 break-words">{comment.body}</span>
-                                </div>
-                              </button>
-                            )
-                          )
-                        )}
-                      </div>
-                    )}
-
-                    {/* Quick Emoji Reactions */}
-                    {isActiveSlide && (
+                    {/* Inline Emoji Picker */}
+                    {isActiveSlide && showEmojiPicker && (
                       <div
                         data-live-interactive="true"
-                        className="flex items-center gap-1.5 overflow-x-auto no-scrollbar"
+                        className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-black/75 backdrop-blur-md overflow-x-auto no-scrollbar"
                       >
-                        {['❤️', '🔥', '👏', '🎵', '💎'].map((emoji) => (
+                        {QUICK_EMOJI_LIST.map((emoji) => (
                           <button
                             key={emoji}
                             type="button"
@@ -4545,9 +5341,11 @@ export const LiveBroadcastView: React.FC = () => {
                                 setShowAuthModal(true);
                                 return;
                               }
-                              sendBroadcastReaction(emoji);
+                              setCommentInput((prev) => `${prev}${emoji}`);
+                              setShowEmojiPicker(false);
+                              viewerCommentInputRef.current?.focus();
                             }}
-                            className="min-h-[36px] px-3 py-1 rounded-full bg-white/10 hover:bg-white/25 hover:scale-110 active:scale-90 border border-white/15 text-sm transition-transform cursor-pointer"
+                            className="w-8 h-8 rounded-full hover:bg-white/15 flex items-center justify-center text-lg shrink-0 cursor-pointer"
                           >
                             {emoji}
                           </button>
@@ -4555,7 +5353,7 @@ export const LiveBroadcastView: React.FC = () => {
                       </div>
                     )}
 
-                    {/* Live Comment Composer */}
+                    {/* Bottom Row: Wide Add comment... capsule + Smiley | Gift | Recharge */}
                     {amIBlockedInBroadcast && isActiveSlide ? (
                       <div className="p-2.5 rounded-xl bg-rose-500/20 border border-rose-500/40 text-[11px] font-bold text-rose-200 text-center">
                         You have been blocked from this live broadcast by moderation.
@@ -4568,44 +5366,75 @@ export const LiveBroadcastView: React.FC = () => {
                       <form
                         onSubmit={handleSendCommentSubmit}
                         data-live-interactive="true"
-                        className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0"
+                        className="flex items-center gap-2.5 min-w-0 shrink-0"
                       >
-                        <input
-                          type="text"
-                          value={isActiveSlide ? commentInput : ''}
-                          onChange={(e) => setCommentInput(e.target.value)}
-                          placeholder={
-                            firebaseUser ? 'Add a live comment...' : 'Sign in to comment live...'
-                          }
-                          className="flex-1 min-h-[44px] px-3.5 py-2 rounded-full bg-white/15 backdrop-blur-md border border-white/20 text-xs sm:text-sm text-white placeholder:text-zinc-300 focus:outline-none focus:border-[#1DB954]"
-                        />
-                        {stream.artistId !== currentProfile?.uid && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (!firebaseUser) {
-                                setShowAuthModal(true);
-                                return;
-                              }
-                              setShowGiftDrawer(true);
-                            }}
-                            aria-label="Open Virtual Gifts"
-                            className="kfx-warm-btn min-h-[44px] min-w-[44px] rounded-full bg-gradient-to-br from-[#FFD000] to-[#FFA42B] hover:brightness-105 text-[#050505] flex items-center justify-center shrink-0 cursor-pointer"
-                          >
-                            <Gift className="w-5 h-5" />
-                          </button>
-                        )}
-                        <button
-                          type="submit"
-                          disabled={sendingComment || !commentInput.trim()}
-                          aria-label="Send Live Comment"
-                          className="kfx-live-control kfx-neon-btn min-h-[44px] min-w-[44px] rounded-full bg-gradient-to-r from-[#1DB954] to-[#1ED760] hover:brightness-105 text-[#050505] flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-45"
-                        >
-                          {sendingComment ? (
-                            <Loader2 className="w-4 h-4 animate-spin" />
+                        <div className="flex-1 min-w-0 h-10 rounded-full bg-[#1C1C1E]/80 backdrop-blur-md flex items-center pl-3.5 pr-1.5 gap-1.5">
+                          <input
+                            ref={isActiveSlide ? viewerCommentInputRef : undefined}
+                            type="text"
+                            value={isActiveSlide ? commentInput : ''}
+                            onChange={(e) => setCommentInput(e.target.value)}
+                            onFocus={() => setCommentComposerFocused(true)}
+                            onBlur={() => setCommentComposerFocused(false)}
+                            placeholder="Add comment..."
+                            className="flex-1 min-w-0 bg-transparent text-[13px] text-white placeholder:text-white/65 focus:outline-none"
+                          />
+                          {isActiveSlide && commentInput.trim().length > 0 ? (
+                            <button
+                              type="submit"
+                              disabled={sendingComment}
+                              aria-label="Send Live Comment"
+                              className="w-7 h-7 rounded-full bg-[#FE2C55] text-white flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-50"
+                            >
+                              {sendingComment ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Send className="w-3.5 h-3.5" />
+                              )}
+                            </button>
                           ) : (
-                            <Send className="w-4 h-4" />
+                            <button
+                              type="button"
+                              onClick={() => setShowEmojiPicker((v) => !v)}
+                              aria-label="Open Emoji Picker"
+                              className="w-7 h-7 rounded-full text-white/85 hover:text-white flex items-center justify-center shrink-0 cursor-pointer"
+                            >
+                              <RefSmileySvg className="w-5 h-5" />
+                            </button>
                           )}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!firebaseUser) {
+                              setShowAuthModal(true);
+                              return;
+                            }
+                            handleOpenGiftDrawerFor({
+                              uid: stream.artistId,
+                              name: stream.artistName,
+                            });
+                          }}
+                          className="flex flex-col items-center justify-center gap-0.5 shrink-0 cursor-pointer min-w-[36px]"
+                        >
+                          <RefGiftBoxSvg className="w-6 h-6" />
+                          <span className="text-[10px] font-semibold text-white leading-none">Gift</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!firebaseUser) {
+                              setShowAuthModal(true);
+                              return;
+                            }
+                            openWalletToDeposit();
+                          }}
+                          className="flex flex-col items-center justify-center gap-0.5 shrink-0 cursor-pointer min-w-[44px]"
+                        >
+                          <RefRechargeCoinSvg className="w-6 h-6" />
+                          <span className="text-[10px] font-semibold text-white leading-none">Recharge</span>
                         </button>
                       </form>
                     )}
@@ -4733,6 +5562,19 @@ export const LiveBroadcastView: React.FC = () => {
                   View Full Creator Profile &amp; Catalog
                 </button>
               )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  const target = profileSheetBroadcast;
+                  setProfileSheetBroadcast(null);
+                  setMoreActionsBroadcast(target);
+                }}
+                className="col-span-2 min-h-[40px] px-4 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-rose-500/30 text-xs font-bold text-rose-300 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Flag className="w-3.5 h-3.5" />
+                <span>Report or Block Broadcaster</span>
+              </button>
             </div>
           </div>
         </div>
