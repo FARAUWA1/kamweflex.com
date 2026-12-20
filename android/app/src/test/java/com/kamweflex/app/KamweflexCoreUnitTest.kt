@@ -689,6 +689,14 @@ class KamweflexCoreUnitTest {
     }
 
     @Test
+    fun liveStagePlaybackPosition_tracksSharedElapsedTimeAndPausePosition() {
+        assertEquals(12_500L, calculateLiveStagePlaybackPositionMs(87_500L, false, 0L, nowMs = 100_000L))
+        assertEquals(4_250L, calculateLiveStagePlaybackPositionMs(87_500L, true, 4_250L, nowMs = 100_000L))
+        assertEquals(0L, calculateLiveStagePlaybackPositionMs(0L, false, 9_000L, nowMs = 100_000L))
+        assertEquals(0L, calculateLiveStagePlaybackPositionMs(0L, true, -10L, nowMs = 100_000L))
+    }
+
+    @Test
     fun liveBattlePrizeSplit_awardsOnlyTopTwoProportionally() {
         val shares = calculateLiveBattlePrizeShares(
             listOf(
