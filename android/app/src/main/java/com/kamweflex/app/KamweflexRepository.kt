@@ -2507,7 +2507,6 @@ class KamweflexRepository(
             .document(broadcastId)
             .collection("comments")
             .orderBy("createdAtMs", Query.Direction.DESCENDING)
-            .limit(100)
             .addSnapshotListener { snap, error ->
                 if (error != null || snap == null) return@addSnapshotListener
                 _activeBroadcastComments.value = snap.documents.mapNotNull { d ->
