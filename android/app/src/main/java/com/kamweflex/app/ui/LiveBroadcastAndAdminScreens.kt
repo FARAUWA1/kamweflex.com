@@ -930,6 +930,7 @@ fun LiveTvScreen(
                                             showEndLiveConfirmDialog = true
                                         } else {
                                             userExitedStage = true
+                                            minimizedBroadcastId = null
                                             vm.leaveLiveBroadcastRoom()
                                         }
                                     },
@@ -3732,7 +3733,7 @@ fun LiveTvScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("LIVE · ${minimizedRoom.title}", color = palette.primaryAccent, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("Your broadcast is minimized and still running.", color = palette.textMuted, fontSize = 10.sp)
+                        Text("Live room is minimized and still running.", color = palette.textMuted, fontSize = 10.sp)
                     }
                     TextButton(onClick = {
                         userExitedStage = false
