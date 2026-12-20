@@ -283,8 +283,6 @@ fun LiveTvScreen(
     var liveStageZoomScale by remember { mutableFloatStateOf(0.88f) }
     var liveStageFilter by remember { mutableStateOf("Natural") }
     var stageGiftGoalCoins by remember(selectedBroadcastId) { mutableIntStateOf(500) }
-    var preLiveWideFit by remember { mutableStateOf(true) }
-    var preLiveZoomMultiplier by remember { mutableFloatStateOf(0.75f) }
 
     // Go Live form state
     var goLiveTitle by remember { mutableStateOf("") }
@@ -4128,105 +4126,14 @@ fun LiveTvScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Start Portrait Music Live", color = palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+                        Text("Create a Live Room", color = palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
                         IconButton(onClick = { showGoLiveModal = false; goLiveSubmitting = false }, modifier = Modifier.size(28.dp)) {
                             Icon(Icons.Default.Close, contentDescription = "Close", tint = palette.textMuted)
                         }
                     }
 
-                    if (goLiveMode == "video") {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(3f / 4f)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Color.Black)
-                                .border(1.5.dp, palette.primaryAccent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
-                        ) {
-                            KamweflexPortraitCameraPreview(
-                                useFrontCamera = goLiveFacing == "front",
-                                enabled = !goLiveSubmitting && goLiveMode == "video",
-                                hasCameraPermission = mediaPermissions.hasCamera,
-                                onRequestPermission = mediaPermissions.requestPermissions,
-                                wideFit = preLiveWideFit,
-                                zoomMultiplier = preLiveZoomMultiplier,
-                                mirrorPreview = false,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .background(if (preLiveWideFit) palette.primaryAccent else Color(0xB8000000))
-                                        .clickable {
-                                            preLiveWideFit = !preLiveWideFit
-                                            wideFramingEnabled = preLiveWideFit
-                                        }
-                                        .padding(horizontal = 9.dp, vertical = 5.dp)
-                                ) {
-                                    Text(
-                                        text = if (preLiveWideFit) "Wide 3:4" else "Fill",
-                                        color = if (preLiveWideFit) Color.Black else Color.White,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 10.sp
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .background(Color(0xB8000000))
-                                        .clickable {
-                                            goLiveFacing = if (goLiveFacing == "front") "back" else "front"
-                                        }
-                                        .padding(horizontal = 9.dp, vertical = 5.dp)
-                                ) {
-                                    Text(
-                                        text = if (goLiveFacing == "front") "Front" else "Back",
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 10.sp
-                                    )
-                                }
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .fillMaxWidth()
-                                    .background(Color(0x9E000000))
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Wide Selfie View · Head, shoulders & background",
-                                    color = Color.White,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(
-                                    text = if (preLiveZoomMultiplier <= 0.85f) "0.75x" else "1.0x",
-                                    color = palette.secondaryAccent,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    modifier = Modifier
-                                        .clickable {
-                                            preLiveZoomMultiplier = if (preLiveZoomMultiplier <= 0.85f) 1.0f else 0.75f
-                                        }
-                                        .padding(start = 8.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    Text("Or Start a New Live", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text("Set up your live room", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text("Your camera and microphone will be requested when you confirm Go Live. No camera preview runs during setup.", color = palette.textMuted, fontSize = 11.sp)
                     OutlinedTextField(
                         value = goLiveTitle,
                         onValueChange = { goLiveTitle = it },
@@ -4384,7 +4291,6 @@ fun LiveTvScreen(
                                     mediaPermissions.requestPermissions()
                                     return@Button
                                 }
-                                wideFramingEnabled = preLiveWideFit
                                 goLiveSubmitting = true
                                 userExitedStage = false
                                 scope.launch {
@@ -4455,7 +4361,6 @@ fun LiveTvScreen(
                                         mediaPermissions.requestPermissions()
                                         return@Button
                                     }
-                                    wideFramingEnabled = preLiveWideFit
                                     goLiveSubmitting = true
                                     userExitedStage = false
                                     scope.launch {
