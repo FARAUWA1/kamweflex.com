@@ -1,4 +1,4 @@
-name: Deploy KamweFlex backend only (Firestore + Cloudflare Worker)
+name: Deploy KamweFlex backend only (Firestore + Cloudflare Worker) # rules-size retry
 
 on:
   push:
