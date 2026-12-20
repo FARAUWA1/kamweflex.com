@@ -2,11 +2,6 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Pillar 0: Default-Deny Global Safety Net
-    match /{document=**} {
-      allow read, write: if false;
-    }
-
     // Core Primitives
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
@@ -1183,8 +1178,6 @@ service cloud.firestore {
             get(/databases/$(database)/documents/users/$(userId)).data.status == 'active'
           )
         );
-        allow list: if false;
-
         allow create: if isAuthenticatedAccount() && isValidId(userId) && isValidId(docId) &&
           docId == 'info' &&
           isValidUserPrivateInfo(incoming()) &&
@@ -1564,8 +1557,6 @@ service cloud.firestore {
           )
         )
       );
-
-      allow delete: if false;
     }
 
     // 5. /syncRoomPasses/{userId} (Paid 3-Hour Live Sync Room Access Passes)
@@ -1764,8 +1755,6 @@ service cloud.firestore {
           incoming().createdAt == request.time &&
           exists(/databases/$(database)/documents/syncRooms/$(roomId)) &&
           (isAdmin() || hasValidSyncPass(request.auth.uid));
-
-        allow update: if false;
         allow delete: if isValidId(roomId) && isValidId(msgId) && (
           isAdmin() || isSyncRoomCreator(roomId)
         );
@@ -1923,8 +1912,6 @@ service cloud.firestore {
         incoming().details == existing().details &&
         hasUnchangedCreatedAt() &&
         incoming().diff(existing()).affectedKeys().hasOnly(['adminAclUids']);
-
-      allow delete: if false;
     }
 
     // 11. /settings/{settingId} (Real-time Theme, Master Controls, Sync Room Fee, Coin Economy, Cover Studio & Royalty Economy)
@@ -1964,8 +1951,6 @@ service cloud.firestore {
       allow get: if isValidId(settingId) && settingId in [
         'global-settings', 'master-controls', 'theme', 'sync-room-settings', 'coin-economy', 'karaoke-ai-config', 'cover-studio', 'royaltyEconomy'
       ];
-      allow list: if false;
-
       allow create, update: if isAdmin() && isValidId(settingId) && (
         (
           settingId in ['global-settings', 'master-controls', 'theme', 'sync-room-settings', 'coin-economy', 'karaoke-ai-config', 'cover-studio'] &&
@@ -1985,8 +1970,6 @@ service cloud.firestore {
           )
         )
       );
-
-      allow delete: if false;
     }
 
     // 12. /mediaFiles/{mediaId} (Permanent Cloud Binary Media Vault & Master-Gated Chunks)
@@ -2122,8 +2105,6 @@ service cloud.firestore {
     // 14. /toastPopupConfig/{configId} (Dedicated Admin-Controlled Temporary Toast Pop-Up Settings — Strictly Isolated from Profile Notifications)
     match /toastPopupConfig/{configId} {
       allow get: if configId == 'global';
-      allow list: if false;
-
       allow create: if isAdmin() && configId == 'global' &&
         isValidToastPopupConfig(incoming()) &&
         incoming().id == 'global' &&
@@ -2135,8 +2116,6 @@ service cloud.firestore {
         incoming().id == existing().id &&
         incoming().updatedBy == request.auth.uid &&
         hasServerUpdatedAt();
-
-      allow delete: if false;
     }
 
     // 15. /songLyrics/{songId} (KamweFlex Karaoke-Style Synchronized Lyrics Studio & Admin Review)
@@ -2276,9 +2255,6 @@ service cloud.firestore {
               get(/databases/$(database)/documents/tracks/$(songId)).data.uploaderId == request.auth.uid
             )
           );
-
-        allow update: if false;
-        allow delete: if false;
       }
     }
 
@@ -2320,9 +2296,6 @@ service cloud.firestore {
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
         exists(/databases/$(database)/documents/users/$(incoming().followingId)) &&
         get(/databases/$(database)/documents/users/$(incoming().followingId)).data.status == 'active';
-
-      allow update: if false;
-
       allow delete: if isValidId(followId) && (
         isAdmin() || (
           isAuthenticatedAccount() &&
@@ -2491,9 +2464,6 @@ service cloud.firestore {
           get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
           exists(/databases/$(database)/documents/socialPosts/$(postId)) &&
           get(/databases/$(database)/documents/socialPosts/$(postId)).data.status == 'active';
-
-        allow update: if false;
-
         allow delete: if isValidId(postId) && isValidId(commentId) && (
           isAdmin() || (
             isAuthenticatedAccount() && (
@@ -2614,9 +2584,6 @@ service cloud.firestore {
         incoming().id == versionId &&
         incoming().actorUid == request.auth.uid &&
         incoming().createdAt == request.time;
-
-      allow update: if false;
-      allow delete: if false;
     }
 
     // 21. /docIndexStatus/{statusId} (Admin AI Knowledge Index Status)
@@ -2628,8 +2595,6 @@ service cloud.firestore {
         incoming().rebuiltByUid == request.auth.uid &&
         hasServerUpdatedAt() &&
         (resource == null ? incoming().id == statusId : incoming().id == existing().id);
-
-      allow delete: if false;
     }
 
     // 22. /storageDeletionLogs/{logId} (Immutable Storage Deletion & Recovery Ledger)
@@ -2667,8 +2632,6 @@ service cloud.firestore {
         incoming().id == logId &&
         incoming().actorUid == request.auth.uid &&
         incoming().createdAt == request.time;
-
-      allow update: if false;
       allow delete: if isSuperAdminEmail() && isValidId(logId);
     }
 
@@ -2783,8 +2746,6 @@ service cloud.firestore {
             (isOwner(inviteeUid) && existing().status == 'pending' && incoming().status in ['accepted', 'declined']) ||
             (isBroadcastArtist(broadcastId) && incoming().status == 'revoked')
           );
-
-        allow delete: if false;
       }
 
       // Subcollection: One live tap record per authenticated viewer
@@ -2895,9 +2856,6 @@ service cloud.firestore {
           incoming().fromUid == request.auth.uid &&
           incoming().createdAt == request.time &&
           canTapLiveBroadcast(broadcastId);
-
-        allow update: if false;
-
         allow delete: if isAuthenticatedAccount() && canReadBroadcastParent(broadcastId) && (
           isOwner(existing().fromUid) ||
           isOwner(existing().toUid) ||
@@ -3154,7 +3112,6 @@ service cloud.firestore {
         incoming().actorUid == request.auth.uid &&
         incoming().createdAt == request.time &&
         (isAdmin() || incoming().artistId == request.auth.uid);
-      allow update, delete: if false;
     }
 
     // 30. /distributorAccounts/{partnerId}
@@ -3220,7 +3177,6 @@ service cloud.firestore {
         isValidRoyaltyStatement(incoming()) &&
         incoming().id == statementId &&
         hasServerUpdatedAt();
-      allow delete: if false;
     }
 
     // 32. /royaltyStatementLines/{lineId}
@@ -3254,7 +3210,6 @@ service cloud.firestore {
         isValidRoyaltyStatementLine(incoming()) &&
         incoming().id == lineId &&
         hasServerUpdatedAt();
-      allow delete: if false;
     }
 
     // 33. /royaltyBalances/{balanceId}
@@ -3300,7 +3255,6 @@ service cloud.firestore {
             existsAfter(/databases/$(database)/documents/royaltyPayouts/$(incoming().lastPayoutId))
           )
         );
-      allow delete: if false;
     }
 
     // 34. /royaltyTransactions/{txId}
@@ -3337,7 +3291,6 @@ service cloud.firestore {
             incoming().amountMinor < 0
           )
         );
-      allow update, delete: if false;
     }
 
     // 35. /distributionCommissions/{commissionId}
@@ -3364,7 +3317,6 @@ service cloud.firestore {
       allow create, update: if isAdmin() && isValidId(commissionId) &&
         isValidDistributionCommission(incoming()) &&
         incoming().id == commissionId;
-      allow delete: if false;
     }
 
     // 36. /royaltyPayouts/{payoutId}
@@ -3405,7 +3357,6 @@ service cloud.firestore {
             incoming().artistId == request.auth.uid
           )
         );
-      allow delete: if false;
     }
 
     // 37. /royaltyAdjustments/{adjustmentId}
@@ -3432,7 +3383,6 @@ service cloud.firestore {
         incoming().id == adjustmentId &&
         incoming().actorUid == request.auth.uid &&
         incoming().createdAt == request.time;
-      allow update, delete: if false;
     }
 
     // 38. /distributionAuditLogs/{logId}
@@ -3459,7 +3409,6 @@ service cloud.firestore {
         incoming().id == logId &&
         incoming().actorUid == request.auth.uid &&
         incoming().createdAt == request.time;
-      allow update, delete: if false;
     }
   }
 }
