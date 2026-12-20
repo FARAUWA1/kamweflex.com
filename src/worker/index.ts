@@ -1877,9 +1877,6 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
         firestoreRequest(`${base}/users/${encodeURIComponent(caller.uid)}`, fsToken).catch(() => null),
         firestoreRequest(`${base}/transactions/${encodeURIComponent(paymentId)}`, fsToken).catch(() => null),
       ]);
-      if (existingPayment?.fields) {
-        return json({ ok: true, alreadyPaid: true, paymentId, feeCoins: 2, hostCoins: 1.4, platformCoins: 0.6 });
-      }
       if (!broadcastDoc?.fields || !guestDoc?.fields || !guestUserDoc?.fields || !hostUserDoc?.fields) {
         return json({ ok: false, code: "STAGE_REQUEST_NOT_FOUND", error: "The live room, request, or wallet account could not be found." }, 404);
       }
@@ -1889,6 +1886,10 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
       const hostUser = readFirestoreDocFields(hostUserDoc.fields);
       if (String(broadcast.artistId || "") !== caller.uid) {
         return json({ ok: false, code: "HOST_ONLY", error: "Only the live host can approve a stage request." }, 403);
+      }
+      // Check idempotency only after verifying the caller is this broadcast's host.
+      if (existingPayment?.fields) {
+        return json({ ok: true, alreadyPaid: true, paymentId, feeCoins: 2, hostCoins: 1.4, platformCoins: 0.6 });
       }
       if (String(broadcast.status || "").toLowerCase() !== "live") {
         return json({ ok: false, code: "ROOM_NOT_LIVE", error: "This live broadcast has ended." }, 409);
@@ -1907,6 +1908,9 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
         return json({ ok: false, code: "INSUFFICIENT_KM_COINS", error: "The guest needs 2 KM Coins to join this stage." }, 402);
       }
       const hostBalance = Number(hostUser.kmCoins || 0);
+      if (!Number.isFinite(hostBalance) || hostBalance < 0) {
+        return json({ ok: false, code: "HOST_WALLET_INVALID", error: "The host wallet could not be verified. No coins were moved." }, 503);
+      }
       const broadcastCommission = Number(broadcast.platformCommissionCoins || 0);
       const creatorEarnings = Number(broadcast.creatorEarnedCoins || 0);
       const now = new Date().toISOString();
