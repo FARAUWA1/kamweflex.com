@@ -1859,6 +1859,7 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
     const body = await request.json().catch(() => ({})) as Record<string, any>;
     const broadcastId = String(body.broadcastId || "").trim();
     const guestUid = String(body.guestUid || "").trim();
+    const requestedSeatIndex = Math.max(1, Math.min(1000, Math.floor(Number(body.seatIndex || 1))));
     if (!/^[a-zA-Z0-9_-]{3,128}$/.test(broadcastId) || !/^[a-zA-Z0-9_-]{3,128}$/.test(guestUid)) {
       return json({ ok: false, code: "INVALID_REQUEST", error: "Valid broadcast and guest IDs are required." }, 400);
     }
@@ -1909,7 +1910,7 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
       const broadcastCommission = Number(broadcast.platformCommissionCoins || 0);
       const creatorEarnings = Number(broadcast.creatorEarnedCoins || 0);
       const now = new Date().toISOString();
-      const seatIndex = Math.max(1, Math.min(1000, Number(guest.seatIndex || 1)));
+      const seatIndex = Math.max(1, Math.min(1000, Number(guest.seatIndex || requestedSeatIndex)));
       const docName = (collection: string, id: string) => `${base}/${collection}/${encodeURIComponent(id)}`;
       const updateWrite = (name: string, fields: Record<string, any>, fieldPaths: string[], updateTime: string) => ({
         update: { name, fields },
