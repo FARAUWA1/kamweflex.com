@@ -93,7 +93,7 @@ import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.sqrt
 
-internal fun shouldMirrorCameraPreview(useFrontCamera: Boolean, mirrorPreview: Boolean): Boolean =
+fun shouldMirrorCameraPreview(useFrontCamera: Boolean, mirrorPreview: Boolean): Boolean =
     useFrontCamera != mirrorPreview
 
 data class LiveMediaPermissionState(
