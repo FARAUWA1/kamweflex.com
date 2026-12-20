@@ -1513,7 +1513,8 @@ fun ArtistStudioScreen(
                                                     Text("+0.1", color = palette.textMuted, fontSize = 9.sp)
                                                 }
                                                 Spacer(Modifier.width(4.dp))
-                                                IconButton(
+                                                TextButton(
+                                                    enabled = line.timestampSet,
                                                     onClick = {
                                                         syncedLinesDraft = syncedLinesDraft.mapIndexed { lineIndex, item ->
                                                             if (lineIndex == idx) item.copy(startMs = 0L, endMs = 0L, timestampSet = false) else item
@@ -1521,9 +1522,12 @@ fun ArtistStudioScreen(
                                                         syncCursorIndex = idx
                                                         vm.pushToast("Timestamp cleared for line ${idx + 1}.", ToastTone.INFO)
                                                     },
-                                                    modifier = Modifier.size(28.dp)
+                                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                                    modifier = Modifier.height(28.dp)
                                                 ) {
-                                                    Icon(Icons.Default.Close, contentDescription = "Clear timestamp for line ${idx + 1}", tint = palette.danger, modifier = Modifier.size(15.dp))
+                                                    Icon(Icons.Default.Close, contentDescription = null, tint = palette.danger, modifier = Modifier.size(13.dp))
+                                                    Spacer(Modifier.width(2.dp))
+                                                    Text("Clear", color = palette.danger, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                                 }
                                                 Text(
                                                     text = line.text,
