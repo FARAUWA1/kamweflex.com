@@ -272,10 +272,11 @@ service cloud.firestore {
         isNonEmptyId(data.userId) &&
         data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 140 &&
         data.type in [
-          'deposit', 'withdrawal', 'royalty', 'tip', 'admin_gift', 'sync_entry', 'standard_upload', 'premium_upload', 'stream_charge', 'download_charge', 'media_repair', 'ai_lyrics_sync', 'ai_lyrics_refund'
+          'deposit', 'withdrawal', 'royalty', 'tip', 'admin_gift', 'sync_entry', 'standard_upload', 'premium_upload', 'stream_charge', 'download_charge', 'media_repair', 'ai_lyrics_sync', 'ai_lyrics_refund', 'live_stage_entry'
         ] &&
         data.amountCoins is number && data.amountCoins > 0 && data.amountCoins <= 100000000 &&
-        data.amountNaira is number && data.amountNaira > 0 && data.amountNaira <= 1000000000 &&
+        data.amountNaira is number && data.amountNaira >= 0 && data.amountNaira <= 1000000000 &&
+        (data.type == 'live_stage_entry' || data.amountNaira > 0) &&
         (!('currencyCode' in data) || (data.currencyCode is string && data.currencyCode.size() >= 3 && data.currencyCode.size() <= 8)) &&
         (!('amountLocal' in data) || (data.amountLocal is number && data.amountLocal >= 0 && data.amountLocal <= 10000000000)) &&
         (!('exchangeRateToNgn' in data) || (data.exchangeRateToNgn is number && data.exchangeRateToNgn > 0 && data.exchangeRateToNgn <= 1000000)) &&
