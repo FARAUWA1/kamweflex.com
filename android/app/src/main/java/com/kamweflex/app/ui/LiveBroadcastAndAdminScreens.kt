@@ -381,6 +381,8 @@ fun LiveTvScreen(
         LaunchedEffect(
             activeRoom.id,
             activeRoom.nowPlayingTrackId,
+            activeRoom.nowPlayingStartedAtMs,
+            activeRoom.nowPlayingPositionMs,
             activeRoom.nowPlayingPaused,
             stageAudioSyncEnabled
         ) {
