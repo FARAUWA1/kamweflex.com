@@ -680,6 +680,14 @@ class KamweflexCoreUnitTest {
     }
 
     @Test
+    fun cameraPreviewMirror_cancelsDefaultFrontMirrorWithoutMirroringRearCamera() {
+        assertTrue(shouldMirrorCameraPreview(useFrontCamera = true, mirrorPreview = false))
+        assertFalse(shouldMirrorCameraPreview(useFrontCamera = false, mirrorPreview = false))
+        assertFalse(shouldMirrorCameraPreview(useFrontCamera = true, mirrorPreview = true))
+        assertTrue(shouldMirrorCameraPreview(useFrontCamera = false, mirrorPreview = true))
+    }
+
+    @Test
     fun liveBattlePrizeSplit_awardsOnlyTopTwoProportionally() {
         val shares = calculateLiveBattlePrizeShares(
             listOf(
