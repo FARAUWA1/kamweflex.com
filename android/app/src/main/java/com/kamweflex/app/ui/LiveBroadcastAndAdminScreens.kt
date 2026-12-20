@@ -247,6 +247,7 @@ fun LiveTvScreen(
     currentProfile: UserPublicProfile?
 ) {
     val palette = LocalKamweflexColors.current
+    val allPublicProfiles by vm.allUsers.collectAsState()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -2654,11 +2655,21 @@ fun LiveTvScreen(
                 (currentUid == activeRoom.artistId || currentProfile?.isPrivilegedAdmin == true)
             val currentChallenge = challenges.firstOrNull { it.id == activeRoom.activeChallengeId && it.status == "active" }
                 ?: challenges.firstOrNull { it.status == "active" }
-            val candidatePeople = remember(activeRoom, guests) {
+            val hostRank = remember(activeRoom.artistId, allPublicProfiles, currentProfile) {
+                allPublicProfiles.firstOrNull { it.uid == activeRoom.artistId }?.rank
+                    ?: currentProfile?.takeIf { it.uid == activeRoom.artistId }?.rank
+                    ?: ""
+            }
+            val candidatePeople = remember(activeRoom, guests, allPublicProfiles, hostRank) {
                 buildList<Pair<String, String>> {
-                    guests.filter { it.status == "on_stage" }.forEach { g -> add(g.uid to "${g.displayName} (On Stage)") }
-                    if (activeRoom.artistId.isNotBlank() && none { it.first == activeRoom.artistId }) {
-                        add(activeRoom.artistId to "${activeRoom.artistName} (Host)")
+                    if (activeRoom.artistId.isNotBlank()) {
+                        add(activeRoom.artistId to "${activeRoom.artistName} (Host · ${hostRank.ifBlank { "Rank unknown" }})")
+                    }
+                    guests.filter { it.status == "on_stage" }.forEach { guest ->
+                        val guestRank = allPublicProfiles.firstOrNull { it.uid == guest.uid }?.rank.orEmpty()
+                        if (hostRank.isNotBlank() && guestRank.equals(hostRank, ignoreCase = true)) {
+                            add(guest.uid to "${guest.displayName} (Matched · $guestRank)")
+                        }
                     }
                 }
             }
@@ -2796,7 +2807,7 @@ fun LiveTvScreen(
                             Text("Pick 2 to 4 Contestants (${selectedContestantUids.size}/4)", color = palette.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             if (candidatePeople.size < 2) {
                                 Text(
-                                    text = "Bring 2 or 3 co-hosts/fans on board or wait for viewers to join so you can pair them in a battle!",
+                                    text = if (hostRank.isBlank()) "The host rank is not available yet. Refresh the profile before creating a rank-matched battle." else "Invite on-stage guests in the same $hostRank rank as the host to create a fair LIVE Match.",
                                     color = Color(0xFFFFB020),
                                     fontSize = 11.sp
                                 )
