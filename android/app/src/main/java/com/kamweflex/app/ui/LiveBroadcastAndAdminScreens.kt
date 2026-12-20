@@ -345,19 +345,6 @@ fun LiveTvScreen(
             currentUid.isBlank() || !room.blockedUserIds.contains(currentUid)
         }
     }
-    val featuredLivePreview = remember(visibleBroadcasts, currentUid, categoryTab) {
-        if (categoryTab == "For You") {
-            visibleBroadcasts.firstOrNull { it.mode != "audio" && it.artistId != currentUid }
-        } else null
-    }
-    LaunchedEffect(featuredLivePreview?.id, featuredLivePreview?.artistId, categoryTab, selectedBroadcastId) {
-        val previewRoom = featuredLivePreview
-        if (previewRoom != null && selectedBroadcastId.isNullOrBlank()) {
-            vm.showLiveBroadcastPreview(previewRoom.id, previewRoom.artistId)
-        } else {
-            vm.stopLiveBroadcastPreview()
-        }
-    }
     DisposableEffect(Unit) {
         onDispose { vm.stopLiveBroadcastPreview() }
     }
@@ -3634,92 +3621,6 @@ fun LiveTvScreen(
             }
         }
 
-        if (categoryTab == "For You" && featuredLivePreview != null) {
-            val preview = liveKitBroadcastPreview?.takeIf { it.broadcastId == featuredLivePreview.id }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    // Portrait discovery preview; the in-room participant tiles remain square.
-                    .aspectRatio(9f / 16f)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xFF090B09))
-                    // Tapping anywhere on the live camera card joins the broadcast.
-                    .clickable {
-                        userExitedStage = false
-                        vm.joinLiveBroadcast(featuredLivePreview.id)
-                    }
-            ) {
-                if (preview?.videoTrack != null) {
-                    KamweflexLiveKitVideoSurface(
-                        room = preview.room,
-                        videoTrack = preview.videoTrack,
-                        mirror = false,
-                        useTextureOverlay = true,
-                        wideFit = false,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier.fillMaxSize().background(Color(0xFF090B09)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            CircularProgressIndicator(
-                                color = palette.primaryAccent,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(26.dp)
-                            )
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                "Connecting to live video…",
-                                color = Color.White,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
-                Box(modifier = Modifier.fillMaxSize().background(
-                    Brush.verticalGradient(listOf(Color(0x66000000), Color.Transparent, Color(0xCC000000)))
-                ))
-                Row(
-                    modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Box(modifier = Modifier.clip(RoundedCornerShape(50)).background(palette.danger).padding(horizontal = 8.dp, vertical = 4.dp)) {
-                        Text("LIVE", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 10.sp)
-                    }
-                    Text(
-                        text = if (preview?.videoTrack != null) "Live camera" else "Connecting live camera…",
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp
-                    )
-                }
-                Column(
-                    modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Text(featuredLivePreview.artistName, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(featuredLivePreview.title, color = Color.White, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Button(
-                        onClick = {
-                            userExitedStage = false
-                            vm.joinLiveBroadcast(featuredLivePreview.id)
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 5.dp)
-                    ) {
-                        Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text("Join Live", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
-                    }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-        }
-
         LazyColumn(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(bottom = 110.dp),
@@ -3812,6 +3713,32 @@ fun LiveTvScreen(
                             )
                             Text(room.title, color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text("${room.artistName} · ${room.category.ifBlank { room.genre }}", color = palette.textMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (categoryTab == "For You") {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    TextButton(
+                                        onClick = { vm.sendLiveHeartTap(room.id, notifyHost = room.artistId != currentUid) },
+                                        contentPadding = PaddingValues(horizontal = 7.dp, vertical = 0.dp)
+                                    ) {
+                                        Icon(Icons.Default.Favorite, contentDescription = null, tint = Color(0xFFFF4D6D), modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(3.dp))
+                                        Text("Like · ${formatCompactCount(room.totalLikes.toLong())}", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                                    }
+                                    TextButton(
+                                        onClick = { vm.toggleFollowArtist(room.artistId, room.artistName) },
+                                        contentPadding = PaddingValues(horizontal = 7.dp, vertical = 0.dp)
+                                    ) {
+                                        Text(
+                                            if (followedIds.contains(room.artistId)) "Following" else "+ Follow",
+                                            color = palette.primaryAccent,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 10.sp
+                                        )
+                                    }
+                                }
+                            }
                             if (categoryTab != "Recent Lives" && room.activeChallengeId.isNotBlank()) {
                                 Text(
                                     "⚔️ LIVE BATTLE IN PROGRESS",
