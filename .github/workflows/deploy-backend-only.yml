@@ -1,0 +1,96 @@
+name: Deploy KamweFlex backend only (Firestore + Cloudflare Worker)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/deploy-backend-only.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kamweflex-backend-production
+  cancel-in-progress: false
+
+jobs:
+  deploy-firestore:
+    name: Deploy Firestore rules and indexes only
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the validated backend source
+        uses: actions/checkout@v4
+        with:
+          ref: e7f090672626595410de1516afe3c0d4200a47dc
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Firebase CLI
+        run: npm install --global firebase-tools@15.39.0
+
+      - name: Authenticate to Firebase project
+        uses: google-github-actions/auth@v3
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_KAMWEFLEX_BF4AE }}
+          project_id: kamweflex-bf4ae
+          create_credentials_file: true
+          export_environment_variables: true
+
+      - name: Verify the exact named Firestore database target
+        shell: bash
+        run: |
+          set -euo pipefail
+          node -e 'const c=require("./firebase.json"); if(c.firestore?.database!=="ai-studio-kamweflex-3a1b0c5d-6a53-4e4c-9e4b-8a971949c167") process.exit(1); console.log("Verified named Firestore database target:", c.firestore.database)'
+
+      - name: Deploy Firestore rules and indexes only
+        run: firebase deploy --only firestore:rules,firestore:indexes --project kamweflex-bf4ae --non-interactive
+
+  deploy-cloudflare-worker:
+    name: Deploy Cloudflare API Worker only
+    runs-on: ubuntu-latest
+    needs: deploy-firestore
+    steps:
+      - name: Check out the validated backend source
+        uses: actions/checkout@v4
+        with:
+          ref: e7f090672626595410de1516afe3c0d4200a47dc
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.4"
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Validate Worker bundle before deployment
+        run: bunx --yes wrangler@4.171.1 deploy --dry-run
+
+      - name: Check required Cloudflare credentials
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo "::error::Missing CLOUDFLARE_API_TOKEN repository secret"; exit 1; }
+          test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "::error::Missing CLOUDFLARE_ACCOUNT_ID repository secret"; exit 1; }
+
+      - name: Deploy Cloudflare API Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: bunx --yes wrangler@4.171.1 deploy
+
+      - name: Verify deployed API health and Firebase configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error https://kamweflex-backend.kamweflex.workers.dev/health | grep -q '"ok":true'
+          curl --fail --silent --show-error https://kamweflex-backend.kamweflex.workers.dev/api/firebase/status > "$RUNNER_TEMP/firebase-status.json"
+          node -e 'const x=require(process.env.RUNNER_TEMP+"/firebase-status.json"); if(!x.configured||!x.projectMatches||!x.firestoreDatabaseConfigured) process.exit(1)'
+          curl --fail --silent --show-error https://kamweflex-backend.kamweflex.workers.dev/api/paystack/config > "$RUNNER_TEMP/paystack-config.json"
+          node -e 'const x=require(process.env.RUNNER_TEMP+"/paystack-config.json"); if(!x.hasSecretKey||!x.hasPublicKey||x.mode!=="live") process.exit(1)'
