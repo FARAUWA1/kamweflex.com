@@ -2637,7 +2637,7 @@ fun LiveTvScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Music Challenge Battle", color = palette.secondaryAccent, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                            Text("KamweFlex LIVE Match", color = palette.primaryAccent, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
                             IconButton(onClick = { showChallengeModal = false }, modifier = Modifier.size(28.dp)) {
                                 Icon(Icons.Default.Close, contentDescription = "Close", tint = palette.textMuted)
                             }
@@ -2738,7 +2738,7 @@ fun LiveTvScreen(
                                     Box(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(50))
-                                            .background(if (selected) palette.primaryAccent else palette.surfaceElevated)
+                                            .background(if (selected) palette.primaryAccent else Color(0xFF18201A))
                                             .clickable { chalCategory = cat }
                                             .padding(horizontal = 10.dp, vertical = 5.dp)
                                     ) {
@@ -3405,15 +3405,15 @@ fun LiveTvScreen(
             }
             Dialog(onDismissRequest = { showRankingModal = false }) {
                 Surface(
-                    color = Color(0xFF141418),
-                    shape = RoundedCornerShape(18.dp),
+                    color = Color(0xFF080B09),
+                    shape = RoundedCornerShape(22.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 460.dp)
-                        .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(18.dp))
+                        .heightIn(max = 540.dp)
+                        .border(1.dp, palette.primaryAccent.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
                 ) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
+                        modifier = Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Row(
@@ -3425,7 +3425,7 @@ fun LiveTvScreen(
                                 RefTrophyIcon(modifier = Modifier.size(22.dp))
                                 Column {
                                     Text("Kamweflex LIVE", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-                                    Text("$rankingModalTab Ranking", color = Color(0xFFA1A1AA), fontSize = 11.sp)
+                                    Text("Creator leaderboard · $rankingModalTab", color = palette.primaryAccent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                             IconButton(onClick = { showRankingModal = false }, modifier = Modifier.size(28.dp)) {
@@ -3437,7 +3437,7 @@ fun LiveTvScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(50))
-                                .background(Color(0xFF27272A))
+                                .background(Color(0xFF1B211D))
                                 .padding(3.dp),
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
@@ -3447,14 +3447,14 @@ fun LiveTvScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(50))
-                                        .background(if (active) Color(0xFFFE2C55) else Color.Transparent)
+                                        .background(if (active) palette.primaryAccent else Color.Transparent)
                                         .clickable { rankingModalTab = tab }
                                         .padding(vertical = 7.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = "$tab Ranking",
-                                        color = Color.White,
+                                        color = if (active) Color.Black else Color.White,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 12.sp
                                     )
@@ -3463,7 +3463,7 @@ fun LiveTvScreen(
                         }
 
                         if (rankedLives.isEmpty()) {
-                            Text("No active live rankings yet.", color = Color(0xFFA1A1AA), fontSize = 12.sp)
+                            Text("No active live creators to rank right now. Rankings will appear as creators go live.", color = Color(0xFFB7C1BA), fontSize = 12.sp)
                         } else {
                             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 items(rankedLives.take(15), key = { it.id }) { ranked ->
@@ -3473,7 +3473,7 @@ fun LiveTvScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(12.dp))
-                                            .background(Color(0xFF1F1F24))
+                                            .background(Color(0xFF151C17))
                                             .clickable {
                                                 showRankingModal = false
                                                 vm.joinLiveBroadcast(ranked.id)
@@ -3482,7 +3482,7 @@ fun LiveTvScreen(
                                     ) {
                                         Text(
                                             text = "$rankIndex",
-                                            color = if (rankIndex <= 3) Color(0xFFFACC15) else Color(0xFFA1A1AA),
+                                            color = if (rankIndex <= 3) palette.primaryAccent else Color(0xFFA1A1AA),
                                             fontWeight = FontWeight.ExtraBold,
                                             fontSize = 14.sp,
                                             modifier = Modifier.width(24.dp)
@@ -3518,12 +3518,12 @@ fun LiveTvScreen(
                                         Box(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(50))
-                                                .background(if (ranked.id == activeRoom.id) Color(0xFF3F3F46) else Color(0xFFFE2C55))
+                                                .background(if (ranked.id == activeRoom.id) Color(0xFF354139) else palette.primaryAccent)
                                                 .padding(horizontal = 10.dp, vertical = 4.dp)
                                         ) {
                                             Text(
                                                 text = if (ranked.id == activeRoom.id) "Here" else "Watch",
-                                                color = Color.White,
+                                                color = if (ranked.id == activeRoom.id) Color.White else Color.Black,
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold
                                             )
