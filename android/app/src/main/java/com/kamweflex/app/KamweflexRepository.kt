@@ -5348,11 +5348,17 @@ class KamweflexRepository(
         val clean = rawValue.trim()
         if (clean.startsWith("https://", true) ||
             clean.startsWith("http://", true) ||
-            clean.startsWith("/", true) ||
+            clean.startsWith("file://", true) ||
+            clean.startsWith("content://", true) ||
+            clean.startsWith("data:", true) ||
+            clean.startsWith("/data/", true) ||
+            clean.startsWith("/storage/", true) ||
             clean.startsWith("firestore://", true)
         ) {
             return false
         }
+        // Website records commonly store Firebase Storage object paths with a leading slash.
+        // Resolve those against the configured Firebase bucket before treating them as Hosting URLs.
         val effective = clean.ifBlank { fallbackStoragePath.trim() }
         if (effective.isBlank() || effective.startsWith("firestore://", true)) return false
         return !storageBucketUnavailable
@@ -5383,7 +5389,9 @@ class KamweflexRepository(
             if (resolveAudio) {
                 val audioPath = rawAudio.trim().ifBlank { track.storagePath }
                 val audioUrl = resolveExistingBucketObject(audioPath)
-                if (audioUrl.isNotBlank()) resolved = resolved.copy(audioUrl = audioUrl)
+                resolved = resolved.copy(
+                    audioUrl = audioUrl.ifBlank { resolveKamweflexUrl(rawAudio, track.storagePath) }
+                )
             }
             if (resolveVideo) {
                 val videoPath = track.videoUrl.trim().ifBlank { resolved.audioUrl.ifBlank { track.storagePath } }
@@ -5397,7 +5405,9 @@ class KamweflexRepository(
             if (resolveCover) {
                 val coverPath = rawCover.trim().ifBlank { track.coverStoragePath }
                 val coverUrl = resolveExistingBucketObject(coverPath)
-                if (coverUrl.isNotBlank()) resolved = resolved.copy(coverUrl = coverUrl)
+                resolved = resolved.copy(
+                    coverUrl = coverUrl.ifBlank { resolveKamweflexUrl(rawCover, track.coverStoragePath) }
+                )
             }
 
             if (resolved != track && isStillCurrent()) {
