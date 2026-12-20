@@ -1563,7 +1563,7 @@ fun LiveTvScreen(
                                 val winnerIndex = activeChallenge.contestantUids.indices.maxByOrNull { idx -> activeChallenge.contestantVotes[activeChallenge.contestantUids[idx]] ?: 0 }
                                 val winnerUid = winnerIndex?.let { activeChallenge.contestantUids.getOrNull(it) }.orEmpty()
                                 val winnerName = winnerIndex?.let { activeChallenge.contestantNames.getOrNull(it) }.orEmpty()
-                                if (winnerUid.isNotBlank()) {
+                                if (activeChallenge.contestantUids.isNotEmpty()) {
                                     battleAutoAwarded = true
                                     vm.awardChallengeWinner(room, activeChallenge, winnerUid, winnerName) { settled ->
                                         if (!settled) {
