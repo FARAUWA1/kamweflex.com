@@ -189,6 +189,20 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
+private fun liveCommenterNameColor(userId: String): Color {
+    val palette = listOf(
+        Color(0xFF80DEEA),
+        Color(0xFFFFAB91),
+        Color(0xFFB39DDB),
+        Color(0xFFA5D6A7),
+        Color(0xFFFFCC80),
+        Color(0xFFF48FB1),
+        Color(0xFF90CAF9)
+    )
+    val stableIndex = (userId.ifBlank { "kamweflex" }.hashCode() and Int.MAX_VALUE) % palette.size
+    return palette[stableIndex]
+}
+
 private data class FloatingHeartBurst(
     val id: Long,
     val xPx: Float,
@@ -1777,7 +1791,7 @@ fun LiveTvScreen(
                                                     ) {
                                                         Text(
                                                             text = msg.userName,
-                                                            color = Color(0xFFD4D4D8),
+                                                            color = liveCommenterNameColor(msg.userId),
                                                             fontSize = if (isSmallWidth) 11.sp else 12.sp,
                                                             fontWeight = FontWeight.Medium,
                                                             maxLines = 1,
