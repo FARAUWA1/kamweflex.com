@@ -474,7 +474,19 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
             return true
         }
         if (_activePage.value == KamweflexPage.LIVE_TV && !_selectedBroadcastId.value.isNullOrBlank()) {
-            minimizeLiveBroadcastRoom(_selectedBroadcastId.value.orEmpty())
+            // System Back navigates away without disconnecting the live room.
+            // The visible Exit and Minimize controls remain the only room actions
+            // that can end or hide the live session.
+            if (navHistory.isNotEmpty()) {
+                val prev = navHistory.removeLast()
+                _selectedArtistTarget.value = prev.artistTarget
+                _selectedAlbumName.value = prev.albumName
+                _activePage.value = prev.page
+                pushRealtimePresence(currentProfile.value, prev.page, playerSnapshot.value.currentTrack)
+            } else {
+                _activePage.value = KamweflexPage.HOME
+                pushRealtimePresence(currentProfile.value, KamweflexPage.HOME, playerSnapshot.value.currentTrack)
+            }
             return true
         }
         if (_activePage.value == KamweflexPage.ALBUMS && !_selectedAlbumName.value.isNullOrBlank()) {
