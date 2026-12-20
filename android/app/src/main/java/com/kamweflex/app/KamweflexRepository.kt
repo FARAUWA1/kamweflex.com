@@ -3378,7 +3378,9 @@ class KamweflexRepository(
                 val broadcastSnap = tx.get(broadcastRef)
                 if (!senderSnap.exists()) throw IllegalStateException("Your wallet account could not be found.")
                 if (!recipientSnap.exists()) throw IllegalStateException("Gift recipient account could not be found.")
-                if (!broadcastSnap.exists()) throw IllegalStateException("This live room is no longer available.")
+                if (!broadcastSnap.exists() || broadcastSnap.getString("status") != "live") {
+                    throw IllegalStateException("This live room is no longer available.")
+                }
                 val liveBalance = senderSnap.getDouble("kmCoins")
                     ?: senderSnap.getLong("kmCoins")?.toDouble() ?: 0.0
                 if (liveBalance < gift.priceCoins) {
