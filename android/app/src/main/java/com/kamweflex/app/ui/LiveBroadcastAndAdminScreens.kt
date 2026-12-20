@@ -488,6 +488,19 @@ fun LiveTvScreen(
             val shareLiveUrl = remember(room.id) {
                 buildKamweflexWebBroadcastUrl(room.id)
             }
+            var elapsedSec by remember(room.id, room.startedAtMs) {
+                mutableLongStateOf(
+                    if (room.startedAtMs > 0L) ((System.currentTimeMillis() - room.startedAtMs) / 1000L).coerceAtLeast(0L) else 0L
+                )
+            }
+            LaunchedEffect(room.id, room.startedAtMs) {
+                while (true) {
+                    elapsedSec = if (room.startedAtMs > 0L) {
+                        ((System.currentTimeMillis() - room.startedAtMs) / 1000L).coerceAtLeast(0L)
+                    } else 0L
+                    delay(1000L)
+                }
+            }
 
             BoxWithConstraints(
                 modifier = Modifier
@@ -885,6 +898,17 @@ fun LiveTvScreen(
                                         }
                                     }
                                 }
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(palette.danger)
+                                    .clickable { showViewersSheet = true }
+                                    .padding(horizontal = 7.dp, vertical = 4.dp)
+                            ) {
+                                Text("LIVE ${formatLiveClockLabel(elapsedSec)}", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 9.sp, maxLines = 1, softWrap = false)
                             }
 
                             Row(
