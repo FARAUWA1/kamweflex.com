@@ -1361,7 +1361,7 @@ fun LiveTvScreen(
                                                             hasCameraPermission = false,
                                                             onRequestPermission = mediaPermissions.requestPermissions,
                                                             compactTile = true,
-                                                            mirrorPreview = selfieMirrorEnabled && guestUseFrontCamera,
+                                                            mirrorPreview = selfieMirrorEnabled && room.cameraFacing != "back",
                                                             modifier = Modifier.fillMaxSize()
                                                         )
                                                     } else {
@@ -1441,7 +1441,7 @@ fun LiveTvScreen(
                                                     } else if (canRenderGuestVideo) {
                                                         KamweflexWebRtcVideoSurface(videoTrack = guestVideoTrack, eglContext = rtcEglContext, mirror = false, useTextureOverlay = true, wideFit = wideFramingEnabled, modifier = Modifier.fillMaxSize())
                                                     } else if (isSelfGuest && guest.cameraEnabled && !mediaPermissions.hasCamera) {
-                                                        KamweflexPortraitCameraPreview(useFrontCamera = guestUseFrontCamera, enabled = true, hasCameraPermission = false, onRequestPermission = mediaPermissions.requestPermissions, compactTile = true, mirrorPreview = selfieMirrorEnabled, modifier = Modifier.fillMaxSize())
+                                                        KamweflexPortraitCameraPreview(useFrontCamera = guestUseFrontCamera, enabled = true, hasCameraPermission = false, onRequestPermission = mediaPermissions.requestPermissions, compactTile = true, mirrorPreview = selfieMirrorEnabled && guestUseFrontCamera, modifier = Modifier.fillMaxSize())
                                                     } else {
                                                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                                             Box(
