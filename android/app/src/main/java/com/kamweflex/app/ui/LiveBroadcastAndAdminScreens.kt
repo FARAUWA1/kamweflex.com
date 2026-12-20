@@ -304,7 +304,7 @@ fun LiveTvScreen(
     // Native Portrait Wide-Camera & TikTok Stage Look State
     var wideFramingEnabled by remember { mutableStateOf(true) }
     var selfieMirrorEnabled by remember { mutableStateOf(true) }
-    var liveStageZoomScale by remember { mutableFloatStateOf(0.88f) }
+    var liveStageZoomScale by remember { mutableFloatStateOf(1.3f) }
     var liveStageFilter by remember { mutableStateOf("Natural") }
     var stageGiftGoalCoins by remember(selectedBroadcastId) { mutableIntStateOf(500) }
 
@@ -589,6 +589,7 @@ fun LiveTvScreen(
                 if (!hasStageBoxes) {
                     val videoFramingModifier = Modifier
                         .fillMaxSize()
+                        .clipToBounds()
                         .graphicsLayer {
                             val clamped = liveStageZoomScale.coerceIn(0.80f, 1.35f)
                             scaleX = clamped
@@ -1653,7 +1654,7 @@ fun LiveTvScreen(
                                     items(displayedComments, key = { it.id }) { msg ->
                                         val isGift = msg.type == "gift"
                                         val isSystem = msg.type == "system"
-                                        val cmtAvatarSize = if (isSmallWidth) 26.dp else 30.dp
+                                        val cmtAvatarSize = if (isSmallWidth) 20.dp else 22.dp
                                         if (isSystem) {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
@@ -1717,7 +1718,7 @@ fun LiveTvScreen(
                                                         )
                                                     }
                                                 }
-                                                Spacer(Modifier.width(8.dp))
+                                                Spacer(Modifier.width(4.dp))
                                                 Column(modifier = Modifier.weight(1f)) {
                                                     Row(
                                                         verticalAlignment = Alignment.CenterVertically,
@@ -4192,14 +4193,11 @@ fun LiveTvScreen(
                             value = goLiveCategory,
                             onValueChange = {},
                             readOnly = true,
-                            label = { Text("Category") },
-                            trailingIcon = {
-                                IconButton(onClick = { goLiveCategoryExpanded = !goLiveCategoryExpanded }) {
-                                    Icon(Icons.Default.Tune, contentDescription = "Choose live category", tint = palette.primaryAccent)
-                                }
-                            },
+                            label = { Text("Category — tap the category field to choose") },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth().clickable { goLiveCategoryExpanded = true }
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { goLiveCategoryExpanded = !goLiveCategoryExpanded }
                         )
                         DropdownMenu(
                             expanded = goLiveCategoryExpanded,
@@ -4301,6 +4299,7 @@ fun LiveTvScreen(
                         }
                     }
                     if (goLiveMode == "video") {
+                        Text("Camera", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf("front" to "Front Camera", "back" to "Back Camera").forEach { (f, lbl) ->
                                 val active = goLiveFacing == f
