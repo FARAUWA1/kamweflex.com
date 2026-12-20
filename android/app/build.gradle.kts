@@ -95,6 +95,12 @@ android {
     }
 
     packaging {
+        // Compress native WebRTC/LiveKit libraries inside the APK instead of storing
+        // every ABI's .so files uncompressed. This reduces download size while keeping
+        // the same ABIs and runtime libraries available to Android.
+        jniLibs {
+            useLegacyPackaging = true
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
