@@ -329,6 +329,7 @@ data class LiveBroadcastSession(
     val nowPlayingArtistName: String = "",
     val nowPlayingCoverUrl: String = "",
     val nowPlayingStartedAtMs: Long = 0L,
+    val nowPlayingPositionMs: Long = 0L,
     val nowPlayingPaused: Boolean = false,
     val activeChallengeId: String = "",
     val maxStageGuests: Int = 1000,
