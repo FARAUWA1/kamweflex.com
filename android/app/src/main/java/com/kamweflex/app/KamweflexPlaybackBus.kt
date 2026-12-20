@@ -58,7 +58,8 @@ object KamweflexPlaybackBus {
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     private var queueTracks: List<Track> = emptyList()
-    private var pendingPlaybackTracks: List<Track>? = null
+ 
+    private var pendingStartPositionMs: Long = 0L
     private var currentSessionId: String = ""
     private var lastTickTrackId: String = ""
     private var lastTickPosMs: Long = 0L
@@ -86,7 +87,9 @@ object KamweflexPlaybackBus {
                 val pendingTracks = pendingPlaybackTracks
                 if (!pendingTracks.isNullOrEmpty()) {
                     pendingPlaybackTracks = null
-                    scope.launch { setMediaItemsAndPlay(ctrl, pendingTracks, 0) }
+                    val pendingPosition = pendingStartPositionMs
+                    pendingStartPositionMs = 0L
+                    scope.launch { setMediaItemsAndPlay(ctrl, pendingTracks, 0, pendingPosition) }
                 } else {
                     syncSnapshotFromController(ctrl)
                 }
@@ -97,10 +100,7 @@ object KamweflexPlaybackBus {
         }, MoreExecutors.directExecutor())
     }
 
-    fun playTrack(
-        track: Track,
-        catalogQueue: List<Track>
-    ) {
+    fun playTrack(track: Track, catalogQueue: List<Track>, startPositionMs: Long = 0L) {
         val ctx = appContext
         if (ctx != null && controller == null) {
             connect(ctx)
@@ -114,8 +114,7 @@ object KamweflexPlaybackBus {
             }
         }.take(80)
 
-        queueTracks = playableList
-        currentSessionId = "kfx_${track.id}_${System.currentTimeMillis()}"
+  "kfx_${track.id}_${System.currentTimeMillis()}"
         lastTickTrackId = track.id
         lastTickPosMs = 0L
         lastTickWallMs = 0L
@@ -136,14 +135,14 @@ object KamweflexPlaybackBus {
             return
         }
         pendingPlaybackTracks = null
-        setMediaItemsAndPlay(ctrl, playableList, 0)
+        setMediaItemsAndPlay(ctrl, playableList, 0, startPositionMs.coerceAtLeast(0L))
     }
 
-    private fun setMediaItemsAndPlay(ctrl: MediaController, tracks: List<Track>, startIndex: Int) {
+    private fun setMediaItemsAndPlay(ctrl: MediaController, tracks: List<Track>, startIndex: Int, startPositionMs: Long = 0L) {
         val mediaItems = tracks.mapNotNull { toMediaItem(it) }
         if (mediaItems.isEmpty()) return
         val safeIdx = startIndex.coerceIn(0, mediaItems.lastIndex)
-        ctrl.setMediaItems(mediaItems, safeIdx, 0L)
+        ctrl.setMediaItems(mediaItems, safeIdx, startPositionMs.coerceAtLeast(0L))
         ctrl.playWhenReady = true
         ctrl.prepare()
         syncSnapshotFromController(ctrl)
