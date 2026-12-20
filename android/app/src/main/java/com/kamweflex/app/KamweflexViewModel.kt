@@ -273,7 +273,9 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
                 _rtcMediaSyncTick
             ) { values ->
                 @Suppress("UNCHECKED_CAST")
-                val broadcastId = values[0] as String?
+                // A minimized or backgrounded live remains joined. Keep its RTC
+                // publisher/subscriber session alive until the explicit Exit action.
+                val broadcastId = (values[0] as String?) ?: liveJoinedBroadcastId
                 @Suppress("UNCHECKED_CAST")
                 val broadcasts = values[1] as List<LiveBroadcastSession>
                 val user = values[2] as com.google.firebase.auth.FirebaseUser?
