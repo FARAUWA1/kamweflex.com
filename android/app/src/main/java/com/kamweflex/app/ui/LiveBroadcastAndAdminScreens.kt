@@ -1043,42 +1043,6 @@ fun LiveTvScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     StageQuickControlIconButton(
-                                        icon = if (micOn) Icons.Default.Mic else Icons.Default.MicOff,
-                                        label = if (micOn) "Microphone on" else "Microphone muted",
-                                        active = micOn,
-                                        activeColor = palette.primaryAccent,
-                                        buttonSize = 30.dp,
-                                        iconSize = 15.dp
-                                    ) {
-                                        if (!mediaPermissions.hasAudio) mediaPermissions.requestPermissions()
-                                        else if (isHost) vm.toggleHostMicMute(room)
-                                        else vm.toggleGuestCamOrMic(room.id, currentUid, micMuted = micOn)
-                                    }
-                                    StageQuickControlIconButton(
-                                        icon = if (camOn) Icons.Default.Videocam else Icons.Default.VideocamOff,
-                                        label = if (camOn) "Camera on" else "Camera off",
-                                        active = camOn,
-                                        activeColor = palette.primaryAccent,
-                                        buttonSize = 30.dp,
-                                        iconSize = 15.dp
-                                    ) {
-                                        if (!mediaPermissions.hasCamera) mediaPermissions.requestPermissions()
-                                        else if (isHost) vm.toggleHostVideoCamera(room)
-                                        else vm.toggleGuestCamOrMic(room.id, currentUid, cameraEnabled = !camOn)
-                                    }
-                                    StageQuickControlIconButton(
-                                        icon = Icons.Default.Cameraswitch,
-                                        label = "Flip camera",
-                                        active = camOn,
-                                        activeColor = Color.White,
-                                        buttonSize = 30.dp,
-                                        iconSize = 15.dp
-                                    ) {
-                                        if (!mediaPermissions.hasCamera) mediaPermissions.requestPermissions()
-                                        else if (isHost) vm.toggleHostCameraFacing(room)
-                                        else vm.toggleGuestCameraFacing()
-                                    }
-                                    StageQuickControlIconButton(
                                         icon = Icons.Default.Group,
                                         label = "Stage Board",
                                         active = pendingRequests.isNotEmpty(),
@@ -1169,42 +1133,6 @@ fun LiveTvScreen(
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            StageQuickControlIconButton(
-                                icon = if (micOn) Icons.Default.Mic else Icons.Default.MicOff,
-                                label = if (micOn) "Microphone on" else "Microphone muted",
-                                active = micOn,
-                                activeColor = palette.primaryAccent,
-                                buttonSize = 28.dp,
-                                iconSize = 14.dp
-                            ) {
-                                if (!mediaPermissions.hasAudio) mediaPermissions.requestPermissions()
-                                else if (isHost) vm.toggleHostMicMute(room)
-                                else vm.toggleGuestCamOrMic(room.id, currentUid, micMuted = micOn)
-                            }
-                            StageQuickControlIconButton(
-                                icon = if (camOn) Icons.Default.Videocam else Icons.Default.VideocamOff,
-                                label = if (camOn) "Camera on" else "Camera off",
-                                active = camOn,
-                                activeColor = palette.primaryAccent,
-                                buttonSize = 28.dp,
-                                iconSize = 14.dp
-                            ) {
-                                if (!mediaPermissions.hasCamera) mediaPermissions.requestPermissions()
-                                else if (isHost) vm.toggleHostVideoCamera(room)
-                                else vm.toggleGuestCamOrMic(room.id, currentUid, cameraEnabled = !camOn)
-                            }
-                            StageQuickControlIconButton(
-                                icon = Icons.Default.Cameraswitch,
-                                label = "Flip camera",
-                                active = camOn,
-                                activeColor = Color.White,
-                                buttonSize = 28.dp,
-                                iconSize = 14.dp
-                            ) {
-                                if (!mediaPermissions.hasCamera) mediaPermissions.requestPermissions()
-                                else if (isHost) vm.toggleHostCameraFacing(room)
-                                else vm.toggleGuestCameraFacing()
-                            }
                             StageQuickControlIconButton(
                                 icon = Icons.Default.MusicNote,
                                 label = "Music Deck",
@@ -1905,6 +1833,48 @@ fun LiveTvScreen(
                                             )
                                         }
                                     }
+                                }
+                            }
+
+                            // B. Host/guest media controls stay in a compact vertical stack above viewer actions.
+                            if (isOnStageLocal && !isTypingComment) {
+                                val camOn = if (isHost) room.mode != "audio" else (myGuest?.cameraEnabled == true)
+                                val micOn = if (isHost) room.hasAudio else (myGuest?.micMuted == false)
+                                StageQuickControlIconButton(
+                                    icon = if (micOn) Icons.Default.Mic else Icons.Default.MicOff,
+                                    label = if (micOn) "Microphone on" else "Microphone muted",
+                                    active = micOn,
+                                    activeColor = palette.primaryAccent,
+                                    buttonSize = railButtonSize,
+                                    iconSize = railIconSize
+                                ) {
+                                    if (!mediaPermissions.hasAudio) mediaPermissions.requestPermissions()
+                                    else if (isHost) vm.toggleHostMicMute(room)
+                                    else vm.toggleGuestCamOrMic(room.id, currentUid, micMuted = micOn)
+                                }
+                                StageQuickControlIconButton(
+                                    icon = if (camOn) Icons.Default.Videocam else Icons.Default.VideocamOff,
+                                    label = if (camOn) "Camera on" else "Camera off",
+                                    active = camOn,
+                                    activeColor = palette.primaryAccent,
+                                    buttonSize = railButtonSize,
+                                    iconSize = railIconSize
+                                ) {
+                                    if (!mediaPermissions.hasCamera) mediaPermissions.requestPermissions()
+                                    else if (isHost) vm.toggleHostVideoCamera(room)
+                                    else vm.toggleGuestCamOrMic(room.id, currentUid, cameraEnabled = !camOn)
+                                }
+                                StageQuickControlIconButton(
+                                    icon = Icons.Default.Cameraswitch,
+                                    label = "Flip camera",
+                                    active = camOn,
+                                    activeColor = Color.White,
+                                    buttonSize = railButtonSize,
+                                    iconSize = railIconSize
+                                ) {
+                                    if (!mediaPermissions.hasCamera) mediaPermissions.requestPermissions()
+                                    else if (isHost) vm.toggleHostCameraFacing(room)
+                                    else vm.toggleGuestCameraFacing()
                                 }
                             }
 
