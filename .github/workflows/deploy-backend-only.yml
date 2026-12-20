@@ -20,10 +20,10 @@ jobs:
     name: Deploy Firestore rules and indexes only
     runs-on: ubuntu-latest
     steps:
-      - name: Check out the validated backend source
+      - name: Check out the current Firestore rules and indexes
         uses: actions/checkout@v4
         with:
-          ref: e7f090672626595410de1516afe3c0d4200a47dc
+          ref: 9816165473e2727ef07af9593db70fd7817a5fa5
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
