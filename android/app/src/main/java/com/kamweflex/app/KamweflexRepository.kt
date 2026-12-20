@@ -5696,7 +5696,7 @@ class KamweflexRepository(
             nowPlayingTrackTitle = doc.getString("nowPlayingTrackTitle") ?: "",
             nowPlayingArtistName = doc.getString("nowPlayingArtistName") ?: "",
             nowPlayingCoverUrl = resolveKamweflexUrl(doc.getString("nowPlayingCoverUrl")),
-            n
+            nowPlayingStartedAtMs = safeLong(doc, "nowPlayingStartedAtMs", 0L),
             nowPlayingPositionMs = safeLong(doc, "nowPlayingPositionMs", 0L),
             nowPlayingPaused = doc.getBoolean("nowPlayingPaused") ?: false,
             activeChallengeId = doc.getString("activeChallengeId") ?: "",
