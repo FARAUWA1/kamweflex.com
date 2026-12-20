@@ -3725,7 +3725,8 @@ fun LiveTvScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(1f)
+                    // Portrait discovery preview; the in-room participant tiles remain square.
+                    .aspectRatio(9f / 16f)
                     .clip(RoundedCornerShape(14.dp))
                     .background(Color(0xFF090B09))
                     // Tapping anywhere on the live camera card joins the broadcast.
