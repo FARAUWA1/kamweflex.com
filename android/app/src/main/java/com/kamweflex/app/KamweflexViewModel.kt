@@ -910,20 +910,24 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun toggleLiveStageTrackPause(broadcast: LiveBroadcastSession) {
         val nextPaused = !broadcast.nowPlayingPaused
+        val snapshot = playerSnapshot.value
+        val position = if (snapshot.currentTrack?.id == broadcast.nowPlayingTrackId) snapshot.positionMs
+            else if (broadcast.nowPlayingPaused) broadcast.nowPlayingPositionMs
+            else (System.currentTimeMillis() - broadcast.nowPlayingStartedAtMs).coerceAtLeast(0L)
         viewModelScope.launch {
-            val res = repository.toggleLiveStageTrackPause(broadcast.id, nextPaused)
+            val res = repository.toggleLiveStageTrackPause(broadcast.id, nextPaused, position)
             if (res.isSuccess) {
-                if (nextPaused) {
-                    KamweflexPlaybackBus.pausePlayback()
-                } else {
+                if (nextPaused) KamweflexPlaybackBus.pausePlayback()
+                else {
                     val cur = playerSnapshot.value.currentTrack
                     if (cur?.id == broadcast.nowPlayingTrackId) {
+                        KamweflexPlaybackBus.seekToMs(position)
                         KamweflexPlaybackBus.resumePlayback()
                     } else {
                         approvedAudioTracks.value.firstOrNull { it.id == broadcast.nowPlayingTrackId }?.let { tr ->
                             stageBackingTrackId = tr.id
                             _playerExpanded.value = false
-                            KamweflexPlaybackBus.playTrack(tr, approvedAudioTracks.value)
+                            KamweflexPlaybackBus.playTrack(tr, approvedAudioTracks.value, position)
                         }
                     }
                 }
@@ -941,22 +945,38 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
             }
             return
         }
+        val sharedPosition = if (broadcast.nowPlayingPaused) broadcast.nowPlayingPositionMs.coerceAtLeast(0L)
+            else (System.currentTimeMillis() - broadcast.nowPlayingStartedAtMs).coerceAtLeast(0L).coerceAtMost(21_600_000L)
+        val snapshot = playerSnapshot.value
+        val isSameTrack = snapshot.currentTrack?.id == tid
+        val driftMs = if (isSameTrack) kotlin.math.abs(snapshot.positionMs - sharedPosition) else Long.MAX_VALUE
         if (broadcast.nowPlayingPaused) {
-            if (stageBackingTrackId == tid) {
+            if (isSameTrack) {
+                if (driftMs > 1200L) KamweflexPlaybackBus.seekToMs(sharedPosition)
                 KamweflexPlaybackBus.pausePlayback()
+            } else {
+                val matched = approvedAudioTracks.value.firstOrNull { it.id == tid }
+                    ?: allTracks.value.firstOrNull { it.id == tid && !it.isVideo }
+                if (matched != null) {
+                    stageBackingTrackId = matched.id
+                    _playerExpanded.value = false
+                    KamweflexPlaybackBus.playTrack(matched, approvedAudioTracks.value, sharedPosition)
+                    KamweflexPlaybackBus.pausePlayback()
+                }
             }
             return
         }
-        val cur = playerSnapshot.value.currentTrack
-        val isPlayingSame = cur?.id == tid && playerSnapshot.value.isPlaying
-        if (!isPlayingSame) {
+        if (!isSameTrack) {
             val matched = approvedAudioTracks.value.firstOrNull { it.id == tid }
                 ?: allTracks.value.firstOrNull { it.id == tid && !it.isVideo }
             if (matched != null) {
                 stageBackingTrackId = matched.id
                 _playerExpanded.value = false
-                KamweflexPlaybackBus.playTrack(matched, approvedAudioTracks.value)
+                KamweflexPlaybackBus.playTrack(matched, approvedAudioTracks.value, sharedPosition)
             }
+        } else if (!snapshot.isPlaying || driftMs > 1800L) {
+            KamweflexPlaybackBus.seekToMs(sharedPosition)
+            KamweflexPlaybackBus.resumePlayback()
         }
     }
 
