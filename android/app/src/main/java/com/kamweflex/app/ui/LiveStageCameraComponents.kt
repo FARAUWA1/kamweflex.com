@@ -659,7 +659,7 @@ fun KamweflexPortraitCameraPreview(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    scaleX = if (mirrorPreview) -1f else 1f
+                    scaleX = if (useFrontCamera != mirrorPreview) -1f else 1f
                 }
         )
         if (cameraError != null && !compactTile) {
