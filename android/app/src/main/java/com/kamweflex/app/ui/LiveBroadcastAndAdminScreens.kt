@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -304,7 +305,7 @@ fun LiveTvScreen(
     val heartBursts = remember { mutableStateListOf<FloatingHeartBurst>() }
 
     // Native Portrait Wide-Camera & TikTok Stage Look State
-    var wideFramingEnabled by remember { mutableStateOf(true) }
+    var wideFramingEnabled by remember { mutableStateOf(false) }
     var selfieMirrorEnabled by remember { mutableStateOf(true) }
     var liveStageZoomScale by remember { mutableFloatStateOf(1.3f) }
     var liveStageFilter by remember { mutableStateOf("Natural") }
@@ -773,7 +774,8 @@ fun LiveTvScreen(
                         .statusBarsPadding()
                         .displayCutoutPadding()
                         .navigationBarsPadding()
-                        // Avoid resizing the stage when the comment keyboard opens.
+                        .imePadding()
+                        // Keep the video behind the overlay full-screen; move the composer and overlay content above the IME.
                         .padding(horizontal = if (isSmallWidth) 8.dp else 10.dp),
                     verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 5.dp else 7.dp)
                 ) {
@@ -1076,6 +1078,44 @@ fun LiveTvScreen(
                                         buttonSize = 30.dp,
                                         iconSize = 15.dp
                                     ) { showStageBoardSheet = true }
+                                    val stageCameraOn = if (isHost) room.mode != "audio" else myGuest?.cameraEnabled == true
+                                    val stageMicOn = if (isHost) room.hasAudio else myGuest?.micMuted == false
+                                    StageQuickControlIconButton(
+                                        icon = if (stageMicOn) Icons.Default.Mic else Icons.Default.MicOff,
+                                        label = if (stageMicOn) "Mute microphone" else "Unmute microphone",
+                                        active = stageMicOn,
+                                        activeColor = palette.primaryAccent,
+                                        buttonSize = 30.dp,
+                                        iconSize = 15.dp
+                                    ) {
+                                        if (!mediaPermissions.hasAudio) mediaPermissions.requestPermissions()
+                                        else if (isHost) vm.toggleHostMicMute(room)
+                                        else vm.toggleGuestCamOrMic(room.id, currentUid, micMuted = stageMicOn)
+                                    }
+                                    StageQuickControlIconButton(
+                                        icon = if (stageCameraOn) Icons.Default.Videocam else Icons.Default.VideocamOff,
+                                        label = if (stageCameraOn) "Turn video off" else "Turn video on",
+                                        active = stageCameraOn,
+                                        activeColor = palette.primaryAccent,
+                                        buttonSize = 30.dp,
+                                        iconSize = 15.dp
+                                    ) {
+                                        if (!mediaPermissions.hasCamera) mediaPermissions.requestPermissions()
+                                        else if (isHost) vm.toggleHostVideoCamera(room)
+                                        else vm.toggleGuestCamOrMic(room.id, currentUid, cameraEnabled = !stageCameraOn)
+                                    }
+                                    StageQuickControlIconButton(
+                                        icon = Icons.Default.Cameraswitch,
+                                        label = "Switch camera",
+                                        active = stageCameraOn,
+                                        activeColor = Color.White,
+                                        buttonSize = 30.dp,
+                                        iconSize = 15.dp
+                                    ) {
+                                        if (!mediaPermissions.hasCamera) mediaPermissions.requestPermissions()
+                                        else if (isHost) vm.toggleHostCameraFacing(room)
+                                        else vm.toggleGuestCameraFacing()
+                                    }
                                     if (isHostOrAdmin) {
                                         StageQuickControlPill(
                                             icon = Icons.Default.StopCircle,
@@ -1821,8 +1861,8 @@ fun LiveTvScreen(
                                 iconSize = railIconSize
                             ) { showMusicDeckModal = true }
                             StageQuickControlIconButton(
-                                icon = Icons.Default.EmojiEvents,
-                                label = if (activeChallenge != null) "Live Battle" else "Battle",
+                                icon = Icons.Default.Mic,
+                                label = if (activeChallenge != null) "Live Match" else "Battle",
                                 active = activeChallenge != null,
                                 activeColor = palette.secondaryAccent,
                                 buttonSize = railButtonSize,
