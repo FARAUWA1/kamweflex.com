@@ -204,6 +204,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
 
     private var liveHeartbeatJob: Job? = null
     private var liveJoinedBroadcastId: String? = null
+    private var minimizedLiveBroadcastId: String? = null
     private var liveJoinedAtMs: Long = 0L
     private var stageBackingTrackId: String? = null
     private var heartFlushJob: Job? = null
@@ -314,8 +315,11 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
                     val onStageGuests = guests.filter { it.status == "on_stage" }
                     val selfGuest = onStageGuests.firstOrNull { it.uid == uid }
                     val isPublisher = isHost || selfGuest != null
-                    val camEnabled = if (isHost) room.mode != "audio" else (selfGuest?.cameraEnabled == true)
-                    val micEnabled = if (isHost) room.hasAudio else (selfGuest?.micMuted == false)
+                    // Minimize is a local media pause: keep the room session alive,
+                    // but stop this device's camera and microphone until the room is restored.
+                    val isMinimized = minimizedLiveBroadcastId == broadcastId
+                    val camEnabled = !isMinimized && (if (isHost) room.mode != "audio" else (selfGuest?.cameraEnabled == true))
+                    val micEnabled = !isMinimized && (if (isHost) room.hasAudio else (selfGuest?.micMuted == false))
                     val useFront = if (isHost) room.cameraFacing != "back" else guestFront
                     val broadcasterUids = buildSet {
                         if (room.artistId.isNotBlank()) add(room.artistId)
@@ -608,14 +612,16 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         if (broadcastId.isBlank()) return
         if (liveJoinedBroadcastId != broadcastId) {
             joinLiveBroadcast(broadcastId)
-            return
         }
+        minimizedLiveBroadcastId = broadcastId
+        // Trigger the RTC sync above after setting the minimized state.
         _selectedBroadcastId.value = null
     }
 
     /** Restore a minimized Live Room using the still-active RTC session when possible. */
     fun restoreMinimizedLiveBroadcastRoom(broadcastId: String) {
         if (broadcastId.isBlank()) return
+        minimizedLiveBroadcastId = null
         if (liveJoinedBroadcastId == broadcastId) {
             _selectedBroadcastId.value = broadcastId
         } else {
@@ -631,6 +637,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         liveHeartbeatJob?.cancel()
         liveHeartbeatJob = null
         liveJoinedBroadcastId = null
+        minimizedLiveBroadcastId = null
         if (stageBackingTrackId != null) {
             KamweflexPlaybackBus.pausePlayback()
             stageBackingTrackId = null
