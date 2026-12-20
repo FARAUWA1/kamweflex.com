@@ -518,6 +518,14 @@ fun LiveTvScreen(
                     .fillMaxSize()
                     .background(Color(0xFF050505))
                     .onSizeChanged { stageSizePx = it }
+                    // Observe taps at the stage parent: child buttons and the comment
+                    // composer consume their own taps, while comment text/empty space
+                    // remains available for live-heart taps.
+                    .pointerInput(room.id) {
+                        detectTapGestures { tapOffset ->
+                            triggerHeartBurst(room, tapOffset)
+                        }
+                    }
             ) {
                 val isSmallWidth = maxWidth < 360.dp
                 val isCompactHeight = maxHeight < 680.dp || isTypingComment
@@ -699,19 +707,6 @@ fun LiveTvScreen(
                         )
                     }
                 }
-
-                // TAP-ANYWHERE HEART LAYER (Sits below Foreground HUD, Rail & Chat input so controls never get intercepted)
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .pointerInput(room.id) {
-                            detectTapGestures(
-                                onTap = { tapOffset ->
-                                    triggerHeartBurst(room, tapOffset)
-                                }
-                            )
-                        }
-                )
 
                 // LAYER 2: EXACT REFERENCE LIVE ROOM OVERLAY
                 // Edge-to-edge full-screen composition overlaying the live video feed.
