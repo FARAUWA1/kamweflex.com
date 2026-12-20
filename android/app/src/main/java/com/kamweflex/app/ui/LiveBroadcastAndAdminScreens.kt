@@ -521,7 +521,8 @@ fun LiveTvScreen(
                     .onSizeChanged { stageSizePx = it }
             ) {
                 val isSmallWidth = maxWidth < 360.dp
-                val isCompactHeight = maxHeight < 680.dp || isTypingComment
+                // Keep stage geometry independent of the IME/comment composer.
+                val isCompactHeight = maxHeight < 680.dp
                 val isVeryShortHeight = maxHeight < 560.dp
                 val hPad = if (isSmallWidth) 6.dp else 10.dp
                 val vGap = if (isVeryShortHeight || isTypingComment) 4.dp else 6.dp
@@ -588,8 +589,11 @@ fun LiveTvScreen(
                 val hasStageBoxes = onStageGuests.isNotEmpty() && room.id == activeRoom.id
 
                 if (!hasStageBoxes) {
+                    // Solo host camera is an edge-to-edge square, centered in the stage.
                     val videoFramingModifier = Modifier
-                        .fillMaxSize()
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
+                        .align(Alignment.Center)
                         .clipToBounds()
                         .graphicsLayer {
                             val clamped = liveStageZoomScale.coerceIn(0.80f, 1.35f)
@@ -761,7 +765,7 @@ fun LiveTvScreen(
                         .statusBarsPadding()
                         .displayCutoutPadding()
                         .navigationBarsPadding()
-                        .imePadding()
+                        // Avoid resizing the stage when the comment keyboard opens.
                         .padding(horizontal = if (isSmallWidth) 8.dp else 10.dp),
                     verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 5.dp else 7.dp)
                 ) {
@@ -1224,28 +1228,12 @@ fun LiveTvScreen(
                         val columnsCount = if (totalParticipants <= 6) 2 else 3
                         val stageItems = remember(room, onStageGuests) { listOf<LiveStageGuest?>(null) + onStageGuests }
                         val stageRows = remember(stageItems, columnsCount) { stageItems.chunked(columnsCount) }
-                        val stageRowHeight = when {
-                            isTypingComment && totalParticipants <= 2 -> 82.dp
-                            isTypingComment -> 62.dp
-                            isVeryShortHeight -> if (totalParticipants <= 2) 94.dp else 74.dp
-                            isCompactHeight -> if (totalParticipants <= 2) 118.dp else 94.dp
-                            else -> if (totalParticipants <= 2) 146.dp else 112.dp
-                        }
-                        val stageMaxHeight = when {
-                            isTypingComment -> if (totalParticipants <= 2) 86.dp else 132.dp
-                            isVeryShortHeight -> if (totalParticipants <= 2) 98.dp else 156.dp
-                            isCompactHeight -> if (totalParticipants <= 2) 124.dp else 192.dp
-                            else -> if (totalParticipants <= 2) 152.dp else 232.dp
-                        }
-                        val stageAvatarSize = if (isTypingComment || isVeryShortHeight) 32.dp else if (isCompactHeight || isSmallWidth) 40.dp else 50.dp
+                        // Square participant tiles retain their width-based size while commenting.
+                        val stageAvatarSize = if (isVeryShortHeight) 32.dp else if (isCompactHeight || isSmallWidth) 40.dp else 50.dp
                         val stageBadgeSize = if (isSmallWidth || isTypingComment) 18.dp else 22.dp
                         val stageBadgeIcon = if (isSmallWidth || isTypingComment) 10.dp else 12.dp
 
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = stageMaxHeight)
-                        ) {
+                        Box(modifier = Modifier.fillMaxWidth()) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1254,9 +1242,7 @@ fun LiveTvScreen(
                             ) {
                                 stageRows.forEach { rowEntries ->
                                     Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(stageRowHeight),
+                                        modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(if (isSmallWidth) 6.dp else 8.dp)
                                     ) {
                                         rowEntries.forEach { guestOrNull ->
@@ -1264,7 +1250,7 @@ fun LiveTvScreen(
                                                 Box(
                                                     modifier = Modifier
                                                         .weight(1f)
-                                                        .fillMaxHeight()
+                                                        .aspectRatio(1f)
                                                         .clip(RoundedCornerShape(10.dp))
                                                         .background(Color(0xFF101512))
                                                         .border(1.dp, palette.primaryAccent.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
@@ -1361,7 +1347,7 @@ fun LiveTvScreen(
                                                 Box(
                                                     modifier = Modifier
                                                         .weight(1f)
-                                                        .fillMaxHeight()
+                                                        .aspectRatio(1f)
                                                         .clip(RoundedCornerShape(10.dp))
                                                         .background(Color(0xFF111613))
                                                         .border(1.dp, if (isSelfGuest && !guest.micMuted) palette.primaryAccent else Color(0x44FFFFFF), RoundedCornerShape(10.dp))
