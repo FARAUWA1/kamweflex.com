@@ -1702,7 +1702,7 @@ fun LiveTvScreen(
                                                                     softWrap = false
                                                                 )
                                                             }
-
+                                                        }
                                                     }
                                                     Text(
                                                         text = if (isGift && msg.giftIcon.isNotBlank()) "${msg.giftIcon} ${msg.text}" else msg.text,
