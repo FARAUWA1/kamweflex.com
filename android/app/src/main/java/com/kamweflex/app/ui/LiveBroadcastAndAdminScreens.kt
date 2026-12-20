@@ -1062,27 +1062,6 @@ fun LiveTvScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     StageQuickControlIconButton(
-                                        icon = Icons.Default.Cameraswitch,
-                                        label = "Flip Camera",
-                                        active = false,
-                                        activeColor = Color(0xFF39FF14),
-                                        buttonSize = 30.dp,
-                                        iconSize = 15.dp
-                                    ) {
-                                        if (isHost) vm.toggleHostCameraFacing(room)
-                                        else vm.toggleGuestCameraFacing()
-                                    }
-                                    StageQuickControlPill(
-                                        icon = if (isHost && room.hasAudio || !isHost && myGuest?.micMuted == false) Icons.Default.Mic else Icons.Default.MicOff,
-                                        label = if (isHost && room.hasAudio || !isHost && myGuest?.micMuted == false) "Mute" else "Unmute",
-                                        active = true,
-                                        activeColor = Color(0xFF39FF14),
-                                        compact = true
-                                    ) {
-                                        if (isHost) vm.toggleHostMicMute(room)
-                                        else vm.toggleGuestCamOrMic(room.id, currentUid, micMuted = !(myGuest?.micMuted ?: true))
-                                    }
-                                    StageQuickControlIconButton(
                                         icon = Icons.Default.Group,
                                         label = "Stage Board",
                                         active = pendingRequests.isNotEmpty(),
