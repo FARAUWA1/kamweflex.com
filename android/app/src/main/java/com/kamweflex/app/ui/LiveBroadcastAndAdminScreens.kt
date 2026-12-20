@@ -701,7 +701,7 @@ fun LiveTvScreen(
                 }
 
                 // TAP-ANYWHERE HEART LAYER (Sits below Foreground HUD, Rail & Chat input so controls never get intercepted)
-                if (onStageGuests.isEmpty()) Box(
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .pointerInput(room.id) {
@@ -3720,7 +3720,12 @@ fun LiveTvScreen(
                             when (tab) {
                                 "Recent Lives", "Following", "Popular", "Video", "Audio" -> {
                                     userExitedStage = true
-                                    if (minimizedBroadcastId == null) vm.leaveLiveBroadcastRoom()
+                                    // Browsing another live category hides the room but never
+                                    // ends the host broadcast or disconnects its media session.
+                                    selectedBroadcastId?.takeIf { it.isNotBlank() }?.let { id ->
+                                        minimizedBroadcastId = id
+                                        vm.minimizeLiveBroadcastRoom(id)
+                                    }
                                 }
                                 "For You" -> {
                                     if (minimizedBroadcastId != null) {
@@ -3732,7 +3737,7 @@ fun LiveTvScreen(
                                             vm.joinLiveBroadcast(firstLive.id)
                                         } else {
                                             userExitedStage = true
-                                            vm.leaveLiveBroadcastRoom()
+                                            // Empty discovery results must not end an active host session.
                                         }
                                     }
                                 }
