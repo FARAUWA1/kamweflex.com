@@ -3347,85 +3347,77 @@ class KamweflexRepository(
             "Gifted $recipientName ${gift.iconEmoji} ${gift.name} (${gift.priceCoins.toInt()} KM)"
         }
         return try {
-            val batch = db.batch()
-            batch.update(
-                db.collection("users").document(user.uid),
-                mapOf(
-                    "kmCoins" to FieldValue.increment(-gift.priceCoins),
-                    "lastWalletTxId" to txId,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-            val recipientUpdates = mutableMapOf<String, Any>(
-                "kmCoins" to FieldValue.increment(netRecipientCoins),
-                "totalGiftCoinsReceived" to FieldValue.increment(gift.priceCoins),
-                "totalGiftsReceivedCount" to FieldValue.increment(1L),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            if (giftingRoomHost) {
-                recipientUpdates["creatorGiftEarningsCoins"] = FieldValue.increment(netRecipientCoins)
-            }
-            batch.update(db.collection("users").document(recipientUid), recipientUpdates)
-            batch.update(
-                db.collection("liveBroadcasts").document(broadcast.id),
-                buildMap<String, Any> {
-                    put("totalGiftsCoins", FieldValue.increment(gift.priceCoins))
-                    put("giftsCount", FieldValue.increment(1L))
-                    put("lastGiftAtMs", nowMs)
-                    if (giftingRoomHost) {
-                        put("creatorEarnedCoins", FieldValue.increment(netRecipientCoins))
-                        put("platformCommissionCoins", FieldValue.increment(commissionCoins))
-                    }
-                    put("updatedAt", FieldValue.serverTimestamp())
+            val senderRef = db.collection("users").document(user.uid)
+            val recipientRef = db.collection("users").document(recipientUid)
+            val broadcastRef = db.collection("liveBroadcasts").document(broadcast.id)
+            val transactionRef = db.collection("transactions").document(txId)
+            val commentRef = broadcastRef.collection("comments").document(cId)
+            db.runTransaction { tx ->
+                val senderSnap = tx.get(senderRef)
+                val recipientSnap = tx.get(recipientRef)
+                val broadcastSnap = tx.get(broadcastRef)
+                if (!senderSnap.exists()) throw IllegalStateException("Your wallet account could not be found.")
+                if (!recipientSnap.exists()) throw IllegalStateException("Gift recipient account could not be found.")
+                if (!broadcastSnap.exists()) throw IllegalStateException("This live room is no longer available.")
+                val liveBalance = senderSnap.getDouble("kmCoins")
+                    ?: senderSnap.getLong("kmCoins")?.toDouble() ?: 0.0
+                if (liveBalance < gift.priceCoins) {
+                    throw IllegalArgumentException("Insufficient KM Coins (${gift.priceCoins.toInt()} required).")
                 }
-            )
-            batch.set(
-                db.collection("transactions").document(txId),
-                mapOf(
-                    "id" to txId,
-                    "userId" to user.uid,
-                    "userName" to prof.effectiveName.take(120),
-                    "type" to "tip",
-                    "amountCoins" to gift.priceCoins,
-                    "amountNaira" to (gift.priceCoins * econ.nairaPerCoin),
-                    "status" to "completed",
-                    "reference" to "GIFT-${gift.id}-${broadcast.id}",
-                    "recipientId" to recipientUid,
-                    "giftId" to gift.id,
-                    "giftName" to gift.name,
-                    "broadcastId" to broadcast.id,
-                    "commissionCoins" to commissionCoins,
-                    "netRecipientCoins" to netRecipientCoins,
-                    "createdAt" to FieldValue.serverTimestamp(),
+
+                tx.update(
+                    senderRef,
+                    mapOf(
+                        "kmCoins" to FieldValue.increment(-gift.priceCoins),
+                        "lastWalletTxId" to txId,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                val recipientUpdates = mutableMapOf<String, Any>(
+                    "kmCoins" to FieldValue.increment(netRecipientCoins),
+                    "totalGiftCoinsReceived" to FieldValue.increment(gift.priceCoins),
+                    "totalGiftsReceivedCount" to FieldValue.increment(1L),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            )
-            val commentDoc = mutableMapOf<String, Any>(
-                "id" to cId,
-                "broadcastId" to broadcast.id,
-                "senderId" to user.uid,
-                "senderName" to prof.effectiveName.take(120),
-                "senderRole" to safeRole,
-                "kind" to "gift",
-                "body" to giftCommentBody.take(500),
-                "giftId" to gift.id,
-                "giftName" to gift.name,
-                "giftEmoji" to gift.iconEmoji,
-                "giftCoins" to gift.priceCoins,
-                "recipientUid" to recipientUid,
-                "recipientName" to recipientName.take(120),
-                "createdAtMs" to nowMs,
-                "createdAt" to FieldValue.serverTimestamp()
-            )
-            if (prof.avatarUrl.isNotBlank()) {
-                commentDoc["senderAvatarUrl"] = prof.avatarUrl.take(500)
-            }
-            batch.set(
-                db.collection("liveBroadcasts").document(broadcast.id)
-                    .collection("comments").document(cId),
-                commentDoc
-            )
-            batch.commit().await()
+                if (giftingRoomHost) {
+                    recipientUpdates["creatorGiftEarningsCoins"] = FieldValue.increment(netRecipientCoins)
+                }
+                tx.update(recipientRef, recipientUpdates)
+                val broadcastUpdates = mutableMapOf<String, Any>(
+                    "totalGiftsCoins" to FieldValue.increment(gift.priceCoins),
+                    "giftsCount" to FieldValue.increment(1L),
+                    "lastGiftAtMs" to nowMs,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (giftingRoomHost) {
+                    broadcastUpdates["creatorEarnedCoins"] = FieldValue.increment(netRecipientCoins)
+                    broadcastUpdates["platformCommissionCoins"] = FieldValue.increment(commissionCoins)
+                }
+                tx.update(broadcastRef, broadcastUpdates)
+                tx.set(
+                    transactionRef,
+                    mapOf(
+                        "id" to txId,
+                        "userId" to user.uid,
+                        "userName" to prof.effectiveName.take(120),
+                        "type" to "tip",
+                        "amountCoins" to gift.priceCoins,
+                        "amountNaira" to (gift.priceCoins * econ.nairaPerCoin),
+                        "status" to "completed",
+                        "reference" to "GIFT-${gift.id}-${broadcast.id}",
+                        "recipientId" to recipientUid,
+                        "giftId" to gift.id,
+                        "giftName" to gift.name,
+                        "broadcastId" to broadcast.id,
+                        "commissionCoins" to commissionCoins,
+                        "netRecipientCoins" to netRecipientCoins,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(commentRef, commentDoc)
+                Unit
+            }.await()
             scope.launch {
                 apiClient.publishLiveBroadcastComment(
                     broadcast.id,
