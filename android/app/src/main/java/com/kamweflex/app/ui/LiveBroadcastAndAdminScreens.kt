@@ -1032,8 +1032,6 @@ fun LiveTvScreen(
                         ) {
                             // Subtle host/guest media toolbar on the left ONLY when host or on-stage guest
                             if (isOnStageLocal) {
-                                val camOn = if (isHost) room.mode != "audio" else (myGuest?.cameraEnabled == true)
-                                val micOn = if (isHost) room.hasAudio else (myGuest?.micMuted == false)
                                 Row(
                                     modifier = Modifier
                                         .weight(1f, fill = false)
@@ -1124,8 +1122,6 @@ fun LiveTvScreen(
                         }
                     } else if (isOnStageLocal && !isTypingComment) {
                         // Compact host/guest controls bar when multi-host stage boxes are active
-                        val camOn = if (isHost) room.mode != "audio" else (myGuest?.cameraEnabled == true)
-                        val micOn = if (isHost) room.hasAudio else (myGuest?.micMuted == false)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
