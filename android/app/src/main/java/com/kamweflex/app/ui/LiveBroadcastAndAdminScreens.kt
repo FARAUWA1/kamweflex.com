@@ -2658,7 +2658,7 @@ fun LiveTvScreen(
                 (currentUid == activeRoom.artistId || currentProfile?.isPrivilegedAdmin == true)
             val currentChallenge = challenges.firstOrNull { it.id == activeRoom.activeChallengeId && it.status == "active" }
                 ?: challenges.firstOrNull { it.status == "active" }
-            val candidatePeople = remember(activeRoom, guests, viewers) {
+            val candidatePeople = remember(activeRoom, guests) {
                 buildList<Pair<String, String>> {
                     guests.filter { it.status == "on_stage" }.forEach { g -> add(g.uid to "${g.displayName} (On Stage)") }
                     if (activeRoom.artistId.isNotBlank() && none { it.first == activeRoom.artistId }) {
