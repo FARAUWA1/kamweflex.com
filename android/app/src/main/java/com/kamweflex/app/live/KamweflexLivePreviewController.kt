@@ -109,10 +109,10 @@ class KamweflexLivePreviewController(
                     // the time connect() returns. Read the current participant state as
                     // well as listening for TrackSubscribed so the feed does not wait
                     // for an event that may already have been delivered.
-                    val artist = room.remoteParticipants.values.firstOrNull {
+                    val artistParticipant = room.remoteParticipants.values.firstOrNull {
                         it.identity?.value?.trim() == artist
                     }
-                    val existingTrack = artist?.let { participant ->
+                    val existingTrack = artistParticipant?.let { participant ->
                         (participant.getTrackPublication(LiveKitTrack.Source.CAMERA)?.track as? LiveKitVideoTrack)
                             ?: participant.videoTrackPublications.firstOrNull { (publication, track) ->
                                 !publication.muted && track is LiveKitVideoTrack
