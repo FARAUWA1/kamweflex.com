@@ -3725,6 +3725,73 @@ fun LiveTvScreen(
             }
         }
 
+        if (categoryTab == "For You" && featuredLivePreview != null) {
+            val preview = liveKitBroadcastPreview?.takeIf { it.broadcastId == featuredLivePreview.id }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF090B09))
+            ) {
+                if (preview?.videoTrack != null) {
+                    KamweflexLiveKitVideoSurface(
+                        room = preview.room,
+                        videoTrack = preview.videoTrack,
+                        mirror = false,
+                        useTextureOverlay = true,
+                        wideFit = false,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (featuredLivePreview.artistAvatarUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = featuredLivePreview.artistAvatarUrl,
+                        contentDescription = featuredLivePreview.artistName,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                }
+                Box(modifier = Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(listOf(Color(0x66000000), Color.Transparent, Color(0xCC000000)))
+                ))
+                Row(
+                    modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(modifier = Modifier.clip(RoundedCornerShape(50)).background(palette.danger).padding(horizontal = 8.dp, vertical = 4.dp)) {
+                        Text("LIVE", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 10.sp)
+                    }
+                    Text(
+                        text = if (preview?.videoTrack != null) "Live camera" else "Connecting live camera…",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp
+                    )
+                }
+                Column(
+                    modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(featuredLivePreview.artistName, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(featuredLivePreview.title, color = Color.White, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Button(
+                        onClick = {
+                            userExitedStage = false
+                            vm.joinLiveBroadcast(featuredLivePreview.id)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 5.dp)
+                    ) {
+                        Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Join Live", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+
         LazyColumn(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(bottom = 110.dp),
@@ -4631,73 +4698,6 @@ fun AdminCenterScreen(
                     Text(label, color = if (active) Color.Black else palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                 }
             }
-        }
-
-        if (categoryTab == "For You" && featuredLivePreview != null) {
-            val preview = liveKitBroadcastPreview?.takeIf { it.broadcastId == featuredLivePreview.id }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(1f)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xFF090B09))
-            ) {
-                if (preview?.videoTrack != null) {
-                    KamweflexLiveKitVideoSurface(
-                        room = preview.room,
-                        videoTrack = preview.videoTrack,
-                        mirror = false,
-                        useTextureOverlay = true,
-                        wideFit = false,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else if (featuredLivePreview.artistAvatarUrl.isNotBlank()) {
-                    AsyncImage(
-                        model = featuredLivePreview.artistAvatarUrl,
-                        contentDescription = featuredLivePreview.artistName,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop
-                    )
-                }
-                Box(modifier = Modifier.fillMaxSize().background(
-                    Brush.verticalGradient(listOf(Color(0x66000000), Color.Transparent, Color(0xCC000000)))
-                ))
-                Row(
-                    modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Box(modifier = Modifier.clip(RoundedCornerShape(50)).background(palette.danger).padding(horizontal = 8.dp, vertical = 4.dp)) {
-                        Text("LIVE", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 10.sp)
-                    }
-                    Text(
-                        text = if (preview?.videoTrack != null) "Live camera" else "Connecting live camera…",
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp
-                    )
-                }
-                Column(
-                    modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Text(featuredLivePreview.artistName, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(featuredLivePreview.title, color = Color.White, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Button(
-                        onClick = {
-                            userExitedStage = false
-                            vm.joinLiveBroadcast(featuredLivePreview.id)
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 5.dp)
-                    ) {
-                        Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text("Join Live", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
-                    }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
         }
 
         LazyColumn(
