@@ -913,16 +913,15 @@ fun LiveTvScreen(
                                 }
                             }
 
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(palette.danger)
-                                    .clickable { showViewersSheet = true }
-                                    .padding(horizontal = 7.dp, vertical = 4.dp)
-                            ) {
-                                Text("LIVE ${formatLiveClockLabel(elapsedSec)}", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 9.sp, maxLines = 1, softWrap = false)
-                            }
+                            Text(
+                                text = "LIVE ${formatLiveClockLabel(elapsedSec)}",
+                                color = palette.danger,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 9.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.clickable { showViewersSheet = true }
+                            )
 
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
