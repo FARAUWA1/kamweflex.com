@@ -1047,14 +1047,6 @@ fun LiveTvScreen(
                                         iconSize = 15.dp
                                     ) { showStageBoardSheet = true }
                                     StageQuickControlIconButton(
-                                        icon = Icons.Default.MusicNote,
-                                        label = "Music Deck",
-                                        active = room.nowPlayingTrackTitle.isNotBlank(),
-                                        activeColor = palette.primaryAccent,
-                                        buttonSize = 30.dp,
-                                        iconSize = 15.dp
-                                    ) { showMusicDeckModal = true }
-                                    StageQuickControlIconButton(
                                         icon = Icons.Default.Tune,
                                         label = "Camera looks",
                                         active = showCameraToolsModal,
@@ -1127,14 +1119,6 @@ fun LiveTvScreen(
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            StageQuickControlIconButton(
-                                icon = Icons.Default.MusicNote,
-                                label = "Music Deck",
-                                active = room.nowPlayingTrackTitle.isNotBlank(),
-                                activeColor = palette.primaryAccent,
-                                buttonSize = 28.dp,
-                                iconSize = 14.dp
-                            ) { showMusicDeckModal = true }
                             StageQuickControlIconButton(
                                 icon = Icons.Default.Tune,
                                 label = "Camera looks",
@@ -1871,6 +1855,24 @@ fun LiveTvScreen(
                                     else vm.toggleGuestCameraFacing()
                                 }
                             }
+                            StageQuickControlIconButton(
+                                icon = Icons.Default.MusicNote,
+                                label = "Music Deck",
+                                active = room.nowPlayingTrackTitle.isNotBlank(),
+                                activeColor = palette.primaryAccent,
+                                buttonSize = railButtonSize,
+                                iconSize = railIconSize
+                            ) { showMusicDeckModal = true }
+                            StageQuickControlIconButton(
+                                icon = Icons.Default.EmojiEvents,
+                                label = if (activeChallenge != null) "Live Battle" else "Battle",
+                                active = activeChallenge != null,
+                                activeColor = palette.secondaryAccent,
+                                buttonSize = railButtonSize,
+                                iconSize = railIconSize
+                            ) { showChallengeModal = true }
+
+
 
                             // B. Like Heart + Count
                             Column(
