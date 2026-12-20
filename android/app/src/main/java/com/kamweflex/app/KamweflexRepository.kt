@@ -3976,9 +3976,8 @@ class KamweflexRepository(
                         raisedHands = voteMap[uid] ?: 0
                     )
                 }
-                // The battle rule is a two-person podium: only the two highest hand
-                // counts receive a share. Ties are resolved by the original contestant
-                // order so a third tied contestant cannot dilute either payout.
+                // Only the top two distinct prize positions qualify. Every contestant
+                // tied at a qualifying position shares that position's allocation equally.
                 val payoutShares = calculateLiveBattlePrizeShares(ranked, prize)
                     .associateTo(linkedMapOf()) { share ->
                         share.contestantUid to (share.contestantName to share.amountCoins)
