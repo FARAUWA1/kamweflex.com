@@ -811,22 +811,25 @@ class KamweflexRepository(
                 if (approval != null) _karaokeRequireApproval.value = approval
             }
 
-        // Public discovery must explicitly constrain visibility. Firestore rules are
-        // not filters: an unconstrained live-room query could expose private room metadata.
+        // Public discovery explicitly constrains visibility so private room metadata
+        // can never leak into For You or related live feeds. Keep the last good feed
+        // during transient listener errors instead of blanking every live card.
         publicRegistrations += db.collection("liveBroadcasts")
             .whereEqualTo("status", "live")
             .whereEqualTo("visibility", "public")
-            .limit(40)
+            .limit(100)
             .addSnapshotListener { snap, error ->
-                if (error != null || snap == null) {
-                    if (error != null) _liveBroadcasts.value = emptyList()
+                if (error != null) {
+                    android.util.Log.e("KamweflexLive", "Public live discovery listener failed", error)
                     return@addSnapshotListener
                 }
+                if (snap == null) return@addSnapshotListener
                 val now = System.currentTimeMillis()
-                _liveBroadcasts.value = snap.documents
+                val activeRooms = snap.documents
                     .mapNotNull { parseLiveBroadcast(it) }
                     .filter { it.isLiveBroadcastActive(now) }
-                    .sortedByDescending { it.viewerCount }
+                    .sortedWith(compareByDescending<LiveBroadcastSession> { it.viewerCount }.thenByDescending { it.startedAtMs })
+                _liveBroadcasts.value = activeRooms
             }
 
         publicRegistrations += db.collection("liveBroadcasts")
