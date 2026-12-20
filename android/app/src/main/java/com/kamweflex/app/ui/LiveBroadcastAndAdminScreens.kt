@@ -1062,14 +1062,6 @@ fun LiveTvScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     StageQuickControlIconButton(
-                                        icon = Icons.Default.Tune,
-                                        label = "Camera Controls",
-                                        active = showCameraToolsModal,
-                                        activeColor = Color(0xFF39FF14),
-                                        buttonSize = 30.dp,
-                                        iconSize = 15.dp
-                                    ) { showCameraToolsModal = true }
-                                    StageQuickControlIconButton(
                                         icon = Icons.Default.Cameraswitch,
                                         label = "Flip Camera",
                                         active = false,
@@ -1146,14 +1138,6 @@ fun LiveTvScreen(
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            StageQuickControlIconButton(
-                                icon = Icons.Default.Tune,
-                                label = "Camera looks",
-                                active = showCameraToolsModal,
-                                activeColor = palette.secondaryAccent,
-                                buttonSize = 28.dp,
-                                iconSize = 14.dp
-                            ) { showCameraToolsModal = true }
                             StageQuickControlPill(
                                 icon = Icons.Default.Group,
                                 label = "Board ${onStageGuests.size}",
@@ -1688,11 +1672,7 @@ fun LiveTvScreen(
                                         } else {
                                             Row(
                                                 verticalAlignment = Alignment.Top,
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clickable {
-                                                        if (isHostOrAdmin) vm.pinLiveComment(room, msg)
-                                                    }
+                                                modifier = Modifier.fillMaxWidth()
                                             ) {
                                                 Box(
                                                     modifier = Modifier
@@ -1748,23 +1728,7 @@ fun LiveTvScreen(
                                                                     softWrap = false
                                                                 )
                                                             }
-                                                        } else if (msg.userId == room.artistId) {
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .clip(RoundedCornerShape(50))
-                                                                    .background(refPink)
-                                                                    .padding(horizontal = 5.dp, vertical = 1.dp)
-                                                            ) {
-                                                                Text(
-                                                                    text = "♥ Host",
-                                                                    color = Color.White,
-                                                                    fontSize = 9.sp,
-                                                                    fontWeight = FontWeight.Bold,
-                                                                    maxLines = 1,
-                                                                    softWrap = false
-                                                                )
-                                                            }
-                                                        }
+
                                                     }
                                                     Text(
                                                         text = if (isGift && msg.giftIcon.isNotBlank()) "${msg.giftIcon} ${msg.text}" else msg.text,
@@ -4173,8 +4137,21 @@ fun LiveTvScreen(
                             readOnly = true,
                             label = { Text("Category — tap the category field to choose") },
                             singleLine = true,
+                            trailingIcon = {
+                                Icon(
+                                    Icons.Default.ChevronRight,
+                                    contentDescription = "Choose live category",
+                                    tint = palette.textMuted,
+                                    modifier = Modifier.graphicsLayer(rotationZ = if (goLiveCategoryExpanded) 90f else 0f)
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        // A full-field overlay receives taps because the read-only text field
+                        // otherwise consumes them before the parent Box can open the menu.
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
+                                .matchParentSize()
                                 .clickable { goLiveCategoryExpanded = !goLiveCategoryExpanded }
                         )
                         DropdownMenu(
