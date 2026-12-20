@@ -126,6 +126,7 @@ class KamweflexLiveRtcManager(
     private var lkAppliedCameraEnabled: Boolean = false
     private var lkUpgradeAttempts: Int = 0
     private var lastLkUpgradeAttemptMs: Long = 0L
+    private var lkReconnectAttempts: Int = 0
 
     private data class PeerEntry(
         val remoteUid: String,
@@ -424,11 +425,32 @@ class KamweflexLiveRtcManager(
                                 _peerConnectionState.value = "reconnecting"
                             }
                             is RoomEvent.Reconnected -> {
+                                lkReconnectAttempts = 0
                                 _peerConnectionState.value = "connected"
                             }
                             is RoomEvent.Disconnected -> {
-                                if (lkActiveRoom === room) {
-                                    _peerConnectionState.value = "waiting"
+                                if (lkActiveRoom === room && sessionEpoch == epoch && activeBroadcastId != null) {
+                                    executor.execute {
+                                        if (lkActiveRoom !== room || sessionEpoch != epoch) return@execute
+                                        val bId = activeBroadcastId ?: return@execute
+                                        val uId = activeUserId ?: return@execute
+                                        teardownLiveKitOnly()
+                                        if (liveKitTokenFetcher != null && lkReconnectAttempts < 2) {
+                                            lkReconnectAttempts += 1
+                                            lkDeciding = true
+                                            _peerConnectionState.value = "reconnecting"
+                                            val retryDelayMs = 1200L * lkReconnectAttempts
+                                            lkConnectJob = lkScope.launch {
+                                                kotlinx.coroutines.delay(retryDelayMs)
+                                                if (sessionEpoch == epoch && activeBroadcastId == bId && activeUserId == uId) {
+                                                    startLiveKitConnectAsync(bId, uId, epoch)
+                                                }
+                                            }
+                                        } else {
+                                            _peerConnectionState.value = "connecting"
+                                            startP2PSessionOnExecutor(bId, uId)
+                                        }
+                                    }
                                 }
                             }
                             else -> Unit
@@ -492,6 +514,7 @@ class KamweflexLiveRtcManager(
                 if (lkCanPublish) {
                     lkUpgradeAttempts = 0
                 }
+                lkReconnectAttempts = 0
                 lkActiveRoom = room
                 lkAppliedFrontCamera = activeUseFrontCamera
                 lkAppliedCameraEnabled = false
@@ -522,7 +545,6 @@ class KamweflexLiveRtcManager(
                 }
 
                 runCatching {
-                    val wasEnabled = lkAppliedCameraEnabled
                     room.localParticipant.setCameraEnabled(wantCam)
                     lkAppliedCameraEnabled = wantCam
                     val localCamTrack = room.localParticipant
@@ -530,13 +552,13 @@ class KamweflexLiveRtcManager(
                         ?.track as? LocalVideoTrack
                     if (wantCam) {
                         _liveKitLocalVideoTrack.value = localCamTrack
-                        if (localCamTrack != null && (wasEnabled && lkAppliedFrontCamera != wantFront || !wasEnabled && !wantFront)) {
+                        if (localCamTrack != null && lkAppliedFrontCamera != wantFront) {
                             localCamTrack.switchCamera(
                                 deviceId = selectWidestCamera2DeviceId(wantFront),
                                 position = if (wantFront) CameraPosition.FRONT else CameraPosition.BACK
                             )
+                            lkAppliedFrontCamera = wantFront
                         }
-                        lkAppliedFrontCamera = wantFront
                     } else {
                         _liveKitLocalVideoTrack.value = null
                     }
@@ -599,10 +621,10 @@ class KamweflexLiveRtcManager(
                                     ?.track as? LocalVideoTrack
                                 _liveKitLocalVideoTrack.value = track
                                 lkAppliedCameraEnabled = true
-                                if (track != null && !activeUseFrontCamera) {
+                                if (track != null && (lkAppliedFrontCamera != activeUseFrontCamera || !activeUseFrontCamera)) {
                                     track.switchCamera(
-                                        deviceId = selectWidestCamera2DeviceId(false),
-                                        position = CameraPosition.BACK
+                                        deviceId = selectWidestCamera2DeviceId(activeUseFrontCamera),
+                                        position = if (activeUseFrontCamera) CameraPosition.FRONT else CameraPosition.BACK
                                     )
                                 }
                                 lkAppliedFrontCamera = activeUseFrontCamera
@@ -1503,6 +1525,7 @@ class KamweflexLiveRtcManager(
         activeViewerUids = emptySet()
         lkUpgradeAttempts = 0
         lastLkUpgradeAttemptMs = 0L
+        lkReconnectAttempts = 0
         _liveKitModeActive.value = false
         _remoteVideoTracks.value = emptyMap()
         _localVideoTrack.value = null

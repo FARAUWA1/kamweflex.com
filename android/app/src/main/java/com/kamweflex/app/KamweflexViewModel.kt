@@ -194,6 +194,8 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     private var pendingHeartBroadcastId: String? = null
     private var pendingHeartCount: Long = 0L
     private var pendingHeartNotifyHost = false
+    private val _localPendingLikes = MutableStateFlow<Map<String, Long>>(emptyMap())
+    val localPendingLikes: StateFlow<Map<String, Long>> = _localPendingLikes.asStateFlow()
     private var updateDownloadJob: Job? = null
     private var awaitingInstallPermissionApk: Pair<AppUpdateInfo, File>? = null
     private var lastPrefetchedCoverSignature: String = ""
@@ -563,7 +565,8 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
                 val room = liveBroadcasts.value.firstOrNull { it.id == broadcastId }
                 val isHost = room?.artistId == currentUser.value?.uid
                 if (isHost) {
-                    repository.sendLiveHeartbeat(broadcastId, activeBroadcastViewers.value.size + 1)
+                    val audienceSize = activeBroadcastViewers.value.count { it.uid != currentUser.value?.uid }
+                    repository.sendLiveHeartbeat(broadcastId, audienceSize + 1)
                 } else {
                     repository.joinLiveViewer(broadcastId, liveJoinedAtMs)
                 }
@@ -779,7 +782,16 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         pendingHeartNotifyHost = false
         if (!bid.isNullOrBlank() && count > 0L) {
             viewModelScope.launch {
-                repository.sendLiveHeartTap(bid, count, notifyHost)
+                try {
+                    repository.sendLiveHeartTap(bid, count, notifyHost)
+                } finally {
+                    // Firestore applies latency-compensated increment immediately to totalLikes,
+                    // so decrement our local optimistic delta once the write settles or fails.
+                    val current = _localPendingLikes.value.toMutableMap()
+                    val remaining = ((current[bid] ?: 0L) - count).coerceAtLeast(0L)
+                    if (remaining == 0L) current.remove(bid) else current[bid] = remaining
+                    _localPendingLikes.value = current
+                }
             }
         }
     }
@@ -789,6 +801,9 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         if (pendingHeartBroadcastId != null && pendingHeartBroadcastId != broadcastId) {
             flushPendingHeartTaps()
         }
+        val current = _localPendingLikes.value.toMutableMap()
+        current[broadcastId] = (current[broadcastId] ?: 0L) + 1L
+        _localPendingLikes.value = current
         pendingHeartBroadcastId = broadcastId
         pendingHeartCount += 1L
         pendingHeartNotifyHost = pendingHeartNotifyHost || notifyHost
@@ -824,6 +839,8 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
             val res = repository.updateLiveMediaControls(broadcast.id, hasAudio = nextHasAudio)
             if (res.isSuccess) {
                 pushToast(if (nextHasAudio) "Stage microphone unmuted." else "Stage microphone muted.", ToastTone.INFO)
+            } else {
+                pushToast(KamweflexFirebase.sanitizeErrorMessage(res.exceptionOrNull()?.message, "Could not update microphone."), ToastTone.WARNING)
             }
         }
     }
@@ -834,6 +851,8 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
             val res = repository.updateLiveMediaControls(broadcast.id, hasVideo = nextHasVideo)
             if (res.isSuccess) {
                 pushToast(if (nextHasVideo) "Stage camera turned ON." else "Switched to Audio Stage.", ToastTone.INFO)
+            } else {
+                pushToast(KamweflexFirebase.sanitizeErrorMessage(res.exceptionOrNull()?.message, "Could not toggle camera."), ToastTone.WARNING)
             }
         }
     }
@@ -995,12 +1014,21 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         micMuted: Boolean? = null
     ) {
         viewModelScope.launch {
-            repository.updateGuestMediaOrStatus(
+            val res = repository.updateGuestMediaOrStatus(
                 broadcastId = broadcastId,
                 guestUid = guestUid,
                 cameraEnabled = cameraEnabled,
                 micMuted = micMuted
             )
+            if (res.isFailure) {
+                pushToast(
+                    KamweflexFirebase.sanitizeErrorMessage(
+                        res.exceptionOrNull()?.message,
+                        "Could not update stage media control."
+                    ),
+                    ToastTone.WARNING
+                )
+            }
         }
     }
 
@@ -1102,9 +1130,15 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
             openAuthModal(true)
             return
         }
+        val wasFollowing = followedArtistIds.value.contains(artistId)
         viewModelScope.launch {
             val success = repository.toggleFollowArtist(artistId, artistName)
-            pushToast(if (success) "Follow status updated." else "Could not update follow.", ToastTone.INFO)
+            if (success) {
+                val label = artistName.ifBlank { "creator" }
+                pushToast(if (wasFollowing) "Unfollowed $label." else "Following $label!", ToastTone.SUCCESS)
+            } else {
+                pushToast("Could not update follow.", ToastTone.WARNING)
+            }
         }
     }
 
