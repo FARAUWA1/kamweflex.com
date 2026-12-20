@@ -3713,12 +3713,25 @@ fun LiveTvScreen(
                         .background(if (active) palette.primaryAccent else palette.surfaceElevated)
                         .clickable {
                             categoryTab = tab
-                            if (tab == "Recent Lives") {
-                                userExitedStage = true
-                                vm.leaveLiveBroadcastRoom()
-                            } else if (tab == "For You" || tab == "Following" || tab == "Popular" || tab == "Video" || tab == "Audio") {
-                                userExitedStage = true
-                                vm.leaveLiveBroadcastRoom()
+                            when (tab) {
+                                "Recent Lives" -> {
+                                    userExitedStage = true
+                                    vm.leaveLiveBroadcastRoom()
+                                }
+                                "For You" -> {
+                                    val firstLive = visibleBroadcasts.firstOrNull()
+                                    if (firstLive != null) {
+                                        userExitedStage = false
+                                        vm.joinLiveBroadcast(firstLive.id)
+                                    } else {
+                                        userExitedStage = true
+                                        vm.leaveLiveBroadcastRoom()
+                                    }
+                                }
+                                "Following", "Popular", "Video", "Audio" -> {
+                                    userExitedStage = true
+                                    vm.leaveLiveBroadcastRoom()
+                                }
                             }
                         }
                         .padding(horizontal = 14.dp, vertical = 7.dp)
