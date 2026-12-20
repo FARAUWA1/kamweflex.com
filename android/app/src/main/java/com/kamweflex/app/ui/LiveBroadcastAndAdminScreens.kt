@@ -368,12 +368,6 @@ fun LiveTvScreen(
         }
     }
 
-    LaunchedEffect(visibleBroadcasts.size, selectedBroadcastId, userExitedStage) {
-        if (selectedBroadcastId.isNullOrBlank() && visibleBroadcasts.isNotEmpty() && !userExitedStage) {
-            vm.joinLiveBroadcast(visibleBroadcasts.first().id)
-        }
-    }
-
     val activeRoom = remember(visibleBroadcasts, selectedBroadcastId) {
         if (selectedBroadcastId.isNullOrBlank()) null
         else visibleBroadcasts.firstOrNull { it.id == selectedBroadcastId }
@@ -3743,13 +3737,26 @@ fun LiveTvScreen(
                         wideFit = false,
                         modifier = Modifier.fillMaxSize()
                     )
-                } else if (featuredLivePreview.artistAvatarUrl.isNotBlank()) {
-                    AsyncImage(
-                        model = featuredLivePreview.artistAvatarUrl,
-                        contentDescription = featuredLivePreview.artistName,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop
-                    )
+                } else {
+                    Box(
+                        modifier = Modifier.fillMaxSize().background(Color(0xFF090B09)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator(
+                                color = palette.primaryAccent,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(26.dp)
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                "Connecting to live video…",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                 }
                 Box(modifier = Modifier.fillMaxSize().background(
                     Brush.verticalGradient(listOf(Color(0x66000000), Color.Transparent, Color(0xCC000000)))
