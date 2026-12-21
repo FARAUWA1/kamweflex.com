@@ -543,9 +543,10 @@ interface PlatformContextValue {
     gift: GiftCatalogItem;
     contestantUids: string[];
     contestantNames: string[];
+    durationSeconds?: number;
   }) => Promise<boolean>;
   voteInLiveMusicChallenge: (challengeId: string, contestantUid: string) => Promise<boolean>;
-  awardLiveMusicChallengeWinner: (challengeId: string, winnerUid: string) => Promise<boolean>;
+  awardLiveMusicChallengeWinner: (challengeId: string, winnerUid?: string) => Promise<boolean>;
   cancelLiveMusicChallenge: (challengeId: string) => Promise<boolean>;
   loadRecentLiveActivityRecap: (broadcast: LiveBroadcastSession) => Promise<LiveBroadcastActivityRecap>;
   reportLiveBroadcast: (input: {
