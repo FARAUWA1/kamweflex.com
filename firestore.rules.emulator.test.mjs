@@ -758,3 +758,97 @@ test("authenticated user can create the admin 10K follower milestone alert", asy
   }));
 });
 
+
+
+test("live gift earnings are escrowed only when backed by a matching gift comment", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "users/live_gift_sender"), {
+      uid: "live_gift_sender", role: "listener", status: "active", kmCoins: 500,
+    });
+    await setDoc(doc(db, "users/live_gift_recipient"), {
+      uid: "live_gift_recipient", role: "artist", status: "active", kmCoins: 0,
+    });
+    await setDoc(doc(db, "liveBroadcasts/live_gift_room"), {
+      id: "live_gift_room",
+      roomId: "room_live_gift",
+      artistId: "live_gift_recipient",
+      artistName: "Gift Recipient",
+      title: "Gift Session",
+      category: "Music",
+      status: "live",
+      visibility: "public",
+      viewerCount: 2,
+      startedAtMs: 1700000000000,
+      lastHeartbeatMs: 1700000000000,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+  });
+  const senderDb = testEnv.authenticatedContext("live_gift_sender", {
+    email: "sender@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  }).firestore();
+
+  const first = writeBatch(senderDb);
+  first.set(doc(senderDb, "liveBroadcasts/live_gift_room/comments/gift_1"), {
+    id: "gift_1",
+    broadcastId: "live_gift_room",
+    senderId: "live_gift_sender",
+    senderName: "Gift Sender",
+    senderRole: "listener",
+    kind: "gift",
+    body: "Sent a Heart",
+    giftId: "gift_heart",
+    giftName: "Heart",
+    giftEmoji: "❤️",
+    giftCoins: 10,
+    recipientNetCoins: 8,
+    recipientUid: "live_gift_recipient",
+    recipientName: "Gift Recipient",
+    createdAtMs: 1700000000001,
+    createdAt: serverTimestamp(),
+  });
+  first.set(doc(senderDb, "liveBroadcasts/live_gift_room/earnings/live_gift_recipient"), {
+    id: "live_gift_recipient",
+    broadcastId: "live_gift_room",
+    recipientUid: "live_gift_recipient",
+    recipientName: "Gift Recipient",
+    earnedCoins: 8,
+    giftCount: 1,
+    settled: false,
+    lastGiftId: "gift_1",
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  await assertSucceeds(first.commit());
+
+  const second = writeBatch(senderDb);
+  second.set(doc(senderDb, "liveBroadcasts/live_gift_room/comments/gift_2"), {
+    id: "gift_2",
+    broadcastId: "live_gift_room",
+    senderId: "live_gift_sender",
+    senderName: "Gift Sender",
+    senderRole: "listener",
+    kind: "gift",
+    body: "Sent another Heart",
+    giftId: "gift_heart",
+    giftName: "Heart",
+    giftEmoji: "❤️",
+    giftCoins: 10,
+    recipientNetCoins: 8,
+    recipientUid: "live_gift_recipient",
+    recipientName: "Gift Recipient",
+    createdAtMs: 1700000000002,
+    createdAt: serverTimestamp(),
+  });
+  second.update(doc(senderDb, "liveBroadcasts/live_gift_room/earnings/live_gift_recipient"), {
+    earnedCoins: 16,
+    giftCount: 2,
+    lastGiftId: "gift_2",
+    updatedAt: serverTimestamp(),
+  });
+  await assertSucceeds(second.commit());
+});
+
