@@ -496,7 +496,7 @@ fun KamweflexPortraitCameraPreview(
     modifier: Modifier = Modifier,
     compactTile: Boolean = false,
     wideFit: Boolean = false,
-    zoomMultiplier: Float = 1.0f,
+    zoomMultiplier: Float = 0.5f,
     mirrorPreview: Boolean = false
 ) {
     val context = LocalContext.current
