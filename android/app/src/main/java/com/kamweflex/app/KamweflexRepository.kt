@@ -6,6 +6,7 @@ import android.provider.OpenableColumns
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
@@ -3905,43 +3906,40 @@ class KamweflexRepository(
         contestantUid: String
     ): Result<Unit> {
         val voter = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in to raise your hand."))
+        if (broadcastId.isBlank() || challengeId.isBlank() || contestantUid.isBlank()) {
+            return Result.failure(IllegalArgumentException("Battle or contestant not found."))
+        }
         return try {
             val chalRef = db.collection("liveBroadcasts").document(broadcastId)
                 .collection("challenges").document(challengeId)
-            db.runTransaction { tx ->
-                val snap = tx.get(chalRef)
-                if (!snap.exists()) throw IllegalStateException("Challenge not found.")
-                if (snap.getString("status") != "active") throw IllegalStateException("Challenge already ended.")
-                @Suppress("UNCHECKED_CAST")
-                val currentVotes = ((snap.get("contestantVotes") as? Map<*, *>)
-                    ?.mapNotNull { (k, v) ->
-                        val ks = k?.toString() ?: return@mapNotNull null
-                        ks to ((v as? Number)?.toInt() ?: 0)
-                    }?.toMap() ?: emptyMap()).toMutableMap()
-                @Suppress("UNCHECKED_CAST")
-                val voterSelections = ((snap.get("voterSelections") as? Map<*, *>)
-                    ?.mapNotNull { (k, v) ->
-                        val uid = k?.toString() ?: return@mapNotNull null
-                        val selectedUid = v?.toString() ?: return@mapNotNull null
-                        uid to selectedUid
-                    }?.toMap() ?: emptyMap()).toMutableMap()
-                if (voterSelections.containsKey(voter.uid)) {
-                    throw IllegalStateException("You have already raised your hand for this challenge.")
-                }
-                if (!currentVotes.containsKey(contestantUid)) {
-                    throw IllegalArgumentException("This person is not a contestant in this challenge.")
-                }
-                voterSelections[voter.uid] = contestantUid
-                currentVotes[contestantUid] = (currentVotes[contestantUid] ?: 0) + 1
-                tx.update(
-                    chalRef,
-                    mapOf(
-                        "contestantVotes" to currentVotes,
-                        "voterSelections" to voterSelections,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
+            val voteRef = chalRef.collection("votes").document(voter.uid)
+            val nowMs = System.currentTimeMillis()
+            val batch = db.batch()
+            // Atomic increment is latency-compensated locally and does not read/rewrite
+            // the whole vote map in a retrying Firestore transaction.
+            batch.update(
+                chalRef,
+                FieldPath.of("contestantVotes", contestantUid),
+                FieldValue.increment(1L),
+                "updatedAt",
+                FieldValue.serverTimestamp()
+            )
+            // One immutable vote document per viewer prevents duplicate hands.
+            // Firestore rules require this doc and the increment in the same batch.
+            batch.set(
+                voteRef,
+                mapOf(
+                    "id" to voter.uid,
+                    "broadcastId" to broadcastId,
+                    "challengeId" to challengeId,
+                    "voterUid" to voter.uid,
+                    "contestantUid" to contestantUid,
+                    "createdAtMs" to nowMs,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
-            }.await()
+            )
+            batch.commit().await()
             Result.success(Unit)
         } catch (t: Throwable) {
             Result.failure(t)
@@ -4026,12 +4024,20 @@ class KamweflexRepository(
                         raisedHands = voteMap[uid] ?: 0
                     )
                 }
-                // Only the top two distinct prize positions qualify. Every contestant
-                // tied at a qualifying position shares that position's allocation equally.
-                val payoutShares = calculateLiveBattlePrizeShares(ranked, prize)
-                    .associateTo(linkedMapOf()) { share ->
-                        share.contestantUid to (share.contestantName to share.amountCoins)
+                // Award the battle prize to the contestant(s) with the highest raised-hand
+                // total. If the highest total is tied, those tied leaders split the prize equally.
+                // Do not pay lower-ranked contestants.
+                val highestHands = ranked.maxOfOrNull { it.raisedHands } ?: 0
+                val leadingContestants = ranked.filter {
+                    highestHands > 0 && it.raisedHands == highestHands
+                }
+                val payoutShares = linkedMapOf<String, Pair<String, Double>>()
+                if (leadingContestants.isNotEmpty()) {
+                    val amountPerWinner = prize / leadingContestants.size.toDouble()
+                    leadingContestants.forEach { contestant ->
+                        payoutShares[contestant.uid] = contestant.name to amountPerWinner
                     }
+                }
 
                 val rawPayoutTotal = payoutShares.values.sumOf { it.second }
                 if (rawPayoutTotal > prize && rawPayoutTotal > 0.0) {

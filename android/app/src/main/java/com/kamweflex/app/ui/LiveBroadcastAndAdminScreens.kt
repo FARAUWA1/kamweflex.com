@@ -162,6 +162,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -289,8 +290,7 @@ fun LiveTvScreen(
     var showChallengeModal by remember(selectedBroadcastId) { mutableStateOf(false) }
     var showMusicDeckModal by remember(selectedBroadcastId) { mutableStateOf(false) }
     var showMoreActionsModal by remember(selectedBroadcastId) { mutableStateOf(false) }
-    var showCameraToolsModal by remember(selectedBroadcastId) { mutableStateOf(false) }
-    var showReportModal by remember(selectedBroadcastId) { mutableStateOf(false) }
+        var showReportModal by remember(selectedBroadcastId) { mutableStateOf(false) }
     var showGoLiveModal by remember { mutableStateOf(false) }
     var showEndLiveConfirmDialog by remember(selectedBroadcastId) { mutableStateOf(false) }
     var showRankingModal by remember(selectedBroadcastId) { mutableStateOf(false) }
@@ -308,14 +308,12 @@ fun LiveTvScreen(
     val heartBursts = remember { mutableStateListOf<FloatingHeartBurst>() }
 
     // Native Portrait Universal Edge-to-Edge Camera & Stage Look State
-    var wideFramingEnabled by remember { mutableStateOf(false) }
+    var wideFramingEnabled by remember { mutableStateOf(true) }
     var selfieMirrorEnabled by remember { mutableStateOf(true) }
     var liveStageZoomScale by remember { mutableFloatStateOf(1.0f) }
-    var liveStageFilter by remember { mutableStateOf("Natural") }
+    var liveStageFilter by remember { mutableStateOf("Studio Crisp") }
     var stageGiftGoalCoins by remember(selectedBroadcastId) { mutableIntStateOf(500) }
-    var preLiveWideFit by remember { mutableStateOf(false) }
-    var preLiveZoomMultiplier by remember { mutableFloatStateOf(1.0f) }
-
+    
     // Go Live form state
     var goLiveTitle by remember { mutableStateOf("") }
     var goLiveCategory by remember { mutableStateOf("Music Showcase") }
@@ -334,6 +332,8 @@ fun LiveTvScreen(
     var chalTitle by remember { mutableStateOf("") }
     var chalCategory by remember { mutableStateOf("Freestyle") }
     var chalDurationSeconds by remember { mutableIntStateOf(180) }
+    var chalCustomDurationMinutes by remember { mutableStateOf("") }
+    var chalPrizeCoinsInput by remember(giftCatalog) { mutableStateOf(giftCatalog.firstOrNull()?.priceCoins?.toInt()?.toString().orEmpty()) }
     val selectedContestantUids = remember(selectedBroadcastId) { mutableStateListOf<String>() }
     var selectedPrizeGiftId by remember(giftCatalog) {
         mutableStateOf(giftCatalog.firstOrNull()?.id.orEmpty())
@@ -449,6 +449,23 @@ fun LiveTvScreen(
                     comments.filter { it.broadcastId.isBlank() || it.broadcastId == room.id }
                 } else emptyList()
             }
+            val audienceCommentCount = roomComments.count { it.type == "comment" && it.userId.isNotBlank() && it.userId != room.artistId }
+            var pendingAudienceCommentEntries by remember(room.id) { mutableStateOf(emptyList<Pair<String, Long>>()) }
+            var optimisticShareCount by remember(room.id) { mutableIntStateOf(0) }
+            LaunchedEffect(roomComments, currentUid) {
+                val ownComments = roomComments.filter { it.userId == currentUid }.toMutableList()
+                val pending = pendingAudienceCommentEntries.toMutableList()
+                val remaining = pending.filterNot { (pendingText, pendingAtMs) ->
+                    val matchIndex = ownComments.indexOfFirst {
+                        it.text == pendingText && it.createdAtMs >= pendingAtMs - 15_000L
+                    }
+                    if (matchIndex >= 0) {
+                        ownComments.removeAt(matchIndex)
+                        true
+                    } else false
+                }
+                if (remaining.size != pending.size) pendingAudienceCommentEntries = remaining
+            }
             val displayedComments = remember(roomComments, isTypingComment) {
                 if (isTypingComment) roomComments.takeLast(5) else roomComments
             }
@@ -474,6 +491,20 @@ fun LiveTvScreen(
                 if (room.id != activeRoom.id) null
                 else challenges.firstOrNull { it.id == room.activeChallengeId && it.status == "active" }
                     ?: challenges.firstOrNull { it.status == "active" }
+            }
+            // The host settles a finished battle automatically from the final Firestore hand totals.
+            // The repository performs the settlement and KM Coin transfers atomically and idempotently.
+            LaunchedEffect(room.id, activeChallenge?.id, activeChallenge?.endsAtMs, isHostOrAdmin) {
+                val challenge = activeChallenge ?: return@LaunchedEffect
+                if (!isHostOrAdmin || challenge.endsAtMs <= 0L) return@LaunchedEffect
+                val remainingMs = (challenge.endsAtMs - System.currentTimeMillis()).coerceAtLeast(0L)
+                if (remainingMs > 0L) delay(remainingMs)
+                vm.awardChallengeWinner(
+                    room,
+                    challenge,
+                    challenge.contestantUids.firstOrNull().orEmpty(),
+                    challenge.contestantNames.firstOrNull().orEmpty()
+                )
             }
             val latestGiftOrWin = remember(roomComments, room.id) {
                 if (room.id == activeRoom.id) roomComments.lastOrNull { it.type == "gift" } else null
@@ -543,7 +574,7 @@ fun LiveTvScreen(
                 }
                 val railSpacing = if (isTypingComment || isVeryShortHeight || isSmallWidth) 4.dp else 5.dp
                 val railLabelFont = if (isSmallWidth || isCompactHeight) 8.sp else 9.sp
-                val showRailLabels = !isTypingComment && !isVeryShortHeight
+                val showRailLabels = true
                 val bodyFont = if (isSmallWidth) 10.sp else 11.sp
                 val smallFont = if (isSmallWidth) 9.sp else 10.sp
                 val tinyFont = if (isSmallWidth) 8.sp else 9.sp
@@ -569,9 +600,7 @@ fun LiveTvScreen(
                     rtcEglContext != null
                 val mirrorHost = isHost && room.cameraFacing != "back" && selfieMirrorEnabled
                 val stageLookTint = when (liveStageFilter) {
-                    "Warm Stage" -> Color(0x1FF59E0B)
-                    "Studio Crisp" -> Color(0x181DB954)
-                    "Golden Hour" -> Color(0x22FB7185)
+                    "Warm Stage", "Studio Crisp", "Golden Hour" -> palette.primaryAccent.copy(alpha = 0.08f)
                     else -> Color.Transparent
                 }
                 val hasStageBoxes = onStageGuests.isNotEmpty() && room.id == activeRoom.id
@@ -713,7 +742,7 @@ fun LiveTvScreen(
                 // LAYER 2: EXACT REFERENCE LIVE ROOM OVERLAY
                 // Edge-to-edge full-screen composition overlaying the live video feed.
                 val commentInputFocusRequester = remember { FocusRequester() }
-                val refPink = Color(0xFFFE2C55)
+                val refPink = palette.primaryAccent
                 val refCharcoal = Color(0x9E16161B)
                 val refPillDark = Color(0x78000000)
                 val refInputBg = Color(0x9C2B2B30)
@@ -952,7 +981,7 @@ fun LiveTvScreen(
                         }
                     }
 
-                    // 2. DISCOVERY & RANKING ROW (Daily Ranking | LIVE Match | ... | Explore >)
+                    // 2. DISCOVERY & RANKING ROW (Daily Ranking | LIVE Match)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -966,13 +995,11 @@ fun LiveTvScreen(
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(refPillDark)
-                                    .clickable {
+                                                                        .clickable {
                                         rankingModalTab = "Daily"
                                         showRankingModal = true
                                     }
-                                    .padding(horizontal = if (isSmallWidth) 7.dp else 9.dp, vertical = 5.dp)
+                                    
                             ) {
                                 RefFlameIcon(modifier = Modifier.size(13.dp))
                                 Spacer(Modifier.width(4.dp))
@@ -989,10 +1016,8 @@ fun LiveTvScreen(
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(refPillDark)
-                                    .clickable { showChallengeModal = true }
-                                    .padding(horizontal = if (isSmallWidth) 7.dp else 9.dp, vertical = 5.dp)
+                                                                        .clickable { showChallengeModal = true }
+                                    
                             ) {
                                 RefPlanetIcon(
                                     planetColor = Color(0xFFB37FEB),
@@ -1011,59 +1036,22 @@ fun LiveTvScreen(
                             }
                         }
 
-                        Spacer(Modifier.width(4.dp))
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(refPillDark)
-                                .clickable {
-                                    userExitedStage = true
-                                    vm.leaveLiveBroadcastRoom()
-                                }
-                                .padding(
-                                    start = if (isSmallWidth) 6.dp else 8.dp,
-                                    end = if (isSmallWidth) 4.dp else 6.dp,
-                                    top = 5.dp,
-                                    bottom = 5.dp
-                                )
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(12.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        Brush.linearGradient(listOf(Color(0xFFFF4D9E), Color(0xFFC026D3)))
-                                    )
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = "Explore",
-                                color = Color.White,
-                                fontSize = if (isSmallWidth) 10.sp else 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                            Icon(Icons.Default.ChevronRight, null, tint = Color.White, modifier = Modifier.size(14.dp))
-                        }
                     }
 
                     // 3. FLOATING WEEKLY RANKING CARD (Upper-right, below discovery row)
-                    if (!isTypingComment && !hasStageBoxes) {
+                    if (!hasStageBoxes) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.Top
-                        ) {
+                        modifier = Modifier.fillMaxWidth().height(36.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                             // Subtle host/guest media toolbar on the left ONLY when host or on-stage guest
                             if (isOnStageLocal) {
                                 val camOn = if (isHost) room.mode != "audio" else (myGuest?.cameraEnabled == true)
                                 val micOn = if (isHost) room.hasAudio else (myGuest?.micMuted == false)
                                 Row(
                                     modifier = Modifier
-                                        .weight(1f, fill = false)
+                                        .weight(1f)
                                         .padding(end = 6.dp)
                                         .horizontalScroll(rememberScrollState()),
                                     horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -1121,19 +1109,11 @@ fun LiveTvScreen(
                                         buttonSize = 30.dp,
                                         iconSize = 15.dp
                                     ) { showMusicDeckModal = true }
-                                    StageQuickControlIconButton(
-                                        icon = Icons.Default.Tune,
-                                        label = "Camera looks",
-                                        active = showCameraToolsModal,
-                                        activeColor = palette.secondaryAccent,
-                                        buttonSize = 30.dp,
-                                        iconSize = 15.dp
-                                    ) { showCameraToolsModal = true }
                                     if (isHostOrAdmin) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(50))
+                                                .clip(RoundedCornerShape(4.dp))
                                                 .background(refPillDark)
                                                 .padding(horizontal = 6.dp, vertical = 4.dp)
                                         ) {
@@ -1168,40 +1148,17 @@ fun LiveTvScreen(
                             } else {
                                 Spacer(Modifier.weight(1f))
                             }
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(topStart = 10.dp, bottomStart = 10.dp, topEnd = 0.dp, bottomEnd = 0.dp))
-                                    .background(refCharcoal)
-                                    .clickable {
-                                        rankingModalTab = "Weekly"
-                                        showRankingModal = true
-                                    }
-                                    .padding(horizontal = if (isSmallWidth) 8.dp else 10.dp, vertical = 6.dp)
+                            TextButton(
+                                onClick = {
+                                    rankingModalTab = "Weekly"
+                                    showRankingModal = true
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                             ) {
-                                Column {
-                                    Text(
-                                        text = "Kamweflex LIVE",
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = if (isSmallWidth) 10.sp else 11.sp,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                    Text(
-                                        text = "Weekly Ranking",
-                                        color = Color(0xFFD4D4D8),
-                                        fontSize = if (isSmallWidth) 9.sp else 10.sp,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                                RefTrophyIcon(modifier = Modifier.size(if (isSmallWidth) 20.dp else 24.dp))
+                                Text("Rank", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
-                    } else if (isOnStageLocal && !isTypingComment) {
+                    } else if (isOnStageLocal) {
                         // Compact host/guest controls bar when multi-host stage boxes are active
                         val camOn = if (isHost) room.mode != "audio" else (myGuest?.cameraEnabled == true)
                         val micOn = if (isHost) room.hasAudio else (myGuest?.micMuted == false)
@@ -1256,14 +1213,6 @@ fun LiveTvScreen(
                                 buttonSize = 28.dp,
                                 iconSize = 14.dp
                             ) { showMusicDeckModal = true }
-                            StageQuickControlIconButton(
-                                icon = Icons.Default.Tune,
-                                label = "Camera looks",
-                                active = showCameraToolsModal,
-                                activeColor = palette.secondaryAccent,
-                                buttonSize = 28.dp,
-                                iconSize = 14.dp
-                            ) { showCameraToolsModal = true }
                             StageQuickControlPill(
                                 icon = Icons.Default.Group,
                                 label = "Board ${onStageGuests.size}",
@@ -1275,7 +1224,7 @@ fun LiveTvScreen(
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
+                                        .clip(RoundedCornerShape(4.dp))
                                         .background(refPillDark)
                                         .padding(horizontal = 6.dp, vertical = 4.dp)
                                 ) {
@@ -1306,6 +1255,15 @@ fun LiveTvScreen(
                                     compact = true
                                 ) { vm.leaveStageSeat(room.id, currentUid) }
                             }
+                            TextButton(
+                                onClick = {
+                                    rankingModalTab = "Weekly"
+                                    showRankingModal = true
+                                },
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                            ) {
+                                Text("Rank", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
 
@@ -1315,9 +1273,9 @@ fun LiveTvScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(4.dp))
                                 .background(Color(0x99101812))
-                                .border(1.dp, palette.primaryAccent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                .border(1.dp, palette.primaryAccent.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
                                 .clickable { showMusicDeckModal = true }
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
@@ -1375,7 +1333,7 @@ fun LiveTvScreen(
                         Row(
                             modifier = Modifier
                                 .align(Alignment.Start)
-                                .clip(RoundedCornerShape(50))
+                                .clip(RoundedCornerShape(4.dp))
                                 .background(Color(0x99000000))
                                 .padding(horizontal = 9.dp, vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -1438,7 +1396,7 @@ fun LiveTvScreen(
                                                         .border(1.dp, palette.primaryAccent.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
                                                         .clickable {
                                                             if (!isHost) openGiftSheetFor(room.artistId, room.artistName)
-                                                            else showCameraToolsModal = true
+                                                            else Unit
                                                         }
                                                 ) {
                                                     if (hasActiveLiveKitHostSurface) {
@@ -1745,7 +1703,6 @@ fun LiveTvScreen(
                                 )
                             }
                         }
-                    }
 
                     // 4. FLEXIBLE MAIN INTERACTION ZONE (Floating Lower-Left Comments + Right Interaction Rail)
                     Row(
@@ -1926,7 +1883,6 @@ fun LiveTvScreen(
                                 .verticalScroll(rightRailScrollState)
                         ) {
                             // A. Streamer Profile Avatar + White Ring + Overlapping Pink Plus
-                            if (!isTypingComment) {
                                 Box(
                                     modifier = Modifier
                                         .size(width = railMainAvatarSize + 4.dp, height = railMainAvatarSize + 10.dp),
@@ -1973,7 +1929,6 @@ fun LiveTvScreen(
                                         }
                                     }
                                 }
-                            }
 
                             // B. Like Heart + Count (pulses when user taps screen or button)
                             var heartFlashing by remember { mutableStateOf(false) }
@@ -2026,7 +1981,7 @@ fun LiveTvScreen(
                             ) {
                                 RefCommentDotsIcon(modifier = Modifier.size(railIconDim))
                                 Text(
-                                    text = formatCompactCount(roomComments.size.toLong()),
+                                    text = formatCompactCount((audienceCommentCount + pendingAudienceCommentEntries.size).toLong()),
                                     color = Color.White,
                                     fontSize = if (isSmallWidth) 10.sp else 11.sp,
                                     fontWeight = FontWeight.Bold,
@@ -2040,14 +1995,17 @@ fun LiveTvScreen(
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier.clickable {
+                                    optimisticShareCount += 1
                                     val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                         type = "text/plain"
                                         putExtra(Intent.EXTRA_TEXT, "Watch ${room.artistName} LIVE on Kamweflex!\n$shareLiveUrl")
                                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                     }
-                                    context.startActivity(Intent.createChooser(sendIntent, "Share Live").apply {
-                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    })
+                                    runCatching {
+                                        context.startActivity(Intent.createChooser(sendIntent, "Share Live").apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        })
+                                    }
                                 }
                             ) {
                                 RefShareArrowIcon(modifier = Modifier.size(railIconDim))
@@ -2055,6 +2013,15 @@ fun LiveTvScreen(
                                     text = "Share",
                                     color = Color.White,
                                     fontSize = if (isSmallWidth) 10.sp else 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    style = TextStyle(shadow = refTextShadow)
+                                )
+                                Text(
+                                    text = formatCompactCount(optimisticShareCount.toLong()),
+                                    color = Color.White,
+                                    fontSize = if (isSmallWidth) 9.sp else 10.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     softWrap = false,
@@ -2156,7 +2123,7 @@ fun LiveTvScreen(
                         }
                     }
 
-                    // 5. BOTTOM BAR: [Add comment...  ☺] + compact Gift + Recharge
+                    // 5. BOTTOM BAR: [Add comment...  ☺] + Top Up
                     val submitComment: () -> Unit = submit@{
                         val txt = commentDraft.trim()
                         if (txt.isEmpty()) return@submit
@@ -2166,9 +2133,22 @@ fun LiveTvScreen(
                         }
                         commentDraft = ""
                         showEmojiPicker = false
+                        focusManager.clearFocus(force = true)
+                        keyboardController?.hide()
+                        commentInputFocused = false
+                        val countsForAudience = currentUid.isNotBlank() && currentUid != room.artistId
+                        val pendingCommentAtMs = System.currentTimeMillis()
+                        if (countsForAudience) {
+                            pendingAudienceCommentEntries = pendingAudienceCommentEntries + (txt to pendingCommentAtMs)
+                        }
                         scope.launch {
                             val res = vm.repository.sendLiveComment(room, txt)
                             if (res.isFailure) {
+                                if (countsForAudience) {
+                                    pendingAudienceCommentEntries = pendingAudienceCommentEntries.filterNot {
+                                        it.first == txt && it.second == pendingCommentAtMs
+                                    }
+                                }
                                 if (commentDraft.isEmpty()) commentDraft = txt
                                 vm.pushToast(
                                     KamweflexFirebase.sanitizeErrorMessage(
@@ -2256,29 +2236,7 @@ fun LiveTvScreen(
                             }
                         }
 
-                        // Compact Bottom Gift shortcut
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .width(bottomActionColWidth)
-                                .clickable {
-                                    if (isHost) openGiftSheetFor("", "")
-                                    else openGiftSheetFor(room.artistId, room.artistName)
-                                }
-                        ) {
-                            RefGiftBoxIcon(modifier = Modifier.size(if (isSmallWidth) 22.dp else 25.dp))
-                            Spacer(Modifier.height(1.dp))
-                            Text(
-                                text = "Gift",
-                                color = Color.White,
-                                fontSize = if (isSmallWidth) 9.sp else 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                softWrap = false,
-                                style = TextStyle(shadow = refTextShadow)
-                            )
-                        }
-
+                        // Keep one Gift action on the right-side interaction rail.
                         // Bottom-Right Recharge Coin shortcut
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -2292,7 +2250,7 @@ fun LiveTvScreen(
                             RefRechargeCoinIcon(modifier = Modifier.size(if (isSmallWidth) 22.dp else 25.dp))
                             Spacer(Modifier.height(1.dp))
                             Text(
-                                text = "Recharge",
+                                text = "Top Up",
                                 color = Color.White,
                                 fontSize = if (isSmallWidth) 9.sp else 10.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -2778,12 +2736,16 @@ fun LiveTvScreen(
                     viewers.filter { it.uid != activeRoom.artistId }.forEach { v ->
                         if (none { it.first == v.uid }) add(v.uid to v.displayName)
                     }
-                    if (activeRoom.artistId.isNotBlank() && none { it.first == activeRoom.artistId }) {
-                        add(activeRoom.artistId to "${activeRoom.artistName} (Host)")
-                    }
                 }
             }
             val prizeGift = giftCatalog.firstOrNull { it.id == selectedPrizeGiftId } ?: giftCatalog.firstOrNull()
+            val enteredPrizeCoins = chalPrizeCoinsInput.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 && it <= 100_000_000.0 }
+            val invalidPrizeInput = chalPrizeCoinsInput.isNotBlank() && enteredPrizeCoins == null
+            val battlePrizeCoins = enteredPrizeCoins ?: prizeGift?.priceCoins ?: 0.0
+            val customBattleMinutes = chalCustomDurationMinutes.toIntOrNull()?.takeIf { it in 1..60 }
+            val invalidCustomDuration = chalCustomDurationMinutes.isNotBlank() && customBattleMinutes == null
+            val battleDurationSeconds = customBattleMinutes?.times(60) ?: chalDurationSeconds
+            val battlePrizeGift = prizeGift?.copy(priceCoins = battlePrizeCoins)
 
             Dialog(onDismissRequest = { if (!chalSubmitting) showChallengeModal = false }) {
                 Surface(
@@ -2812,6 +2774,8 @@ fun LiveTvScreen(
                         }
 
                         if (currentChallenge != null) {
+                            var raiseHandPending by remember(currentChallenge.id) { mutableStateOf(false) }
+                            var hasRaisedHand by remember(currentChallenge.id) { mutableStateOf(false) }
                             var modalNowMs by remember(currentChallenge.id) { mutableStateOf(System.currentTimeMillis()) }
                             LaunchedEffect(currentChallenge.id, currentChallenge.endsAtMs) {
                                 while (currentChallenge.endsAtMs > 0L && System.currentTimeMillis() < currentChallenge.endsAtMs) {
@@ -2868,30 +2832,27 @@ fun LiveTvScreen(
                                             onClick = { vm.likeLiveContestant(activeRoom.id, currentChallenge.id, cUid) },
                                             modifier = Modifier.size(30.dp)
                                         ) {
-                                            Icon(Icons.Default.Favorite, "Cheer", tint = Color(0xFFFE2C55), modifier = Modifier.size(16.dp))
+                                            Icon(Icons.Default.Favorite, "Cheer", tint = palette.primaryAccent, modifier = Modifier.size(16.dp))
                                         }
                                         OutlinedButton(
-                                            onClick = { vm.voteInLiveChallenge(activeRoom.id, currentChallenge.id, cUid) },
+                                            enabled = !raiseHandPending && !hasRaisedHand && !challengeTimerDone,
+                                            onClick = {
+                                                if (raiseHandPending || hasRaisedHand) return@OutlinedButton
+                                                raiseHandPending = true
+                                                vm.voteInLiveChallenge(activeRoom.id, currentChallenge.id, cUid) { ok ->
+                                                    raiseHandPending = false
+                                                    if (ok) hasRaisedHand = true
+                                                }
+                                            },
                                             contentPadding = PaddingValues(horizontal = 8.dp),
                                             modifier = Modifier.height(30.dp)
                                         ) {
-                                            Text("Raise Hand", color = palette.primaryAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                        }
-                                        if (isHostOrAdmin) {
-                                            Spacer(Modifier.width(4.dp))
-                                            Button(
-                                                enabled = challengeTimerDone,
-                                                onClick = {
-                                                    vm.awardChallengeWinner(activeRoom, currentChallenge, cUid, cName) { ok ->
-                                                        if (ok) showChallengeModal = false
-                                                    }
-                                                },
-                                                colors = ButtonDefaults.buttonColors(containerColor = palette.secondaryAccent, contentColor = Color.Black),
-                                                contentPadding = PaddingValues(horizontal = 8.dp),
-                                                modifier = Modifier.height(30.dp)
-                                            ) {
-                                                Text(if (challengeTimerDone) "🏆 Crown" else "Live", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
-                                            }
+                                            Text(
+                                                if (hasRaisedHand) "Hand Raised" else if (raiseHandPending) "Counting..." else "Raise Hand",
+                                                color = palette.primaryAccent,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
                                         }
                                     }
                                 }
@@ -2974,7 +2935,7 @@ fun LiveTvScreen(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(50))
                                             .background(if (selected) palette.secondaryAccent else palette.surfaceElevated)
-                                            .clickable { chalDurationSeconds = seconds }
+                                            .clickable { chalDurationSeconds = seconds; chalCustomDurationMinutes = "" }
                                             .padding(horizontal = 10.dp, vertical = 6.dp)
                                     ) {
                                         Text(
@@ -2986,7 +2947,23 @@ fun LiveTvScreen(
                                     }
                                 }
                             }
+                            OutlinedTextField(
+                                value = chalCustomDurationMinutes,
+                                onValueChange = { value -> chalCustomDurationMinutes = value.filter(Char::isDigit).take(2) },
+                                label = { Text("Or enter battle duration in minutes (1–60)") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.fillMaxWidth()
+                            )
                             Text("Winner Gift Prize (Balance ${(currentProfile?.kmCoins ?: 0.0).toInt()} KM)", color = palette.secondaryAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            OutlinedTextField(
+                                value = chalPrizeCoinsInput,
+                                onValueChange = { value -> chalPrizeCoinsInput = value.filter { it.isDigit() || it == '.' }.take(12) },
+                                label = { Text("Set battle prize in KM Coins") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier.fillMaxWidth()
+                            )
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 items(giftCatalog, key = { it.id }) { g ->
                                     val chosen = prizeGift?.id == g.id
@@ -2996,7 +2973,7 @@ fun LiveTvScreen(
                                             .width(82.dp)
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(if (chosen) palette.secondaryAccent else palette.surfaceElevated)
-                                            .clickable { selectedPrizeGiftId = g.id }
+                                            .clickable { selectedPrizeGiftId = g.id; chalPrizeCoinsInput = g.priceCoins.toInt().toString() }
                                             .padding(6.dp)
                                     ) {
                                         Text(g.iconEmoji, fontSize = 20.sp)
@@ -3006,20 +2983,26 @@ fun LiveTvScreen(
                                 }
                             }
 
-                            if (prizeGift != null && (currentProfile?.kmCoins ?: 0.0) < prizeGift.priceCoins) {
+                            if (prizeGift != null && battlePrizeCoins > (currentProfile?.kmCoins ?: 0.0)) {
                                 Text(
-                                    text = "Top up KM Coins to back ${prizeGift.name} (${prizeGift.priceCoins.toInt()} KM required).",
+                                    text = "Top up KM Coins to back this battle (${battlePrizeCoins.toInt()} KM required).",
                                     color = palette.danger,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
+                            if (invalidPrizeInput) {
+                                Text("Enter a valid prize amount up to 100,000,000 KM Coins.", color = palette.danger, fontSize = 11.sp)
+                            }
+                            if (invalidCustomDuration) {
+                                Text("Enter a battle duration between 1 and 60 minutes, or choose a preset.", color = palette.danger, fontSize = 11.sp)
+                            }
 
                             Button(
-                                enabled = !chalSubmitting && selectedContestantUids.size in 2..4 && prizeGift != null &&
-                                    (currentProfile?.kmCoins ?: 0.0) >= (prizeGift.priceCoins),
+                                enabled = !chalSubmitting && !invalidPrizeInput && !invalidCustomDuration && selectedContestantUids.size in 2..4 && battlePrizeGift != null && battlePrizeCoins > 0.0 &&
+                                    (currentProfile?.kmCoins ?: 0.0) >= battlePrizeCoins,
                                 onClick = {
-                                    val chosenGift = prizeGift ?: return@Button
+                                    val chosenGift = battlePrizeGift ?: return@Button
                                     val pairs = selectedContestantUids.mapNotNull { uid ->
                                         val cleanLabel = candidatePeople.firstOrNull { it.first == uid }?.second
                                             ?.replace(" (On Stage)", "")
@@ -3027,7 +3010,7 @@ fun LiveTvScreen(
                                         cleanLabel?.let { uid to it }
                                     }
                                     chalSubmitting = true
-                                    vm.createLiveMusicChallenge(activeRoom, chalTitle, chalCategory, pairs, chosenGift, chalDurationSeconds) { ok ->
+                                    vm.createLiveMusicChallenge(activeRoom, chalTitle, chalCategory, pairs, chosenGift, battleDurationSeconds) { ok ->
                                         chalSubmitting = false
                                         if (ok) {
                                             chalTitle = ""
@@ -3267,17 +3250,6 @@ fun LiveTvScreen(
                         OutlinedButton(
                             onClick = {
                                 showMoreActionsModal = false
-                                showCameraToolsModal = true
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Default.Tune, null, tint = palette.primaryAccent, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Camera Framing & Wide Lens", color = palette.textPrimary)
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                showMoreActionsModal = false
                                 if (vm.currentUser.value == null) vm.openAuthModal(true)
                                 else showReportModal = true
                             },
@@ -3286,122 +3258,6 @@ fun LiveTvScreen(
                             Icon(Icons.Default.Flag, null, tint = palette.danger, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(8.dp))
                             Text("Report Live Broadcast", color = palette.danger)
-                        }
-                    }
-                }
-            }
-        }
-
-        if (showCameraToolsModal) {
-            val activeIsHost = currentUid.isNotBlank() && currentUid == activeRoom.artistId
-            Dialog(onDismissRequest = { showCameraToolsModal = false }) {
-                Surface(
-                    color = palette.surface,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, palette.border, RoundedCornerShape(16.dp))
-                ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Wide Camera & Stage Look", color = palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
-                            IconButton(onClick = { showCameraToolsModal = false }, modifier = Modifier.size(28.dp)) {
-                                Icon(Icons.Default.Close, contentDescription = "Close", tint = palette.textMuted)
-                            }
-                        }
-
-                        Text("Portrait Sensor Framing (All Phones)", color = palette.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            listOf(false to "Auto Fill (Full Screen)", true to "Full 3:4 Sensor").forEach { (isWide, label) ->
-                                val active = wideFramingEnabled == isWide
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(50))
-                                        .background(if (active) palette.primaryAccent else palette.surfaceElevated)
-                                        .clickable { wideFramingEnabled = isWide }
-                                        .padding(vertical = 8.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(label, color = if (active) Color.Black else palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1)
-                                }
-                            }
-                        }
-
-                        if (guests.none { it.status == "on_stage" }) {
-                            Text("Stage Zoom (No Black Borders)", color = palette.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                                listOf(1.0f to "1.0x Auto", 1.1f to "1.1x", 1.25f to "1.25x", 1.4f to "1.4x").forEach { (scaleVal, lbl) ->
-                                    val selected = kotlin.math.abs(liveStageZoomScale - scaleVal) < 0.04f
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(RoundedCornerShape(50))
-                                            .background(if (selected) palette.secondaryAccent else palette.surfaceElevated)
-                                            .clickable { liveStageZoomScale = scaleVal }
-                                            .padding(vertical = 7.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(lbl, color = if (selected) Color.Black else palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 10.sp)
-                                    }
-                                }
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(palette.surfaceElevated)
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Flip, null, tint = palette.primaryAccent, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Mirror Front Selfie", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            }
-                            Switch(checked = selfieMirrorEnabled, onCheckedChange = { selfieMirrorEnabled = it })
-                        }
-
-                        if (activeIsHost || myGuestRecord?.status == "on_stage") {
-                            OutlinedButton(
-                                onClick = {
-                                    if (activeIsHost) vm.toggleHostCameraFacing(activeRoom)
-                                    else vm.toggleGuestCameraFacing()
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Icon(Icons.Default.Cameraswitch, null, tint = palette.primaryAccent, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Switch Front / Back Camera", color = palette.textPrimary, fontWeight = FontWeight.Bold)
-                            }
-                        }
-
-                        Text("Stage Color Look", color = palette.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            listOf("Natural", "Warm Stage", "Studio Crisp", "Golden Hour").forEach { look ->
-                                val active = liveStageFilter == look
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .background(if (active) palette.primaryAccent else palette.surfaceElevated)
-                                        .clickable { liveStageFilter = look }
-                                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                                ) {
-                                    Text(look, color = if (active) Color.Black else palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                                }
-                            }
                         }
                     }
                 }
@@ -3767,9 +3623,9 @@ fun LiveTvScreen(
                 }
             }
         }
-        return
-    }
 
+    }
+    } else {
     val filteredRooms = remember(visibleBroadcasts, recentBroadcasts, categoryTab, followedIds) {
         when (categoryTab) {
             "Recent Lives" -> recentBroadcasts
@@ -4236,106 +4092,6 @@ fun LiveTvScreen(
                         }
                     }
 
-                    if (goLiveMode == "video") {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(3f / 4f)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Color.Black)
-                                .border(1.5.dp, palette.primaryAccent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
-                        ) {
-                            KamweflexPortraitCameraPreview(
-                                useFrontCamera = goLiveFacing == "front",
-                                enabled = !goLiveSubmitting && goLiveMode == "video",
-                                hasCameraPermission = mediaPermissions.hasCamera,
-                                onRequestPermission = mediaPermissions.requestPermissions,
-                                wideFit = preLiveWideFit,
-                                zoomMultiplier = preLiveZoomMultiplier,
-                                mirrorPreview = false,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .background(if (!preLiveWideFit) palette.primaryAccent else Color(0xB8000000))
-                                        .clickable {
-                                            preLiveWideFit = !preLiveWideFit
-                                            wideFramingEnabled = preLiveWideFit
-                                        }
-                                        .padding(horizontal = 9.dp, vertical = 5.dp)
-                                ) {
-                                    Text(
-                                        text = if (preLiveWideFit) "Full 3:4" else "Auto Fill",
-                                        color = if (!preLiveWideFit) Color.Black else Color.White,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 10.sp
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .background(Color(0xB8000000))
-                                        .clickable {
-                                            goLiveFacing = if (goLiveFacing == "front") "back" else "front"
-                                        }
-                                        .padding(horizontal = 9.dp, vertical = 5.dp)
-                                ) {
-                                    Text(
-                                        text = if (goLiveFacing == "front") "Front" else "Back",
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 10.sp
-                                    )
-                                }
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .fillMaxWidth()
-                                    .background(Color(0x9E000000))
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Wide Selfie View · Head, shoulders & background",
-                                    color = Color.White,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(
-                                    text = when {
-                                        preLiveZoomMultiplier <= 1.0f -> "1.0x Auto"
-                                        preLiveZoomMultiplier <= 1.15f -> "1.15x"
-                                        else -> "1.3x"
-                                    },
-                                    color = palette.secondaryAccent,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    modifier = Modifier
-                                        .clickable {
-                                            preLiveZoomMultiplier = when {
-                                                preLiveZoomMultiplier <= 1.0f -> 1.15f
-                                                preLiveZoomMultiplier <= 1.15f -> 1.3f
-                                                else -> 1.0f
-                                            }
-                                        }
-                                        .padding(start = 8.dp)
-                                )
-                            }
-                        }
-                    }
-
                     Text("Or Start a New Live", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     OutlinedTextField(
                         value = goLiveTitle,
@@ -4457,24 +4213,6 @@ fun LiveTvScreen(
                             }
                         }
                     }
-                    if (goLiveMode == "video") {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("front" to "Front Camera", "back" to "Back Camera").forEach { (f, lbl) ->
-                                val active = goLiveFacing == f
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(50))
-                                        .background(if (active) palette.secondaryAccent else palette.surfaceElevated)
-                                        .clickable { goLiveFacing = f }
-                                        .padding(vertical = 7.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(lbl, color = if (active) Color.Black else palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                                }
-                            }
-                        }
-                    }
                     val myRecentShow = remember(recentBroadcasts, currentUid) {
                         recentBroadcasts
                             .filter { it.artistId == currentUid && it.artistId.isNotBlank() }
@@ -4494,13 +4232,12 @@ fun LiveTvScreen(
                                     mediaPermissions.requestPermissions()
                                     return@Button
                                 }
-                                wideFramingEnabled = preLiveWideFit
+                                wideFramingEnabled = true
                                 goLiveSubmitting = true
                                 userExitedStage = false
                                 scope.launch {
                                     // Give CameraX preview a brief window to unbind before LiveKit/WebRTC claims Camera2
-                                    delay(180L)
-                                    vm.startNativeLiveBroadcast(
+                                                                        vm.startNativeLiveBroadcast(
                                         goLiveTitle,
                                         goLiveCategory,
                                         goLiveDesc,
@@ -4565,11 +4302,10 @@ fun LiveTvScreen(
                                         mediaPermissions.requestPermissions()
                                         return@Button
                                     }
-                                    wideFramingEnabled = preLiveWideFit
+                                    wideFramingEnabled = true
                                     goLiveSubmitting = true
                                     userExitedStage = false
                                     scope.launch {
-                                        delay(180L)
                                         vm.resumeNativeLiveBroadcast(myRecentShow) { resumed ->
                                             goLiveSubmitting = false
                                             if (resumed) {
@@ -4591,6 +4327,7 @@ fun LiveTvScreen(
                 }
             }
         }
+    }
     }
 }
 

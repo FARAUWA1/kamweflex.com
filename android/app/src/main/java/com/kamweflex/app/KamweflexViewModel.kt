@@ -1106,17 +1106,25 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun voteInLiveChallenge(broadcastId: String, challengeId: String, contestantUid: String) {
+    fun voteInLiveChallenge(
+        broadcastId: String,
+        challengeId: String,
+        contestantUid: String,
+        onDone: (Boolean) -> Unit = {}
+    ) {
         if (currentUser.value == null) {
             openAuthModal(true)
+            onDone(false)
             return
         }
         viewModelScope.launch {
             val res = repository.voteInLiveChallenge(broadcastId, challengeId, contestantUid)
             if (res.isSuccess) {
                 pushToast("Vote counted!", ToastTone.SUCCESS)
+                onDone(true)
             } else {
                 pushToast(KamweflexFirebase.sanitizeErrorMessage(res.exceptionOrNull()?.message), ToastTone.WARNING)
+                onDone(false)
             }
         }
     }

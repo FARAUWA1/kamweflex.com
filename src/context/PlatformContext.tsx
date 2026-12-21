@@ -543,9 +543,10 @@ interface PlatformContextValue {
     gift: GiftCatalogItem;
     contestantUids: string[];
     contestantNames: string[];
+    durationSeconds?: number;
   }) => Promise<boolean>;
   voteInLiveMusicChallenge: (challengeId: string, contestantUid: string) => Promise<boolean>;
-  awardLiveMusicChallengeWinner: (challengeId: string, winnerUid: string) => Promise<boolean>;
+  awardLiveMusicChallengeWinner: (challengeId: string, winnerUid?: string) => Promise<boolean>;
   cancelLiveMusicChallenge: (challengeId: string) => Promise<boolean>;
   loadRecentLiveActivityRecap: (broadcast: LiveBroadcastSession) => Promise<LiveBroadcastActivityRecap>;
   reportLiveBroadcast: (input: {
@@ -7249,8 +7250,16 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                   raw.voterSelections && typeof raw.voterSelections === 'object'
                     ? (raw.voterSelections as Record<string, string>)
                     : {},
+                durationSeconds: typeof raw.durationSeconds === 'number' ? raw.durationSeconds : undefined,
+                endsAtMs: typeof raw.endsAtMs === 'number' ? raw.endsAtMs : undefined,
                 winnerUid: typeof raw.winnerUid === 'string' ? raw.winnerUid : undefined,
                 winnerName: typeof raw.winnerName === 'string' ? raw.winnerName : undefined,
+                winnerUids: Array.isArray(raw.winnerUids) ? raw.winnerUids.map(String) : undefined,
+                winnerShares:
+                  raw.winnerShares && typeof raw.winnerShares === 'object'
+                    ? (raw.winnerShares as Record<string, number>)
+                    : undefined,
+                payoutTotalCoins: typeof raw.payoutTotalCoins === 'number' ? raw.payoutTotalCoins : undefined,
                 createdAtMs: Number(raw.createdAtMs || 0),
                 completedAtMs: typeof raw.completedAtMs === 'number' ? raw.completedAtMs : undefined,
               });
@@ -14500,6 +14509,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       gift: GiftCatalogItem;
       contestantUids: string[];
       contestantNames: string[];
+      durationSeconds?: number;
     }): Promise<boolean> => {
       if (!firebaseUser || !currentProfile) return false;
       const bcast = activeLiveBroadcastRef.current;
@@ -14508,8 +14518,19 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         pushToast('Select 2 or 3 contestants for a Live Challenge.', 'warning');
         return false;
       }
+      const prizeCoins = Math.max(1, Math.round(Number(input.gift.priceCoins)));
+      if (!Number.isFinite(prizeCoins) || prizeCoins > 1_000_000) {
+        pushToast('Enter a battle prize between 1 and 1,000,000 KM Coins.', 'warning');
+        return false;
+      }
+      if (Number(currentProfile.kmCoins || 0) < prizeCoins) {
+        pushToast('Your KM Coin balance is too low to back this battle.', 'warning');
+        return false;
+      }
+      const durationSeconds = Math.min(3600, Math.max(30, Math.floor(input.durationSeconds || 180)));
       const chId = sanitizeId(`chl_${Date.now()}_${currentProfile.uid.slice(0, 6)}`);
       const nowMs = Date.now();
+      const endsAtMs = nowMs + durationSeconds * 1000;
       const initVotes: Record<string, number> = {};
       input.contestantUids.forEach((u) => {
         initVotes[u] = 0;
@@ -14526,11 +14547,13 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           giftId: sanitizeId(input.gift.id),
           giftName: input.gift.name.slice(0, 75),
           giftEmoji: input.gift.iconEmoji.slice(0, 20),
-          prizeCoins: Math.max(1, Math.round(input.gift.priceCoins)),
+          prizeCoins,
           contestantUids: input.contestantUids,
           contestantNames: input.contestantNames.map((n) => n.slice(0, 60)),
           contestantVotes: initVotes,
           voterSelections: {},
+          durationSeconds,
+          endsAtMs,
           createdAtMs: nowMs,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -14538,7 +14561,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         await updateDoc(doc(db, 'liveBroadcasts', bcast.id), {
           activeChallengeId: chId,
           updatedAt: serverTimestamp(),
-        }).catch(() => {});
+        });
         const challengeLiveSnapshot = { ...bcast, activeChallengeId: chId };
         activeLiveBroadcastRef.current = challengeLiveSnapshot;
         setActiveLiveBroadcast((prev) =>
@@ -14547,7 +14570,6 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setLiveBroadcasts((prev) =>
           prev.map((item) => item.id === bcast.id ? { ...item, activeChallengeId: chId } : item)
         );
-        // Ask the authenticated Worker to notify registered Android devices once.
         void (async () => {
           try {
             const authHeaders = await getFirebaseAuthHeaders();
@@ -14557,7 +14579,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               body: JSON.stringify({ broadcastId: bcast.id, challengeId: chId }),
             });
           } catch {
-            // Push delivery is best-effort; creating the live battle must still succeed.
+            // Push delivery is best-effort; challenge creation is already committed.
           }
         })();
         pushToast(`🔥 Challenge started: "${input.title}"!`, 'success');
@@ -14570,42 +14592,46 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [firebaseUser, currentProfile, isAdmin, pushToast]
   );
 
-  const voteInLiveMusicChallenge = useCallback(
+    const voteInLiveMusicChallenge = useCallback(
     async (challengeId: string, contestantUid: string): Promise<boolean> => {
       if (!firebaseUser || !currentProfile) {
         setShowAuthModal(true);
         return false;
       }
       const bcast = activeLiveBroadcastRef.current;
-      if (!bcast) return false;
+      if (!bcast || !contestantUid) return false;
       try {
-        await runTransaction(db, async (tx) => {
-          const chRef = doc(db, 'liveBroadcasts', bcast.id, 'challenges', sanitizeId(challengeId));
-          const chSnap = await tx.get(chRef);
-          if (!chSnap.exists()) throw new Error('Challenge not found');
-          const d = chSnap.data() || {};
-          if (d.status !== 'active') throw new Error('Challenge is no longer active');
-          const voterSelections = { ...((d.voterSelections as Record<string, string>) || {}) };
-          if (voterSelections[currentProfile.uid]) {
-            throw new Error('ALREADY_VOTED');
-          }
-          const contestantVotes = { ...((d.contestantVotes as Record<string, number>) || {}) };
-          voterSelections[currentProfile.uid] = contestantUid;
-          contestantVotes[contestantUid] = Number(contestantVotes[contestantUid] || 0) + 1;
-          tx.update(chRef, {
-            voterSelections,
-            contestantVotes,
-            updatedAt: serverTimestamp(),
-          });
+        const cleanChallengeId = sanitizeId(challengeId);
+        const challengeRef = doc(db, 'liveBroadcasts', bcast.id, 'challenges', cleanChallengeId);
+        const voteRef = doc(challengeRef, 'votes', currentProfile.uid);
+        const nowMs = Date.now();
+        // A single atomic batch writes the viewer's immutable vote record and
+        // increments only the selected contestant's counter. This avoids a
+        // serialized transaction that rewrites the entire vote map for every hand.
+        const batch = writeBatch(db);
+        batch.update(challengeRef, {
+          [`contestantVotes.${contestantUid}`]: increment(1),
+          updatedAt: serverTimestamp(),
         });
-        pushToast('Your vote has been counted!', 'success');
+        batch.set(voteRef, {
+          id: currentProfile.uid,
+          broadcastId: bcast.id,
+          challengeId: cleanChallengeId,
+          voterUid: currentProfile.uid,
+          contestantUid,
+          createdAtMs: nowMs,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        await batch.commit();
+        pushToast('Your raised hand has been counted!', 'success');
         return true;
       } catch (err) {
         const msg = err instanceof Error ? err.message : '';
         pushToast(
-          msg === 'ALREADY_VOTED'
-            ? 'You already voted in this round!'
-            : 'Unable to record challenge vote.',
+          msg.toLowerCase().includes('permission') || msg.toLowerCase().includes('already')
+            ? 'Your hand may already be counted, or this battle is no longer accepting votes.'
+            : 'Unable to record raised hand. Please try again.',
           'warning'
         );
         return false;
@@ -14614,39 +14640,179 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [firebaseUser, currentProfile, pushToast]
   );
 
-  const awardLiveMusicChallengeWinner = useCallback(
-    async (challengeId: string, winnerUid: string): Promise<boolean> => {
+    const awardLiveMusicChallengeWinner = useCallback(
+    async (challengeId: string, _requestedWinnerUid?: string): Promise<boolean> => {
+      void _requestedWinnerUid;
       if (!firebaseUser || !currentProfile) return false;
       const bcast = activeLiveBroadcastRef.current;
       if (!bcast || (!isAdmin && bcast.artistId !== currentProfile.uid)) return false;
-      const ch = liveChallenges.find((c) => c.id === challengeId);
-      if (!ch) return false;
-      const idx = ch.contestantUids.indexOf(winnerUid);
-      const winnerName = idx >= 0 ? ch.contestantNames[idx] || 'Contestant' : 'Winner';
-      if (winnerUid !== currentProfile.uid && ch.prizeCoins > 0) {
-        const giftMatch = giftCatalog.find((g) => g.id === ch.giftId) || {
-          id: ch.giftId || 'prize_gift',
-          name: ch.giftName,
-          iconEmoji: ch.giftEmoji,
-          priceCoins: ch.prizeCoins,
-          animationStyle: 'fireworks' as GiftAnimationStyle,
-          enabled: true,
-        };
-        const sent = await giftSyncRoomCoins(winnerUid, winnerName, ch.prizeCoins, giftMatch, bcast.id);
-        if (!sent) return false;
-      }
+      const challengeRef = doc(db, 'liveBroadcasts', bcast.id, 'challenges', sanitizeId(challengeId));
+      const broadcastRef = doc(db, 'liveBroadcasts', bcast.id);
+      const nowMs = Date.now();
+
       try {
-        await updateDoc(doc(db, 'liveBroadcasts', bcast.id, 'challenges', sanitizeId(challengeId)), {
-          status: 'completed',
-          winnerUid,
-          winnerName,
-          completedAtMs: Date.now(),
-          updatedAt: serverTimestamp(),
+        const settlement = await runTransaction(db, async (tx) => {
+          const challengeSnap = await tx.get(challengeRef);
+          if (!challengeSnap.exists()) throw new Error('Battle not found.');
+          const data = challengeSnap.data() || {};
+          if (data.status !== 'active') throw new Error('This battle has already been settled.');
+          const endsAtMs = Number(data.endsAtMs || 0);
+          if (endsAtMs > 0 && nowMs < endsAtMs) {
+            throw new Error('The battle timer has not finished.');
+          }
+
+          const contestantUids = Array.isArray(data.contestantUids)
+            ? Array.from(new Set(data.contestantUids.map((uid: unknown) => String(uid || '')).filter(Boolean)))
+            : [];
+          const contestantNames = Array.isArray(data.contestantNames) ? data.contestantNames : [];
+          const voteMap = (data.contestantVotes || {}) as Record<string, number>;
+          const highestHands = contestantUids.reduce(
+            (highest, uid) => Math.max(highest, Math.max(0, Number(voteMap[uid] || 0))),
+            0
+          );
+          const leaders = highestHands > 0
+            ? contestantUids.map((uid, index) => ({
+                uid,
+                name: String(contestantNames[index] || 'Contestant'),
+                hands: Math.max(0, Number(voteMap[uid] || 0)),
+              })).filter((contestant) => contestant.hands === highestHands)
+            : [];
+
+          const prizeCoins = Math.max(0, Number(data.prizeCoins || 0));
+          const sponsorUid = String(data.creatorId || currentProfile.uid);
+          const sponsorName = String(data.creatorName || currentProfile.stageName || currentProfile.displayName || 'Host');
+          const sponsorRef = doc(db, 'users', sponsorUid);
+          const sponsorSnap = await tx.get(sponsorRef);
+          const broadcastSnap = await tx.get(broadcastRef);
+          if (!broadcastSnap.exists()) throw new Error('Live room could not be found.');
+
+          const prizeCents = Math.max(0, Math.round(prizeCoins * 100));
+          const baseCents = leaders.length > 0 ? Math.floor(prizeCents / leaders.length) : 0;
+          let extraCents = leaders.length > 0 ? prizeCents - baseCents * leaders.length : 0;
+          const payoutShares = new Map<string, { name: string; amount: number }>();
+          leaders.forEach((leader) => {
+            const cents = baseCents + (extraCents > 0 ? 1 : 0);
+            if (extraCents > 0) extraCents -= 1;
+            payoutShares.set(leader.uid, {
+              name: leader.name,
+              amount: cents / 100,
+            });
+          });
+          const totalPayout = Array.from(payoutShares.values()).reduce((sum, share) => sum + share.amount, 0);
+          if (totalPayout > 0 && !sponsorSnap.exists()) {
+            throw new Error('Battle sponsor account could not be found. No prize was paid.');
+          }
+          const sponsorBalance = Number(sponsorSnap.data()?.kmCoins || 0);
+          if (totalPayout > sponsorBalance) {
+            throw new Error('The battle sponsor no longer has enough KM Coins to pay this prize.');
+          }
+
+          const recipientRefs = Array.from(payoutShares.keys()).map((uid) => doc(db, 'users', uid));
+          const recipientSnaps = await Promise.all(recipientRefs.map((ref) => tx.get(ref)));
+          if (recipientSnaps.some((snap) => !snap.exists())) {
+            throw new Error('A winning contestant account could not be found. No prize was paid.');
+          }
+
+          const walletDeltas = new Map<string, number>();
+          if (totalPayout > 0) walletDeltas.set(sponsorUid, -totalPayout);
+          payoutShares.forEach((share, uid) => {
+            walletDeltas.set(uid, (walletDeltas.get(uid) || 0) + share.amount);
+          });
+
+          walletDeltas.forEach((delta, uid) => {
+            const share = payoutShares.get(uid);
+            const updates: Record<string, any> = {
+              kmCoins: increment(delta),
+              updatedAt: serverTimestamp(),
+            };
+            if (share && share.amount > 0) {
+              updates.totalGiftCoinsReceived = increment(share.amount);
+              updates.totalGiftsReceivedCount = increment(1);
+            }
+            if (uid === sponsorUid) updates.lastWalletTxId = `battle_${challengeId}`;
+            tx.update(doc(db, 'users', uid), updates);
+          });
+
+          payoutShares.forEach((share, recipientUid) => {
+            if (share.amount <= 0) return;
+            const transactionId = sanitizeId(`battle_${challengeId}_${recipientUid}`);
+            tx.set(doc(db, 'transactions', transactionId), {
+              id: transactionId,
+              userId: sponsorUid,
+              userName: sponsorName.slice(0, 120),
+              type: 'tip',
+              amountCoins: share.amount,
+              amountNaira: share.amount * Number(coinEconomy.nairaPerCoin || 0),
+              status: 'completed',
+              reference: `BATTLE-${challengeId}-${recipientUid}`,
+              recipientId: recipientUid,
+              recipientName: share.name.slice(0, 120),
+              giftId: String(data.giftId || ''),
+              giftName: String(data.giftName || ''),
+              broadcastId: bcast.id,
+              commissionCoins: 0,
+              netRecipientCoins: share.amount,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          });
+
+          const winnerEntries = Array.from(payoutShares.entries());
+          const winnerUids = winnerEntries.map(([uid]) => uid);
+          const winnerShares = Object.fromEntries(winnerEntries.map(([uid, share]) => [uid, share.amount]));
+          const primaryWinner = winnerEntries[0];
+          tx.update(challengeRef, {
+            status: 'completed',
+            winnerUid: primaryWinner?.[0] || '',
+            winnerName: primaryWinner?.[1].name || '',
+            winnerUids,
+            winnerShares,
+            payoutTotalCoins: totalPayout,
+            completedAtMs: Math.max(nowMs, Number(data.createdAtMs || 0) + 1),
+            updatedAt: serverTimestamp(),
+          });
+
+          const broadcastUpdates: Record<string, any> = {
+            activeChallengeId: '',
+            updatedAt: serverTimestamp(),
+          };
+          if (totalPayout > 0) {
+            broadcastUpdates.totalGiftsCoins = increment(totalPayout);
+            broadcastUpdates.giftsCount = increment(1);
+            broadcastUpdates.lastGiftAtMs = nowMs;
+          }
+          tx.update(broadcastRef, broadcastUpdates);
+
+          if (totalPayout > 0 && primaryWinner) {
+            const summary = winnerEntries.map(([uid, share]) =>
+              `${share.name}: ${share.amount.toFixed(2)} KM`
+            ).join(', ');
+            const commentId = sanitizeId(`battle_result_${challengeId}`);
+            tx.set(doc(db, 'liveBroadcasts', bcast.id, 'comments', commentId), {
+              id: commentId,
+              broadcastId: bcast.id,
+              senderId: sponsorUid,
+              senderName: sponsorName.slice(0, 120),
+              senderRole: isAdmin ? 'admin' : 'artist',
+              kind: 'gift',
+              body: `🏆 Battle finished! Highest raised hands: ${summary}`,
+              giftId: String(data.giftId || ''),
+              giftName: String(data.giftName || ''),
+              giftEmoji: String(data.giftEmoji || ''),
+              giftCoins: totalPayout,
+              recipientUid: primaryWinner[0],
+              recipientName: primaryWinner[1].name,
+              createdAtMs: nowMs,
+              createdAt: serverTimestamp(),
+            });
+          }
+          return {
+            winnerName: primaryWinner?.[1].name || '',
+            winnerCount: winnerEntries.length,
+            totalPayout,
+          };
         });
-        await updateDoc(doc(db, 'liveBroadcasts', bcast.id), {
-          activeChallengeId: '',
-          updatedAt: serverTimestamp(),
-        }).catch(() => {});
+
         if (activeLiveBroadcastRef.current?.id === bcast.id) {
           activeLiveBroadcastRef.current = { ...activeLiveBroadcastRef.current, activeChallengeId: '' };
         }
@@ -14656,16 +14822,26 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setLiveBroadcasts((prev) =>
           prev.map((item) => item.id === bcast.id ? { ...item, activeChallengeId: '' } : item)
         );
-        pushToast(`🏆 ${winnerName} crowned Challenge Winner!`, 'success');
+        if (settlement.totalPayout > 0) {
+          pushToast(
+            settlement.winnerCount > 1
+              ? `Battle settled. ${settlement.winnerCount} tied leaders shared ${settlement.totalPayout.toLocaleString()} KM Coins.`
+              : `🏆 ${settlement.winnerName} won ${settlement.totalPayout.toLocaleString()} KM Coins!`,
+            'success'
+          );
+        } else {
+          pushToast('Battle ended with no raised hands. No prize was paid.', 'info');
+        }
         return true;
-      } catch {
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : 'Unable to settle battle and pay the winner.', 'error');
         return false;
       }
     },
-    [firebaseUser, currentProfile, isAdmin, liveChallenges, giftCatalog, giftSyncRoomCoins, pushToast]
+    [firebaseUser, currentProfile, isAdmin, coinEconomy.nairaPerCoin, pushToast]
   );
 
-  const cancelLiveMusicChallenge = useCallback(
+    const cancelLiveMusicChallenge = useCallback(
     async (challengeId: string): Promise<boolean> => {
       if (!firebaseUser || !currentProfile) return false;
       const bcast = activeLiveBroadcastRef.current;

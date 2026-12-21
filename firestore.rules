@@ -513,12 +513,14 @@ service cloud.firestore {
         d.createdAt is timestamp;
     }
 
-    function isValidChallengeVote(inc, ex) {
+    function isValidLegacyChallengeVote(broadcastId, challengeId, inc, ex) {
+      let votePath = /databases/$(database)/documents/liveBroadcasts/$(broadcastId)/challenges/$(challengeId)/votes/$(request.auth.uid);
       let exVoters = ex.get('voterSelections', {});
       let exVotes = ex.get('contestantVotes', {});
       let voterDiff = inc.voterSelections.diff(exVoters);
       let pick = inc.voterSelections[request.auth.uid];
-      return inc.voterSelections is map &&
+      return !exists(votePath) &&
+        inc.voterSelections is map &&
         voterDiff.addedKeys().hasOnly([request.auth.uid]) &&
         voterDiff.addedKeys().hasAll([request.auth.uid]) &&
         voterDiff.removedKeys().size() == 0 &&
@@ -526,6 +528,27 @@ service cloud.firestore {
         inc.contestantVotes is map &&
         inc.contestantVotes.diff(exVotes).affectedKeys().hasOnly([pick]) &&
         inc.contestantVotes[pick] == exVotes.get(pick, 0) + 1;
+    }
+
+    // New votes use one immutable viewer document plus a server-side atomic
+    // increment in the same batch. This avoids a transaction that rewrites the
+    // entire voter map and serializes every raised hand behind one read.
+    function isValidChallengeVote(broadcastId, challengeId, inc, ex) {
+      let oldVotes = ex.get('contestantVotes', {});
+      let oldSelections = ex.get('voterSelections', {});
+      let newVotes = inc.get('contestantVotes', {});
+      let votePath = /databases/$(database)/documents/liveBroadcasts/$(broadcastId)/challenges/$(challengeId)/votes/$(request.auth.uid);
+      return !oldSelections.keys().hasAny([request.auth.uid]) &&
+        !exists(votePath) && existsAfter(votePath) &&
+        getAfter(votePath).data.voterUid == request.auth.uid &&
+        getAfter(votePath).data.broadcastId == broadcastId &&
+        getAfter(votePath).data.challengeId == challengeId &&
+        getAfter(votePath).data.contestantUid in ex.contestantUids &&
+        newVotes is map &&
+        newVotes.diff(oldVotes).affectedKeys().hasOnly([getAfter(votePath).data.contestantUid]) &&
+        newVotes.diff(oldVotes).affectedKeys().hasAll([getAfter(votePath).data.contestantUid]) &&
+        newVotes[getAfter(votePath).data.contestantUid] ==
+          oldVotes.get(getAfter(votePath).data.contestantUid, 0) + 1;
     }
 
     function isValidLiveMusicChallenge(d) {
@@ -547,6 +570,14 @@ service cloud.firestore {
         (!('contestantVotes' in d) || (d.contestantVotes is map && d.contestantVotes.size() <= 4)) &&
         (!('contestantLikes' in d) || (d.contestantLikes is map && d.contestantLikes.size() <= 4)) &&
         (!('voterSelections' in d) || (d.voterSelections is map && d.voterSelections.size() <= 10000)) &&
+        (
+          (!('durationSeconds' in d) && !('endsAtMs' in d)) ||
+          (
+            'durationSeconds' in d && 'endsAtMs' in d &&
+            d.durationSeconds is number && d.durationSeconds >= 30 && d.durationSeconds <= 3600 &&
+            d.endsAtMs is number && d.endsAtMs >= d.createdAtMs
+          )
+        ) &&
         d.createdAtMs is number && d.createdAtMs > 0 && d.createdAt is timestamp && d.updatedAt is timestamp;
     }
 
@@ -2951,8 +2982,11 @@ service cloud.firestore {
                   canTapLiveBroadcast(broadcastId) &&
                   (
                     (
+                      incoming().diff(existing()).affectedKeys().hasOnly(['contestantVotes', 'updatedAt']) &&
+                      isValidChallengeVote(broadcastId, challengeId, incoming(), existing())
+                    ) || (
                       incoming().diff(existing()).affectedKeys().hasOnly(['contestantVotes', 'voterSelections', 'updatedAt']) &&
-                      isValidChallengeVote(incoming(), existing())
+                      isValidLegacyChallengeVote(broadcastId, challengeId, incoming(), existing())
                     ) || (
                       incoming().diff(existing()).affectedKeys().hasOnly(['contestantLikes', 'updatedAt']) &&
                       incoming().contestantLikes.diff(existing().get('contestantLikes', {})).affectedKeys().hasOnly(existing().contestantUids)
@@ -2967,6 +3001,45 @@ service cloud.firestore {
           isBroadcastArtist(broadcastId) ||
           isSuperAdminEmail()
         );
+
+        // Each viewer can create one immutable vote record. The paired challenge
+        // increment is checked with getAfter so both writes succeed or fail together.
+        match /votes/{voterUid} {
+          allow get, list: if canReadBroadcastParent(broadcastId);
+
+          allow create: if isActiveLiveAccount() &&
+            isOwner(voterUid) &&
+            canTapLiveBroadcast(broadcastId) &&
+            incoming().keys().hasAll([
+              'id', 'broadcastId', 'challengeId', 'voterUid', 'contestantUid',
+              'createdAtMs', 'createdAt', 'updatedAt'
+            ]) &&
+            incoming().keys().hasOnly([
+              'id', 'broadcastId', 'challengeId', 'voterUid', 'contestantUid',
+              'createdAtMs', 'createdAt', 'updatedAt'
+            ]) &&
+            incoming().id == voterUid &&
+            incoming().broadcastId == broadcastId &&
+            incoming().challengeId == challengeId &&
+            incoming().voterUid == request.auth.uid &&
+            incoming().contestantUid in get(
+              /databases/$(database)/documents/liveBroadcasts/$(broadcastId)/challenges/$(challengeId)
+            ).data.contestantUids &&
+            incoming().createdAtMs is number &&
+            incoming().createdAt == request.time &&
+            hasServerUpdatedAt() &&
+            get(
+              /databases/$(database)/documents/liveBroadcasts/$(broadcastId)/challenges/$(challengeId)
+            ).data.status == 'active' &&
+            getAfter(
+              /databases/$(database)/documents/liveBroadcasts/$(broadcastId)/challenges/$(challengeId)
+            ).data.contestantVotes[incoming().contestantUid] ==
+              get(
+                /databases/$(database)/documents/liveBroadcasts/$(broadcastId)/challenges/$(challengeId)
+              ).data.contestantVotes.get(incoming().contestantUid, 0) + 1;
+
+          allow update, delete: if false;
+        }
       }
 
       // Subcollection: Fan Song Requests for Live Music Stage

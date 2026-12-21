@@ -472,6 +472,7 @@ export const LiveBroadcastView: React.FC = () => {
   const [commentInput, setCommentInput] = useState('');
   const [commentComposerFocused, setCommentComposerFocused] = useState(false);
   const [sendingComment, setSendingComment] = useState(false);
+  const [optimisticShareCount, setOptimisticShareCount] = useState(0);
   const [showViewersSheet, setShowViewersSheet] = useState(false);
   const [showStageBoardSheet, setShowStageBoardSheet] = useState(false);
   const [showMusicDeckSheet, setShowMusicDeckSheet] = useState(false);
@@ -507,8 +508,15 @@ export const LiveBroadcastView: React.FC = () => {
     'Freestyle' | 'Vocal Duel' | 'Beat Battle' | 'Acoustic Cover' | 'Lyric Clash'
   >('Freestyle');
   const [challengePrizeGiftId, setChallengePrizeGiftId] = useState('');
+  const [challengePrizeAmountInput, setChallengePrizeAmountInput] = useState('');
+  const [challengeDurationPreset, setChallengeDurationPreset] = useState(180);
+  const [challengeCustomDurationMinutes, setChallengeCustomDurationMinutes] = useState('');
   const [challengeSelectedUids, setChallengeSelectedUids] = useState<string[]>([]);
   const [creatingChallenge, setCreatingChallenge] = useState(false);
+  const [votedChallengeSelections, setVotedChallengeSelections] = useState<Record<string, string>>({});
+  const [challengeClockNowMs, setChallengeClockNowMs] = useState(Date.now());
+  const [settlingChallengeIds, setSettlingChallengeIds] = useState<string[]>([]);
+  const attemptedChallengeSettlementsRef = useRef(new Set<string>());
   const [musicDeckSearch, setMusicDeckSearch] = useState('');
   const [songRequestTitleInput, setSongRequestTitleInput] = useState('');
   const [songRequestArtistInput, setSongRequestArtistInput] = useState('');
@@ -725,6 +733,12 @@ export const LiveBroadcastView: React.FC = () => {
     [liveChallenges]
   );
 
+  useEffect(() => {
+    if (activeChallenges.length === 0) return;
+    const timer = window.setInterval(() => setChallengeClockNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [activeChallenges.length]);
+
   const stageChallengeCandidates = useMemo(() => {
     const map = new Map<string, string>();
     if (stageStream?.artistId) {
@@ -745,15 +759,23 @@ export const LiveBroadcastView: React.FC = () => {
         setShowAuthModal(true);
         return;
       }
-      if (challenge.status !== 'active' || challenge.voterSelections?.[firebaseUser.uid]) return;
+      if (
+        challenge.status !== 'active' ||
+        challenge.voterSelections?.[firebaseUser.uid] ||
+        votedChallengeSelections[challenge.id] ||
+        (challenge.endsAtMs && challengeClockNowMs >= challenge.endsAtMs)
+      ) return;
       setVotingChallengeId(challenge.id);
       try {
-        await voteInLiveMusicChallenge(challenge.id, contestantUid);
+        const counted = await voteInLiveMusicChallenge(challenge.id, contestantUid);
+        if (counted) {
+          setVotedChallengeSelections((prev) => ({ ...prev, [challenge.id]: contestantUid }));
+        }
       } finally {
         setVotingChallengeId(null);
       }
     },
-    [firebaseUser, setShowAuthModal, voteInLiveMusicChallenge]
+    [firebaseUser, setShowAuthModal, voteInLiveMusicChallenge, votedChallengeSelections, challengeClockNowMs]
   );
 
   // Sync stage backing audio track for active listeners/host
@@ -786,6 +808,34 @@ export const LiveBroadcastView: React.FC = () => {
       currentProfile &&
       (stageStream.artistId === currentProfile.uid || isAdmin)
   );
+  const settleLiveChallenge = useCallback(
+    async (challengeId: string, retry = false) => {
+      if (settlingChallengeIds.includes(challengeId)) return;
+      if (!retry && attemptedChallengeSettlementsRef.current.has(challengeId)) return;
+      attemptedChallengeSettlementsRef.current.add(challengeId);
+      setSettlingChallengeIds((prev) => [...prev, challengeId]);
+      try {
+        await awardLiveMusicChallengeWinner(challengeId);
+      } finally {
+        setSettlingChallengeIds((prev) => prev.filter((id) => id !== challengeId));
+      }
+    },
+    [settlingChallengeIds, awardLiveMusicChallengeWinner]
+  );
+
+  useEffect(() => {
+    if (!isHostOrAdminOnStage) return;
+    activeChallenges.forEach((challenge) => {
+      if (
+        challenge.endsAtMs &&
+        challengeClockNowMs >= challenge.endsAtMs &&
+        !attemptedChallengeSettlementsRef.current.has(challenge.id)
+      ) {
+        void settleLiveChallenge(challenge.id);
+      }
+    });
+  }, [activeChallenges, challengeClockNowMs, isHostOrAdminOnStage, settleLiveChallenge]);
+
   const amIMutedInBroadcast = Boolean(
     stageStream &&
       currentProfile &&
@@ -824,6 +874,38 @@ export const LiveBroadcastView: React.FC = () => {
       stopPreviewStream();
     };
   }, [stopPreviewStream]);
+
+  useEffect(() => {
+    if (!isBroadcastingLive || !localBroadcastStream) return;
+
+    const syncPublisherMediaToVisibility = (isVisible: boolean) => {
+      localBroadcastStream.getVideoTracks().forEach((track) => {
+        track.enabled = isVisible && !broadcastCameraOff;
+      });
+      localBroadcastStream.getAudioTracks().forEach((track) => {
+        track.enabled = isVisible && !broadcastMicMuted;
+      });
+    };
+
+    const handleVisibilityChange = () => {
+      syncPublisherMediaToVisibility(document.visibilityState === 'visible');
+    };
+    const handlePageHide = () => syncPublisherMediaToVisibility(false);
+    const handlePageShow = () => {
+      syncPublisherMediaToVisibility(document.visibilityState === 'visible');
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('pageshow', handlePageShow);
+    syncPublisherMediaToVisibility(document.visibilityState === 'visible');
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('pageshow', handlePageShow);
+    };
+  }, [isBroadcastingLive, localBroadcastStream, broadcastCameraOff, broadcastMicMuted]);
 
   // Single-active-WebRTC discipline: connect ONLY to the active settled stream for signed-in viewers
   const joinedStreamIdRef = useRef<string | null>(null);
@@ -1247,17 +1329,40 @@ export const LiveBroadcastView: React.FC = () => {
       pushToast('Pick 2 or 3 contestants to launch a Live Music Challenge.', 'warning');
       return;
     }
+    const enteredPrize = challengePrizeAmountInput.trim()
+      ? Number(challengePrizeAmountInput)
+      : Number(chosenGift.priceCoins);
+    if (!Number.isFinite(enteredPrize) || enteredPrize < 1 || enteredPrize > 1_000_000) {
+      pushToast('Set a battle prize between 1 and 1,000,000 KM Coins.', 'warning');
+      return;
+    }
+    if (enteredPrize > Number(currentProfile?.kmCoins || 0)) {
+      pushToast('Your KM Coin balance is too low to back this battle.', 'warning');
+      return;
+    }
+    const customMinutes = challengeCustomDurationMinutes.trim()
+      ? Number(challengeCustomDurationMinutes)
+      : null;
+    if (customMinutes !== null && (!Number.isInteger(customMinutes) || customMinutes < 1 || customMinutes > 60)) {
+      pushToast('Enter a manual battle time between 1 and 60 minutes.', 'warning');
+      return;
+    }
+    const durationSeconds = customMinutes !== null ? customMinutes * 60 : challengeDurationPreset;
     setCreatingChallenge(true);
     try {
       const ok = await createLiveMusicChallenge({
         title: cleanTitle,
         category: challengeCategoryInput,
-        gift: chosenGift,
+        gift: { ...chosenGift, priceCoins: enteredPrize },
         contestantUids: candidates.map((c) => c.uid),
         contestantNames: candidates.map((c) => c.displayName),
+        durationSeconds,
       });
       if (ok) {
         setChallengeTitleInput('');
+        setChallengePrizeAmountInput('');
+        setChallengeCustomDurationMinutes('');
+        setChallengeDurationPreset(180);
         setChallengeSelectedUids([]);
       }
     } finally {
@@ -1266,6 +1371,7 @@ export const LiveBroadcastView: React.FC = () => {
   };
 
   const handleShareBroadcast = async (b: LiveBroadcastSession) => {
+    setOptimisticShareCount((count) => count + 1);
     const shareUrl = `${window.location.origin}/?page=live_broadcast&broadcast=${encodeURIComponent(b.id)}`;
     if (navigator.share) {
       try {
@@ -1325,7 +1431,12 @@ export const LiveBroadcastView: React.FC = () => {
     setSendingComment(true);
     try {
       const ok = await sendBroadcastComment(commentInput);
-      if (ok) setCommentInput('');
+      if (ok) {
+        setCommentInput('');
+        hostCommentInputRef.current?.blur();
+        viewerCommentInputRef.current?.blur();
+        setCommentComposerFocused(false);
+      }
     } finally {
       setSendingComment(false);
     }
@@ -2427,26 +2538,41 @@ export const LiveBroadcastView: React.FC = () => {
               <div className="flex-1 overflow-y-auto space-y-3 pr-1">
                 {activeChallenges.map((challenge) => {
                   const mySelection = firebaseUser
-                    ? challenge.voterSelections?.[firebaseUser.uid]
+                    ? challenge.voterSelections?.[firebaseUser.uid] || votedChallengeSelections[challenge.id] || ''
                     : '';
+                  const secondsLeft = challenge.endsAtMs
+                    ? Math.max(0, Math.ceil((challenge.endsAtMs - challengeClockNowMs) / 1000))
+                    : 0;
+                  const timerFinished = Boolean(challenge.endsAtMs && challengeClockNowMs >= challenge.endsAtMs);
+                  const leadingUid = challenge.contestantUids.reduce((leader, uid) =>
+                    (challenge.contestantVotes[uid] || 0) > (challenge.contestantVotes[leader] || 0) ? uid : leader,
+                    challenge.contestantUids[0] || ''
+                  );
+                  const leadingName = challenge.contestantNames[challenge.contestantUids.indexOf(leadingUid)] || 'Winner';
                   return (
                     <div
                       key={challenge.id}
-                      className="rounded-2xl bg-[#242424] border border-[#FFD000]/45 p-3 space-y-2.5"
+                      className="rounded-none bg-[#101810] border border-[#39FF14]/45 p-3 space-y-2.5"
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <div>
+                        <div className="min-w-0">
                           <div className="text-xs font-extrabold text-white">{challenge.title}</div>
-                          <div className="text-[10px] text-zinc-400">
-                            {challenge.category} · Prize: {challenge.giftEmoji} {challenge.giftName} (
-                            {challenge.prizeCoins.toLocaleString()} KM Coins)
+                          <div className="text-[10px] text-zinc-300">
+                            {challenge.category} · Prize: {challenge.giftEmoji} {challenge.prizeCoins.toLocaleString()} KM Coins
+                          </div>
+                          <div className="text-[10px] font-bold text-[#39FF14]">
+                            {challenge.endsAtMs
+                              ? timerFinished
+                                ? 'Time ended · settling highest raised hands'
+                                : <>Time left {Math.floor(secondsLeft / 60)}:{String(secondsLeft % 60).padStart(2, '0')}</>
+                              : 'No timer set for this older battle'}
                           </div>
                         </div>
                         {isHostOrAdminOnStage && (
                           <button
                             type="button"
                             onClick={() => void cancelLiveMusicChallenge(challenge.id)}
-                            className="min-h-[28px] px-2 py-0.5 rounded-lg bg-zinc-800 text-rose-300 text-[10px] font-bold cursor-pointer"
+                            className="min-h-[28px] px-2 py-0.5 rounded-none bg-zinc-800 text-rose-300 text-[10px] font-bold cursor-pointer"
                           >
                             Cancel
                           </button>
@@ -2461,49 +2587,41 @@ export const LiveBroadcastView: React.FC = () => {
                           return (
                             <div
                               key={uid}
-                              className="p-2 rounded-xl bg-black/40 border border-white/10 flex items-center justify-between gap-2"
+                              className="p-2 rounded-none bg-black/40 border border-white/10 flex items-center justify-between gap-2"
                             >
                               <div className="min-w-0">
                                 <div className="text-xs font-extrabold truncate">{name}</div>
-                                <div className="text-[10px] font-mono-num text-[#FFD000]">
-                                  {votes.toLocaleString()} votes
+                                <div className="text-[10px] font-mono-num text-[#39FF14]">
+                                  {votes.toLocaleString()} raised hands
                                 </div>
                               </div>
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                <button
-                                  type="button"
-                                  disabled={
-                                    !firebaseUser ||
-                                    Boolean(mySelection) ||
-                                    votingChallengeId === challenge.id
-                                  }
-                                  onClick={() => void handleVoteInLiveChallenge(challenge, uid)}
-                                  className={`min-h-[32px] px-2.5 py-1 rounded-lg text-[10px] font-extrabold inline-flex items-center gap-1 cursor-pointer disabled:opacity-55 ${
-                                    selected
-                                      ? 'bg-[#1DB954] text-black'
-                                      : 'bg-white/10 hover:bg-white/20 text-white'
-                                  }`}
-                                >
-                                  <Hand className="w-3 h-3" />
-                                  <span>{selected ? 'Voted' : 'Vote'}</span>
-                                </button>
-                                {isHostOrAdminOnStage && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      void awardLiveMusicChallengeWinner(challenge.id, uid)
-                                    }
-                                    className="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#FFD000] text-black text-[10px] font-extrabold inline-flex items-center gap-1 cursor-pointer"
-                                  >
-                                    <Crown className="w-3 h-3" />
-                                    <span>Crown</span>
-                                  </button>
-                                )}
-                              </div>
+                              <button
+                                type="button"
+                                disabled={!firebaseUser || Boolean(mySelection) || votingChallengeId === challenge.id || timerFinished}
+                                onClick={() => void handleVoteInLiveChallenge(challenge, uid)}
+                                className={selected
+                                  ? 'min-h-[32px] px-2.5 py-1 rounded-none text-[10px] font-extrabold inline-flex items-center gap-1 cursor-pointer disabled:opacity-55 bg-[#39FF14] text-black'
+                                  : 'min-h-[32px] px-2.5 py-1 rounded-none text-[10px] font-extrabold inline-flex items-center gap-1 cursor-pointer disabled:opacity-55 bg-white/10 hover:bg-white/20 text-white'}
+                              >
+                                <Hand className="w-3 h-3" />
+                                <span>{selected ? 'Hand Raised' : 'Raise Hand'}</span>
+                              </button>
                             </div>
                           );
                         })}
                       </div>
+                      {isHostOrAdminOnStage && timerFinished && (
+                        <button
+                          type="button"
+                          disabled={settlingChallengeIds.includes(challenge.id)}
+                          onClick={() => void settleLiveChallenge(challenge.id, true)}
+                          className="w-full min-h-[38px] px-3 py-2 rounded-none bg-[#39FF14] text-black text-[11px] font-extrabold disabled:opacity-55"
+                        >
+                          {settlingChallengeIds.includes(challenge.id)
+                            ? 'Paying winner...'
+                            : 'Settle Battle · Pay ' + leadingName}
+                        </button>
+                      )}
                     </div>
                   );
                 })}
@@ -2542,15 +2660,70 @@ export const LiveBroadcastView: React.FC = () => {
                       </select>
                       <select
                         value={challengePrizeGiftId || effectiveGiftCatalog[0]?.id || ''}
-                        onChange={(e) => setChallengePrizeGiftId(e.target.value)}
-                        className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-black/50 border border-white/15 text-xs text-white"
+                        onChange={(e) => {
+                          setChallengePrizeGiftId(e.target.value);
+                          const selectedGift = effectiveGiftCatalog.find((g) => g.id === e.target.value);
+                          if (selectedGift) setChallengePrizeAmountInput(String(selectedGift.priceCoins));
+                        }}
+                        className="min-h-[38px] px-2.5 py-1.5 rounded-none bg-black/50 border border-white/15 text-xs text-white"
                       >
                         {effectiveGiftCatalog.slice(0, 12).map((g) => (
                           <option key={g.id} value={g.id}>
-                            {g.iconEmoji} {g.name} ({g.priceCoins})
+                            {g.iconEmoji} {g.name} (preset)
                           </option>
                         ))}
                       </select>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="block text-[10px] font-bold text-zinc-300">
+                        Prize amount (KM Coins)
+                        <input
+                          type="number"
+                          min={1}
+                          max={1000000}
+                          step={1}
+                          value={challengePrizeAmountInput}
+                          onChange={(e) => setChallengePrizeAmountInput(e.target.value)}
+                          placeholder={String(effectiveGiftCatalog.find((g) => g.id === challengePrizeGiftId)?.priceCoins || effectiveGiftCatalog[0]?.priceCoins || 1)}
+                          className="mt-1 w-full min-h-[38px] px-2.5 py-1.5 rounded-none bg-black/50 border border-white/15 text-xs text-white"
+                        />
+                      </label>
+                      <label className="block text-[10px] font-bold text-zinc-300">
+                        Custom time (1–60 min)
+                        <input
+                          type="number"
+                          min={1}
+                          max={60}
+                          step={1}
+                          value={challengeCustomDurationMinutes}
+                          onChange={(e) => setChallengeCustomDurationMinutes(e.target.value)}
+                          placeholder="Use a preset below"
+                          className="mt-1 w-full min-h-[38px] px-2.5 py-1.5 rounded-none bg-black/50 border border-white/15 text-xs text-white"
+                        />
+                      </label>
+                    </div>
+                    <div className="space-y-1">
+                      <div className="text-[10px] font-bold text-zinc-400">Battle duration presets</div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {[60, 120, 180, 300, 600].map((seconds) => (
+                          <button
+                            key={seconds}
+                            type="button"
+                            onClick={() => {
+                              setChallengeDurationPreset(seconds);
+                              setChallengeCustomDurationMinutes('');
+                            }}
+                            className={challengeDurationPreset === seconds && !challengeCustomDurationMinutes
+                              ? 'min-h-[30px] px-2.5 py-1 rounded-none text-[10px] font-extrabold bg-[#39FF14] text-black'
+                              : 'min-h-[30px] px-2.5 py-1 rounded-none text-[10px] font-extrabold bg-zinc-900 text-zinc-200 border border-zinc-700'}
+                          >
+                            {seconds / 60} min
+                          </button>
+                        ))}
+                      </div>
+                      <div className="text-[9px] text-zinc-500">
+                        Available balance: {(currentProfile?.kmCoins || 0).toLocaleString()} KM Coins
+                      </div>
                     </div>
                     <div>
                       <div className="text-[10px] font-bold text-zinc-400 mb-1">
@@ -3298,146 +3471,18 @@ export const LiveBroadcastView: React.FC = () => {
               </button>
               <div>
                 <h2 className="font-display text-lg sm:text-xl font-extrabold text-zinc-900 dark:text-white">
-                  Pre-Live Portrait Studio
+                  Start Live Broadcast
                 </h2>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                  Test your 9:16 framing and microphone before going live on Kamweflex.
+                  Set your live title and category. Camera and microphone turn on only when you start the broadcast.
                 </p>
               </div>
             </div>
           </div>
 
           <form onSubmit={handleStartLiveSubmit} className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* Match the native camera app's wide 3:4 portrait preview so the full head, shoulders and chest stay visible. */}
-            <div className="lg:col-span-5 flex flex-col items-center space-y-3">
-              <div className="w-full max-w-[360px] aspect-[3/4] rounded-3xl overflow-hidden bg-black border-2 border-[#282828] relative flex items-center justify-center shadow-2xl">
-                {previewStream && previewStream.getVideoTracks().length > 0 ? (
-                  <video
-                    ref={previewVideoRef}
-                    autoPlay
-                    muted
-                    playsInline
-                    className={`w-full h-full ${
-                      wideFramingMode === 'wide' ? 'object-contain' : 'object-cover'
-                    } ${studioFacingMode === 'user' && mirrorLocalVideo ? '-scale-x-100' : ''} ${activeStageFilterClass}`}
-                  />
-                ) : (
-                  <div className="p-5 text-center space-y-3 text-zinc-300">
-                    <div className="w-14 h-14 rounded-2xl bg-rose-500/15 border border-rose-500/35 text-rose-400 mx-auto flex items-center justify-center">
-                      <Camera className="w-7 h-7" />
-                    </div>
-                    <div className="text-sm font-extrabold text-white">Camera Preview Off</div>
-                    <p className="text-xs text-zinc-400 leading-relaxed">
-                      Your camera and microphone stay off until you explicitly tap the preview button below.
-                    </p>
-                    <button
-                      type="button"
-                      disabled={previewLoading}
-                      onClick={() => void requestCameraMicPreview()}
-                      className="min-h-[44px] px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
-                    >
-                      <Camera className="w-4 h-4" />
-                      <span>
-                        {previewLoading ? 'Requesting Access...' : 'Start Camera & Mic Preview'}
-                      </span>
-                    </button>
-                  </div>
-                )}
-
-                {previewStream && (
-                  <div className="absolute bottom-3 inset-x-3 flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setWideFramingMode((prev) => (prev === 'wide' ? 'fill' : 'wide'))
-                      }
-                      title={
-                        wideFramingMode === 'wide'
-                          ? 'Wide Portrait Fit active (Head & Shoulders visible)'
-                          : 'Fill Portrait Screen'
-                      }
-                      className="min-h-[40px] px-3 py-1.5 rounded-full bg-black/75 hover:bg-black border border-white/20 text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      {wideFramingMode === 'wide' ? (
-                        <Maximize2 className="w-3.5 h-3.5 text-[#1DB954]" />
-                      ) : (
-                        <Minimize2 className="w-3.5 h-3.5 text-[#FFD000]" />
-                      )}
-                      <span>{wideFramingMode === 'wide' ? 'Full 3:4' : 'Auto Fill'}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const nextFacing = studioFacingMode === 'user' ? 'environment' : 'user';
-                        setStudioFacingMode(nextFacing);
-                        void requestCameraMicPreview({ videoId: '', facing: nextFacing });
-                      }}
-                      title="Flip Front / Rear Camera"
-                      className="min-h-[44px] min-w-[44px] rounded-full bg-black/75 hover:bg-black border border-white/20 text-white flex items-center justify-center cursor-pointer"
-                    >
-                      <SwitchCamera className="w-5 h-5" />
-                    </button>
-                  </div>
-                )}
-              </div>
-
-                {previewStream && (
-                  <div className="w-full max-w-[360px] rounded-2xl bg-zinc-950/90 border border-[#282828] p-3 space-y-2.5 text-xs">
-                    {cameraZoomCaps.supported && (
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between text-[11px] font-bold text-zinc-300">
-                          <span>Wide Angle FOV Zoom</span>
-                          <span className="font-mono-num text-[#1DB954]">
-                            {cameraZoomRatio.toFixed(1)}x
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={cameraZoomCaps.min}
-                          max={cameraZoomCaps.max}
-                          step={cameraZoomCaps.step}
-                          value={cameraZoomRatio}
-                          onChange={(e) => void handleAdjustCameraZoom(Number(e.target.value))}
-                          className="w-full accent-[#1DB954] cursor-pointer"
-                        />
-                      </div>
-                    )}
-                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                      {STAGE_VIDEO_FILTERS.map((preset) => (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          onClick={() => setStageFilterId(preset.id)}
-                          className={`min-h-[32px] px-2.5 py-1 rounded-full text-[11px] font-extrabold whitespace-nowrap cursor-pointer ${
-                            stageFilterId === preset.id
-                              ? 'bg-[#1DB954] text-black'
-                              : 'bg-zinc-900 text-zinc-300 border border-zinc-800'
-                          }`}
-                        >
-                          {preset.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {previewPermissionError && (
-                  <div className="w-full max-w-[320px] p-3 rounded-2xl bg-rose-500/10 border border-rose-500/40 text-xs text-rose-600 dark:text-rose-200 flex items-center justify-between gap-2">
-                    <span>{previewPermissionError}</span>
-                    <button
-                      type="button"
-                      onClick={() => void requestCameraMicPreview()}
-                      className="min-h-[36px] px-3 py-1 rounded-lg bg-rose-600 text-white font-extrabold shrink-0 cursor-pointer"
-                    >
-                      Retry
-                    </button>
-                  </div>
-                )}
-            </div>
-
             {/* Stream Details & Hardware Selectors */}
-            <div className="lg:col-span-7 space-y-4">
+            <div className="lg:col-span-12 space-y-4">
               <div>
                 <label className="block text-xs font-extrabold text-zinc-700 dark:text-zinc-200 mb-1.5">
                   Broadcast Title *
@@ -3471,27 +3516,6 @@ export const LiveBroadcastView: React.FC = () => {
                   </select>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-extrabold text-zinc-700 dark:text-zinc-200 mb-1.5">
-                    Camera Orientation
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const nextFacing = studioFacingMode === 'user' ? 'environment' : 'user';
-                      setStudioFacingMode(nextFacing);
-                      if (previewStream) {
-                        void requestCameraMicPreview({ videoId: '', facing: nextFacing });
-                      }
-                    }}
-                    className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-zinc-100 dark:bg-[#242424] border border-zinc-200 dark:border-[#282828] text-xs font-extrabold inline-flex items-center justify-between cursor-pointer"
-                  >
-                    <span>
-                      {studioFacingMode === 'user' ? 'Front Selfie Camera' : 'Rear Camera'}
-                    </span>
-                    <SwitchCamera className="w-4 h-4 text-[#1DB954]" />
-                  </button>
-                </div>
               </div>
               <div>
                 <label className="block text-xs font-extrabold text-zinc-700 dark:text-zinc-200 mb-1.5">
@@ -3505,56 +3529,6 @@ export const LiveBroadcastView: React.FC = () => {
                   placeholder="Tell viewers what you are performing or discussing..."
                   className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-sm text-zinc-900 dark:text-white resize-none"
                 />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-bold text-zinc-500 mb-1">
-                    Camera Device
-                  </label>
-                  <select
-                    value={selectedVideoDeviceId}
-                    onChange={(e) => {
-                      setSelectedVideoDeviceId(e.target.value);
-                      void requestCameraMicPreview({ videoId: e.target.value });
-                    }}
-                    className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-900 dark:text-white"
-                  >
-                    {videoDevices.length === 0 ? (
-                      <option value="">Default Camera</option>
-                    ) : (
-                      videoDevices.map((d, idx) => (
-                        <option key={d.deviceId || idx} value={d.deviceId}>
-                          {d.label || `Camera ${idx + 1}`}
-                        </option>
-                      ))
-                    )}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold text-zinc-500 mb-1">
-                    Microphone Device
-                  </label>
-                  <select
-                    value={selectedAudioDeviceId}
-                    onChange={(e) => {
-                      setSelectedAudioDeviceId(e.target.value);
-                      void requestCameraMicPreview({ audioId: e.target.value });
-                    }}
-                    className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-900 dark:text-white"
-                  >
-                    {audioDevices.length === 0 ? (
-                      <option value="">Default Microphone</option>
-                    ) : (
-                      audioDevices.map((d, idx) => (
-                        <option key={d.deviceId || idx} value={d.deviceId}>
-                          {d.label || `Microphone ${idx + 1}`}
-                        </option>
-                      ))
-                    )}
-                  </select>
-                </div>
               </div>
 
               <div className="pt-2 flex flex-wrap items-center justify-end gap-3">
@@ -3734,7 +3708,7 @@ export const LiveBroadcastView: React.FC = () => {
           <div className="relative z-20 shrink-0 px-0 pt-[max(0.25rem,env(safe-area-inset-top))] space-y-1">
             {/* Row 1: Streamer Profile Pill | Participant Avatars | Viewer Count | Close */}
             <div className="flex items-center justify-between gap-1 min-w-0">
-              <div className="flex items-center gap-1.5 min-w-0 bg-black/35 backdrop-blur-xs rounded-full py-0.5 pl-0.5 pr-2.5 max-w-[68%]">
+              <div className="flex items-center gap-1.5 min-w-0 bg-black/35 backdrop-blur-xs rounded-none py-0.5 pl-0.5 pr-2.5 max-w-[68%]">
                 <ResilientImage
                   src={activeLiveBroadcast.artistAvatarUrl}
                   kind="avatar"
@@ -3770,7 +3744,7 @@ export const LiveBroadcastView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShowViewersSheet(true)}
-                  className="h-[26px] px-2 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-xs text-white text-[10px] sm:text-[11px] font-mono-num font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  className="h-[26px] px-2 rounded-none bg-black/45 hover:bg-black/65 backdrop-blur-xs text-white text-[10px] sm:text-[11px] font-mono-num font-semibold inline-flex items-center gap-1 cursor-pointer"
                 >
                   <Eye className="w-3.5 h-3.5 text-white" />
                   <span>
@@ -3791,8 +3765,8 @@ export const LiveBroadcastView: React.FC = () => {
               </div>
             </div>
 
-            {/* Row 2: Daily Ranking | LIVE Match | Explore > */}
-            <div className="flex items-center justify-between gap-1">
+            {/* Row 2: Daily Ranking | LIVE Match */}
+            <div className="flex items-center justify-start gap-1">
               <div className="flex items-center gap-1.5 min-w-0 overflow-x-auto no-scrollbar">
                 <button
                   type="button"
@@ -3801,7 +3775,7 @@ export const LiveBroadcastView: React.FC = () => {
                     setRankingTab('daily');
                     setShowRankingSheet(true);
                   }}
-                  className="h-[25px] px-2 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-xs text-white text-[10px] sm:text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                  className="h-[25px] px-0 rounded-none bg-transparent text-white text-[10px] sm:text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <RefFlameSvg className="w-3.5 h-3.5" />
                   <span>Daily Ranking</span>
@@ -3810,27 +3784,16 @@ export const LiveBroadcastView: React.FC = () => {
                   type="button"
                   data-live-interactive="true"
                   onClick={() => setShowChallengeSheet(true)}
-                  className="h-[25px] px-2 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-xs text-white text-[10px] sm:text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                  className="h-[25px] px-0 rounded-none bg-transparent text-white text-[10px] sm:text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <RefPlanetSvg className="w-3.5 h-3.5" />
                   <span>LIVE Match</span>
                 </button>
               </div>
-
-              <button
-                type="button"
-                data-live-interactive="true"
-                onClick={() => setShowExploreSheet(true)}
-                className="h-[25px] pl-2 pr-1 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-xs text-white text-[10px] sm:text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <span className="w-3 h-3 rounded-full bg-gradient-to-tr from-[#FF4D9E] to-[#C026D3] shrink-0" />
-                <span>Explore</span>
-                <ChevronRight className="w-3.5 h-3.5 text-white -ml-0.5" />
-              </button>
             </div>
 
             {/* Row 3: Compact Host Controls (Left) + Edge-Docked Kamweflex LIVE Weekly Ranking Card (Right) */}
-            <div className="flex items-start justify-between gap-1.5">
+            <div className="flex items-start justify-between gap-1.5 shrink-0 min-h-[30px]">
               <div
                 data-live-interactive="true"
                 className="flex items-center gap-1 max-w-[65%] overflow-x-auto no-scrollbar"
@@ -3839,7 +3802,7 @@ export const LiveBroadcastView: React.FC = () => {
                   type="button"
                   onClick={toggleBroadcastMic}
                   aria-label={broadcastMicMuted ? 'Unmute Microphone' : 'Mute Microphone'}
-                  className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 cursor-pointer ${
+                  className={`w-7 h-7 rounded-none flex items-center justify-center shrink-0 cursor-pointer ${
                     broadcastMicMuted ? 'bg-[#FE2C55] text-white' : 'bg-white/10 text-white'
                   }`}
                 >
@@ -3849,7 +3812,7 @@ export const LiveBroadcastView: React.FC = () => {
                   type="button"
                   onClick={toggleBroadcastCamera}
                   aria-label={broadcastCameraOff ? 'Turn Camera On' : 'Turn Camera Off'}
-                  className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 cursor-pointer ${
+                  className={`w-7 h-7 rounded-none flex items-center justify-center shrink-0 cursor-pointer ${
                     broadcastCameraOff ? 'bg-amber-500 text-black' : 'bg-white/10 text-white'
                   }`}
                 >
@@ -3859,27 +3822,19 @@ export const LiveBroadcastView: React.FC = () => {
                   type="button"
                   onClick={() => void flipLiveBroadcastCamera()}
                   aria-label="Flip Camera"
-                  className="w-7 h-7 rounded-full bg-white/10 text-white flex items-center justify-center shrink-0 cursor-pointer"
+                  className="w-7 h-7 rounded-none bg-white/10 text-white flex items-center justify-center shrink-0 cursor-pointer"
                 >
                   <SwitchCamera className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => setShowCameraToolsSheet(true)}
-                  aria-label="Camera Zoom & Stage Filters"
-                  className="w-7 h-7 rounded-full bg-white/10 text-white flex items-center justify-center shrink-0 cursor-pointer"
-                >
-                  <Sliders className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
                   onClick={() => setShowStageBoardSheet(true)}
                   aria-label="Co-Host Stage Board"
-                  className="relative w-7 h-7 rounded-full bg-white/10 text-white flex items-center justify-center shrink-0 cursor-pointer"
+                  className="relative w-7 h-7 rounded-none bg-white/10 text-white flex items-center justify-center shrink-0 cursor-pointer"
                 >
                   <UserPlus className="w-3.5 h-3.5" />
                   {(onStageGuests.length > 0 || requestedStageGuests.length > 0) && (
-                    <span className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#FE2C55] text-[8px] font-black text-white flex items-center justify-center">
+                    <span className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-none bg-[#FE2C55] text-[8px] font-black text-white flex items-center justify-center">
                       {onStageGuests.length + requestedStageGuests.length}
                     </span>
                   )}
@@ -3888,32 +3843,32 @@ export const LiveBroadcastView: React.FC = () => {
                   type="button"
                   onClick={() => setShowMusicDeckSheet(true)}
                   aria-label="Music Backing & Requests"
-                  className="relative w-7 h-7 rounded-full bg-white/10 text-white flex items-center justify-center shrink-0 cursor-pointer"
+                  className="relative w-7 h-7 rounded-none bg-white/10 text-white flex items-center justify-center shrink-0 cursor-pointer"
                 >
                   <Disc3 className="w-3.5 h-3.5" />
                   {liveSongRequests.filter((r) => r.status === 'pending').length > 0 && (
-                    <span className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-amber-400 text-[8px] font-black text-black flex items-center justify-center">
+                    <span className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-none bg-amber-400 text-[8px] font-black text-black flex items-center justify-center">
                       {liveSongRequests.filter((r) => r.status === 'pending').length}
                     </span>
                   )}
                 </button>
-                <span className="h-[24px] px-2 rounded-full bg-black/45 text-[#FFD66B] text-[10px] font-bold inline-flex items-center whitespace-nowrap shrink-0 font-mono-num">
+                <span className="h-[24px] px-2 rounded-none bg-black/45 text-[#FFD66B] text-[10px] font-bold inline-flex items-center whitespace-nowrap shrink-0 font-mono-num">
                   🪙 {formatCompactCount(activeLiveBroadcast.creatorEarnedCoins || 0)} KM
                 </span>
-                <span className="h-[24px] px-2 rounded-full bg-black/45 text-white text-[10px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 font-mono-num">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#FE2C55] animate-pulse" />
+                <span className="h-[24px] px-2 rounded-none bg-black/45 text-white text-[10px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 font-mono-num">
+                  <span className="w-1.5 h-1.5 rounded-none bg-[#FE2C55] animate-pulse" />
                   <span>{formatDurationClock(broadcastDurationSec)}</span>
                 </span>
                 <button
                   type="button"
                   onClick={() => void handleExitLivePage()}
-                  className="h-[24px] px-2.5 rounded-full bg-[#FE2C55] hover:bg-[#e11d48] text-white text-[10px] font-extrabold shrink-0 cursor-pointer"
+                  className="h-[24px] px-2.5 rounded-none bg-[#FE2C55] hover:bg-[#e11d48] text-white text-[10px] font-extrabold shrink-0 cursor-pointer"
                 >
                   End
                 </button>
               </div>
 
-              {!commentComposerFocused && onStageGuests.length === 0 && (
+              {onStageGuests.length === 0 && (
                 <button
                   type="button"
                   data-live-interactive="true"
@@ -3921,7 +3876,7 @@ export const LiveBroadcastView: React.FC = () => {
                     setRankingTab('weekly');
                     setShowRankingSheet(true);
                   }}
-                  className="flex items-center gap-2 px-2.5 py-1.5 rounded-l-[10px] rounded-r-none bg-[#16161B]/62 hover:bg-[#16161B]/80 backdrop-blur-xs text-left shrink-0 cursor-pointer shadow-lg"
+                  className="flex items-center gap-2 px-2.5 py-1.5 rounded-none rounded-none bg-[#16161B]/62 hover:bg-[#16161B]/80 backdrop-blur-xs text-left shrink-0 cursor-pointer shadow-lg"
                 >
                   <div className="leading-tight">
                     <div className="text-[10px] sm:text-[11px] font-bold text-white tracking-tight whitespace-nowrap">
@@ -3929,13 +3884,13 @@ export const LiveBroadcastView: React.FC = () => {
                     </div>
                     <div className="text-[9px] sm:text-[10px] text-[#D4D4D8] whitespace-nowrap">Weekly Ranking</div>
                   </div>
-                  <RefTrophySvg className="w-5 h-5 sm:w-6 sm:h-6 shrink-0" />
+                  <span className="text-[11px] font-extrabold tracking-wide">Rank</span>
                 </button>
               )}
             </div>
 
             {broadcastConnectionStatus === 'reconnecting' && (
-              <div className="px-3 py-1 rounded-full bg-amber-500/25 border border-amber-400/50 text-[10px] font-bold text-amber-200 text-center">
+              <div className="px-3 py-1 rounded-none bg-amber-500/25 border border-amber-400/50 text-[10px] font-bold text-amber-200 text-center">
                 Reconnecting live broadcast...
               </div>
             )}
@@ -3945,7 +3900,7 @@ export const LiveBroadcastView: React.FC = () => {
                 type="button"
                 onClick={() => setShowMusicDeckSheet(true)}
                 data-live-interactive="true"
-                className="w-fit max-w-full px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-md text-[10px] font-bold text-white inline-flex items-center gap-1.5 cursor-pointer"
+                className="w-fit max-w-full px-2.5 py-1 rounded-none bg-black/45 backdrop-blur-md text-[10px] font-bold text-white inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Music2 className="w-3 h-3 text-[#1DB954] shrink-0" />
                 <span className="truncate">{activeLiveBroadcast.nowPlayingTrackTitle}</span>
@@ -4065,8 +4020,7 @@ export const LiveBroadcastView: React.FC = () => {
               {/* Right-Side Vertical Interaction Rail (Exact Native Order) */}
               <div className="flex flex-col items-center gap-3 shrink-0 pb-0.5 w-[52px] sm:w-[58px] max-h-full overflow-y-auto no-scrollbar">
                 {/* A. Host Avatar with White Ring + Pink + (hidden when typing) */}
-                {!commentComposerFocused && (
-                  <button
+                <button
                     type="button"
                     onClick={() => setShowStageBoardSheet(true)}
                     aria-label="Co-Host Stage Board"
@@ -4082,7 +4036,6 @@ export const LiveBroadcastView: React.FC = () => {
                       <Plus className="w-3.5 h-3.5 stroke-[3]" />
                     </span>
                   </button>
-                )}
 
                 {/* B. White Heart + Count (pulses pink on tap) */}
                 <button
@@ -4115,7 +4068,7 @@ export const LiveBroadcastView: React.FC = () => {
                 >
                   <RefCommentDotsSvg className="w-7 h-7 drop-shadow-[0_1px_4px_rgba(0,0,0,0.7)]" />
                   <span className="text-[11px] font-bold text-white font-mono-num [text-shadow:0_1px_4px_rgba(0,0,0,0.85)]">
-                    {formatCompactCount(broadcastComments.length)}
+                    {formatCompactCount(broadcastComments.filter((comment) => comment.senderId !== activeLiveBroadcast.artistId && comment.kind === 'chat').length)}
                   </span>
                 </button>
 
@@ -4129,6 +4082,9 @@ export const LiveBroadcastView: React.FC = () => {
                   <RefShareArrowSvg className="w-7 h-7 drop-shadow-[0_1px_4px_rgba(0,0,0,0.7)]" />
                   <span className="text-[11px] font-bold text-white [text-shadow:0_1px_4px_rgba(0,0,0,0.85)]">
                     Share
+                  </span>
+                  <span className="text-[10px] font-bold text-white/90 font-mono-num">
+                    {optimisticShareCount.toLocaleString()}
                   </span>
                 </button>
 
@@ -4214,20 +4170,11 @@ export const LiveBroadcastView: React.FC = () => {
 
               <button
                 type="button"
-                onClick={() => setShowGiftDrawer(true)}
-                className="flex flex-col items-center justify-center gap-0.5 shrink-0 cursor-pointer min-w-[36px]"
-              >
-                <RefGiftBoxSvg className="w-6 h-6" />
-                <span className="text-[10px] font-semibold text-white leading-none">Gift</span>
-              </button>
-
-              <button
-                type="button"
                 onClick={() => openWalletToDeposit()}
                 className="flex flex-col items-center justify-center gap-0.5 shrink-0 cursor-pointer min-w-[44px]"
               >
                 <RefRechargeCoinSvg className="w-6 h-6" />
-                <span className="text-[10px] font-semibold text-white leading-none">Recharge</span>
+                <span className="text-[10px] font-semibold text-white leading-none">Top Up</span>
               </button>
             </form>
           </div>
@@ -5033,8 +4980,8 @@ export const LiveBroadcastView: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Row 2: Daily Ranking | LIVE Match | Explore > */}
-                    <div className="flex items-center justify-between gap-1">
+                    {/* Row 2: Daily Ranking | LIVE Match */}
+                    <div className="flex items-center justify-start gap-1">
                       <div className="flex items-center gap-1.5 min-w-0 overflow-x-auto no-scrollbar">
                         <button
                           type="button"
@@ -5043,7 +4990,7 @@ export const LiveBroadcastView: React.FC = () => {
                             setRankingTab('daily');
                             setShowRankingSheet(true);
                           }}
-                          className="h-[25px] px-2 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-xs text-white text-[10px] sm:text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                          className="h-[25px] px-0 rounded-none bg-transparent text-white text-[10px] sm:text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                         >
                           <RefFlameSvg className="w-3.5 h-3.5" />
                           <span>Daily Ranking</span>
@@ -5052,27 +4999,16 @@ export const LiveBroadcastView: React.FC = () => {
                           type="button"
                           data-live-interactive="true"
                           onClick={() => setShowChallengeSheet(true)}
-                          className="h-[25px] px-2 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-xs text-white text-[10px] sm:text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                          className="h-[25px] px-0 rounded-none bg-transparent text-white text-[10px] sm:text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                         >
                           <RefPlanetSvg className="w-3.5 h-3.5" />
                           <span>LIVE Match</span>
                         </button>
                       </div>
-
-                      <button
-                        type="button"
-                        data-live-interactive="true"
-                        onClick={() => setShowExploreSheet(true)}
-                        className="h-[25px] pl-2 pr-1 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-xs text-white text-[10px] sm:text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        <span className="w-3 h-3 rounded-full bg-gradient-to-tr from-[#FF4D9E] to-[#C026D3] shrink-0" />
-                        <span>Explore</span>
-                        <ChevronRight className="w-3.5 h-3.5 text-white -ml-0.5" />
-                      </button>
                     </div>
 
                     {/* Row 3: On-stage guest/host compact toolbar (left, only when on stage) + Floating Weekly Ranking card (right) */}
-                    <div className="flex items-start justify-between gap-2 pt-0.5">
+                    <div className="flex items-start justify-between gap-2 pt-0.5 shrink-0 min-h-[30px]">
                       {isActiveSlide && (currentUserOnStage || isHostOrAdminOnStage) ? (
                         <div
                           data-live-interactive="true"
@@ -5108,14 +5044,6 @@ export const LiveBroadcastView: React.FC = () => {
                           </button>
                           <button
                             type="button"
-                            onClick={() => setShowCameraToolsSheet(true)}
-                            aria-label="Camera Zoom & Stage Filters"
-                            className="w-7 h-7 rounded-full bg-white/10 text-white flex items-center justify-center shrink-0 cursor-pointer"
-                          >
-                            <Sliders className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
                             onClick={() => setShowStageBoardSheet(true)}
                             aria-label="Co-Host Stage Boxes"
                             className="w-7 h-7 rounded-full bg-white/10 text-white flex items-center justify-center shrink-0 cursor-pointer"
@@ -5144,7 +5072,7 @@ export const LiveBroadcastView: React.FC = () => {
                         <div />
                       )}
 
-                      {!commentComposerFocused && onStageGuests.length === 0 && (
+                      {onStageGuests.length === 0 && (
                         <button
                           type="button"
                           data-live-interactive="true"
@@ -5348,8 +5276,7 @@ export const LiveBroadcastView: React.FC = () => {
                       {/* Right-Side Vertical Interaction Rail (Exact Native Order) */}
                       <div className="flex flex-col items-center gap-3 shrink-0 pb-0.5 w-[52px] sm:w-[58px] max-h-full overflow-y-auto no-scrollbar">
                         {/* A. Streamer Avatar with White Ring + Pink + Follow Shortcut (hidden when typing) */}
-                        {!commentComposerFocused && (
-                          <button
+                        <button
                             type="button"
                             onClick={() => {
                               if (currentProfile?.uid === stream.artistId || isFollowingThis) {
@@ -5381,7 +5308,6 @@ export const LiveBroadcastView: React.FC = () => {
                               </span>
                             )}
                           </button>
-                        )}
 
                         {/* B. White Heart Icon + Compact Bold Like Count (pulses pink on tap) */}
                         <button
@@ -5418,7 +5344,7 @@ export const LiveBroadcastView: React.FC = () => {
                         >
                           <RefCommentDotsSvg className="w-7 h-7 drop-shadow-[0_1px_4px_rgba(0,0,0,0.7)]" />
                           <span className="text-[11px] font-bold text-white font-mono-num [text-shadow:0_1px_4px_rgba(0,0,0,0.85)]">
-                            {formatCompactCount(isConnectedToThis ? broadcastComments.length : 0)}
+                            {formatCompactCount(isConnectedToThis ? broadcastComments.filter((comment) => comment.senderId !== stream.artistId && comment.kind === 'chat').length : 0)}
                           </span>
                         </button>
 
@@ -5433,6 +5359,9 @@ export const LiveBroadcastView: React.FC = () => {
                           <span className="text-[11px] font-bold text-white [text-shadow:0_1px_4px_rgba(0,0,0,0.85)]">
                             Share
                           </span>
+                  <span className="text-[10px] font-bold text-white/90 font-mono-num">
+                    {optimisticShareCount.toLocaleString()}
+                  </span>
                         </button>
 
                         {/* E. Prominent Pink Gift Box + Gift */}
@@ -5540,30 +5469,12 @@ export const LiveBroadcastView: React.FC = () => {
                               setShowAuthModal(true);
                               return;
                             }
-                            handleOpenGiftDrawerFor({
-                              uid: stream.artistId,
-                              name: stream.artistName,
-                            });
-                          }}
-                          className="flex flex-col items-center justify-center gap-0.5 shrink-0 cursor-pointer min-w-[36px]"
-                        >
-                          <RefGiftBoxSvg className="w-6 h-6" />
-                          <span className="text-[10px] font-semibold text-white leading-none">Gift</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (!firebaseUser) {
-                              setShowAuthModal(true);
-                              return;
-                            }
                             openWalletToDeposit();
                           }}
                           className="flex flex-col items-center justify-center gap-0.5 shrink-0 cursor-pointer min-w-[44px]"
                         >
                           <RefRechargeCoinSvg className="w-6 h-6" />
-                          <span className="text-[10px] font-semibold text-white leading-none">Recharge</span>
+                          <span className="text-[10px] font-semibold text-white leading-none">Top Up</span>
                         </button>
                       </form>
                     )}

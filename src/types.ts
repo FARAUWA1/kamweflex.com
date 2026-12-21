@@ -759,8 +759,13 @@ export interface LiveMusicChallengeSummaryRecord {
   contestantNames: string[];
   contestantVotes: Record<string, number>;
   voterSelections?: Record<string, string>;
+  durationSeconds?: number;
+  endsAtMs?: number;
   winnerUid?: string;
   winnerName?: string;
+  winnerUids?: string[];
+  winnerShares?: Record<string, number>;
+  payoutTotalCoins?: number;
   createdAtMs: number;
   completedAtMs?: number;
 }
