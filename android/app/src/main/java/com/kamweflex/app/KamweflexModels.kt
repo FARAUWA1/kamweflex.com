@@ -321,6 +321,7 @@ data class LiveBroadcastSession(
     val totalLikes: Int = 0,
     val followersCount: Long = 0L,
     val totalGiftsCoins: Double = 0.0,
+    val creatorEarnedCoins: Double = 0.0,
     val thumbnailUrl: String = "",
     val startedAtMs: Long = 0L,
     val endedAtMs: Long = 0L,
