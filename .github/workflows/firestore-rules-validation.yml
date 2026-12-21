@@ -17,6 +17,7 @@ on:
       - main
       - feature/timed-live-battle
       - feat/kamweflex-live-room-integrated-release
+      - fix/live-room-cloud-sync-battle-lifecycle
     paths:
       - 'firestore.rules'
       - 'firebase.json'
