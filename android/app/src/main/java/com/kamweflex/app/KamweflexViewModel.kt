@@ -47,6 +47,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     val repository = KamweflexRepository(application, realtimeSync, apiClient)
     val paymentEngine = KamweflexPaymentEngine(apiClient, repository)
     val appUpdater = KamweflexAppUpdater(application)
+    private val voiceMicTest = KamweflexVoiceMicTest(application)
     val liveRtcManager = KamweflexLiveRtcManager(
         application,
         KamweflexFirebase.db,
@@ -401,6 +402,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     override fun onCleared() {
+        stopVoiceMicTest()
         KamweflexFirebase.auth.removeAuthStateListener(fcmAuthStateListener)
         livePreviewController.stop()
         liveRtcManager.leaveSession()
@@ -675,7 +677,30 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         )
     }
 
+    fun startVoiceMicTest(
+        reverbMix: Float, delayMix: Float, delayTimeMs: Int,
+        autoTuneEnabled: Boolean, autoTuneStrength: Float,
+        autoTuneRoot: Int, autoTuneMajor: Boolean, retuneSpeed: Float
+    ): Boolean = voiceMicTest.start(
+        reverbMix, delayMix, delayTimeMs, autoTuneEnabled,
+        autoTuneStrength, autoTuneRoot, autoTuneMajor, retuneSpeed
+    )
+
+    fun updateVoiceMicTest(
+        reverbMix: Float, delayMix: Float, delayTimeMs: Int,
+        autoTuneEnabled: Boolean, autoTuneStrength: Float,
+        autoTuneRoot: Int, autoTuneMajor: Boolean, retuneSpeed: Float
+    ) {
+        voiceMicTest.update(
+            reverbMix, delayMix, delayTimeMs, autoTuneEnabled,
+            autoTuneStrength, autoTuneRoot, autoTuneMajor, retuneSpeed
+        )
+    }
+
+    fun stopVoiceMicTest() = voiceMicTest.stop()
+
     fun onAppBackgrounded() {
+        stopVoiceMicTest()
         liveRtcManager.onAppBackgrounded()
     }
 
@@ -737,6 +762,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         inviteeUids: List<String> = emptyList(),
         onDone: (Boolean, String?) -> Unit
     ) {
+        stopVoiceMicTest()
         viewModelScope.launch {
             try {
                 val res = repository.startNativeLiveBroadcast(title, category, description, mode, cameraFacing, isPrivate, inviteeUids)
