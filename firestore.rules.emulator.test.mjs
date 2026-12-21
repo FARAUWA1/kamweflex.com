@@ -673,6 +673,12 @@ test("authenticated live audience can raise one battle hand and atomically publi
   await testEnv.withSecurityRulesDisabled(async (context) => {
     const db = context.firestore();
     await setDoc(doc(db, "liveBroadcasts/live_rules_room"), liveRuleFixture());
+    await setDoc(doc(db, "users/viewer_rules"), {
+      uid: "viewer_rules",
+      displayName: "Viewer",
+      role: "listener",
+      status: "active",
+    });
     await setDoc(doc(db, "liveBroadcasts/live_rules_room/challenges/challenge_rules_1"), {
       id: "challenge_rules_1",
       broadcastId: "live_rules_room",
