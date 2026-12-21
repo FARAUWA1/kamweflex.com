@@ -1125,7 +1125,7 @@ fun LiveTvScreen(
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(50))
+                                                .clip(RoundedCornerShape(4.dp))
                                                 .background(refPillDark)
                                                 .padding(horizontal = 6.dp, vertical = 4.dp)
                                         ) {
@@ -1236,7 +1236,7 @@ fun LiveTvScreen(
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
+                                        .clip(RoundedCornerShape(4.dp))
                                         .background(refPillDark)
                                         .padding(horizontal = 6.dp, vertical = 4.dp)
                                 ) {
@@ -1276,9 +1276,9 @@ fun LiveTvScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(4.dp))
                                 .background(Color(0x99101812))
-                                .border(1.dp, palette.primaryAccent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                .border(1.dp, palette.primaryAccent.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
                                 .clickable { showMusicDeckModal = true }
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
@@ -1336,7 +1336,7 @@ fun LiveTvScreen(
                         Row(
                             modifier = Modifier
                                 .align(Alignment.Start)
-                                .clip(RoundedCornerShape(50))
+                                .clip(RoundedCornerShape(4.dp))
                                 .background(Color(0x99000000))
                                 .padding(horizontal = 9.dp, vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically
