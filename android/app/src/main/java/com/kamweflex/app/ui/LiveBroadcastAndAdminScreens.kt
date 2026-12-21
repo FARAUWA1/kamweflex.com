@@ -2730,6 +2730,14 @@ fun LiveTvScreen(
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.sp
                                 )
+                                if (currentChallenge.contestantUids.isEmpty()) {
+                                    Text(
+                                        "No participants yet. Viewers can request to join this battle while it is live.",
+                                        color = palette.secondaryAccent,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
                                 currentChallenge.contestantUids.forEachIndexed { idx, cUid ->
                                     val cName = currentChallenge.contestantNames.getOrNull(idx) ?: "Challenger"
                                     val votes = currentChallenge.contestantVotes[cUid] ?: 0
