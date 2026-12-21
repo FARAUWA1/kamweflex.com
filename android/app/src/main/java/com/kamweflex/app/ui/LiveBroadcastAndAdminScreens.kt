@@ -574,7 +574,7 @@ fun LiveTvScreen(
                 }
                 val railSpacing = if (isTypingComment || isVeryShortHeight || isSmallWidth) 4.dp else 5.dp
                 val railLabelFont = if (isSmallWidth || isCompactHeight) 8.sp else 9.sp
-                val showRailLabels = !isTypingComment && !isVeryShortHeight
+                val showRailLabels = true
                 val bodyFont = if (isSmallWidth) 10.sp else 11.sp
                 val smallFont = if (isSmallWidth) 9.sp else 10.sp
                 val tinyFont = if (isSmallWidth) 8.sp else 9.sp
@@ -4210,24 +4210,6 @@ fun LiveTvScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(lbl, color = if (active) Color.Black else palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            }
-                        }
-                    }
-                    if (goLiveMode == "video") {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("front" to "Front Camera", "back" to "Back Camera").forEach { (f, lbl) ->
-                                val active = goLiveFacing == f
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(50))
-                                        .background(if (active) palette.secondaryAccent else palette.surfaceElevated)
-                                        .clickable { goLiveFacing = f }
-                                        .padding(vertical = 7.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(lbl, color = if (active) Color.Black else palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                                }
                             }
                         }
                     }
