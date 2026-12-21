@@ -472,6 +472,7 @@ data class LiveBroadcastComment(
     val giftName: String = "",
     val giftIcon: String = "",
     val giftCoins: Double = 0.0,
+    val recipientNetCoins: Double = 0.0,
     val recipientUid: String = "",
     val recipientName: String = "",
     val pinned: Boolean = false,
