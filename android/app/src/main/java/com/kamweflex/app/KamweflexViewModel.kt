@@ -1157,6 +1157,24 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun sendLivePrivateMessageToHost(broadcast: LiveBroadcastSession, text: String, onDone: (Boolean) -> Unit) {
+        if (currentUser.value == null) {
+            openAuthModal(true)
+            onDone(false)
+            return
+        }
+        viewModelScope.launch {
+            val result = repository.sendLivePrivateMessageToHost(broadcast, text)
+            if (result.isSuccess) {
+                pushToast("Private message sent to the host.", ToastTone.SUCCESS)
+                onDone(true)
+            } else {
+                pushToast(KamweflexFirebase.sanitizeErrorMessage(result.exceptionOrNull()?.message), ToastTone.ERROR)
+                onDone(false)
+            }
+        }
+    }
+
     fun createLiveMusicChallenge(
         broadcast: LiveBroadcastSession,
         title: String,
