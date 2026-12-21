@@ -207,15 +207,16 @@ class KamweflexRepository(
     }
 
     private fun rebuildRecentLiveBroadcasts() {
+        // Recent Lives is a private creator history, never a public replay/resume list.
+        // Global ended-session cache remains available for sync, but is not exposed to viewers.
+        val myUid = auth.currentUser?.uid.orEmpty()
+        if (myUid.isBlank()) {
+            _recentLiveBroadcasts.value = emptyList()
+            return
+        }
         val activeIds = _liveBroadcasts.value.map { it.id }.toSet()
-        val merged = LinkedHashMap<String, LiveBroadcastSession>()
-        globalEndedBroadcastsCache.values.forEach { b ->
-            if (b.id !in activeIds && b.status == "ended") merged[b.id] = b
-        }
-        ownEndedBroadcastsCache.values.forEach { b ->
-            if (b.id !in activeIds && b.status == "ended") merged[b.id] = b
-        }
-        _recentLiveBroadcasts.value = merged.values
+        _recentLiveBroadcasts.value = ownEndedBroadcastsCache.values
+            .filter { it.artistId == myUid && it.id !in activeIds && it.status == "ended" }
             .sortedByDescending { maxOf(it.endedAtMs, it.lastHeartbeatMs, it.startedAtMs) }
             .take(50)
     }
@@ -228,10 +229,15 @@ class KamweflexRepository(
                 val nowMs = System.currentTimeMillis()
                 val myUid = auth.currentUser?.uid.orEmpty()
                 val current = _recentLiveBroadcasts.value
+                // Recent Lives is visible only to the account that hosted each ended session.
+                // Never retain a viewer's cached copy of another creator's previous room.
                 val valid = current.filter { live ->
                     val endedAtMs = live.endedAtMs.takeIf { it > 0L } ?: live.startedAtMs
-                    (live.artistId == myUid && myUid.isNotBlank()) ||
-                        (endedAtMs > 0L && (nowMs - endedAtMs) <= (30L * 24L * 60L * 60L * 1000L))
+                    myUid.isNotBlank() &&
+                        live.artistId == myUid &&
+                        live.status == "ended" &&
+                        endedAtMs > 0L &&
+                        (nowMs - endedAtMs) <= (30L * 24L * 60L * 60L * 1000L)
                 }
                 if (valid.size != current.size) {
                     _recentLiveBroadcasts.value = valid
@@ -3135,7 +3141,9 @@ class KamweflexRepository(
                     }?.toMap() ?: emptyMap(),
                     payoutTotalCoins = safeDouble(d, "payoutTotalCoins", 0.0),
                     createdAtMs = safeLong(d, "createdAtMs", 0L),
-                    completedAtMs = safeLong(d, "completedAtMs", 0L)
+                    completedAtMs = safeLong(d, "completedAtMs", 0L),
+                    entryMode = d.getString("entryMode")?.takeIf { it == "paid" } ?: "free",
+                    entryFeeCoins = safeDouble(d, "entryFeeCoins", 2.0).coerceIn(1.0, 1000.0)
                 )
             }?.sortedByDescending { it.createdAtMs } ?: emptyList()
 
@@ -3624,8 +3632,8 @@ class KamweflexRepository(
             "role" to safeRole,
             "status" to "requested",
             "seatIndex" to 0,
-            "cameraEnabled" to true,
-            "micMuted" to false,
+            "cameraEnabled" to false,
+            "micMuted" to true,
             "cheersCount" to 0L,
             "joinedAtMs" to nowMs,
             "updatedAt" to FieldValue.serverTimestamp()
@@ -3647,7 +3655,8 @@ class KamweflexRepository(
         targetName: String,
         targetAvatarUrl: String,
         targetRole: String,
-        putDirectlyOnStage: Boolean = true
+        putDirectlyOnStage: Boolean = true,
+        chargeForStageEntry: Boolean = false
     ): Result<Int> {
         auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
         if (targetUid == broadcast.artistId) {
@@ -3664,7 +3673,7 @@ class KamweflexRepository(
 
         // A paid stage approval is authorized and charged atomically by the trusted Worker.
         // Never write "on_stage" from the Android client before that payment succeeds.
-        if (putDirectlyOnStage) {
+        if (putDirectlyOnStage && chargeForStageEntry) {
             val payment = apiClient.approveLiveStageRequest(broadcast.id, targetUid, seatIndex)
             if (!payment.ok) {
                 return Result.failure(IllegalStateException(payment.error))
@@ -3678,8 +3687,8 @@ class KamweflexRepository(
             "role" to safeRole,
             "status" to if (putDirectlyOnStage) "on_stage" else "invited",
             "seatIndex" to seatIndex,
-            "cameraEnabled" to true,
-            "micMuted" to false,
+            "cameraEnabled" to !putDirectlyOnStage,
+            "micMuted" to putDirectlyOnStage,
             "cheersCount" to (existingGuest?.cheersCount ?: 0L),
             "joinedAtMs" to (existingGuest?.joinedAtMs?.takeIf { it > 0L } ?: nowMs),
             "updatedAt" to FieldValue.serverTimestamp()
@@ -3694,15 +3703,15 @@ class KamweflexRepository(
             role = safeRole,
             status = if (putDirectlyOnStage) "on_stage" else "invited",
             seatIndex = seatIndex,
-            cameraEnabled = true,
-            micMuted = false,
+            cameraEnabled = !putDirectlyOnStage,
+            micMuted = putDirectlyOnStage,
             cheersCount = existingGuest?.cheersCount ?: 0L,
             joinedAtMs = existingGuest?.joinedAtMs?.takeIf { it > 0L } ?: nowMs
         )
         _activeBroadcastGuests.value = (previousGuests.filterNot { it.uid == targetUid } + optimisticGuest)
             .sortedWith(compareBy<LiveStageGuest> { it.seatIndex }.thenBy { it.joinedAtMs })
         return try {
-            if (!putDirectlyOnStage) {
+            if (!chargeForStageEntry) {
                 db.collection("liveBroadcasts").document(broadcast.id)
                     .collection("guests").document(targetUid)
                     .set(payload).await()
@@ -3791,12 +3800,14 @@ class KamweflexRepository(
         category: String,
         contestants: List<Pair<String, String>>,
         gift: GiftCatalogItem,
-        durationSeconds: Int = 180
+        durationSeconds: Int = 180,
+        entryMode: String = "free",
+        entryFeeCoins: Double = 2.0
     ): Result<LiveMusicChallenge> {
         val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
         val prof = _currentProfile.value ?: return Result.failure(IllegalStateException("Profile loading."))
-        if (contestants.size !in 2..4) {
-            return Result.failure(IllegalArgumentException("Select 2 to 4 on-board stage contestants."))
+        if (contestants.size !in 0..10) {
+            return Result.failure(IllegalArgumentException("A battle can start with zero participants or up to 10 participants."))
         }
         if (prof.kmCoins < gift.priceCoins) {
             return Result.failure(IllegalArgumentException("You need ${gift.priceCoins.toInt()} KM Coins to back ${gift.name}."))
@@ -3834,6 +3845,8 @@ class KamweflexRepository(
                     "voterSelections" to emptyMap<String, String>(),
                     "durationSeconds" to safeDurationSeconds,
                     "endsAtMs" to endsAtMs,
+                    "entryMode" to if (entryMode == "paid") "paid" else "free",
+                    "entryFeeCoins" to entryFeeCoins.coerceIn(1.0, 1000.0),
                     "createdAtMs" to nowMs,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -3853,7 +3866,11 @@ class KamweflexRepository(
                 "senderName" to prof.effectiveName.take(120),
                 "senderRole" to safeRole,
                 "kind" to "system",
-                "body" to "⚔️ Challenge Started: $cleanTitle (${names.joinToString(" vs ")}) · Top two positions share ${gift.iconEmoji} ${gift.name} (${gift.priceCoins.toInt()} KM) by raised hands!".take(500),
+                "body" to if (names.isEmpty()) {
+                    "⚔️ Battle Started: $cleanTitle · No participants yet. Viewers can request to join the stage and battle while it is live.".take(500)
+                } else {
+                    "⚔️ Challenge Started: $cleanTitle (${names.joinToString(" vs ")}) · Top positions share ${gift.iconEmoji} ${gift.name} (${gift.priceCoins.toInt()} KM) by raised hands!".take(500)
+                },
                 "createdAtMs" to nowMs,
                 "createdAt" to FieldValue.serverTimestamp()
             )
@@ -3891,7 +3908,11 @@ class KamweflexRepository(
                     contestantUids = uids,
                     contestantNames = names,
                     contestantVotes = initialVotes,
-                    createdAtMs = nowMs
+                    createdAtMs = nowMs,
+                    durationSeconds = safeDurationSeconds,
+                    endsAtMs = endsAtMs,
+                    entryMode = if (entryMode == "paid") "paid" else "free",
+                    entryFeeCoins = entryFeeCoins.coerceIn(1.0, 1000.0)
                 )
             )
         } catch (t: Throwable) {
@@ -4026,7 +4047,7 @@ class KamweflexRepository(
                         raisedHands = voteMap[uid] ?: 0
                     )
                 }
-                // Only the top two distinct prize positions qualify. Every contestant
+                // Only the top three distinct prize positions qualify. Every contestant
                 // tied at a qualifying position shares that position's allocation equally.
                 val payoutShares = calculateLiveBattlePrizeShares(ranked, prize)
                     .associateTo(linkedMapOf()) { share ->

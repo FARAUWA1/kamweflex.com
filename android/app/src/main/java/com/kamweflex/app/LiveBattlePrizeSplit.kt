@@ -10,7 +10,7 @@ internal data class LiveBattleContestantVotes(
 )
 
 /**
- * The KM Coin amount awarded to one of the two highest-ranked prize positions.
+ * The KM Coin amount awarded to one of the three highest-ranked prize positions.
  */
 internal data class LiveBattlePrizeShare(
     val contestantUid: String,
@@ -19,7 +19,7 @@ internal data class LiveBattlePrizeShare(
 )
 
 /**
- * Only the first two distinct prize positions qualify. Contestants tied at a
+ * Only the first three distinct prize positions qualify. Contestants tied at a
  * qualifying position split that position's allocation equally. The position
  * allocations are proportional to the raised-hand totals for those positions.
  *
@@ -41,7 +41,7 @@ internal fun calculateLiveBattlePrizeShares(
         .groupBy { it.raisedHands }
         .entries
         .sortedByDescending { it.key }
-        .take(2)
+        .take(3)
 
     val positionWeightTotal = qualifyingPositions.sumOf { it.key.toLong() }
     if (positionWeightTotal <= 0L) return emptyList()

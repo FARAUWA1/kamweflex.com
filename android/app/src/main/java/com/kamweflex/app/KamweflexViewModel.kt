@@ -1032,7 +1032,8 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         targetName: String,
         targetAvatarUrl: String,
         targetRole: String,
-        putDirectlyOnStage: Boolean = true
+        putDirectlyOnStage: Boolean = true,
+        chargeForStageEntry: Boolean = false
     ) {
         viewModelScope.launch {
             val res = repository.inviteOrApproveStageGuest(
@@ -1041,7 +1042,8 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
                 targetName = targetName,
                 targetAvatarUrl = targetAvatarUrl,
                 targetRole = targetRole,
-                putDirectlyOnStage = putDirectlyOnStage
+                putDirectlyOnStage = putDirectlyOnStage,
+                chargeForStageEntry = chargeForStageEntry
             )
             if (res.isSuccess) {
                 val msg = if (putDirectlyOnStage) "$targetName is now LIVE on stage!" else "Invited $targetName to join the stage!"
@@ -1154,12 +1156,13 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         contestants: List<Pair<String, String>>,
         gift: GiftCatalogItem,
         durationSeconds: Int = 180,
+        entryMode: String = "free",
         onDone: (Boolean) -> Unit
     ) {
         viewModelScope.launch {
-            val res = repository.createLiveMusicChallenge(broadcast, title, category, contestants, gift, durationSeconds)
+            val res = repository.createLiveMusicChallenge(broadcast, title, category, contestants, gift, durationSeconds, entryMode)
             if (res.isSuccess) {
-                pushToast("Battle LIVE! The top two positions share the prize by raised hands.", ToastTone.SUCCESS)
+                pushToast("Battle LIVE! The top three positions share the prize by raised hands.", ToastTone.SUCCESS)
                 onDone(true)
             } else {
                 pushToast(KamweflexFirebase.sanitizeErrorMessage(res.exceptionOrNull()?.message), ToastTone.WARNING)

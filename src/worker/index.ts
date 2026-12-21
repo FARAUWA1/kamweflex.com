@@ -1887,6 +1887,23 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
       if (String(broadcast.artistId || "") !== caller.uid) {
         return json({ ok: false, code: "HOST_ONLY", error: "Only the live host can approve a stage request." }, 403);
       }
+      // The paid approval endpoint is valid only when the live host explicitly
+      // selected Paid to Join for the currently active battle. No active battle
+      // or a Free setting must never result in a wallet deduction.
+      const activeChallengeId = String(broadcast.activeChallengeId || "").trim();
+      if (!activeChallengeId) {
+        return json({ ok: false, code: "STAGE_ENTRY_FREE", error: "This live stage is free to join. No wallet charge is allowed." }, 409);
+      }
+      const activeChallengeDoc = await firestoreRequest(
+        base + "/liveBroadcasts/" + encodeURIComponent(broadcastId) + "/challenges/" + encodeURIComponent(activeChallengeId),
+        fsToken
+      ).catch(() => null);
+      const activeChallenge = activeChallengeDoc?.fields
+        ? readFirestoreDocFields(activeChallengeDoc.fields)
+        : null;
+      if (!activeChallenge || String(activeChallenge.status || "") !== "active" || String(activeChallenge.entryMode || "free") !== "paid") {
+        return json({ ok: false, code: "STAGE_ENTRY_FREE", error: "The host has selected Free to Join. No wallet charge is allowed." }, 409);
+      }
       // Check idempotency only after verifying the caller is this broadcast's host.
       if (existingPayment?.fields) {
         return json({ ok: true, alreadyPaid: true, paymentId, feeCoins: 2, hostCoins: 1.4, platformCoins: 0.6 });
@@ -1894,11 +1911,15 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
       if (String(broadcast.status || "").toLowerCase() !== "live") {
         return json({ ok: false, code: "ROOM_NOT_LIVE", error: "This live broadcast has ended." }, 409);
       }
-      if (String(guest.status || "").toLowerCase() !== "requested" && String(guest.status || "").toLowerCase() !== "invited") {
-        if (String(guest.status || "").toLowerCase() === "on_stage" && guest.stageEntryPaid === true) {
+      const guestStageStatus = String(guest.status || "").toLowerCase();
+      if (guestStageStatus === "invited") {
+        return json({ ok: false, code: "INVITE_ACCEPTANCE_REQUIRED", error: "A host-initiated stage invitation is free. The guest must accept it in the Live Room; no wallet charge is allowed for this invitation." }, 409);
+      }
+      if (guestStageStatus !== "requested") {
+        if (guestStageStatus === "on_stage" && guest.stageEntryPaid === true) {
           return json({ ok: true, alreadyPaid: true, paymentId, feeCoins: 2, hostCoins: 1.4, platformCoins: 0.6 });
         }
-        return json({ ok: false, code: "REQUEST_NOT_PENDING", error: "This stage request is no longer pending." }, 409);
+        return json({ ok: false, code: "REQUEST_NOT_PENDING", error: "Only a stage request sent by the guest can use the paid approval flow." }, 409);
       }
       if (String(guestUser.status || "active").toLowerCase() !== "active" || String(hostUser.status || "active").toLowerCase() !== "active") {
         return json({ ok: false, code: "ACCOUNT_INACTIVE", error: "An account involved in this stage request is not active." }, 403);

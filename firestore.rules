@@ -510,7 +510,7 @@ service cloud.firestore {
           'giftId', 'giftName', 'giftEmoji', 'prizeCoins', 'contestantUids', 'contestantNames',
           'contestantVotes', 'contestantLikes', 'voterSelections',
           'winnerUid', 'winnerName', 'winnerUids', 'winnerShares', 'payoutTotalCoins',
-          'durationSeconds', 'endsAtMs', 'createdAtMs', 'completedAtMs', 'createdAt', 'updatedAt'
+          'durationSeconds', 'endsAtMs', 'entryMode', 'entryFeeCoins', 'createdAtMs', 'completedAtMs', 'createdAt', 'updatedAt'
         ]) &&
         isNonEmptyId(d.id) && isNonEmptyId(d.broadcastId) && isNonEmptyId(d.creatorId) &&
         d.creatorName is string && d.creatorName.size() >= 1 && d.creatorName.size() <= 120 &&
@@ -520,15 +520,17 @@ service cloud.firestore {
         isNonEmptyId(d.giftId) && d.giftName is string && d.giftName.size() >= 1 && d.giftName.size() <= 80 &&
         d.giftEmoji is string && d.giftEmoji.size() <= 24 &&
         d.prizeCoins is number && d.prizeCoins >= 1 && d.prizeCoins <= 1000000 &&
-        d.contestantUids is list && d.contestantUids.size() >= 2 && d.contestantUids.size() <= 4 &&
+        d.contestantUids is list && d.contestantUids.size() >= 2 && d.contestantUids.size() <= 10 &&
         d.contestantNames is list && d.contestantNames.size() == d.contestantUids.size() &&
-        (!('contestantVotes' in d) || (d.contestantVotes is map && d.contestantVotes.size() <= 4 && d.contestantVotes.keys().hasOnly(d.contestantUids))) &&
-        (!('contestantLikes' in d) || (d.contestantLikes is map && d.contestantLikes.size() <= 4 && d.contestantLikes.keys().hasOnly(d.contestantUids))) &&
+        (!('contestantVotes' in d) || (d.contestantVotes is map && d.contestantVotes.size() <= 10 && d.contestantVotes.keys().hasOnly(d.contestantUids))) &&
+        (!('contestantLikes' in d) || (d.contestantLikes is map && d.contestantLikes.size() <= 10 && d.contestantLikes.keys().hasOnly(d.contestantUids))) &&
         (!('voterSelections' in d) || (d.voterSelections is map && d.voterSelections.keys().size() <= 10000)) &&
         (!('durationSeconds' in d) || (d.durationSeconds is number && d.durationSeconds >= 30 && d.durationSeconds <= 3600)) &&
         (!('endsAtMs' in d) || (d.endsAtMs is number && d.endsAtMs >= d.createdAtMs)) &&
-        (!('winnerUids' in d) || (d.winnerUids is list && d.winnerUids.size() <= 4)) &&
-        (!('winnerShares' in d) || (d.winnerShares is map && d.winnerShares.size() <= 4)) &&
+        (!('entryMode' in d) || d.entryMode in ['free', 'paid']) &&
+        (!('entryFeeCoins' in d) || (d.entryFeeCoins is number && d.entryFeeCoins >= 1 && d.entryFeeCoins <= 1000)) &&
+        (!('winnerUids' in d) || (d.winnerUids is list && d.winnerUids.size() <= 10)) &&
+        (!('winnerShares' in d) || (d.winnerShares is map && d.winnerShares.size() <= 10)) &&
         (!('payoutTotalCoins' in d) || (d.payoutTotalCoins is number && d.payoutTotalCoins >= 0 && d.payoutTotalCoins <= d.prizeCoins)) &&
         d.createdAtMs is number && d.createdAtMs > 0 && d.createdAt is timestamp && d.updatedAt is timestamp;
     }

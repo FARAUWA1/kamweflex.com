@@ -1702,7 +1702,7 @@ export const LiveBroadcastView: React.FC = () => {
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="kfx-sheet-slide-up w-full max-w-md max-h-[75dvh] rounded-t-3xl sm:rounded-3xl bg-zinc-950 border border-white/15 p-5 flex flex-col space-y-3 text-white"
+              className="kfx-sheet-slide-up w-full max-w-md max-h-[75dvh] rounded-t-md sm:rounded-md bg-zinc-950 border border-white/15 p-3 flex flex-col space-y-3 text-white"
             >
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
@@ -1901,7 +1901,7 @@ export const LiveBroadcastView: React.FC = () => {
                     Active Stage Boxes ({onStageGuests.length})
                   </div>
                   {onStageGuests.length === 0 ? (
-                    <div className="p-3 rounded-2xl bg-[#242424] border border-[#2f2f2f] text-xs text-zinc-400">
+                    <div className="p-3 rounded-md bg-[#242424] border border-[#2f2f2f] text-xs text-zinc-400">
                       No co-hosts are on stage yet. {isHostOrAdminOnStage ? 'Invite any viewer below!' : 'Tap Request Stage Seat to join on camera.'}
                     </div>
                   ) : (
@@ -1910,7 +1910,7 @@ export const LiveBroadcastView: React.FC = () => {
                       return (
                         <div
                           key={guest.uid}
-                          className="p-2.5 rounded-2xl bg-[#242424] border border-[#333] flex items-center justify-between gap-2"
+                          className="p-2.5 rounded-md bg-[#242424] border border-[#333] flex items-center justify-between gap-2"
                         >
                           <div className="flex items-center gap-2 min-w-0">
                             <ResilientImage
@@ -1963,7 +1963,7 @@ export const LiveBroadcastView: React.FC = () => {
                       .map((viewer) => (
                         <div
                           key={viewer.uid}
-                          className="p-2.5 rounded-2xl bg-[#202020] border border-[#2f2f2f] flex items-center justify-between gap-2"
+                          className="p-2.5 rounded-md bg-[#202020] border border-[#2f2f2f] flex items-center justify-between gap-2"
                         >
                           <div className="flex items-center gap-2 min-w-0">
                             <ResilientImage
@@ -2273,7 +2273,7 @@ export const LiveBroadcastView: React.FC = () => {
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="kfx-sheet-slide-up w-full max-w-md max-h-[85dvh] rounded-t-3xl sm:rounded-3xl bg-[#181818] border border-[#282828] p-5 flex flex-col space-y-3 text-white"
+              className="kfx-sheet-slide-up w-full max-w-md max-h-[85dvh] rounded-t-md sm:rounded-md bg-[#181818] border border-[#282828] p-3 flex flex-col space-y-3 text-white"
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -2297,7 +2297,7 @@ export const LiveBroadcastView: React.FC = () => {
                   return (
                     <div
                       key={challenge.id}
-                      className="rounded-2xl bg-[#242424] border border-[#FFD000]/45 p-3 space-y-2.5"
+                      className="rounded-md bg-[#242424] border border-[#FFD000]/45 p-2.5 space-y-2.5"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div>
@@ -2376,7 +2376,7 @@ export const LiveBroadcastView: React.FC = () => {
                 {isHostOrAdminOnStage && (
                   <form
                     onSubmit={handleLaunchLiveChallenge}
-                    className="rounded-2xl bg-[#202020] border border-[#333] p-3 space-y-2.5"
+                    className="rounded-md bg-[#202020] border border-[#333] p-2.5 space-y-2.5"
                   >
                     <div className="text-xs font-extrabold text-[#1DB954]">
                       Launch New Battle / Challenge

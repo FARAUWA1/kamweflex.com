@@ -409,7 +409,9 @@ data class LiveMusicChallenge(
     val createdAtMs: Long = 0L,
     val completedAtMs: Long = 0L,
     val durationSeconds: Int = 180,
-    val endsAtMs: Long = 0L
+    val endsAtMs: Long = 0L,
+    val entryMode: String = "free",
+    val entryFeeCoins: Double = 2.0
 )
 
 data class LiveSongRequest(

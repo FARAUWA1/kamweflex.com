@@ -148,6 +148,7 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
@@ -253,6 +254,7 @@ fun LiveTvScreen(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val density = LocalDensity.current
+    val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val clipboardManager = LocalClipboardManager.current
     val currentUid = currentProfile?.uid.orEmpty()
@@ -264,7 +266,6 @@ fun LiveTvScreen(
     val liveKitRoom by vm.liveKitRoom.collectAsState()
     val liveKitLocalVideoTrack by vm.liveKitLocalVideoTrack.collectAsState()
     val liveKitRemoteVideoTracks by vm.liveKitRemoteVideoTracks.collectAsState()
-    val liveKitBroadcastPreview by vm.liveKitBroadcastPreview.collectAsState()
     val liveKitModeActive by vm.liveKitModeActive.collectAsState()
     val rtcPeerConnectionState by vm.rtcPeerConnectionState.collectAsState()
     val guestUseFrontCamera by vm.guestUseFrontCamera.collectAsState()
@@ -305,9 +306,9 @@ fun LiveTvScreen(
     val heartBursts = remember { mutableStateListOf<FloatingHeartBurst>() }
 
     // Native Portrait Wide-Camera & TikTok Stage Look State
-    var wideFramingEnabled by remember { mutableStateOf(false) }
+    var wideFramingEnabled by remember { mutableStateOf(true) }
     var selfieMirrorEnabled by remember { mutableStateOf(true) }
-    var liveStageZoomScale by remember { mutableFloatStateOf(1.3f) }
+    var liveStageZoomScale by remember { mutableFloatStateOf(1.0f) }
     var liveStageFilter by remember { mutableStateOf("Natural") }
     var stageGiftGoalCoins by remember(selectedBroadcastId) { mutableIntStateOf(500) }
 
@@ -329,6 +330,7 @@ fun LiveTvScreen(
     var chalTitle by remember { mutableStateOf("") }
     var chalCategory by remember { mutableStateOf("Freestyle") }
     var chalDurationSeconds by remember { mutableIntStateOf(180) }
+    var chalEntryMode by remember(selectedBroadcastId) { mutableStateOf("free") }
     val selectedContestantUids = remember(selectedBroadcastId) { mutableStateListOf<String>() }
     var selectedPrizeGiftId by remember(giftCatalog) {
         mutableStateOf(giftCatalog.firstOrNull()?.id.orEmpty())
@@ -345,23 +347,6 @@ fun LiveTvScreen(
             currentUid.isBlank() || !room.blockedUserIds.contains(currentUid)
         }
     }
-    val featuredLivePreview = remember(visibleBroadcasts, currentUid, categoryTab) {
-        if (categoryTab == "For You") {
-            visibleBroadcasts.firstOrNull { it.mode != "audio" && it.artistId != currentUid }
-        } else null
-    }
-    LaunchedEffect(featuredLivePreview?.id, featuredLivePreview?.artistId, categoryTab, selectedBroadcastId) {
-        val previewRoom = featuredLivePreview
-        if (previewRoom != null && selectedBroadcastId.isNullOrBlank()) {
-            vm.showLiveBroadcastPreview(previewRoom.id, previewRoom.artistId)
-        } else {
-            vm.stopLiveBroadcastPreview()
-        }
-    }
-    DisposableEffect(Unit) {
-        onDispose { vm.stopLiveBroadcastPreview() }
-    }
-
     LaunchedEffect(minimizedBroadcastId, visibleBroadcasts) {
         val minimizedId = minimizedBroadcastId
         if (minimizedId != null && visibleBroadcasts.none { it.id == minimizedId }) {
@@ -601,14 +586,17 @@ fun LiveTvScreen(
                 val hasStageBoxes = onStageGuests.isNotEmpty() && room.id == activeRoom.id
 
                 if (!hasStageBoxes) {
-                    // Solo host camera is an edge-to-edge square, centered in the stage.
-                    // The live video occupies the complete stage bounds on every device.
-                    // Keep the source aspect ratio and let the renderer center-crop (cover)
-                    // rather than forcing a square tile or applying a hard-coded zoom.
+                    // Solo host camera stays centered while preserving the camera's full aspect ratio.
+                    // The selected framing mode controls fit-versus-fill; the zoom selector scales
+                    // only the video surface and never changes camera selection or stream capture.
                     // Profile, comments, gifts and action controls remain separate overlays.
                     val videoFramingModifier = Modifier
                         .fillMaxSize()
                         .clipToBounds()
+                        .graphicsLayer {
+                            scaleX = liveStageZoomScale
+                            scaleY = liveStageZoomScale
+                        }
                         // Heart taps belong to the video surface only. Comment rows,
                         // composer, profile and action controls keep their own gestures.
                         .pointerInput(room.id) {
@@ -1062,7 +1050,7 @@ fun LiveTvScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.Top
                         ) {
-                            // Subtle host/guest media toolbar on the left ONLY when host or on-stage guest
+                            // Keep one copy of each media control in the right interaction rail.
                             if (isOnStageLocal) {
                                 Row(
                                     modifier = Modifier
@@ -1080,44 +1068,6 @@ fun LiveTvScreen(
                                         buttonSize = 30.dp,
                                         iconSize = 15.dp
                                     ) { showStageBoardSheet = true }
-                                    val stageCameraOn = if (isHost) room.mode != "audio" else myGuest?.cameraEnabled == true
-                                    val stageMicOn = if (isHost) room.hasAudio else myGuest?.micMuted == false
-                                    StageQuickControlIconButton(
-                                        icon = if (stageMicOn) Icons.Default.Mic else Icons.Default.MicOff,
-                                        label = if (stageMicOn) "Mute microphone" else "Unmute microphone",
-                                        active = stageMicOn,
-                                        activeColor = palette.primaryAccent,
-                                        buttonSize = 30.dp,
-                                        iconSize = 15.dp
-                                    ) {
-                                        if (!mediaPermissions.hasAudio) mediaPermissions.requestPermissions()
-                                        else if (isHost) vm.toggleHostMicMute(room)
-                                        else vm.toggleGuestCamOrMic(room.id, currentUid, micMuted = stageMicOn)
-                                    }
-                                    StageQuickControlIconButton(
-                                        icon = if (stageCameraOn) Icons.Default.Videocam else Icons.Default.VideocamOff,
-                                        label = if (stageCameraOn) "Turn video off" else "Turn video on",
-                                        active = stageCameraOn,
-                                        activeColor = palette.primaryAccent,
-                                        buttonSize = 30.dp,
-                                        iconSize = 15.dp
-                                    ) {
-                                        if (!mediaPermissions.hasCamera) mediaPermissions.requestPermissions()
-                                        else if (isHost) vm.toggleHostVideoCamera(room)
-                                        else vm.toggleGuestCamOrMic(room.id, currentUid, cameraEnabled = !stageCameraOn)
-                                    }
-                                    StageQuickControlIconButton(
-                                        icon = Icons.Default.Cameraswitch,
-                                        label = "Switch camera",
-                                        active = stageCameraOn,
-                                        activeColor = Color.White,
-                                        buttonSize = 30.dp,
-                                        iconSize = 15.dp
-                                    ) {
-                                        if (!mediaPermissions.hasCamera) mediaPermissions.requestPermissions()
-                                        else if (isHost) vm.toggleHostCameraFacing(room)
-                                        else vm.toggleGuestCameraFacing()
-                                    }
                                     if (isHostOrAdmin) {
                                         StageQuickControlPill(
                                             icon = Icons.Default.StopCircle,
@@ -1142,22 +1092,8 @@ fun LiveTvScreen(
                                 Spacer(Modifier.weight(1f))
                             }
 
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(refCharcoal)
-                                    .clickable {
-                                        rankingModalTab = "Weekly"
-                                        showRankingModal = true
-                                    }
-                                    .padding(horizontal = if (isSmallWidth) 8.dp else 10.dp, vertical = 6.dp)
-                            ) {
-                                RefTrophyIcon(modifier = Modifier.size(if (isSmallWidth) 24.dp else 28.dp))
-                            }
                         }
-                    } else if (isOnStageLocal && !isTypingComment) {
+                    } else if (isOnStageLocal) {
                         // Compact host/guest controls bar when multi-host stage boxes are active
                         Row(
                             modifier = Modifier
@@ -1196,7 +1132,7 @@ fun LiveTvScreen(
                     }
 
                     // Music Stage Backing Deck Pill (only when a track is actively loaded)
-                    if (room.nowPlayingTrackTitle.isNotBlank() && !isTypingComment) {
+                    if (room.nowPlayingTrackTitle.isNotBlank()) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
@@ -1252,7 +1188,7 @@ fun LiveTvScreen(
                     }
 
                     // Host Heart-Tap Indicator
-                    if (isActiveHost && activeTapNames.isNotEmpty() && !isTypingComment) {
+                    if (isActiveHost && activeTapNames.isNotEmpty()) {
                         val tapNotice = when {
                             activeTapNames.size > 2 -> "Multiple people are tapping"
                             activeTapNames.size == 2 -> "${activeTapNames[0]} and ${activeTapNames[1]} are tapping"
@@ -1275,13 +1211,25 @@ fun LiveTvScreen(
                     // MULTI-HOST CO-HOST STAGE BOXES (preserved cleanly when guests are on stage)
                     if (hasStageBoxes) {
                         val totalParticipants = 1 + onStageGuests.size
-                        val columnsCount = if (totalParticipants <= 6) 2 else 3
+                        // Expand the grid as the stage fills so up to ten guests plus the host fit.
+                        val columnsCount = when {
+                            totalParticipants <= 4 -> 2
+                            totalParticipants <= 6 -> 3
+                            else -> 4
+                        }
                         val stageItems = remember(room, onStageGuests) { listOf<LiveStageGuest?>(null) + onStageGuests }
                         val stageRows = remember(stageItems, columnsCount) { stageItems.chunked(columnsCount) }
                         // Square participant tiles retain their width-based size while commenting.
-                        val stageAvatarSize = if (isVeryShortHeight) 32.dp else if (isCompactHeight || isSmallWidth) 40.dp else 50.dp
-                        val stageBadgeSize = if (isSmallWidth || isTypingComment) 18.dp else 22.dp
-                        val stageBadgeIcon = if (isSmallWidth || isTypingComment) 10.dp else 12.dp
+                        val stageAvatarSize = when {
+                            totalParticipants >= 9 -> 24.dp
+                            totalParticipants >= 7 -> 28.dp
+                            totalParticipants >= 5 -> 34.dp
+                            isVeryShortHeight -> 32.dp
+                            isCompactHeight || isSmallWidth -> 40.dp
+                            else -> 50.dp
+                        }
+                        val stageBadgeSize = if (totalParticipants >= 7 || isSmallWidth || isTypingComment) 16.dp else 22.dp
+                        val stageBadgeIcon = if (totalParticipants >= 7 || isSmallWidth || isTypingComment) 9.dp else 12.dp
 
                         Box(modifier = Modifier.fillMaxWidth()) {
                             Column(
@@ -1502,7 +1450,11 @@ fun LiveTvScreen(
                                 val winnerIndex = activeChallenge.contestantUids.indices.maxByOrNull { idx -> activeChallenge.contestantVotes[activeChallenge.contestantUids[idx]] ?: 0 }
                                 val winnerUid = winnerIndex?.let { activeChallenge.contestantUids.getOrNull(it) }.orEmpty()
                                 val winnerName = winnerIndex?.let { activeChallenge.contestantNames.getOrNull(it) }.orEmpty()
-                                if (activeChallenge.contestantUids.isNotEmpty()) {
+                                if (activeChallenge.contestantUids.isEmpty()) {
+                                    // Empty battles still end on schedule, without a nonexistent winner.
+                                    battleAutoAwarded = true
+                                    vm.cancelLiveChallenge(room.id, activeChallenge.id)
+                                } else {
                                     battleAutoAwarded = true
                                     vm.awardChallengeWinner(room, activeChallenge, winnerUid, winnerName) { settled ->
                                         if (!settled) {
@@ -1764,10 +1716,9 @@ fun LiveTvScreen(
                                 .padding(bottom = 2.dp)
                         ) {
                             // A. Streamer Profile Avatar + White Ring + Overlapping Pink Plus
-                            if (!isTypingComment) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(width = railMainAvatarSize + 4.dp, height = railMainAvatarSize + 10.dp),
+                            Box(
+                                modifier = Modifier
+                                    .size(width = railMainAvatarSize + 4.dp, height = railMainAvatarSize + 10.dp),
                                     contentAlignment = Alignment.TopCenter
                                 ) {
                                     Box(
@@ -1811,10 +1762,9 @@ fun LiveTvScreen(
                                         }
                                     }
                                 }
-                            }
 
                             // B. Host/guest media controls stay in a compact vertical stack above viewer actions.
-                            if (isOnStageLocal && !isTypingComment) {
+                            if (isOnStageLocal) {
                                 val camOn = if (isHost) room.mode != "audio" else (myGuest?.cameraEnabled == true)
                                 val micOn = if (isHost) room.hasAudio else (myGuest?.micMuted == false)
                                 StageQuickControlIconButton(
@@ -2014,6 +1964,39 @@ fun LiveTvScreen(
                         }
                     }
 
+                    // Audience stage request control stays visible on the live room, not hidden inside the Stage Board.
+                    if (!isHost && myGuest?.status != "on_stage" && myGuest?.status != "invited") {
+                        val requestPending = myGuest?.status == "requested"
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(if (requestPending) Color(0xCC303030) else palette.primaryAccent)
+                                .clickable(enabled = !requestPending) { vm.requestToJoinStage(room.id) }
+                                .padding(horizontal = 14.dp, vertical = 9.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.PersonAdd, null, tint = if (requestPending) Color.White else Color.Black, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(7.dp))
+                            Text(
+                                text = when {
+                                    requestPending -> "Stage Request Pending"
+                                    activeChallenge != null -> "Request to Join Battle"
+                                    else -> "Request to Join Stage"
+                                },
+                                color = if (requestPending) Color.White else Color.Black,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 12.sp
+                            )
+                            if (!requestPending && activeChallenge?.entryMode == "paid") {
+                                Spacer(Modifier.width(6.dp))
+                                Text("· 2 KM", color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
                     // Optional Inline Emoji Picker (toggled by smiley icon in comment capsule)
                     if (showEmojiPicker) {
                         Row(
@@ -2049,6 +2032,9 @@ fun LiveTvScreen(
                         }
                         commentDraft = ""
                         showEmojiPicker = false
+                        commentInputFocused = false
+                        focusManager.clearFocus(force = true)
+                        keyboardController?.hide()
                         scope.launch {
                             val res = vm.repository.sendLiveComment(room, txt)
                             if (res.isFailure) {
@@ -2213,14 +2199,14 @@ fun LiveTvScreen(
             Dialog(onDismissRequest = { showGiftDrawer = false }) {
                 Surface(
                     color = palette.surface,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(4.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+                        .border(1.dp, palette.border, RoundedCornerShape(4.dp))
                 ) {
                     Column(
                         modifier = Modifier
-                            .padding(14.dp)
+                            .padding(10.dp)
                             .verticalScroll(rememberScrollState())
                     ) {
                         Row(
@@ -2435,6 +2421,7 @@ fun LiveTvScreen(
                 (currentUid == activeRoom.artistId || currentProfile?.isPrivilegedAdmin == true)
             val onStageList = guests.filter { it.status == "on_stage" }
             val requestsList = guests.filter { it.status == "requested" }
+            val activeBattleForStage = challenges.firstOrNull { it.id == activeRoom.activeChallengeId && it.status == "active" }
             val myGuest = guests.firstOrNull { it.uid == currentUid }
             val availableWatchers = viewers.filter { v ->
                 v.uid != activeRoom.artistId && guests.none { it.uid == v.uid && (it.status == "on_stage" || it.status == "invited") }
@@ -2443,14 +2430,14 @@ fun LiveTvScreen(
             Dialog(onDismissRequest = { showStageBoardSheet = false }) {
                 Surface(
                     color = palette.surface,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(4.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+                        .border(1.dp, palette.border, RoundedCornerShape(4.dp))
                 ) {
                     Column(
                         modifier = Modifier
-                            .padding(14.dp)
+                            .padding(10.dp)
                             .heightIn(max = 500.dp)
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -2537,7 +2524,9 @@ fun LiveTvScreen(
                                         }
                                     }
                                     if (isHostOrAdmin || g.uid == currentUid) {
-                                        IconButton(onClick = {
+                                        IconButton(
+                                            enabled = g.uid == currentUid || g.cameraEnabled,
+                                            onClick = {
                                             if (g.uid == currentUid && !g.cameraEnabled && !mediaPermissions.hasCamera) {
                                                 mediaPermissions.requestPermissions()
                                             } else {
@@ -2546,7 +2535,16 @@ fun LiveTvScreen(
                                         }) {
                                             Icon(if (g.cameraEnabled) Icons.Default.Videocam else Icons.Default.VideocamOff, null, tint = if (g.cameraEnabled) palette.primaryAccent else palette.textMuted, modifier = Modifier.size(18.dp))
                                         }
-                                        IconButton(onClick = { vm.toggleGuestCamOrMic(activeRoom.id, g.uid, micMuted = !g.micMuted) }) {
+                                        IconButton(
+                                            enabled = g.uid == currentUid || !g.micMuted,
+                                            onClick = {
+                                                if (g.uid == currentUid && g.micMuted && !mediaPermissions.hasAudio) {
+                                                    mediaPermissions.requestPermissions()
+                                                } else {
+                                                    vm.toggleGuestCamOrMic(activeRoom.id, g.uid, micMuted = !g.micMuted)
+                                                }
+                                            }
+                                        ) {
                                             Icon(if (g.micMuted) Icons.Default.MicOff else Icons.Default.Mic, null, tint = if (g.micMuted) palette.danger else palette.primaryAccent, modifier = Modifier.size(18.dp))
                                         }
                                         if (g.uid == currentUid) {
@@ -2581,22 +2579,26 @@ fun LiveTvScreen(
                                     Text(req.displayName, color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.weight(1f))
                                     Button(
                                         onClick = {
-                                            vm.inviteOrApproveStageGuest(activeRoom, req.uid, req.displayName, req.avatarUrl, req.role, putDirectlyOnStage = true)
+                                            vm.inviteOrApproveStageGuest(
+                                                activeRoom, req.uid, req.displayName, req.avatarUrl, req.role,
+                                                putDirectlyOnStage = true,
+                                                chargeForStageEntry = activeBattleForStage?.entryMode == "paid"
+                                            )
                                         },
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                         colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
                                         modifier = Modifier.height(30.dp)
                                     ) {
-                                        Text("Put On Stage", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                                        Text(if (activeBattleForStage?.entryMode == "paid") "Approve · 2 KM" else "Put On Stage", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
                                     }
                                 }
                             }
                         }
 
                         if (isHostOrAdmin) {
-                            Text("Invite Viewers On Stage", color = palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                            Text("Add People to Stage", color = palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
                             if (availableWatchers.isEmpty()) {
-                                Text("Audience members watching this room appear here for one-tap stage invites.", color = palette.textMuted, fontSize = 11.sp)
+                                Text("Audience members watching this room appear here. Add anyone directly to the stage.", color = palette.textMuted, fontSize = 11.sp)
                             } else {
                                 availableWatchers.forEach { v ->
                                     Row(
@@ -2619,7 +2621,7 @@ fun LiveTvScreen(
                                             colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
                                             modifier = Modifier.height(30.dp)
                                         ) {
-                                            Text("+ Stage", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                                            Text("+ Add Now", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
                                         }
                                     }
                                 }
@@ -2630,43 +2632,52 @@ fun LiveTvScreen(
             }
         }
 
-        // 3. MUSIC CHALLENGE DIALOG (Pick 2–4 Challengers + Gift Prize, Vote & Crown Winner)
+        // 3. MUSIC CHALLENGE DIALOG (Select 2–10 audience members + Gift Prize, Vote & Crown Winner)
         if (showChallengeModal) {
             val isHostOrAdmin = currentUid.isNotBlank() &&
                 (currentUid == activeRoom.artistId || currentProfile?.isPrivilegedAdmin == true)
             val currentChallenge = challenges.firstOrNull { it.id == activeRoom.activeChallengeId && it.status == "active" }
                 ?: challenges.firstOrNull { it.status == "active" }
-            val hostRank = remember(activeRoom.artistId, allPublicProfiles, currentProfile) {
-                allPublicProfiles.firstOrNull { it.uid == activeRoom.artistId }?.rank
-                    ?: currentProfile?.takeIf { it.uid == activeRoom.artistId }?.rank
-                    ?: ""
-            }
-            val candidatePeople = remember(activeRoom, guests, allPublicProfiles, hostRank) {
+            val candidatePeople = remember(activeRoom, guests, viewers) {
                 buildList<Pair<String, String>> {
-                    if (activeRoom.artistId.isNotBlank()) {
-                        add(activeRoom.artistId to "${activeRoom.artistName} (Host · ${hostRank.ifBlank { "Rank unknown" }})")
+                    viewers.filter { it.uid.isNotBlank() && it.uid != activeRoom.artistId }.forEach { viewer ->
+                        val stageGuest = guests.firstOrNull { it.uid == viewer.uid }
+                        val stageLabel = when (stageGuest?.status) {
+                            "on_stage" -> "On Stage"
+                            "invited" -> "Invitation Sent"
+                            "requested" -> "Requested"
+                            else -> "Audience"
+                        }
+                        add(viewer.uid to "${viewer.displayName.ifBlank { "Audience member" }} · $stageLabel")
                     }
-                    guests.filter { it.status == "on_stage" }.forEach { guest ->
-                        val guestRank = allPublicProfiles.firstOrNull { it.uid == guest.uid }?.rank.orEmpty()
-                        if (hostRank.isNotBlank() && guestRank.equals(hostRank, ignoreCase = true)) {
-                            add(guest.uid to "${guest.displayName} (Matched · $guestRank)")
+                    guests.filter { it.status in listOf("on_stage", "invited", "requested") }.forEach { guest ->
+                        if (none { it.first == guest.uid }) {
+                            val stageLabel = when (guest.status) {
+                                "on_stage" -> "On Stage"
+                                "invited" -> "Invitation Sent"
+                                else -> "Requested"
+                            }
+                            add(guest.uid to "${guest.displayName.ifBlank { "Audience member" }} · $stageLabel")
                         }
                     }
                 }
             }
+            val selectedContestantsReady = selectedContestantUids.size in 0..10 &&
+                (selectedContestantUids.isEmpty() ||
+                    selectedContestantUids.all { uid -> guests.any { it.uid == uid && it.status == "on_stage" } })
             val prizeGift = giftCatalog.firstOrNull { it.id == selectedPrizeGiftId } ?: giftCatalog.firstOrNull()
 
             Dialog(onDismissRequest = { if (!chalSubmitting) showChallengeModal = false }) {
                 Surface(
                     color = palette.surface,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(4.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+                        .border(1.dp, palette.border, RoundedCornerShape(4.dp))
                 ) {
                     Column(
                         modifier = Modifier
-                            .padding(14.dp)
+                            .padding(10.dp)
                             .heightIn(max = 520.dp)
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -2676,7 +2687,7 @@ fun LiveTvScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("KamweFlex LIVE Match", color = palette.primaryAccent, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+                            Text("LIVE MATCH · BATTLE FIELD", color = palette.primaryAccent, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
                             IconButton(onClick = { showChallengeModal = false }, modifier = Modifier.size(28.dp)) {
                                 Icon(Icons.Default.Close, contentDescription = "Close", tint = palette.textMuted)
                             }
@@ -2719,6 +2730,14 @@ fun LiveTvScreen(
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.sp
                                 )
+                                if (currentChallenge.contestantUids.isEmpty()) {
+                                    Text(
+                                        "No participants yet. Viewers can request to join this battle while it is live.",
+                                        color = palette.secondaryAccent,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
                                 currentChallenge.contestantUids.forEachIndexed { idx, cUid ->
                                     val cName = currentChallenge.contestantNames.getOrNull(idx) ?: "Challenger"
                                     val votes = currentChallenge.contestantVotes[cUid] ?: 0
@@ -2785,11 +2804,17 @@ fun LiveTvScreen(
                                     }
                                 }
                             }
-                            Text("Pick 2 to 4 Contestants (${selectedContestantUids.size}/4)", color = palette.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            if (candidatePeople.size < 2) {
+                            Text("Optional participants · up to 10 (${selectedContestantUids.size}/10)", color = palette.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            if (candidatePeople.isEmpty()) {
                                 Text(
-                                    text = if (hostRank.isBlank()) "The host rank is not available yet. Refresh the profile before creating a rank-matched battle." else "Invite on-stage guests in the same $hostRank rank as the host to create a fair LIVE Match.",
-                                    color = Color(0xFFFFB020),
+                                    text = "You can start this battle now with zero participants. Viewers can request to join after it starts.",
+                                    color = palette.secondaryAccent,
+                                    fontSize = 11.sp
+                                )
+                            } else if (candidatePeople.size < 2) {
+                                Text(
+                                    text = "You can start now with zero or one participant, or add more audience members when they appear.",
+                                    color = palette.secondaryAccent,
                                     fontSize = 11.sp
                                 )
                             } else {
@@ -2803,7 +2828,7 @@ fun LiveTvScreen(
                                             .background(if (chosen) palette.primaryAccent.copy(alpha = 0.2f) else palette.surfaceElevated)
                                             .clickable {
                                                 if (chosen) selectedContestantUids.remove(uid)
-                                                else if (selectedContestantUids.size < 4) selectedContestantUids.add(uid)
+                                                else if (selectedContestantUids.size < 10) selectedContestantUids.add(uid)
                                             }
                                             .padding(horizontal = 10.dp, vertical = 7.dp)
                                     ) {
@@ -2819,6 +2844,65 @@ fun LiveTvScreen(
                                 }
                             }
 
+                            val selectedNotOnStage = selectedContestantUids.filter { uid ->
+                                guests.none { it.uid == uid && it.status in listOf("on_stage", "invited") }
+                            }
+                            if (selectedNotOnStage.isNotEmpty()) {
+                                Button(
+                                    enabled = !chalSubmitting,
+                                    onClick = {
+                                        selectedNotOnStage.forEach { uid ->
+                                            val viewer = viewers.firstOrNull { it.uid == uid }
+                                            val guest = guests.firstOrNull { it.uid == uid }
+                                            val name = viewer?.displayName ?: guest?.displayName.orEmpty()
+                                            val avatar = viewer?.avatarUrl ?: guest?.avatarUrl.orEmpty()
+                                            val role = viewer?.role ?: guest?.role.orEmpty()
+                                            if (name.isNotBlank()) {
+                                                vm.inviteOrApproveStageGuest(
+                                                    activeRoom, uid, name, avatar, role,
+                                                    putDirectlyOnStage = true,
+                                                    chargeForStageEntry = false
+                                                )
+                                            }
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Invite Selected to Stage", fontWeight = FontWeight.ExtraBold)
+                                }
+                            }
+                            Text(
+                                "Accepted on stage: ${selectedContestantUids.count { uid -> guests.any { it.uid == uid && it.status == "on_stage" } }}/${selectedContestantUids.size}",
+                                color = palette.textMuted,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+
+                            Text("Who can join the stage?", color = palette.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf("free" to "Free to Join", "paid" to "Paid · 2 KM").forEach { (mode, label) ->
+                                    val selected = chalEntryMode == mode
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(if (selected) palette.secondaryAccent else palette.surfaceElevated)
+                                            .clickable { chalEntryMode = mode }
+                                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                                    ) {
+                                        Text(label, color = if (selected) Color.Black else palette.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                            Text(
+                                if (chalEntryMode == "paid") "Viewers who request to join must pay 2 KM Coins when you approve them. People you add directly are not charged."
+                                else "Stage requests and host-added guests are free. You can add viewers directly from the Stage Board.",
+                                color = palette.textMuted,
+                                fontSize = 10.sp
+                            )
                             Text("Battle Duration", color = palette.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             Row(
                                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -2872,18 +2956,17 @@ fun LiveTvScreen(
                             }
 
                             Button(
-                                enabled = !chalSubmitting && selectedContestantUids.size in 2..4 && prizeGift != null &&
+                                enabled = !chalSubmitting && selectedContestantsReady && prizeGift != null &&
                                     (currentProfile?.kmCoins ?: 0.0) >= (prizeGift.priceCoins),
                                 onClick = {
                                     val chosenGift = prizeGift ?: return@Button
                                     val pairs = selectedContestantUids.mapNotNull { uid ->
                                         val cleanLabel = candidatePeople.firstOrNull { it.first == uid }?.second
-                                            ?.replace(" (On Stage)", "")
-                                            ?.replace(" (Host)", "")
+                                            ?.substringBefore(" · ")
                                         cleanLabel?.let { uid to it }
                                     }
                                     chalSubmitting = true
-                                    vm.createLiveMusicChallenge(activeRoom, chalTitle, chalCategory, pairs, chosenGift, chalDurationSeconds) { ok ->
+                                    vm.createLiveMusicChallenge(activeRoom, chalTitle, chalCategory, pairs, chosenGift, chalDurationSeconds, chalEntryMode) { ok ->
                                         chalSubmitting = false
                                         if (ok) {
                                             chalTitle = ""
@@ -2896,7 +2979,7 @@ fun LiveTvScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = if (chalSubmitting) "Launching..." else "Start Challenge (${selectedContestantUids.size} Challengers)",
+                                    text = if (chalSubmitting) "Launching..." else if (selectedContestantUids.isEmpty()) "Start Battle Without Participants" else "Start Battle (${selectedContestantUids.size} Participants)",
                                     fontWeight = FontWeight.ExtraBold
                                 )
                             }
@@ -2927,14 +3010,14 @@ fun LiveTvScreen(
             Dialog(onDismissRequest = { showMusicDeckModal = false }) {
                 Surface(
                     color = palette.surface,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(4.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+                        .border(1.dp, palette.border, RoundedCornerShape(4.dp))
                 ) {
                     Column(
                         modifier = Modifier
-                            .padding(14.dp)
+                            .padding(10.dp)
                             .heightIn(max = 520.dp)
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -3270,10 +3353,10 @@ fun LiveTvScreen(
             Dialog(onDismissRequest = { showViewersSheet = false }) {
                 Surface(
                     color = palette.surface,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(4.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+                        .border(1.dp, palette.border, RoundedCornerShape(4.dp))
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Row(
@@ -3750,92 +3833,6 @@ fun LiveTvScreen(
                     Text(tab, color = if (active) Color.Black else palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                 }
             }
-        }
-
-        if (categoryTab == "For You" && featuredLivePreview != null) {
-            val preview = liveKitBroadcastPreview?.takeIf { it.broadcastId == featuredLivePreview.id }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    // Portrait discovery preview; the in-room participant tiles remain square.
-                    .aspectRatio(9f / 16f)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xFF090B09))
-                    // Tapping anywhere on the live camera card joins the broadcast.
-                    .clickable {
-                        userExitedStage = false
-                        vm.joinLiveBroadcast(featuredLivePreview.id)
-                    }
-            ) {
-                if (preview?.videoTrack != null) {
-                    KamweflexLiveKitVideoSurface(
-                        room = preview.room,
-                        videoTrack = preview.videoTrack,
-                        mirror = false,
-                        useTextureOverlay = true,
-                        wideFit = false,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier.fillMaxSize().background(Color(0xFF090B09)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            CircularProgressIndicator(
-                                color = palette.primaryAccent,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(26.dp)
-                            )
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                "Connecting to live video…",
-                                color = Color.White,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
-                Box(modifier = Modifier.fillMaxSize().background(
-                    Brush.verticalGradient(listOf(Color(0x66000000), Color.Transparent, Color(0xCC000000)))
-                ))
-                Row(
-                    modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Box(modifier = Modifier.clip(RoundedCornerShape(50)).background(palette.danger).padding(horizontal = 8.dp, vertical = 4.dp)) {
-                        Text("LIVE", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 10.sp)
-                    }
-                    Text(
-                        text = if (preview?.videoTrack != null) "Live camera" else "Connecting live camera…",
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp
-                    )
-                }
-                Column(
-                    modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Text(featuredLivePreview.artistName, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(featuredLivePreview.title, color = Color.White, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Button(
-                        onClick = {
-                            userExitedStage = false
-                            vm.joinLiveBroadcast(featuredLivePreview.id)
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 5.dp)
-                    ) {
-                        Icon(Icons.Default.PlayArrow, null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text("Join Live", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
-                    }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
         }
 
         LazyColumn(
@@ -4390,10 +4387,8 @@ fun LiveTvScreen(
                                 }
                                 goLiveSubmitting = true
                                 userExitedStage = false
-                                scope.launch {
-                                    // Give CameraX preview a brief window to unbind before LiveKit/WebRTC claims Camera2
-                                    delay(180L)
-                                    vm.startNativeLiveBroadcast(
+                                // Start the native broadcast immediately; do not add an artificial UI delay.
+                                vm.startNativeLiveBroadcast(
                                         goLiveTitle,
                                         goLiveCategory,
                                         goLiveDesc,
@@ -4401,13 +4396,12 @@ fun LiveTvScreen(
                                         goLiveFacing,
                                         goLivePrivate,
                                         selectedPrivateInviteUids.toList()
-                                    ) { ok, _ ->
-                                        goLiveSubmitting = false
-                                        if (ok) {
-                                            showGoLiveModal = false
-                                            goLiveTitle = ""
-                                            goLiveDesc = ""
-                                        }
+                                ) { ok, _ ->
+                                    goLiveSubmitting = false
+                                    if (ok) {
+                                        showGoLiveModal = false
+                                        goLiveTitle = ""
+                                        goLiveDesc = ""
                                     }
                                 }
                             },
@@ -4460,16 +4454,13 @@ fun LiveTvScreen(
                                     }
                                     goLiveSubmitting = true
                                     userExitedStage = false
-                                    scope.launch {
-                                        delay(180L)
-                                        vm.resumeNativeLiveBroadcast(myRecentShow) { resumed ->
-                                            goLiveSubmitting = false
-                                            if (resumed) {
-                                                minimizedBroadcastId = null
-                                                showGoLiveModal = false
-                                                categoryTab = "For You"
-                                                userExitedStage = false
-                                            }
+                                    vm.resumeNativeLiveBroadcast(myRecentShow) { resumed ->
+                                        goLiveSubmitting = false
+                                        if (resumed) {
+                                            minimizedBroadcastId = null
+                                            showGoLiveModal = false
+                                            categoryTab = "For You"
+                                            userExitedStage = false
                                         }
                                     }
                                 },
@@ -4706,9 +4697,12 @@ fun AdminCenterScreen(
         allTracks.sortedBy { if (it.status == "pending") 0 else 1 }
     }
 
+    // Keep the Live TV title and category tabs fixed while only the feed scrolls.
+    // Apply the phone's status-bar/cutout inset so the fixed header stays below the notch.
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .statusBarsPadding()
             .background(palette.background)
             .padding(horizontal = 14.dp)
     ) {
