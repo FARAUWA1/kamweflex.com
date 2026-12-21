@@ -3141,7 +3141,9 @@ class KamweflexRepository(
                     }?.toMap() ?: emptyMap(),
                     payoutTotalCoins = safeDouble(d, "payoutTotalCoins", 0.0),
                     createdAtMs = safeLong(d, "createdAtMs", 0L),
-                    completedAtMs = safeLong(d, "completedAtMs", 0L)
+                    completedAtMs = safeLong(d, "completedAtMs", 0L),
+                    entryMode = d.getString("entryMode")?.takeIf { it == "paid" } ?: "free",
+                    entryFeeCoins = safeDouble(d, "entryFeeCoins", 2.0).coerceIn(1.0, 1000.0)
                 )
             }?.sortedByDescending { it.createdAtMs } ?: emptyList()
 
@@ -3653,7 +3655,8 @@ class KamweflexRepository(
         targetName: String,
         targetAvatarUrl: String,
         targetRole: String,
-        putDirectlyOnStage: Boolean = true
+        putDirectlyOnStage: Boolean = true,
+        chargeForStageEntry: Boolean = false
     ): Result<Int> {
         auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
         if (targetUid == broadcast.artistId) {
@@ -3670,7 +3673,7 @@ class KamweflexRepository(
 
         // A paid stage approval is authorized and charged atomically by the trusted Worker.
         // Never write "on_stage" from the Android client before that payment succeeds.
-        if (putDirectlyOnStage) {
+        if (putDirectlyOnStage && chargeForStageEntry) {
             val payment = apiClient.approveLiveStageRequest(broadcast.id, targetUid, seatIndex)
             if (!payment.ok) {
                 return Result.failure(IllegalStateException(payment.error))
@@ -3708,7 +3711,7 @@ class KamweflexRepository(
         _activeBroadcastGuests.value = (previousGuests.filterNot { it.uid == targetUid } + optimisticGuest)
             .sortedWith(compareBy<LiveStageGuest> { it.seatIndex }.thenBy { it.joinedAtMs })
         return try {
-            if (!putDirectlyOnStage) {
+            if (!chargeForStageEntry) {
                 db.collection("liveBroadcasts").document(broadcast.id)
                     .collection("guests").document(targetUid)
                     .set(payload).await()
@@ -3797,7 +3800,9 @@ class KamweflexRepository(
         category: String,
         contestants: List<Pair<String, String>>,
         gift: GiftCatalogItem,
-        durationSeconds: Int = 180
+        durationSeconds: Int = 180,
+        entryMode: String = "free",
+        entryFeeCoins: Double = 2.0
     ): Result<LiveMusicChallenge> {
         val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
         val prof = _currentProfile.value ?: return Result.failure(IllegalStateException("Profile loading."))
@@ -3840,6 +3845,8 @@ class KamweflexRepository(
                     "voterSelections" to emptyMap<String, String>(),
                     "durationSeconds" to safeDurationSeconds,
                     "endsAtMs" to endsAtMs,
+                    "entryMode" to if (entryMode == "paid") "paid" else "free",
+                    "entryFeeCoins" to entryFeeCoins.coerceIn(1.0, 1000.0),
                     "createdAtMs" to nowMs,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -3897,7 +3904,11 @@ class KamweflexRepository(
                     contestantUids = uids,
                     contestantNames = names,
                     contestantVotes = initialVotes,
-                    createdAtMs = nowMs
+                    createdAtMs = nowMs,
+                    durationSeconds = safeDurationSeconds,
+                    endsAtMs = endsAtMs,
+                    entryMode = if (entryMode == "paid") "paid" else "free",
+                    entryFeeCoins = entryFeeCoins.coerceIn(1.0, 1000.0)
                 )
             )
         } catch (t: Throwable) {
