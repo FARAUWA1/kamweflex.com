@@ -617,6 +617,17 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         liveRtcManager.onAppForegrounded()
     }
 
+    fun onAppBackgrounded() {
+        // Stop publishing camera and microphone while Android moves Kamweflex out of view.
+        liveRtcManager.onAppBackgrounded()
+    }
+
+    fun onAppForegrounded() {
+        // Re-check permission state and restore the user's existing media choices.
+        notifyLiveMediaPermissionsChanged()
+        liveRtcManager.onAppForegrounded()
+    }
+
     fun notifyLiveMediaPermissionsChanged() {
         _rtcMediaSyncTick.value += 1L
     }
