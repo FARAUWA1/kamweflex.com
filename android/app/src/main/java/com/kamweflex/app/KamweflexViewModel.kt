@@ -659,8 +659,20 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         _guestUseFrontCamera.value = !_guestUseFrontCamera.value
     }
 
-    fun setLiveVoiceEffects(reverbMix: Float, delayMix: Float, delayTimeMs: Int = 220) {
-        liveRtcManager.setVoiceEffects(reverbMix, delayMix, delayTimeMs)
+    fun setLiveVoiceEffects(
+        reverbMix: Float,
+        delayMix: Float,
+        delayTimeMs: Int = 220,
+        autoTuneEnabled: Boolean = false,
+        autoTuneStrength: Float = 0.85f,
+        autoTuneRoot: Int = 0,
+        autoTuneMajor: Boolean = true,
+        retuneSpeed: Float = 0.72f
+    ) {
+        liveRtcManager.setVoiceEffects(
+            reverbMix, delayMix, delayTimeMs, autoTuneEnabled,
+            autoTuneStrength, autoTuneRoot, autoTuneMajor, retuneSpeed
+        )
     }
 
     fun onAppBackgrounded() {
