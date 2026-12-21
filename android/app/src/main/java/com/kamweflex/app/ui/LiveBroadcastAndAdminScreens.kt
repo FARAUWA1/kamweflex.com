@@ -147,6 +147,9 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -231,6 +234,7 @@ fun LiveTvScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     val clipboardManager = LocalClipboardManager.current
     val currentUid = currentProfile?.uid.orEmpty()
+    val lifecycleOwner = LocalLifecycleOwner.current
     val activeTapNames by vm.activeBroadcastTapNames.collectAsState()
     val localPendingLikes by vm.localPendingLikes.collectAsState()
     val rtcEglContext by vm.rtcEglContext.collectAsState()
@@ -247,6 +251,23 @@ fun LiveTvScreen(
     }
     LaunchedEffect(mediaPermissions.hasCamera, mediaPermissions.hasAudio) {
         vm.notifyLiveMediaPermissionsChanged()
+    }
+
+    // Pause local camera/microphone publication when Android backgrounds the app.
+    // The RTC manager restores the user's existing selections on resume.
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> vm.onAppBackgrounded()
+                Lifecycle.Event.ON_RESUME -> vm.onAppForegrounded()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            vm.onAppForegrounded()
+        }
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     var categoryTab by remember { mutableStateOf("For You") }
@@ -278,9 +299,9 @@ fun LiveTvScreen(
     val heartBursts = remember { mutableStateListOf<FloatingHeartBurst>() }
 
     // Native Portrait Wide-Camera & TikTok Stage Look State
-    var wideFramingEnabled by remember { mutableStateOf(true) }
-    var selfieMirrorEnabled by remember { mutableStateOf(false) }
-    var liveStageZoomScale by remember { mutableFloatStateOf(0.88f) }
+    var wideFramingEnabled by remember { mutableStateOf(false) }
+    var selfieMirrorEnabled by remember { mutableStateOf(true) }
+    var liveStageZoomScale by remember { mutableFloatStateOf(1.3f) }
     var liveStageFilter by remember { mutableStateOf("Natural") }
     var stageGiftGoalCoins by remember(selectedBroadcastId) { mutableIntStateOf(500) }
     var preLiveWideFit by remember { mutableStateOf(true) }
@@ -866,6 +887,25 @@ fun LiveTvScreen(
                                             }
                                         }
                                     }
+                                }
+                            }
+
+                            if (isHostOrAdmin) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(refPillDark)
+                                        .padding(horizontal = 6.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = "🪙 ${formatCompactCount(room.creatorEarnedCoins.toLong())} KM",
+                                        color = Color(0xFFFFD66B),
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = if (isSmallWidth) 9.sp else 10.sp,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                 }
                             }
 
