@@ -3133,17 +3133,6 @@ fun LiveTvScreen(
                         OutlinedButton(
                             onClick = {
                                 showMoreActionsModal = false
-                                showCameraToolsModal = true
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Default.Tune, null, tint = palette.primaryAccent, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Camera Framing & Wide Lens", color = palette.textPrimary)
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                showMoreActionsModal = false
                                 if (vm.currentUser.value == null) vm.openAuthModal(true)
                                 else showReportModal = true
                             },
