@@ -8,6 +8,7 @@ on:
       - fix/live-room-taps-public-stats-comments
       - feat/kamweflex-live-room-integrated-release
       - integration/live-room-pro-upgrade
+      - fix/live-room-cloud-sync-battle-lifecycle
     paths:
       - "android/**"
       - "src/context/PlatformContext.tsx"
@@ -46,6 +47,7 @@ jobs:
           node scripts/verify-android-launcher-icon.mjs
           node scripts/verify-visual-music-player-lock.mjs
           node scripts/verify-native-app-view-lock.mjs
+          node scripts/verify-live-camera-selection-lock.mjs
 
       - name: Restore established KamweFlex release signing key
         uses: actions/cache@v4
