@@ -1756,6 +1756,7 @@ fun LiveTvScreen(
                                 .width(railColWidth)
                                 .fillMaxHeight()
                                 .verticalScroll(rightRailScrollState)
+                                .zIndex(5f)
                                 .padding(bottom = 2.dp)
                         ) {
                             // A. Streamer Profile Avatar + White Ring + Overlapping Pink Plus
