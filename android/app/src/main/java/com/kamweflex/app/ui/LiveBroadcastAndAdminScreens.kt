@@ -450,15 +450,21 @@ fun LiveTvScreen(
                 } else emptyList()
             }
             val audienceCommentCount = roomComments.count { it.userId.isNotBlank() && it.userId != room.artistId }
-            var optimisticAudienceCommentCount by remember(room.id) { mutableIntStateOf(0) }
-            var lastObservedAudienceCommentCount by remember(room.id) { mutableIntStateOf(0) }
+            var pendingAudienceCommentEntries by remember(room.id) { mutableStateOf(emptyList<Pair<String, Long>>()) }
             var optimisticShareCount by remember(room.id) { mutableIntStateOf(0) }
-            LaunchedEffect(room.id, audienceCommentCount) {
-                val newlyObserved = (audienceCommentCount - lastObservedAudienceCommentCount).coerceAtLeast(0)
-                if (newlyObserved > 0) {
-                    optimisticAudienceCommentCount = (optimisticAudienceCommentCount - newlyObserved).coerceAtLeast(0)
+            LaunchedEffect(roomComments, currentUid) {
+                val ownComments = roomComments.filter { it.userId == currentUid }.toMutableList()
+                val pending = pendingAudienceCommentEntries.toMutableList()
+                val remaining = pending.filterNot { (pendingText, pendingAtMs) ->
+                    val matchIndex = ownComments.indexOfFirst {
+                        it.text == pendingText && it.createdAtMs >= pendingAtMs - 15_000L
+                    }
+                    if (matchIndex >= 0) {
+                        ownComments.removeAt(matchIndex)
+                        true
+                    } else false
                 }
-                lastObservedAudienceCommentCount = audienceCommentCount
+                if (remaining.size != pending.size) pendingAudienceCommentEntries = remaining
             }
             val displayedComments = remember(roomComments, isTypingComment) {
                 if (isTypingComment) roomComments.takeLast(5) else roomComments
@@ -1975,7 +1981,7 @@ fun LiveTvScreen(
                             ) {
                                 RefCommentDotsIcon(modifier = Modifier.size(railIconDim))
                                 Text(
-                                    text = formatCompactCount((audienceCommentCount + optimisticAudienceCommentCount).toLong()),
+                                    text = formatCompactCount((audienceCommentCount + pendingAudienceCommentEntries.size).toLong()),
                                     color = Color.White,
                                     fontSize = if (isSmallWidth) 10.sp else 11.sp,
                                     fontWeight = FontWeight.Bold,
@@ -2131,11 +2137,18 @@ fun LiveTvScreen(
                         keyboardController?.hide()
                         commentInputFocused = false
                         val countsForAudience = currentUid.isNotBlank() && currentUid != room.artistId
-                        if (countsForAudience) optimisticAudienceCommentCount += 1
+                        val pendingCommentAtMs = System.currentTimeMillis()
+                        if (countsForAudience) {
+                            pendingAudienceCommentEntries = pendingAudienceCommentEntries + (txt to pendingCommentAtMs)
+                        }
                         scope.launch {
                             val res = vm.repository.sendLiveComment(room, txt)
                             if (res.isFailure) {
-                                if (countsForAudience) optimisticAudienceCommentCount = (optimisticAudienceCommentCount - 1).coerceAtLeast(0)
+                                if (countsForAudience) {
+                                    pendingAudienceCommentEntries = pendingAudienceCommentEntries.filterNot {
+                                        it.first == txt && it.second == pendingCommentAtMs
+                                    }
+                                }
                                 if (commentDraft.isEmpty()) commentDraft = txt
                                 vm.pushToast(
                                     KamweflexFirebase.sanitizeErrorMessage(
