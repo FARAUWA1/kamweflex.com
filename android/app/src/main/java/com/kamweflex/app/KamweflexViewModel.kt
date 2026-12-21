@@ -13,6 +13,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.UserProfileChangeRequest
 import com.google.firebase.messaging.FirebaseMessaging
 import com.kamweflex.app.live.KamweflexLiveRtcManager
+import com.kamweflex.app.live.KamweflexLiveVoiceEffectsProcessor
 import com.kamweflex.app.live.KamweflexVoiceMicTest
 import com.kamweflex.app.live.KamweflexLivePreviewController
 import java.io.File
@@ -48,10 +49,12 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     val repository = KamweflexRepository(application, realtimeSync, apiClient)
     val paymentEngine = KamweflexPaymentEngine(apiClient, repository)
     val appUpdater = KamweflexAppUpdater(application)
-    private val voiceMicTest = KamweflexVoiceMicTest(application)
+    private val voiceEffectsProcessor = KamweflexLiveVoiceEffectsProcessor()
+    private val voiceMicTest = KamweflexVoiceMicTest(application, voiceEffectsProcessor)
     val liveRtcManager = KamweflexLiveRtcManager(
         application,
         KamweflexFirebase.db,
+        voiceEffectsProcessor = voiceEffectsProcessor,
         liveKitTokenFetcher = { broadcastId ->
             val profName = repository.currentProfile.value?.let { p ->
                 p.stageName.ifBlank { p.displayName }
@@ -73,6 +76,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         livePreviewController.stop()
     }
 
+    val voicePitchState = voiceEffectsProcessor.pitchState
     val rtcEglContext = liveRtcManager.eglContext
     val rtcLocalVideoTrack = liveRtcManager.localVideoTrack
     val rtcRemoteVideoTracks = liveRtcManager.remoteVideoTracks
