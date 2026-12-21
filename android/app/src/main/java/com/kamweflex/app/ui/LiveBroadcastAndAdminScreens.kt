@@ -484,6 +484,14 @@ fun LiveTvScreen(
             }
             val isHost = currentUid.isNotBlank() && currentUid == room.artistId
             val isHostOrAdmin = isHost || (currentProfile?.isPrivilegedAdmin == true)
+            LaunchedEffect(room.id, isHost, activeRoom.id) {
+                if (isHost && room.id == activeRoom.id) {
+                    while (true) {
+                        vm.repository.refreshLiveBroadcastFollowerCount(room.id)
+                        delay(30_000L)
+                    }
+                }
+            }
             val isFollowed = followedIds.contains(room.artistId)
             val roomGuests = if (room.id == activeRoom.id) guests else emptyList()
             val onStageGuests = remember(roomGuests) {
