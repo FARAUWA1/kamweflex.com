@@ -834,8 +834,14 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
         return json({ ok: false, code: "ROOM_NOT_ENDED", error: "Session earnings can only be settled after the live room has ended." }, 409);
       }
 
-      const earningsList = await firestoreRequest(`${roomPath}/earnings?pageSize=100`, token);
-      const earnings = Array.isArray(earningsList.documents) ? earningsList.documents : [];
+      const earnings: any[] = [];
+      let nextPageToken = "";
+      do {
+        const pageUrl = `${roomPath}/earnings?pageSize=100${nextPageToken ? "&pageToken=" + encodeURIComponent(nextPageToken) : ""}`;
+        const page = await firestoreRequest(pageUrl, token);
+        if (Array.isArray(page.documents)) earnings.push(...page.documents);
+        nextPageToken = String(page.nextPageToken || "");
+      } while (nextPageToken);
       let settled = 0;
       let alreadySettled = 0;
       let skipped = 0;
