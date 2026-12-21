@@ -1033,7 +1033,8 @@ fun LiveTvScreen(
                     }
 
                     // 3. FLOATING WEEKLY RANKING CARD (Upper-right, below discovery row)
-                    Row(
+                    if (!hasStageBoxes) {
+                        Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.Top
@@ -1151,7 +1152,7 @@ fun LiveTvScreen(
                                 Text("Rank", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
-                    } else if (isOnStageLocal && !isTypingComment) {
+                    } else if (isOnStageLocal) {
                         // Compact host/guest controls bar when multi-host stage boxes are active
                         val camOn = if (isHost) room.mode != "audio" else (myGuest?.cameraEnabled == true)
                         val micOn = if (isHost) room.hasAudio else (myGuest?.micMuted == false)
@@ -1247,6 +1248,15 @@ fun LiveTvScreen(
                                     activeColor = refPink,
                                     compact = true
                                 ) { vm.leaveStageSeat(room.id, currentUid) }
+                            }
+                            TextButton(
+                                onClick = {
+                                    rankingModalTab = "Weekly"
+                                    showRankingModal = true
+                                },
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                            ) {
+                                Text("Rank", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
