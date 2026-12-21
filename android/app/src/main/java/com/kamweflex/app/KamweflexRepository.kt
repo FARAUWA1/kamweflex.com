@@ -229,10 +229,15 @@ class KamweflexRepository(
                 val nowMs = System.currentTimeMillis()
                 val myUid = auth.currentUser?.uid.orEmpty()
                 val current = _recentLiveBroadcasts.value
+                // Recent Lives is visible only to the account that hosted each ended session.
+                // Never retain a viewer's cached copy of another creator's previous room.
                 val valid = current.filter { live ->
                     val endedAtMs = live.endedAtMs.takeIf { it > 0L } ?: live.startedAtMs
-                    (live.artistId == myUid && myUid.isNotBlank()) ||
-                        (endedAtMs > 0L && (nowMs - endedAtMs) <= (30L * 24L * 60L * 60L * 1000L))
+                    myUid.isNotBlank() &&
+                        live.artistId == myUid &&
+                        live.status == "ended" &&
+                        endedAtMs > 0L &&
+                        (nowMs - endedAtMs) <= (30L * 24L * 60L * 60L * 1000L)
                 }
                 if (valid.size != current.size) {
                     _recentLiveBroadcasts.value = valid
