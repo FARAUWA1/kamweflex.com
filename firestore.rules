@@ -2750,10 +2750,11 @@ service cloud.firestore {
   resource.data.get('visibility', '') == 'public' &&
   resource.data.get('status', '') in ['live', 'ended'];
 
-      allow create, update: if isAuthenticatedAccount() && isValidId(broadcastId) && isValidLiveBroadcast(incoming()) &&
+      allow create, update: if isAuthenticatedAccount() && isValidId(broadcastId) &&
         hasServerUpdatedAt() && (
           (
             resource == null &&
+            isValidLiveBroadcast(incoming()) &&
             incoming().id == broadcastId &&
             incoming().createdAt == request.time && (
               isAdmin() || (
@@ -2768,8 +2769,11 @@ service cloud.firestore {
             incoming().id == existing().id &&
             incoming().artistId == existing().artistId &&
             hasUnchangedCreatedAt() && (
-              isAdmin() ||
-              existing().artistId == request.auth.uid || (
+              // A host may update their own live room even when older website clients
+              // left extra legacy metadata fields on the document. Identity and creation
+              // time remain immutable; new broadcasts still pass the strict schema above.
+              isAdmin() || existing().artistId == request.auth.uid || (
+                isValidLiveBroadcast(incoming()) &&
                 exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
                 get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
                 existingOrZero(incoming(), 'totalGiftsCoins') >= existingOrZero(existing(), 'totalGiftsCoins') &&
