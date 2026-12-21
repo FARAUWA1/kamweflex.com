@@ -2726,9 +2726,11 @@ fun LiveTvScreen(
                 }
             }
             val prizeGift = giftCatalog.firstOrNull { it.id == selectedPrizeGiftId } ?: giftCatalog.firstOrNull()
-            val enteredPrizeCoins = chalPrizeCoinsInput.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
+            val enteredPrizeCoins = chalPrizeCoinsInput.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 && it <= 100_000_000.0 }
+            val invalidPrizeInput = chalPrizeCoinsInput.isNotBlank() && enteredPrizeCoins == null
             val battlePrizeCoins = enteredPrizeCoins ?: prizeGift?.priceCoins ?: 0.0
             val customBattleMinutes = chalCustomDurationMinutes.toIntOrNull()?.takeIf { it in 1..60 }
+            val invalidCustomDuration = chalCustomDurationMinutes.isNotBlank() && customBattleMinutes == null
             val battleDurationSeconds = customBattleMinutes?.times(60) ?: chalDurationSeconds
             val battlePrizeGift = prizeGift?.copy(priceCoins = battlePrizeCoins)
 
@@ -2929,7 +2931,7 @@ fun LiveTvScreen(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(50))
                                             .background(if (selected) palette.secondaryAccent else palette.surfaceElevated)
-                                            .clickable { chalDurationSeconds = seconds }
+                                            .clickable { chalDurationSeconds = seconds; chalCustomDurationMinutes = "" }
                                             .padding(horizontal = 10.dp, vertical = 6.dp)
                                     ) {
                                         Text(
@@ -2985,9 +2987,15 @@ fun LiveTvScreen(
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
+                            if (invalidPrizeInput) {
+                                Text("Enter a valid prize amount up to 100,000,000 KM Coins.", color = palette.danger, fontSize = 11.sp)
+                            }
+                            if (invalidCustomDuration) {
+                                Text("Enter a battle duration between 1 and 60 minutes, or choose a preset.", color = palette.danger, fontSize = 11.sp)
+                            }
 
                             Button(
-                                enabled = !chalSubmitting && selectedContestantUids.size in 2..4 && battlePrizeGift != null && battlePrizeCoins > 0.0 &&
+                                enabled = !chalSubmitting && !invalidPrizeInput && !invalidCustomDuration && selectedContestantUids.size in 2..4 && battlePrizeGift != null && battlePrizeCoins > 0.0 &&
                                     (currentProfile?.kmCoins ?: 0.0) >= battlePrizeCoins,
                                 onClick = {
                                     val chosenGift = battlePrizeGift ?: return@Button
