@@ -2723,9 +2723,6 @@ fun LiveTvScreen(
                     viewers.filter { it.uid != activeRoom.artistId }.forEach { v ->
                         if (none { it.first == v.uid }) add(v.uid to v.displayName)
                     }
-                    if (activeRoom.artistId.isNotBlank() && none { it.first == activeRoom.artistId }) {
-                        add(activeRoom.artistId to "${activeRoom.artistName} (Host)")
-                    }
                 }
             }
             val prizeGift = giftCatalog.firstOrNull { it.id == selectedPrizeGiftId } ?: giftCatalog.firstOrNull()
