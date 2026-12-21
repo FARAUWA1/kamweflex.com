@@ -489,8 +489,7 @@ service cloud.firestore {
           (resource == null && data.tapCount <= 500) ||
           (resource != null &&
             data.tapCount >= existingOrZero(existing(), 'tapCount') + 1 &&
-            data.tapCount <= existingOrZero(existing(), 'tapCount') + 500 &&
-            data.createdAtMs >= existingOrZero(existing(), 'createdAtMs'))
+            data.tapCount <= existingOrZero(existing(), 'tapCount') + 500)
         ) &&
         (!('updatedAt' in data) || data.updatedAt == request.time);
     }
