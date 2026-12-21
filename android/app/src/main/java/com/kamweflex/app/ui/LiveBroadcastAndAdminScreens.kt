@@ -984,7 +984,7 @@ fun LiveTvScreen(
                                         .padding(horizontal = 6.dp, vertical = 5.dp)
                                 ) {
                                     Text(
-                                        text = "🪙 ${formatCompactCount(room.totalGiftsCoins.toLong())} KM",
+                                        text = "🪙 ${formatCompactCount(room.creatorEarnedCoins.toLong())} KM",
                                         color = Color(0xFFFFD66B),
                                         fontWeight = FontWeight.Bold,
                                         fontSize = if (isSmallWidth) 9.sp else 10.sp,
