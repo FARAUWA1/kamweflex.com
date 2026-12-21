@@ -1,5 +1,6 @@
 package com.kamweflex.app
 
+import com.kamweflex.app.ui.shouldMirrorCameraPreview
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -677,5 +678,96 @@ class KamweflexCoreUnitTest {
         """.trimIndent()
         val invalid = KamweflexApiClient.parseLiveKitTokenJson(missingUrlJson)
         assertFalse(invalid.enabled)
+    }
+
+    @Test
+    fun cameraPreviewMirror_cancelsDefaultFrontMirrorWithoutMirroringRearCamera() {
+        assertTrue(shouldMirrorCameraPreview(useFrontCamera = true, mirrorPreview = false))
+        assertFalse(shouldMirrorCameraPreview(useFrontCamera = false, mirrorPreview = false))
+        assertFalse(shouldMirrorCameraPreview(useFrontCamera = true, mirrorPreview = true))
+        assertTrue(shouldMirrorCameraPreview(useFrontCamera = false, mirrorPreview = true))
+    }
+
+    @Test
+    fun liveStagePlaybackPosition_tracksSharedElapsedTimeAndPausePosition() {
+        assertEquals(12_500L, calculateLiveStagePlaybackPositionMs(87_500L, false, 0L, nowMs = 100_000L))
+        assertEquals(4_250L, calculateLiveStagePlaybackPositionMs(87_500L, true, 4_250L, nowMs = 100_000L))
+        assertEquals(0L, calculateLiveStagePlaybackPositionMs(0L, false, 9_000L, nowMs = 100_000L))
+        assertEquals(0L, calculateLiveStagePlaybackPositionMs(0L, true, -10L, nowMs = 100_000L))
+    }
+
+    @Test
+    fun liveBattlePrizeSplit_awardsOnlyTopTwoProportionally() {
+        val shares = calculateLiveBattlePrizeShares(
+            listOf(
+                LiveBattleContestantVotes("a", "A", 10),
+                LiveBattleContestantVotes("b", "B", 15),
+                LiveBattleContestantVotes("c", "C", 5)
+            ),
+            100.0
+        )
+        assertEquals(2, shares.size)
+        assertEquals("b", shares[0].contestantUid)
+        assertEquals(60.0, shares[0].amountCoins, 0.000001)
+        assertEquals("a", shares[1].contestantUid)
+        assertEquals(40.0, shares[1].amountCoins, 0.000001)
+        assertEquals(100.0, shares.sumOf { it.amountCoins }, 0.000001)
+    }
+
+    @Test
+    fun liveBattlePrizeSplit_threeWayFirstPlaceTieSharesFirstPositionEqually() {
+        val shares = calculateLiveBattlePrizeShares(
+            listOf(
+                LiveBattleContestantVotes("a", "A", 10),
+                LiveBattleContestantVotes("b", "B", 10),
+                LiveBattleContestantVotes("c", "C", 10)
+            ),
+            90.0
+        )
+        assertEquals(3, shares.size)
+        assertEquals(listOf("a", "b", "c"), shares.map { it.contestantUid })
+        shares.forEach { assertEquals(30.0, it.amountCoins, 0.000001) }
+        assertEquals(90.0, shares.sumOf { it.amountCoins }, 0.000001)
+    }
+
+    @Test
+    fun liveBattlePrizeSplit_tiedSecondPlaceSharesItsPositionAllocationEqually() {
+        val shares = calculateLiveBattlePrizeShares(
+            listOf(
+                LiveBattleContestantVotes("a", "A", 15),
+                LiveBattleContestantVotes("b", "B", 10),
+                LiveBattleContestantVotes("c", "C", 10),
+                LiveBattleContestantVotes("d", "D", 5)
+            ),
+            100.0
+        )
+        assertEquals(3, shares.size)
+        assertEquals(60.0, shares.first { it.contestantUid == "a" }.amountCoins, 0.000001)
+        assertEquals(20.0, shares.first { it.contestantUid == "b" }.amountCoins, 0.000001)
+        assertEquals(20.0, shares.first { it.contestantUid == "c" }.amountCoins, 0.000001)
+        assertFalse(shares.any { it.contestantUid == "d" })
+        assertEquals(100.0, shares.sumOf { it.amountCoins }, 0.000001)
+    }
+
+    @Test
+    fun liveBattlePrizeSplit_zeroHandsAndInvalidPrizePayNothing() {
+        val contestants = listOf(
+            LiveBattleContestantVotes("a", "A", 0),
+            LiveBattleContestantVotes("b", "B", 0),
+            LiveBattleContestantVotes("c", "C", 0)
+        )
+        assertTrue(calculateLiveBattlePrizeShares(contestants, 100.0).isEmpty())
+        assertTrue(calculateLiveBattlePrizeShares(contestants, 0.0).isEmpty())
+        assertTrue(calculateLiveBattlePrizeShares(contestants, Double.NaN).isEmpty())
+    }
+
+    @Test
+    fun liveBattlePrizeSplit_singlePositiveContestantReceivesFullPrize() {
+        val shares = calculateLiveBattlePrizeShares(
+            listOf(LiveBattleContestantVotes("a", "A", 7)),
+            25.0
+        )
+        assertEquals(1, shares.size)
+        assertEquals(25.0, shares.single().amountCoins, 0.000001)
     }
 }

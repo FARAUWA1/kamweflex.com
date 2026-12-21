@@ -104,6 +104,43 @@ async function requireWorkerAdmin(
   };
 }
 
+async function requireLiveRoomAdmin(
+  request: Request,
+  env: Env
+): Promise<{ ok: true; uid: string; email: string } | { ok: false; response: Response }> {
+  const caller = await firebaseCaller(request, env);
+  if (!caller) {
+    return { ok: false, response: json({ ok: false, code: "UNAUTHORIZED", error: "Administrator sign-in required." }, 401) };
+  }
+  if (caller.emailVerified && caller.email.trim().toLowerCase() === SUPER_ADMIN_EMAIL) {
+    return { ok: true, uid: caller.uid, email: caller.email };
+  }
+  try {
+    const { token } = await getGoogleAccessToken(env);
+    const base = firestoreBase(env);
+    const [adminDoc, userDoc] = await Promise.all([
+      firestoreRequest(`${base}/admins/${encodeURIComponent(caller.uid)}`, token).catch(() => null),
+      firestoreRequest(`${base}/users/${encodeURIComponent(caller.uid)}`, token).catch(() => null),
+    ]);
+    const adminFields = readFirestoreDocFields(adminDoc?.fields);
+    const userFields = readFirestoreDocFields(userDoc?.fields);
+    const adminScopes = Array.isArray(adminFields.scopes) ? adminFields.scopes.map(String) : [];
+    const userScopes = Array.isArray(userFields.assignedAdminScopes) ? userFields.assignedAdminScopes.map(String) : [];
+    const hasLiveScope = [...adminScopes, ...userScopes].some((scope) =>
+      ["live", "live_rooms", "live_room_management", "live_moderation"].includes(scope.toLowerCase())
+    );
+    const registryRole = String(adminFields.role || "").toLowerCase();
+    const activeUserAdmin = String(userFields.status || "").toLowerCase() === "active" &&
+      (String(userFields.role || "").toLowerCase() === "admin" || hasLiveScope);
+    const registryAdmin = Boolean(adminDoc?.fields) &&
+      (registryRole === "super_admin" || registryRole === "admin" || (registryRole === "moderator" && hasLiveScope));
+    if (activeUserAdmin || registryAdmin) return { ok: true, uid: caller.uid, email: caller.email };
+  } catch {
+    // Fail closed if administrator status cannot be verified.
+  }
+  return { ok: false, response: json({ ok: false, code: "LIVE_ROOM_ADMIN_REQUIRED", error: "Live Room administrator permission is required." }, 403) };
+}
+
 function getPaystackSecret(env: Env): string {
   return (env.PAYSTACK_SECRET_KEY || env.PAYSTACK_SECRET_KEY_SECURE || "").trim();
 }
@@ -154,6 +191,7 @@ async function signLiveKitAccessToken(params: {
   canPublish: boolean;
   canSubscribe: boolean;
   role: string;
+  roomAdmin?: boolean;
   ttlSeconds?: number;
 }): Promise<{ token: string; expiresAtMs: number }> {
   const nowSec = Math.floor(Date.now() / 1000);
@@ -178,6 +216,7 @@ async function signLiveKitAccessToken(params: {
         canSubscribe: params.canSubscribe,
         canPublishData: true,
         canUpdateOwnMetadata: true,
+        ...(params.roomAdmin ? { roomAdmin: true } : {}),
       },
     })
   );
@@ -273,6 +312,30 @@ async function firestoreRequest(url: string, token: string, init: RequestInit = 
     throw error;
   }
   return body;
+}
+
+async function writeLiveRoomAdminAudit(
+  base: string,
+  token: string,
+  actor: { uid: string; email: string },
+  action: string,
+  broadcastId: string,
+  details: Record<string, unknown> = {}
+): Promise<void> {
+  const id = `live_admin_${actor.uid}_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
+  const fields: Record<string, unknown> = {
+    id: firestoreValue(id),
+    adminUid: firestoreValue(actor.uid),
+    adminEmail: firestoreValue(actor.email),
+    action: firestoreValue(action),
+    broadcastId: firestoreValue(broadcastId),
+    createdAt: { timestampValue: new Date().toISOString() },
+    details: firestoreValue(details),
+  };
+  await firestoreRequest(`${base}/liveRoomAdminAudit?documentId=${encodeURIComponent(id)}`, token, {
+    method: "POST",
+    body: JSON.stringify({ fields }),
+  });
 }
 
 function readFirestoreDocFields(fields: Record<string, any> | undefined): Record<string, any> {
@@ -487,6 +550,7 @@ async function buildPublicCatalogSnapshot(env: Env): Promise<Record<string, any>
       hasVideo: fields.hasVideo !== false,
       hasAudio: fields.hasAudio !== false,
       status: String(fields.status || "live"),
+      visibility: String(fields.visibility || "public").toLowerCase() === "private" ? "private" : "public",
       viewerCount: Number(fields.viewerCount || 0),
       peakViewerCount: Number(fields.peakViewerCount || fields.viewerCount || 0),
       totalLikes: Number(fields.totalLikes || 0),
@@ -515,12 +579,13 @@ async function buildPublicCatalogSnapshot(env: Env): Promise<Record<string, any>
   const nowMs = Date.now();
   const liveBroadcasts = rawLiveNow
     .map(mapLive)
-    .filter((b) => b.status === "live" && b.endedAtMs <= 0 && !b.endedReason && nowMs - (b.lastHeartbeatMs || b.startedAtMs) <= 95_000)
+    .filter((b) => b.visibility === "public" && b.status === "live" && b.endedAtMs <= 0 && !b.endedReason && nowMs - (b.lastHeartbeatMs || b.startedAtMs) <= 95_000)
     .sort((a, b) => b.viewerCount - a.viewerCount);
 
   const recentLiveBroadcasts = rawRecentLives
     .map(mapLive)
     .filter((broadcast: any) => {
+      if (broadcast.visibility !== "public") return false;
       const endedAtMs = Number(broadcast.endedAtMs || broadcast.startedAtMs || 0);
       return endedAtMs > 0 && nowMs - endedAtMs <= 24 * 60 * 60 * 1000;
     })
@@ -1564,6 +1629,372 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
       provider: "livekit",
     });
   }
+  // Privileged Live Room management. This service-account path is deliberately
+  // separate from ordinary Firestore client reads so private-room data is never
+  // exposed by public discovery queries. Every admin view/action is audit logged.
+  if (request.method === "GET" && path === "/api/admin/live/rooms") {
+    const admin = await requireLiveRoomAdmin(request, env);
+    if (!admin.ok) return admin.response;
+    try {
+      const { token } = await getGoogleAccessToken(env);
+      const base = firestoreBase(env);
+      const rows = await firestoreRunCollectionFilterQuery(base, token, "liveBroadcasts", "status", "live", 100);
+      const nowMs = Date.now();
+      const rooms = rows.map(({ id, fields }) => {
+        const startedAtMs = toEpochMs(fields.startedAtMs, 0) || toEpochMs(fields.createdAt, 0);
+        const lastHeartbeatMs = toEpochMs(fields.lastHeartbeatMs, 0) || startedAtMs;
+        const visibility = String(fields.visibility || "public").toLowerCase() === "private" ? "private" : "public";
+        return {
+          id,
+          title: String(fields.title || "Live Session").slice(0, 140),
+          artistId: String(fields.artistId || ""),
+          artistName: String(fields.artistName || "Kamweflex Artist").slice(0, 120),
+          visibility,
+          status: String(fields.status || "live"),
+          viewerCount: Math.max(0, Number(fields.viewerCount || 0)),
+          startedAtMs,
+          lastHeartbeatMs,
+          connectionHealth: nowMs - lastHeartbeatMs <= 30_000 ? "healthy" : nowMs - lastHeartbeatMs <= 95_000 ? "degraded" : "stale",
+          totalGiftsCoins: Math.max(0, Number(fields.totalGiftsCoins || 0)),
+          totalLikes: Math.max(0, Number(fields.totalLikes || 0)),
+        };
+      });
+      await writeLiveRoomAdminAudit(base, token, admin, "live_room_inventory_view", "", {
+        roomCount: rooms.length,
+        privateBroadcastIds: rooms.filter((room) => room.visibility === "private").map((room) => room.id),
+      });
+      return json({ ok: true, rooms, generatedAt: new Date(nowMs).toISOString() });
+    } catch {
+      return json({ ok: false, code: "LIVE_ROOM_ADMIN_UNAVAILABLE", error: "Live Room administration is temporarily unavailable." }, 503);
+    }
+  }
+
+  const adminLiveRoomDetailMatch = path.match(/^\/api\/admin\/live\/rooms\/([a-zA-Z0-9_-]{3,128})$/);
+  if (request.method === "GET" && adminLiveRoomDetailMatch) {
+    const admin = await requireLiveRoomAdmin(request, env);
+    if (!admin.ok) return admin.response;
+    const broadcastId = adminLiveRoomDetailMatch[1];
+    try {
+      const { token } = await getGoogleAccessToken(env);
+      const base = firestoreBase(env);
+      const roomDoc = await firestoreRequest(`${base}/liveBroadcasts/${encodeURIComponent(broadcastId)}`, token);
+      const room = readFirestoreDocFields(roomDoc?.fields);
+      if (!roomDoc?.fields) return json({ ok: false, code: "BROADCAST_NOT_FOUND", error: "Live room was not found." }, 404);
+      const listSubcollection = async (name: string) => {
+        const result = await firestoreRequest(`${base}/liveBroadcasts/${encodeURIComponent(broadcastId)}/${name}?pageSize=100`, token).catch(() => ({ documents: [] }));
+        return (Array.isArray(result.documents) ? result.documents : []).map((doc: any) => ({
+          id: extractFirestoreDocId(doc.name),
+          ...readFirestoreDocFields(doc.fields),
+        }));
+      };
+      const [comments, viewers, guests, invites, auditHistory] = await Promise.all([
+        listSubcollection("comments"),
+        listSubcollection("viewers"),
+        listSubcollection("guests"),
+        listSubcollection("invites"),
+        firestoreRunCollectionFilterQuery(base, token, "liveRoomAdminAudit", "broadcastId", broadcastId, 100),
+      ]);
+      await writeLiveRoomAdminAudit(base, token, admin, "live_room_detail_inspect", broadcastId, {
+        visibility: String(room.visibility || "public"),
+        commentsRead: comments.length,
+        viewersRead: viewers.length,
+        guestsRead: guests.length,
+        invitationsRead: invites.length,
+      });
+      return json({
+        ok: true,
+        room: {
+          id: broadcastId,
+          title: String(room.title || "Live Session"),
+          artistId: String(room.artistId || ""),
+          artistName: String(room.artistName || "Kamweflex Artist"),
+          visibility: String(room.visibility || "public"),
+          status: String(room.status || "unknown"),
+          viewerCount: Math.max(0, Number(room.viewerCount || 0)),
+          lastHeartbeatMs: toEpochMs(room.lastHeartbeatMs, 0),
+          startedAtMs: toEpochMs(room.startedAtMs, 0),
+          totalLikes: Math.max(0, Number(room.totalLikes || 0)),
+          totalGiftsCoins: Math.max(0, Number(room.totalGiftsCoins || 0)),
+          mutedUserIds: Array.isArray(room.mutedUserIds) ? room.mutedUserIds : [],
+          blockedUserIds: Array.isArray(room.blockedUserIds) ? room.blockedUserIds : [],
+        },
+        comments: comments.slice(-100),
+        viewers: viewers.slice(0, 100),
+        guests: guests.slice(0, 60),
+        invites: invites.slice(0, 100),
+        auditHistory: auditHistory
+          .map((entry): Record<string, any> => ({ id: entry.id, ...entry.fields }))
+          .sort((a: Record<string, any>, b: Record<string, any>) =>
+            String(a.createdAt || '').localeCompare(String(b.createdAt || ''))
+          )
+          .slice(-50),
+      });
+    } catch {
+      return json({ ok: false, code: "LIVE_ROOM_INSPECTION_UNAVAILABLE", error: "Could not inspect this Live Room." }, 503);
+    }
+  }
+
+  const adminLiveRoomActionMatch = path.match(/^\/api\/admin\/live\/rooms\/([a-zA-Z0-9_-]{3,128})\/action$/);
+  if (request.method === "POST" && adminLiveRoomActionMatch) {
+    const admin = await requireLiveRoomAdmin(request, env);
+    if (!admin.ok) return admin.response;
+    const broadcastId = adminLiveRoomActionMatch[1];
+    const body = await request.json().catch(() => ({})) as Record<string, any>;
+    const action = String(body.action || "").trim().toLowerCase();
+    const targetUid = String(body.targetUid || "").trim();
+    if (!["mute", "unmute", "block", "unblock", "end"].includes(action)) {
+      return json({ ok: false, code: "INVALID_LIVE_ROOM_ACTION", error: "Choose a supported moderation action." }, 400);
+    }
+    if (action !== "end" && !/^[a-zA-Z0-9_-]{1,128}$/.test(targetUid)) {
+      return json({ ok: false, code: "INVALID_TARGET", error: "A valid target user is required." }, 400);
+    }
+    try {
+      const { token } = await getGoogleAccessToken(env);
+      const base = firestoreBase(env);
+      const roomPath = `${base}/liveBroadcasts/${encodeURIComponent(broadcastId)}`;
+      const doc = await firestoreRequest(roomPath, token);
+      const room = readFirestoreDocFields(doc?.fields);
+      if (!doc?.fields) return json({ ok: false, code: "BROADCAST_NOT_FOUND", error: "Live room was not found." }, 404);
+      if (targetUid && targetUid === String(room.artistId || "")) {
+        return json({ ok: false, code: "INVALID_TARGET", error: "The room host cannot be muted or blocked through audience moderation." }, 400);
+      }
+      // Record the privileged action before changing room state. If the audit
+      // cannot be written, fail closed and leave the room untouched.
+      await writeLiveRoomAdminAudit(base, token, admin, `live_room_${action}`, broadcastId, {
+        targetUid: targetUid || "",
+        visibility: String(room.visibility || "public"),
+      });
+      if (action === "block") {
+        const lkUrl = normalizeLiveKitUrl(env.LIVEKIT_URL);
+        const lkKey = (env.LIVEKIT_API_KEY || "").trim();
+        const lkSecret = (env.LIVEKIT_API_SECRET || "").trim();
+        if (lkUrl && lkKey && lkSecret) {
+          const serviceToken = await signLiveKitAccessToken({
+            apiKey: lkKey,
+            apiSecret: lkSecret,
+            identity: `kamweflex-admin-${admin.uid}`,
+            name: "Kamweflex Admin Room Controller",
+            roomName: broadcastId,
+            canPublish: false,
+            canSubscribe: false,
+            role: "admin",
+            roomAdmin: true,
+            ttlSeconds: 300,
+          });
+          const removeResponse = await fetch(`${lkUrl}/twirp/livekit.RoomService/RemoveParticipant`, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${serviceToken.token}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ room: broadcastId, identity: targetUid }),
+          });
+          // A missing participant is already effectively removed; other failures
+          // stop the action before the persistent restriction is written.
+          if (!removeResponse.ok && removeResponse.status !== 404) {
+            throw new Error(`LiveKit participant removal failed (${removeResponse.status}).`);
+          }
+        }
+      }
+      if (action === "end") {
+        const lkUrl = normalizeLiveKitUrl(env.LIVEKIT_URL);
+        const lkKey = (env.LIVEKIT_API_KEY || "").trim();
+        const lkSecret = (env.LIVEKIT_API_SECRET || "").trim();
+        if (lkUrl && lkKey && lkSecret) {
+          const serviceToken = await signLiveKitAccessToken({
+            apiKey: lkKey,
+            apiSecret: lkSecret,
+            identity: `kamweflex-admin-${admin.uid}`,
+            name: "Kamweflex Admin Room Controller",
+            roomName: broadcastId,
+            canPublish: false,
+            canSubscribe: false,
+            role: "admin",
+            roomAdmin: true,
+            ttlSeconds: 300,
+          });
+          const deleteRoomResponse = await fetch(`${lkUrl}/twirp/livekit.RoomService/DeleteRoom`, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${serviceToken.token}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ room: broadcastId }),
+          });
+          if (!deleteRoomResponse.ok && deleteRoomResponse.status !== 404) {
+            throw new Error(`LiveKit room termination failed (${deleteRoomResponse.status}).`);
+          }
+        }
+      }
+      const fields: Record<string, unknown> = {};
+      if (action === "end") {
+        fields.status = firestoreValue("ended");
+        fields.endedAtMs = firestoreValue(Date.now());
+        fields.endedReason = firestoreValue("ended_by_admin");
+        fields.viewerCount = firestoreValue(0);
+        fields.updatedAt = { timestampValue: new Date().toISOString() };
+      } else {
+        const key = action === "mute" || action === "unmute" ? "mutedUserIds" : "blockedUserIds";
+        const current = Array.isArray(room[key]) ? room[key].map(String) : [];
+        const next = action === "mute" || action === "block"
+          ? Array.from(new Set([...current, targetUid]))
+          : current.filter((uid: string) => uid !== targetUid);
+        fields[key] = firestoreValue(next);
+        fields.updatedAt = { timestampValue: new Date().toISOString() };
+      }
+      const updateMask = Object.keys(fields).map((key) => `updateMask.fieldPaths=${encodeURIComponent(key)}`).join("&");
+      await firestoreRequest(`${roomPath}?${updateMask}`, token, {
+        method: "PATCH",
+        body: JSON.stringify({ fields }),
+      });
+      return json({ ok: true, broadcastId, action, targetUid: targetUid || null });
+    } catch {
+      return json({ ok: false, code: "LIVE_ROOM_ACTION_FAILED", error: "The Live Room action could not be completed." }, 503);
+    }
+  }
+
+  if (request.method === "POST" && path === "/api/live/stage/approve") {
+    const caller = await firebaseCaller(request, env);
+    if (!caller) return json({ ok: false, code: "UNAUTHORIZED", error: "Authentication required." }, 401);
+    const body = await request.json().catch(() => ({})) as Record<string, any>;
+    const broadcastId = String(body.broadcastId || "").trim();
+    const guestUid = String(body.guestUid || "").trim();
+    const requestedSeatIndex = Math.max(1, Math.min(1000, Math.floor(Number(body.seatIndex || 1))));
+    if (!/^[a-zA-Z0-9_-]{3,128}$/.test(broadcastId) || !/^[a-zA-Z0-9_-]{3,128}$/.test(guestUid)) {
+      return json({ ok: false, code: "INVALID_REQUEST", error: "Valid broadcast and guest IDs are required." }, 400);
+    }
+    if (guestUid === caller.uid) {
+      return json({ ok: false, code: "INVALID_GUEST", error: "The host cannot pay to join their own stage." }, 400);
+    }
+    const paymentId = `live_stage_${broadcastId}_${guestUid}`;
+    try {
+      const { token: fsToken } = await getGoogleAccessToken(env);
+      const base = firestoreBase(env);
+      const [broadcastDoc, guestDoc, guestUserDoc, hostUserDoc, existingPayment] = await Promise.all([
+        firestoreRequest(`${base}/liveBroadcasts/${encodeURIComponent(broadcastId)}`, fsToken).catch(() => null),
+        firestoreRequest(`${base}/liveBroadcasts/${encodeURIComponent(broadcastId)}/guests/${encodeURIComponent(guestUid)}`, fsToken).catch(() => null),
+        firestoreRequest(`${base}/users/${encodeURIComponent(guestUid)}`, fsToken).catch(() => null),
+        firestoreRequest(`${base}/users/${encodeURIComponent(caller.uid)}`, fsToken).catch(() => null),
+        firestoreRequest(`${base}/transactions/${encodeURIComponent(paymentId)}`, fsToken).catch(() => null),
+      ]);
+      if (!broadcastDoc?.fields || !guestDoc?.fields || !guestUserDoc?.fields || !hostUserDoc?.fields) {
+        return json({ ok: false, code: "STAGE_REQUEST_NOT_FOUND", error: "The live room, request, or wallet account could not be found." }, 404);
+      }
+      const broadcast = readFirestoreDocFields(broadcastDoc.fields);
+      const guest = readFirestoreDocFields(guestDoc.fields);
+      const guestUser = readFirestoreDocFields(guestUserDoc.fields);
+      const hostUser = readFirestoreDocFields(hostUserDoc.fields);
+      if (String(broadcast.artistId || "") !== caller.uid) {
+        return json({ ok: false, code: "HOST_ONLY", error: "Only the live host can approve a stage request." }, 403);
+      }
+      // Check idempotency only after verifying the caller is this broadcast's host.
+      if (existingPayment?.fields) {
+        return json({ ok: true, alreadyPaid: true, paymentId, feeCoins: 2, hostCoins: 1.4, platformCoins: 0.6 });
+      }
+      if (String(broadcast.status || "").toLowerCase() !== "live") {
+        return json({ ok: false, code: "ROOM_NOT_LIVE", error: "This live broadcast has ended." }, 409);
+      }
+      if (String(guest.status || "").toLowerCase() !== "requested" && String(guest.status || "").toLowerCase() !== "invited") {
+        if (String(guest.status || "").toLowerCase() === "on_stage" && guest.stageEntryPaid === true) {
+          return json({ ok: true, alreadyPaid: true, paymentId, feeCoins: 2, hostCoins: 1.4, platformCoins: 0.6 });
+        }
+        return json({ ok: false, code: "REQUEST_NOT_PENDING", error: "This stage request is no longer pending." }, 409);
+      }
+      if (String(guestUser.status || "active").toLowerCase() !== "active" || String(hostUser.status || "active").toLowerCase() !== "active") {
+        return json({ ok: false, code: "ACCOUNT_INACTIVE", error: "An account involved in this stage request is not active." }, 403);
+      }
+      const balance = Number(guestUser.kmCoins || 0);
+      if (!Number.isFinite(balance) || balance < 2) {
+        return json({ ok: false, code: "INSUFFICIENT_KM_COINS", error: "The guest needs 2 KM Coins to join this stage." }, 402);
+      }
+      const hostBalance = Number(hostUser.kmCoins || 0);
+      if (!Number.isFinite(hostBalance) || hostBalance < 0) {
+        return json({ ok: false, code: "HOST_WALLET_INVALID", error: "The host wallet could not be verified. No coins were moved." }, 503);
+      }
+      const broadcastCommission = Number(broadcast.platformCommissionCoins || 0);
+      const creatorEarnings = Number(broadcast.creatorEarnedCoins || 0);
+      const now = new Date().toISOString();
+      const seatIndex = Math.max(1, Math.min(1000, Number(guest.seatIndex || requestedSeatIndex)));
+      const docName = (collection: string, id: string) => `${base}/${collection}/${encodeURIComponent(id)}`;
+      const updateWrite = (name: string, fields: Record<string, any>, fieldPaths: string[], updateTime: string) => ({
+        update: { name, fields },
+        updateMask: { fieldPaths },
+        currentDocument: { updateTime },
+      });
+      const transactionFields = {
+        id: firestoreValue(paymentId),
+        userId: firestoreValue(guestUid),
+        userName: firestoreValue(String(guest.displayName || guestUser.displayName || "Live guest").slice(0, 120)),
+        type: firestoreValue("live_stage_entry"),
+        amountCoins: firestoreValue(2),
+        amountNaira: firestoreValue(0),
+        status: firestoreValue("completed"),
+        reference: firestoreValue(paymentId),
+        recipientId: firestoreValue(caller.uid),
+        broadcastId: firestoreValue(broadcastId),
+        commissionCoins: firestoreValue(0.6),
+        netRecipientCoins: firestoreValue(1.4),
+        createdAt: { timestampValue: now },
+        updatedAt: { timestampValue: now },
+      };
+      const platformFields = {
+        id: firestoreValue(paymentId),
+        type: firestoreValue("live_stage_entry_commission"),
+        broadcastId: firestoreValue(broadcastId),
+        payerUid: firestoreValue(guestUid),
+        hostUid: firestoreValue(caller.uid),
+        amountCoins: firestoreValue(0.6),
+        sourceTransactionId: firestoreValue(paymentId),
+        createdAt: { timestampValue: now },
+      };
+      const writes = [
+        updateWrite(docName("users", guestUid), {
+          kmCoins: firestoreValue(balance - 2),
+          lastWalletTxId: firestoreValue(paymentId),
+          updatedAt: { timestampValue: now },
+        }, ["kmCoins", "lastWalletTxId", "updatedAt"], guestUserDoc.updateTime),
+        updateWrite(docName("users", caller.uid), {
+          kmCoins: firestoreValue(hostBalance + 1.4),
+          creatorStageEntryEarningsCoins: firestoreValue(Number(hostUser.creatorStageEntryEarningsCoins || 0) + 1.4),
+          updatedAt: { timestampValue: now },
+        }, ["kmCoins", "creatorStageEntryEarningsCoins", "updatedAt"], hostUserDoc.updateTime),
+        updateWrite(docName("liveBroadcasts", broadcastId), {
+          platformCommissionCoins: firestoreValue(broadcastCommission + 0.6),
+          creatorEarnedCoins: firestoreValue(creatorEarnings + 1.4),
+          updatedAt: { timestampValue: now },
+        }, ["platformCommissionCoins", "creatorEarnedCoins", "updatedAt"], broadcastDoc.updateTime),
+        updateWrite(`${base}/liveBroadcasts/${encodeURIComponent(broadcastId)}/guests/${encodeURIComponent(guestUid)}`, {
+          status: firestoreValue("on_stage"),
+          stageEntryPaid: firestoreValue(true),
+          stageEntryFeeCoins: firestoreValue(2),
+          stageEntryPaymentId: firestoreValue(paymentId),
+          stageEntryPaidAt: { timestampValue: now },
+          seatIndex: firestoreValue(seatIndex),
+          updatedAt: { timestampValue: now },
+        }, ["status", "stageEntryPaid", "stageEntryFeeCoins", "stageEntryPaymentId", "stageEntryPaidAt", "seatIndex", "updatedAt"], guestDoc.updateTime),
+        {
+          update: { name: docName("transactions", paymentId), fields: transactionFields },
+          currentDocument: { exists: false },
+        },
+        {
+          update: { name: docName("platformRevenue", paymentId), fields: platformFields },
+          currentDocument: { exists: false },
+        },
+      ];
+      await firestoreRequest(`${base}:commit`, fsToken, {
+        method: "POST",
+        body: JSON.stringify({ writes }),
+      });
+      return json({ ok: true, alreadyPaid: false, paymentId, feeCoins: 2, hostCoins: 1.4, platformCoins: 0.6 });
+    } catch (error: any) {
+      const status = Number(error?.status || 0);
+      if (status === 409 || status === 400 || status === 412) {
+        return json({ ok: false, code: "STAGE_PAYMENT_CONFLICT", error: "The stage request or wallet changed. Refresh the live room and try again." }, 409);
+      }
+      return json({ ok: false, code: "STAGE_PAYMENT_FAILED", error: "The 2 KM Coin stage payment could not be completed. No stage admission was granted." }, 503);
+    }
+  }
+
   if (request.method === "POST" && path === "/api/livekit/token") {
     const caller = await firebaseCaller(request, env);
     if (!caller) {
@@ -1592,6 +2023,13 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
       caller.emailVerified && caller.email.trim().toLowerCase() === SUPER_ADMIN_EMAIL
     );
     let isOnStageGuest = false;
+    const adminInspectRequested = body.intent === "admin_inspect";
+    let isLiveRoomAdmin = false;
+    if (adminInspectRequested) {
+      const liveRoomAdmin = await requireLiveRoomAdmin(request, env);
+      if (!liveRoomAdmin.ok) return liveRoomAdmin.response;
+      isLiveRoomAdmin = true;
+    }
     let displayName = String(body.participantName || "").trim().slice(0, 100);
     try {
       const { token: fsToken } = await getGoogleAccessToken(env);
@@ -1627,7 +2065,10 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
       }
       isHost = String(bFields.artistId || "") === caller.uid;
       const isPrivateRoom = String(bFields.visibility || "public").toLowerCase() === "private";
-      if (isPrivateRoom && !isHost) {
+      if (adminInspectRequested && !isLiveRoomAdmin) {
+        return json({ ok: false, code: "ADMIN_REQUIRED", error: "Privileged Live Room inspection is restricted to authorized administrators." }, 403);
+      }
+      if (isPrivateRoom && !isHost && !adminInspectRequested) {
         const inviteDoc = await firestoreRequest(
           `${base}/liveBroadcasts/${encodeURIComponent(broadcastId)}/invites/${encodeURIComponent(caller.uid)}`,
           fsToken
@@ -1637,6 +2078,23 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
           return json({ ok: false, code: "PRIVATE_ROOM_INVITE_REQUIRED", error: "Only the host and accepted invitees can enter this private live room." }, 403);
         }
       }
+      if (isPrivateRoom && adminInspectRequested) {
+        const auditId = `inspect_${caller.uid}_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
+        await firestoreRequest(`${base}/liveRoomAdminAudit?documentId=${encodeURIComponent(auditId)}`, fsToken, {
+          method: "POST",
+          body: JSON.stringify({
+            fields: {
+              id: firestoreValue(auditId),
+              adminUid: firestoreValue(caller.uid),
+              adminEmail: firestoreValue(caller.email),
+              broadcastId: firestoreValue(broadcastId),
+              action: firestoreValue("private_room_inspect"),
+              visibility: firestoreValue("private"),
+              createdAt: { timestampValue: new Date().toISOString() },
+            },
+          }),
+        });
+      }
       isOnStageGuest = String(gFields.status || "").toLowerCase() === "on_stage";
       if (!displayName) {
         displayName = String(uFields.stageName || uFields.displayName || caller.email.split("@")[0] || "Kamweflex User").trim().slice(0, 100);
@@ -1645,8 +2103,10 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
       // Never issue a LiveKit token when Firestore authorization could not be verified.
       return json({ ok: false, code: "BROADCAST_AUTHORIZATION_UNAVAILABLE", error: "We could not verify your access to this live room. Please try again." }, 503);
     }
-    const canPublish = Boolean(isHost || isOnStageGuest || isAdminUser);
-    const roleLabel = isHost ? "host" : isOnStageGuest ? "guest" : isAdminUser ? "admin" : "viewer";
+    // Admin inspection tokens are explicitly subscribe-only. Admin status alone must
+    // never grant publishing rights into another creator's live room.
+    const canPublish = !adminInspectRequested && Boolean(isHost || isOnStageGuest);
+    const roleLabel = adminInspectRequested ? "admin_observer" : isHost ? "host" : isOnStageGuest ? "guest" : isAdminUser ? "admin_viewer" : "viewer";
     const roomName = `kamweflex_${broadcastId}`;
     const signed = await signLiveKitAccessToken({
       apiKey: lkKey,
@@ -1668,6 +2128,7 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
       identity: caller.uid,
       canPublish,
       role: roleLabel,
+      adminInspection: adminInspectRequested,
       expiresAtMs: signed.expiresAtMs,
     });
   }

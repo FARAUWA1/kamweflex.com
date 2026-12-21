@@ -4,6 +4,9 @@ on:
   pull_request:
     branches:
       - main
+      - fix/wp19-rear-camera-color-selection
+      - fix/live-room-taps-public-stats-comments
+      - fix/live-stage-admission-header-layout
     paths:
       - 'firestore.rules'
       - 'firebase.json'
@@ -14,6 +17,7 @@ on:
     branches:
       - main
       - feature/timed-live-battle
+      - feat/kamweflex-live-room-integrated-release
     paths:
       - 'firestore.rules'
       - 'firebase.json'

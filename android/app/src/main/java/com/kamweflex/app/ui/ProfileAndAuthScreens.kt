@@ -1,6 +1,8 @@
 package com.kamweflex.app.ui
 
 import android.content.Intent
+import android.content.ClipboardManager
+import android.content.ClipData
 import android.net.Uri
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.background
@@ -478,7 +480,11 @@ fun WalletModal(
     }
 
     fun openExternalCheckoutUrl(url: String) {
-        val parsed = Uri.parse(url)
+        val parsed = runCatching { Uri.parse(url) }.getOrNull()
+        if (parsed == null || parsed.scheme != "https" || parsed.host.isNullOrBlank()) {
+            vm.pushToast("Paystack returned an invalid secure checkout link. Please retry.", ToastTone.ERROR)
+            return
+        }
         runCatching {
             CustomTabsIntent.Builder()
                 .setShowTitle(true)
@@ -486,9 +492,12 @@ fun WalletModal(
                 .launchUrl(context, parsed)
         }.onFailure {
             runCatching {
-                context.startActivity(Intent(Intent.ACTION_VIEW, parsed))
+                val browserIntent = Intent(Intent.ACTION_VIEW, parsed).apply {
+                    addCategory(Intent.CATEGORY_BROWSABLE)
+                }
+                context.startActivity(Intent.createChooser(browserIntent, "Complete Paystack payment"))
             }.onFailure {
-                vm.pushToast("Open the Paystack link in your browser to finish.", ToastTone.WARNING)
+                vm.pushToast("No browser is available. Copy the secure payment link and open it in a browser.", ToastTone.WARNING)
             }
         }
     }
@@ -924,6 +933,23 @@ fun WalletModal(
                                                     modifier = Modifier.fillMaxWidth()
                                                 ) {
                                                     Text("Open ${selectedMethod.title} Again", fontWeight = FontWeight.ExtraBold)
+                                                }
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        val copied = runCatching {
+                                                            val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                                                ?: error("Clipboard unavailable")
+                                                            clipboard.setPrimaryClip(ClipData.newPlainText("Kamweflex Paystack checkout", activeCheckoutUrl))
+                                                        }.isSuccess
+                                                        vm.pushToast(
+                                                            if (copied) "Secure payment link copied. Open it in your browser to continue." else "Could not access clipboard. Please reopen checkout.",
+                                                            if (copied) ToastTone.SUCCESS else ToastTone.WARNING
+                                                        )
+                                                    },
+                                                    shape = RoundedCornerShape(50),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Text("Copy Secure Payment Link", color = palette.secondaryAccent, fontWeight = FontWeight.Bold)
                                                 }
                                             }
                                             OutlinedButton(
