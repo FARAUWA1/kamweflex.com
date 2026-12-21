@@ -4,8 +4,15 @@ on:
   pull_request:
     branches:
       - main
+      - fix/live-room-taps-public-stats-comments
     paths:
       - 'src/components/LiveBroadcastView.tsx'
+      - 'src/components/AdminLiveRoomManagementPanel.tsx'
+      - 'src/worker/index.ts'
+      - 'src/server/liveSyncRoutes.ts'
+      - 'src/components/AdminDashboard.tsx'
+      - 'src/context/PlatformContext.tsx'
+      - 'src/types.ts'
       - 'src/components/LiveGiftVisuals.tsx'
       - 'src/utils/liveBroadcastFilter.ts'
       - 'src/utils/liveCameraConstraints.ts'
@@ -21,8 +28,16 @@ on:
   push:
     branches:
       - main
+      - feat/live-room-public-private-admin-resilience
+      - feat/kamweflex-live-room-integrated-release
+      - integration/live-room-pro-upgrade
     paths:
       - 'src/components/LiveBroadcastView.tsx'
+      - 'src/components/AdminLiveRoomManagementPanel.tsx'
+      - 'src/components/AdminDashboard.tsx'
+      - 'src/context/PlatformContext.tsx'
+      - 'src/server/liveSyncRoutes.ts'
+      - 'src/worker/index.ts'
       - 'src/components/LiveGiftVisuals.tsx'
       - 'src/utils/liveBroadcastFilter.ts'
       - 'src/utils/liveCameraConstraints.ts'

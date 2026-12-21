@@ -9,9 +9,14 @@ plugins {
 
 // Every GitHub Actions APK receives a monotonically increasing Android versionCode.
 // Local builds retain the repository's current baseline version.
+// Live Room follow-up build 336 must install over the previously signed build 334.
 val kamweflexBuildVersionCode = maxOf(
-    256,
-    (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 255)
+    336,
+    (
+        System.getenv("KAMWEFLEX_BUILD_VERSION_CODE")?.toIntOrNull()
+            ?: System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
+            ?: 255
+    )
 )
 
 val firebaseAppletConfigFile = rootProject.file("../firebase-applet-config.json")
@@ -95,6 +100,10 @@ android {
     }
 
     packaging {
+        // Compress native libraries in the APK without dropping any supported CPU ABI.
+        jniLibs {
+            useLegacyPackaging = true
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }

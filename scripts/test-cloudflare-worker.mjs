@@ -26,6 +26,18 @@ const firebaseStatus = await fetch(base + "/api/firebase/status");
 const firebaseStatusBody = await firebaseStatus.json();
 assert(firebaseStatus.status === 200 && firebaseStatusBody.hasServiceAccount === false, "Firebase service-account diagnostic must not claim a local secret exists.");
 
+const unauthenticatedStageApproval = await fetch(base + "/api/live/stage/approve", {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ broadcastId: "test_broadcast", guestUid: "test_guest", seatIndex: 1 }),
+});
+const unauthenticatedStageApprovalBody = await unauthenticatedStageApproval.json();
+assert(
+  unauthenticatedStageApproval.status === 401 &&
+    unauthenticatedStageApprovalBody.code === "UNAUTHORIZED",
+  "Paid live-stage approval must reject unauthenticated callers before any wallet or stage change."
+);
+
 const unauthenticatedBankResolve = await fetch(base + "/api/paystack/resolve-account", {
   method: "POST",
   headers: { "content-type": "application/json" },

@@ -602,6 +602,8 @@ export interface LiveBroadcastSession {
   category?: LiveBroadcastCategory | string;
   description?: string;
   status: LiveBroadcastStatus;
+  /** Public rooms are discoverable; private rooms are invite-only and never enter public feeds. */
+  visibility?: 'public' | 'private';
   viewerCount: number;
   peakViewerCount?: number;
   totalGiftsCoins?: number;

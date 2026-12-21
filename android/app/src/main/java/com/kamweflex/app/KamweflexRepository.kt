@@ -811,22 +811,25 @@ class KamweflexRepository(
                 if (approval != null) _karaokeRequireApproval.value = approval
             }
 
-        // Public discovery must explicitly constrain visibility. Firestore rules are
-        // not filters: an unconstrained live-room query could expose private room metadata.
+        // Public discovery explicitly constrains visibility so private room metadata
+        // can never leak into For You or related live feeds. Keep the last good feed
+        // during transient listener errors instead of blanking every live card.
         publicRegistrations += db.collection("liveBroadcasts")
             .whereEqualTo("status", "live")
             .whereEqualTo("visibility", "public")
-            .limit(40)
+            .limit(100)
             .addSnapshotListener { snap, error ->
-                if (error != null || snap == null) {
-                    if (error != null) _liveBroadcasts.value = emptyList()
+                if (error != null) {
+                    android.util.Log.e("KamweflexLive", "Public live discovery listener failed", error)
                     return@addSnapshotListener
                 }
+                if (snap == null) return@addSnapshotListener
                 val now = System.currentTimeMillis()
-                _liveBroadcasts.value = snap.documents
+                val activeRooms = snap.documents
                     .mapNotNull { parseLiveBroadcast(it) }
                     .filter { it.isLiveBroadcastActive(now) }
-                    .sortedByDescending { it.viewerCount }
+                    .sortedWith(compareByDescending<LiveBroadcastSession> { it.viewerCount }.thenByDescending { it.startedAtMs })
+                _liveBroadcasts.value = activeRooms
             }
 
         publicRegistrations += db.collection("liveBroadcasts")
@@ -2507,7 +2510,6 @@ class KamweflexRepository(
             .document(broadcastId)
             .collection("comments")
             .orderBy("createdAtMs", Query.Direction.DESCENDING)
-            .limit(100)
             .addSnapshotListener { snap, error ->
                 if (error != null || snap == null) return@addSnapshotListener
                 _activeBroadcastComments.value = snap.documents.mapNotNull { d ->
@@ -2585,7 +2587,8 @@ class KamweflexRepository(
                     val timestamp = doc.getLong("createdAtMs") ?: return@mapNotNull null
                     val name = doc.getString("displayName")?.trim()?.takeIf(String::isNotBlank)
                         ?: return@mapNotNull null
-                    timestamp to name
+                    val tapCount = (doc.getLong("tapCount") ?: 1L).coerceAtLeast(1L)
+                    timestamp to "$name ($tapCount likes)"
                 }
                 fun publishRecentTapNames() {
                     val nowMs = System.currentTimeMillis()
@@ -3177,6 +3180,7 @@ class KamweflexRepository(
             db.collection("liveBroadcasts").document(broadcast.id).update(
                 mapOf(
                     "status" to "live",
+                    "startedAtMs" to nowMs,
                     "endedAtMs" to FieldValue.delete(),
                     "endedAt" to FieldValue.delete(),
                     "endedReason" to FieldValue.delete(),
@@ -3188,6 +3192,7 @@ class KamweflexRepository(
             ).await()
             val resumed = broadcast.copy(
                 status = "live",
+                startedAtMs = nowMs,
                 endedAtMs = 0L,
                 endedReason = "",
                 durationSec = 0L,
@@ -3344,86 +3349,100 @@ class KamweflexRepository(
         } else {
             "Gifted $recipientName ${gift.iconEmoji} ${gift.name} (${gift.priceCoins.toInt()} KM)"
         }
+        val commentDoc = mutableMapOf<String, Any>(
+            "id" to cId,
+            "broadcastId" to broadcast.id,
+            "senderId" to user.uid,
+            "senderName" to prof.effectiveName.take(120),
+            "senderRole" to safeRole,
+            "kind" to "gift",
+            "body" to giftCommentBody.take(500),
+            "giftId" to gift.id,
+            "giftName" to gift.name,
+            "giftEmoji" to gift.iconEmoji,
+            "giftCoins" to gift.priceCoins,
+            "recipientUid" to recipientUid,
+            "recipientName" to recipientName.take(120),
+            "createdAtMs" to nowMs,
+            "createdAt" to FieldValue.serverTimestamp()
+        )
+        if (prof.avatarUrl.isNotBlank()) {
+            commentDoc["senderAvatarUrl"] = prof.avatarUrl.take(500)
+        }
         return try {
-            val batch = db.batch()
-            batch.update(
-                db.collection("users").document(user.uid),
-                mapOf(
-                    "kmCoins" to FieldValue.increment(-gift.priceCoins),
-                    "lastWalletTxId" to txId,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-            val recipientUpdates = mutableMapOf<String, Any>(
-                "kmCoins" to FieldValue.increment(netRecipientCoins),
-                "totalGiftCoinsReceived" to FieldValue.increment(gift.priceCoins),
-                "totalGiftsReceivedCount" to FieldValue.increment(1L),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            if (giftingRoomHost) {
-                recipientUpdates["creatorGiftEarningsCoins"] = FieldValue.increment(netRecipientCoins)
-            }
-            batch.update(db.collection("users").document(recipientUid), recipientUpdates)
-            batch.update(
-                db.collection("liveBroadcasts").document(broadcast.id),
-                buildMap<String, Any> {
-                    put("totalGiftsCoins", FieldValue.increment(gift.priceCoins))
-                    put("giftsCount", FieldValue.increment(1L))
-                    put("lastGiftAtMs", nowMs)
-                    if (giftingRoomHost) {
-                        put("creatorEarnedCoins", FieldValue.increment(netRecipientCoins))
-                        put("platformCommissionCoins", FieldValue.increment(commissionCoins))
-                    }
-                    put("updatedAt", FieldValue.serverTimestamp())
+            val senderRef = db.collection("users").document(user.uid)
+            val recipientRef = db.collection("users").document(recipientUid)
+            val broadcastRef = db.collection("liveBroadcasts").document(broadcast.id)
+            val transactionRef = db.collection("transactions").document(txId)
+            val commentRef = broadcastRef.collection("comments").document(cId)
+            db.runTransaction { tx ->
+                val senderSnap = tx.get(senderRef)
+                val recipientSnap = tx.get(recipientRef)
+                val broadcastSnap = tx.get(broadcastRef)
+                if (!senderSnap.exists()) throw IllegalStateException("Your wallet account could not be found.")
+                if (!recipientSnap.exists()) throw IllegalStateException("Gift recipient account could not be found.")
+                if (!broadcastSnap.exists() || broadcastSnap.getString("status") != "live") {
+                    throw IllegalStateException("This live room is no longer available.")
                 }
-            )
-            batch.set(
-                db.collection("transactions").document(txId),
-                mapOf(
-                    "id" to txId,
-                    "userId" to user.uid,
-                    "userName" to prof.effectiveName.take(120),
-                    "type" to "tip",
-                    "amountCoins" to gift.priceCoins,
-                    "amountNaira" to (gift.priceCoins * econ.nairaPerCoin),
-                    "status" to "completed",
-                    "reference" to "GIFT-${gift.id}-${broadcast.id}",
-                    "recipientId" to recipientUid,
-                    "giftId" to gift.id,
-                    "giftName" to gift.name,
-                    "broadcastId" to broadcast.id,
-                    "commissionCoins" to commissionCoins,
-                    "netRecipientCoins" to netRecipientCoins,
-                    "createdAt" to FieldValue.serverTimestamp(),
+                val liveBalance = senderSnap.getDouble("kmCoins")
+                    ?: senderSnap.getLong("kmCoins")?.toDouble() ?: 0.0
+                if (liveBalance < gift.priceCoins) {
+                    throw IllegalArgumentException("Insufficient KM Coins (${gift.priceCoins.toInt()} required).")
+                }
+
+                tx.update(
+                    senderRef,
+                    mapOf(
+                        "kmCoins" to FieldValue.increment(-gift.priceCoins),
+                        "lastWalletTxId" to txId,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                val recipientUpdates = mutableMapOf<String, Any>(
+                    "kmCoins" to FieldValue.increment(netRecipientCoins),
+                    "totalGiftCoinsReceived" to FieldValue.increment(gift.priceCoins),
+                    "totalGiftsReceivedCount" to FieldValue.increment(1L),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            )
-            val commentDoc = mutableMapOf<String, Any>(
-                "id" to cId,
-                "broadcastId" to broadcast.id,
-                "senderId" to user.uid,
-                "senderName" to prof.effectiveName.take(120),
-                "senderRole" to safeRole,
-                "kind" to "gift",
-                "body" to giftCommentBody.take(500),
-                "giftId" to gift.id,
-                "giftName" to gift.name,
-                "giftEmoji" to gift.iconEmoji,
-                "giftCoins" to gift.priceCoins,
-                "recipientUid" to recipientUid,
-                "recipientName" to recipientName.take(120),
-                "createdAtMs" to nowMs,
-                "createdAt" to FieldValue.serverTimestamp()
-            )
-            if (prof.avatarUrl.isNotBlank()) {
-                commentDoc["senderAvatarUrl"] = prof.avatarUrl.take(500)
-            }
-            batch.set(
-                db.collection("liveBroadcasts").document(broadcast.id)
-                    .collection("comments").document(cId),
-                commentDoc
-            )
-            batch.commit().await()
+                if (giftingRoomHost) {
+                    recipientUpdates["creatorGiftEarningsCoins"] = FieldValue.increment(netRecipientCoins)
+                }
+                tx.update(recipientRef, recipientUpdates)
+                val broadcastUpdates = mutableMapOf<String, Any>(
+                    "totalGiftsCoins" to FieldValue.increment(gift.priceCoins),
+                    "giftsCount" to FieldValue.increment(1L),
+                    "lastGiftAtMs" to nowMs,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (giftingRoomHost) {
+                    broadcastUpdates["creatorEarnedCoins"] = FieldValue.increment(netRecipientCoins)
+                    broadcastUpdates["platformCommissionCoins"] = FieldValue.increment(commissionCoins)
+                }
+                tx.update(broadcastRef, broadcastUpdates)
+                tx.set(
+                    transactionRef,
+                    mapOf(
+                        "id" to txId,
+                        "userId" to user.uid,
+                        "userName" to prof.effectiveName.take(120),
+                        "type" to "tip",
+                        "amountCoins" to gift.priceCoins,
+                        "amountNaira" to (gift.priceCoins * econ.nairaPerCoin),
+                        "status" to "completed",
+                        "reference" to "GIFT-${gift.id}-${broadcast.id}",
+                        "recipientId" to recipientUid,
+                        "giftId" to gift.id,
+                        "giftName" to gift.name,
+                        "broadcastId" to broadcast.id,
+                        "commissionCoins" to commissionCoins,
+                        "netRecipientCoins" to netRecipientCoins,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                tx.set(commentRef, commentDoc)
+                Unit
+            }.await()
             scope.launch {
                 apiClient.publishLiveBroadcastComment(
                     broadcast.id,
@@ -3484,6 +3503,7 @@ class KamweflexRepository(
                 "nowPlayingArtistName" to track.artistName.take(140),
                 "nowPlayingCoverUrl" to track.resolvedCoverUrl.take(5000),
                 "nowPlayingStartedAtMs" to nowMs,
+                "nowPlayingPositionMs" to 0L,
                 "nowPlayingPaused" to false,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -3494,6 +3514,7 @@ class KamweflexRepository(
                 "nowPlayingArtistName" to "",
                 "nowPlayingCoverUrl" to "",
                 "nowPlayingStartedAtMs" to 0L,
+                "nowPlayingPositionMs" to 0L,
                 "nowPlayingPaused" to true,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -3508,6 +3529,7 @@ class KamweflexRepository(
                     nowPlayingArtistName = track.artistName,
                     nowPlayingCoverUrl = track.resolvedCoverUrl,
                     nowPlayingStartedAtMs = nowMs,
+                    nowPlayingPositionMs = 0L,
                     nowPlayingPaused = false
                 )
             } else {
@@ -3517,6 +3539,7 @@ class KamweflexRepository(
                     nowPlayingArtistName = "",
                     nowPlayingCoverUrl = "",
                     nowPlayingStartedAtMs = 0L,
+                    nowPlayingPositionMs = 0L,
                     nowPlayingPaused = true
                 )
             }
@@ -3530,16 +3553,25 @@ class KamweflexRepository(
         }
     }
 
-    suspend fun toggleLiveStageTrackPause(broadcastId: String, paused: Boolean): Result<Unit> {
+    suspend fun toggleLiveStageTrackPause(broadcastId: String, paused: Boolean, positionMs: Long = 0L): Result<Unit> {
         if (broadcastId.isBlank() || auth.currentUser == null) return Result.failure(IllegalStateException("Not live."))
+        val nowMs = System.currentTimeMillis()
+        val safePosition = positionMs.coerceAtLeast(0L)
         val previousList = _liveBroadcasts.value
+        val existingStart = previousList.firstOrNull { it.id == broadcastId }?.nowPlayingStartedAtMs ?: 0L
         _liveBroadcasts.value = previousList.map { room ->
-            if (room.id == broadcastId) room.copy(nowPlayingPaused = paused) else room
+            if (room.id == broadcastId) room.copy(
+                nowPlayingPaused = paused,
+                nowPlayingPositionMs = safePosition,
+                nowPlayingStartedAtMs = if (paused) room.nowPlayingStartedAtMs else nowMs - safePosition
+            ) else room
         }
         return try {
             db.collection("liveBroadcasts").document(broadcastId).update(
                 mapOf(
                     "nowPlayingPaused" to paused,
+                    "nowPlayingPositionMs" to safePosition,
+                    "nowPlayingStartedAtMs" to if (paused) existingStart else nowMs - safePosition,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -3629,20 +3661,33 @@ class KamweflexRepository(
             ?: 1000
         val nowMs = System.currentTimeMillis()
         val safeRole = targetRole.takeIf { it in listOf("listener", "artist", "admin") } ?: "listener"
+
+        val guestRef = db.collection("liveBroadcasts").document(broadcast.id)
+            .collection("guests").document(targetUid)
+        val previousGuestSnapshot = if (putDirectlyOnStage) guestRef.get().await() else null
+        val previousGuestData = previousGuestSnapshot?.data
+
         val payload = mutableMapOf<String, Any>(
             "uid" to targetUid,
             "broadcastId" to broadcast.id,
             "displayName" to targetName.ifBlank { "Stage Guest" }.take(120),
             "role" to safeRole,
+            // Ordinary stage admission is free. Battle entry fees are handled
+            // only by the separate LIVE BATTLE join flow.
             "status" to if (putDirectlyOnStage) "on_stage" else "invited",
             "seatIndex" to seatIndex,
             "cameraEnabled" to true,
             "micMuted" to false,
-            "cheersCount" to (existingGuest?.cheersCount ?: 0L),
-            "joinedAtMs" to (existingGuest?.joinedAtMs?.takeIf { it > 0L } ?: nowMs),
+            "cheersCount" to (existingGuest?.cheersCount ?: (previousGuestData?.get("cheersCount") as? Number)?.toLong() ?: 0L),
+            "joinedAtMs" to (existingGuest?.joinedAtMs?.takeIf { it > 0L }
+                ?: (previousGuestData?.get("joinedAtMs") as? Number)?.toLong()
+                ?: nowMs),
             "updatedAt" to FieldValue.serverTimestamp()
         )
         if (targetAvatarUrl.isNotBlank()) payload["avatarUrl"] = targetAvatarUrl.take(500)
+
+        // Stage access outside LIVE BATTLE is free. The host may add a
+        // viewer directly from Watching Now without any wallet or payment call.
         val previousGuests = _activeBroadcastGuests.value
         val optimisticGuest = LiveStageGuest(
             uid = targetUid,
@@ -3660,9 +3705,8 @@ class KamweflexRepository(
         _activeBroadcastGuests.value = (previousGuests.filterNot { it.uid == targetUid } + optimisticGuest)
             .sortedWith(compareBy<LiveStageGuest> { it.seatIndex }.thenBy { it.joinedAtMs })
         return try {
-            db.collection("liveBroadcasts").document(broadcast.id)
-                .collection("guests").document(targetUid)
-                .set(payload).await()
+            // Persist both free direct stage admission and ordinary invitations.
+            guestRef.set(payload).await()
             Result.success(seatIndex)
         } catch (t: Throwable) {
             _activeBroadcastGuests.value = previousGuests
@@ -3821,7 +3865,16 @@ class KamweflexRepository(
             )
             batch.commit().await()
             // Push delivery is best-effort and runs off the battle-start path.
-            scope.launch { runCatching { apiClient.notifyLiveBattleStarted(broadcast.id, challengeId) } }
+            // Retry once when the Worker reports a transient send failure; its claim
+            // prevents duplicate notifications if the first response was lost.
+            scope.launch {
+                runCatching {
+                    if (!apiClient.notifyLiveBattleStarted(broadcast.id, challengeId)) {
+                        delay(2_000L)
+                        apiClient.notifyLiveBattleStarted(broadcast.id, challengeId)
+                    }
+                }
+            }
             Result.success(
                 LiveMusicChallenge(
                     id = challengeId,
@@ -3967,42 +4020,18 @@ class KamweflexRepository(
                 val sponsorRef = db.collection("users").document(sponsorUid)
 
                 val ranked = contestantIds.mapIndexed { index, uid ->
-                    Triple(uid, contestantNames.getOrNull(index).orEmpty().ifBlank { "Contestant" }, voteMap[uid] ?: 0)
-                }.sortedByDescending { it.third }
-                val highestVotes = ranked.firstOrNull()?.third ?: 0
-                val payoutShares = linkedMapOf<String, Pair<String, Double>>()
-
-                if (highestVotes > 0 && prize > 0.0) {
-                    val tiedFirst = ranked.takeWhile { it.third == highestVotes }
-                    if (tiedFirst.size > 1) {
-                        val each = prize / tiedFirst.size
-                        var allocated = 0.0
-                        tiedFirst.forEachIndexed { index, contestant ->
-                            val amount = if (index == tiedFirst.lastIndex) prize - allocated else each
-                            payoutShares[contestant.first] = contestant.second to amount
-                            allocated += amount
-                        }
-                    } else {
-                        val first = ranked.first()
-                        val secondVotes = ranked.getOrNull(1)?.third ?: 0
-                        val totalTopVotes = first.third + secondVotes
-                        val firstShare = if (totalTopVotes > 0) prize * first.third / totalTopVotes else prize
-                        payoutShares[first.first] = first.second to firstShare
-                        if (secondVotes > 0) {
-                            val tiedSecond = ranked.drop(1).takeWhile { it.third == secondVotes }
-                            val secondTotal = prize - firstShare
-                            var allocated = 0.0
-                            tiedSecond.forEachIndexed { index, contestant ->
-                                val amount = if (index == tiedSecond.lastIndex) secondTotal - allocated
-                                    else secondTotal / tiedSecond.size
-                                payoutShares[contestant.first] = contestant.second to amount
-                                allocated += amount
-                            }
-                        } else {
-                            payoutShares[first.first] = first.second to prize
-                        }
-                    }
+                    LiveBattleContestantVotes(
+                        uid = uid,
+                        name = contestantNames.getOrNull(index).orEmpty().ifBlank { "Contestant" },
+                        raisedHands = voteMap[uid] ?: 0
+                    )
                 }
+                // Only the top two distinct prize positions qualify. Every contestant
+                // tied at a qualifying position shares that position's allocation equally.
+                val payoutShares = calculateLiveBattlePrizeShares(ranked, prize)
+                    .associateTo(linkedMapOf()) { share ->
+                        share.contestantUid to (share.contestantName to share.amountCoins)
+                    }
 
                 val rawPayoutTotal = payoutShares.values.sumOf { it.second }
                 if (rawPayoutTotal > prize && rawPayoutTotal > 0.0) {
@@ -4592,6 +4621,29 @@ class KamweflexRepository(
         )
     }
 
+    suspend fun refreshLiveBroadcastFollowerCount(broadcastId: String) {
+        val user = auth.currentUser ?: return
+        if (broadcastId.isBlank()) return
+        runCatching {
+            val broadcastRef = db.collection("liveBroadcasts").document(broadcastId)
+            val broadcast = broadcastRef.get().await()
+            if (!broadcast.exists() || broadcast.getString("artistId") != user.uid) return@runCatching
+            val followers = db.collection("userFollows")
+                .whereEqualTo("followingId", user.uid)
+                .get()
+                .await()
+                .documents
+                .count { it.getString("status") == "active" }
+                .toLong()
+            broadcastRef.update(
+                mapOf(
+                    "followersCount" to followers,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+    }
+
     suspend fun sendLiveHeartTap(
         broadcastId: String,
         count: Long = 1L,
@@ -4603,21 +4655,32 @@ class KamweflexRepository(
         return try {
             val profile = _currentProfile.value
             val broadcastRef = db.collection("liveBroadcasts").document(broadcastId)
-            broadcastRef.update(
+            val batch = db.batch()
+            batch.update(
+                broadcastRef,
                 mapOf(
                     "totalLikes" to FieldValue.increment(incrementBy),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            )
             if (notifyHost) {
-                broadcastRef.collection("tapEvents").document(user.uid).set(
+                val tapRef = broadcastRef.collection("tapEvents").document(user.uid)
+                batch.set(
+                    tapRef,
                     mapOf(
+                        "uid" to user.uid,
+                        "broadcastId" to broadcastId,
                         "displayName" to (profile?.effectiveName?.takeIf { it.isNotBlank() } ?: user.displayName ?: "Listener").take(120),
-                        "createdAtMs" to System.currentTimeMillis()
+                        "createdAtMs" to System.currentTimeMillis(),
+                        "tapCount" to FieldValue.increment(incrementBy),
+                        "updatedAt" to FieldValue.serverTimestamp()
                     ),
                     SetOptions.merge()
-                ).await()
+                )
             }
+            // Keep the public room total and this account's tap record atomic:
+            // a failed notification write must not leave an unannounced like.
+            batch.commit().await()
             true
         } catch (_: Throwable) {
             false
@@ -5638,7 +5701,9 @@ class KamweflexRepository(
             visibility = doc.getString("visibility")?.takeIf { it == "private" } ?: "public",
             viewerCount = viewersCount.toInt(),
             totalLikes = safeLong(doc, "totalLikes", 0L).toInt(),
+            followersCount = safeLong(doc, "followersCount", 0L),
             totalGiftsCoins = safeDouble(doc, "totalGiftsCoins", 0.0),
+            creatorEarnedCoins = safeDouble(doc, "creatorEarnedCoins", 0.0),
             thumbnailUrl = resolveKamweflexUrl(doc.getString("artistAvatarUrl")),
             startedAtMs = startedMs,
             endedAtMs = endedMs,
@@ -5658,6 +5723,7 @@ class KamweflexRepository(
             nowPlayingArtistName = doc.getString("nowPlayingArtistName") ?: "",
             nowPlayingCoverUrl = resolveKamweflexUrl(doc.getString("nowPlayingCoverUrl")),
             nowPlayingStartedAtMs = safeLong(doc, "nowPlayingStartedAtMs", 0L),
+            nowPlayingPositionMs = safeLong(doc, "nowPlayingPositionMs", 0L),
             nowPlayingPaused = doc.getBoolean("nowPlayingPaused") ?: false,
             activeChallengeId = doc.getString("activeChallengeId") ?: "",
             maxStageGuests = safeLong(doc, "maxStageGuests", 1000L).toInt().coerceIn(1, 1000),

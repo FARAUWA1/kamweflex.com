@@ -439,3 +439,343 @@ test("private live room tap events and RTC signals are hidden from outsiders", a
   await assertFails(getDoc(doc(outsider.firestore(), `${base}/rtcSignals/signal_for_outsider`)));
   await assertSucceeds(getDoc(doc(acceptedGuest.firestore(), `${base}/tapEvents/outsider_subcollections`)));
 });
+
+
+test("admin clients cannot bypass private-room Firestore rules; inspection must use the audited Worker", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "users/private_room_admin_1"), {
+      uid: "private_room_admin_1",
+      role: "admin",
+      status: "active",
+    });
+    await setDoc(doc(db, "liveBroadcasts/live_private_admin_client"), {
+      id: "live_private_admin_client",
+      artistId: "private_host_client",
+      status: "live",
+      visibility: "private",
+      blockedUserIds: [],
+    });
+    await setDoc(doc(db, "liveBroadcasts/live_private_admin_client/invites/invitee_client"), {
+      id: "invitee_client",
+      broadcastId: "live_private_admin_client",
+      hostUid: "private_host_client",
+      inviteeUid: "invitee_client",
+      status: "pending",
+    });
+  });
+
+  const adminClient = testEnv.authenticatedContext("private_room_admin_1", {
+    email: "admin@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  });
+  const db = adminClient.firestore();
+  await assertFails(getDoc(doc(db, "liveBroadcasts/live_private_admin_client")));
+  await assertFails(getDoc(doc(db, "liveBroadcasts/live_private_admin_client/invites/invitee_client")));
+  await assertFails(getDocs(query(
+    collection(db, "liveBroadcasts"),
+    where("status", "==", "live")
+  )));
+  const auditRef = doc(db, "liveRoomAdminAudit/liveaudit_admin_test");
+  await assertSucceeds(setDoc(auditRef, {
+    id: "liveaudit_admin_test",
+    adminUid: "private_room_admin_1",
+    adminEmail: "admin@example.com",
+    broadcastId: "live_private_admin_client",
+    broadcastTitle: "Private Live",
+    visibility: "private",
+    action: "inspect",
+    createdAt: serverTimestamp(),
+  }));
+  await assertFails(updateDoc(auditRef, { action: "changed" }));
+  await assertFails(deleteDoc(auditRef));
+});
+
+
+test("private Live invitation and recipient notification can be created atomically and accepted", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "users/live_host_notify"), {
+      uid: "live_host_notify",
+      role: "artist",
+      status: "active",
+    });
+    await setDoc(doc(db, "users/live_invitee_notify"), {
+      uid: "live_invitee_notify",
+      role: "listener",
+      status: "active",
+    });
+    await setDoc(doc(db, "users/live_invitee_decline"), {
+      uid: "live_invitee_decline",
+      role: "listener",
+      status: "active",
+    });
+    await setDoc(doc(db, "users/live_invitee_revoke"), {
+      uid: "live_invitee_revoke",
+      role: "listener",
+      status: "active",
+    });
+    await setDoc(doc(db, "liveBroadcasts/live_private_notify"), {
+      id: "live_private_notify",
+      artistId: "live_host_notify",
+      status: "live",
+      visibility: "private",
+      blockedUserIds: [],
+    });
+  });
+
+  const hostDb = testEnv.authenticatedContext("live_host_notify", {
+    email: "host@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  }).firestore();
+  const inviteeUid = "live_invitee_notify";
+  const notificationId = "live_invite_live_private_notify_live_invitee_notify";
+  await assertSucceeds(setDoc(
+    doc(hostDb, "liveBroadcasts/live_private_notify/invites/live_invitee_notify"),
+    {
+      id: inviteeUid,
+      broadcastId: "live_private_notify",
+      hostUid: "live_host_notify",
+      inviteeUid,
+      status: "pending",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }
+  ));
+  await assertSucceeds(setDoc(
+    doc(hostDb, "liveBroadcasts/live_private_notify/invites/live_invitee_decline"),
+    {
+      id: "live_invitee_decline",
+      broadcastId: "live_private_notify",
+      hostUid: "live_host_notify",
+      inviteeUid: "live_invitee_decline",
+      status: "pending",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }
+  ));
+  await assertSucceeds(setDoc(
+    doc(hostDb, "liveBroadcasts/live_private_notify/invites/live_invitee_revoke"),
+    {
+      id: "live_invitee_revoke",
+      broadcastId: "live_private_notify",
+      hostUid: "live_host_notify",
+      inviteeUid: "live_invitee_revoke",
+      status: "pending",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }
+  ));
+  await assertSucceeds(setDoc(doc(hostDb, "userNotifications", notificationId), {
+    id: notificationId,
+    recipientUid: inviteeUid,
+    category: "account_update",
+    title: "Private Live invitation",
+    body: "A host invited you to a private live room.",
+    deepLinkPage: "live_invite",
+    relatedTrackId: "live_private_notify",
+    dedupeKey: notificationId,
+    senderUid: "live_host_notify",
+    senderName: "Host",
+    read: false,
+    createdAt: serverTimestamp(),
+  }));
+
+  const inviteeDb = testEnv.authenticatedContext("live_invitee_notify", {
+    email: "invitee@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  }).firestore();
+  await assertSucceeds(updateDoc(
+    doc(inviteeDb, "liveBroadcasts/live_private_notify/invites/live_invitee_notify"),
+    { status: "accepted", updatedAt: serverTimestamp() }
+  ));
+  await assertSucceeds(updateDoc(
+    doc(inviteeDb, "userNotifications", notificationId),
+    { read: true }
+  ));
+
+  const declineDb = testEnv.authenticatedContext("live_invitee_decline", {
+    email: "decline@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  }).firestore();
+  await assertSucceeds(updateDoc(
+    doc(declineDb, "liveBroadcasts/live_private_notify/invites/live_invitee_decline"),
+    { status: "declined", updatedAt: serverTimestamp() }
+  ));
+  await assertSucceeds(updateDoc(
+    doc(hostDb, "liveBroadcasts/live_private_notify/invites/live_invitee_revoke"),
+    { status: "revoked", updatedAt: serverTimestamp() }
+  ));
+});
+
+
+test("active phone-auth audience can raise one hand for every category offered in LIVE Battle", async () => {
+  const categories = ["Freestyle", "Vocal", "Duel", "Beat Battle", "Acoustic Cover", "Lyrics Clash"];
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "users/live_voter_phone"), {
+      uid: "live_voter_phone",
+      role: "listener",
+      status: "active",
+    });
+    await setDoc(doc(db, "users/live_host_phone"), {
+      uid: "live_host_phone",
+      role: "artist",
+      status: "active",
+    });
+    for (let index = 0; index < categories.length; index += 1) {
+      const broadcastId = `live_battle_vote_${index}`;
+      const challengeId = `challenge_vote_${index}`;
+      await setDoc(doc(db, `liveBroadcasts/${broadcastId}`), {
+        id: broadcastId,
+        artistId: "live_host_phone",
+        status: "live",
+        visibility: "public",
+        blockedUserIds: [],
+      });
+      await setDoc(doc(db, `liveBroadcasts/${broadcastId}/challenges/${challengeId}`), {
+        id: challengeId,
+        broadcastId,
+        creatorId: "live_host_phone",
+        creatorName: "Host",
+        title: "Test Battle",
+        category: categories[index],
+        status: "active",
+        giftId: "gift_test",
+        giftName: "Test Gift",
+        giftEmoji: "🎁",
+        prizeCoins: 10,
+        contestantUids: ["contestant_a", "contestant_b"],
+        contestantNames: ["Contestant A", "Contestant B"],
+        contestantVotes: { contestant_a: 0, contestant_b: 0 },
+        contestantLikes: {},
+        voterSelections: {},
+        createdAtMs: Date.now(),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+    }
+  });
+
+  const viewerDb = testEnv.authenticatedContext("live_voter_phone", {
+    firebase: { sign_in_provider: "phone" },
+  }).firestore();
+
+  for (let index = 0; index < categories.length; index += 1) {
+    const challengeRef = doc(
+      viewerDb,
+      `liveBroadcasts/live_battle_vote_${index}/challenges/challenge_vote_${index}`
+    );
+    await assertSucceeds(updateDoc(challengeRef, {
+      contestantVotes: { contestant_a: 1, contestant_b: 0 },
+      voterSelections: { live_voter_phone: "contestant_a" },
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(challengeRef, {
+      contestantVotes: { contestant_a: 2, contestant_b: 0 },
+      voterSelections: { live_voter_phone: "contestant_a" },
+      updatedAt: serverTimestamp(),
+    }));
+  }
+});
+
+test("active phone-auth host can spin live music on their own room without gaining broader room-write access", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "users/live_deck_host"), {
+      uid: "live_deck_host",
+      role: "artist",
+      status: "active",
+    });
+    await setDoc(doc(db, "users/live_deck_viewer"), {
+      uid: "live_deck_viewer",
+      role: "listener",
+      status: "active",
+    });
+    // A legacy live room with only its stable identity fields must still support
+    // the narrowly scoped Music Deck update.
+    await setDoc(doc(db, "liveBroadcasts/live_deck_legacy"), {
+      id: "live_deck_legacy",
+      artistId: "live_deck_host",
+      status: "live",
+      visibility: "public",
+    });
+  });
+
+  const hostDb = testEnv.authenticatedContext("live_deck_host", {
+    firebase: { sign_in_provider: "phone" },
+  }).firestore();
+  const roomRef = doc(hostDb, "liveBroadcasts/live_deck_legacy");
+  await assertSucceeds(updateDoc(roomRef, {
+    nowPlayingTrackId: "track_test",
+    nowPlayingTrackTitle: "Test Track",
+    nowPlayingArtistName: "Test Artist",
+    nowPlayingCoverUrl: "",
+    nowPlayingStartedAtMs: Date.now(),
+    nowPlayingPositionMs: 0,
+    nowPlayingPaused: false,
+    updatedAt: serverTimestamp(),
+  }));
+  await assertFails(updateDoc(roomRef, {
+    title: "Unauthorized title change",
+    updatedAt: serverTimestamp(),
+  }));
+
+  const viewerDb = testEnv.authenticatedContext("live_deck_viewer", {
+    firebase: { sign_in_provider: "phone" },
+  }).firestore();
+  await assertFails(updateDoc(doc(viewerDb, "liveBroadcasts/live_deck_legacy"), {
+    nowPlayingPaused: true,
+    updatedAt: serverTimestamp(),
+  }));
+});
+
+test("live likes update the broadcast total and persist an account-keyed tap record for active phone-auth viewers", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "users/live_liker_phone"), {
+      uid: "live_liker_phone",
+      role: "listener",
+      status: "active",
+    });
+    await setDoc(doc(db, "liveBroadcasts/live_likes_phone"), {
+      id: "live_likes_phone",
+      artistId: "live_likes_host",
+      status: "live",
+      visibility: "public",
+      totalLikes: 0,
+      blockedUserIds: [],
+    });
+  });
+
+  const viewerDb = testEnv.authenticatedContext("live_liker_phone", {
+    firebase: { sign_in_provider: "phone" },
+  }).firestore();
+  await assertSucceeds(updateDoc(doc(viewerDb, "liveBroadcasts/live_likes_phone"), {
+    totalLikes: 3,
+    updatedAt: serverTimestamp(),
+  }));
+  const tapRef = doc(viewerDb, "liveBroadcasts/live_likes_phone/tapEvents/live_liker_phone");
+  await assertSucceeds(setDoc(tapRef, {
+    uid: "live_liker_phone",
+    broadcastId: "live_likes_phone",
+    displayName: "Live Liker",
+    createdAtMs: Date.now(),
+    tapCount: 3,
+    updatedAt: serverTimestamp(),
+  }, { merge: true }));
+  await assertSucceeds(updateDoc(tapRef, {
+    createdAtMs: Date.now(),
+    tapCount: 4,
+    updatedAt: serverTimestamp(),
+  }));
+  await assertFails(updateDoc(tapRef, {
+    createdAtMs: Date.now(),
+    tapCount: 1000,
+    updatedAt: serverTimestamp(),
+  }));
+});

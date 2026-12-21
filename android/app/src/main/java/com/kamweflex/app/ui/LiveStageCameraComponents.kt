@@ -93,6 +93,9 @@ import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.sqrt
 
+fun shouldMirrorCameraPreview(useFrontCamera: Boolean, mirrorPreview: Boolean): Boolean =
+    useFrontCamera != mirrorPreview
+
 data class LiveMediaPermissionState(
     val hasCamera: Boolean,
     val hasAudio: Boolean,
@@ -444,38 +447,42 @@ private fun selectWidestCameraXId(context: Context, preferFront: Boolean): Strin
         } else {
             CameraCharacteristics.LENS_FACING_BACK
         }
-        val ids = camMgr.cameraIdList.filter { id ->
+
+        data class Candidate(val id: String, val colorFilter: Int?, val logical: Boolean)
+        val candidates = camMgr.cameraIdList.mapNotNull { id ->
             runCatching {
-                camMgr.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == desiredFacing
-            }.getOrDefault(false)
-        }
-        if (ids.size <= 1) return@runCatching ids.firstOrNull()
-        var bestId = ids.first()
-        var bestFov = -1.0
-        for (id in ids) {
-            val chars = camMgr.getCameraCharacteristics(id)
-            val sensorSize = chars.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
-            val focal = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.minOrNull()?.takeIf { it > 0f }
-            if (sensorSize != null && focal != null) {
-                val diag = hypot(sensorSize.width.toDouble(), sensorSize.height.toDouble())
-                val rawFov = 2.0 * atan2(diag, 2.0 * focal.toDouble())
-                val minZoom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)?.lower?.toDouble()?.coerceIn(0.4, 1.0) ?: 1.0
-                } else {
-                    1.0
+                val chars = camMgr.getCameraCharacteristics(id)
+                if (chars.get(CameraCharacteristics.LENS_FACING) != desiredFacing) {
+                    return@mapNotNull null
                 }
-                val eff = rawFov / minZoom
-                if (eff > bestFov) {
-                    bestFov = eff
-                    bestId = id
-                }
-            }
+                val capabilities = chars.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
+                Candidate(
+                    id = id,
+                    colorFilter = chars.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT),
+                    logical = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                        capabilities?.contains(
+                            CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA
+                        ) == true
+                )
+            }.getOrNull()
         }
-        bestId
+        if (candidates.isEmpty()) return@runCatching null
+        if (preferFront) return@runCatching candidates.first().id
+
+        fun Candidate.isExplicitlyMonochrome(): Boolean {
+            return colorFilter == CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_MONO ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                    colorFilter == CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_NIR)
+        }
+
+        val logicalPrimary = candidates.firstOrNull {
+            it.logical && !it.isExplicitlyMonochrome()
+        }
+        (logicalPrimary ?: candidates.firstOrNull { !it.isExplicitlyMonochrome() })?.id
     }.getOrNull()
 }
 
-@OptIn(ExperimentalCamera2Interop::class)
+    @OptIn(ExperimentalCamera2Interop::class)
 @Composable
 fun KamweflexPortraitCameraPreview(
     useFrontCamera: Boolean,
@@ -567,10 +574,10 @@ fun KamweflexPortraitCameraPreview(
     LaunchedEffect(boundCameraRef, zoomMultiplier) {
         val cam = boundCameraRef ?: return@LaunchedEffect
         val zState = cam.cameraInfo.zoomState.value ?: return@LaunchedEffect
-        val minZ = zState.minZoomRatio.coerceAtLeast(0.5f)
+        val minZ = zState.minZoomRatio
         val maxZ = zState.maxZoomRatio.coerceAtLeast(minZ)
-        val baseWide = if (zState.minZoomRatio < 1f) minZ else 1f
-        val target = (baseWide * zoomMultiplier).coerceIn(minZ, maxZ)
+        // zoomMultiplier is the requested absolute zoom ratio (for example 1.30x).
+        val target = zoomMultiplier.coerceIn(minZ, maxZ)
         runCatching { cam.cameraControl.setZoomRatio(target) }
     }
 
@@ -629,8 +636,8 @@ fun KamweflexPortraitCameraPreview(
                     boundCameraRef = boundCamera
                     val minZoom = boundCamera.cameraInfo.zoomState.value?.minZoomRatio ?: 1f
                     val maxZoom = boundCamera.cameraInfo.zoomState.value?.maxZoomRatio ?: minZoom
-                    val widestZoom = if (minZoom < 1f) minZoom.coerceAtLeast(0.5f) else 1f
-                    val desiredZoom = (widestZoom * zoomMultiplier).coerceIn(minZoom.coerceAtLeast(0.5f), maxZoom.coerceAtLeast(1f))
+                    // Start at the requested absolute zoom ratio, bounded by hardware capability.
+                    val desiredZoom = zoomMultiplier.coerceIn(minZoom, maxZoom.coerceAtLeast(minZoom))
                     runCatching { boundCamera.cameraControl.setZoomRatio(desiredZoom) }
                     cameraError = null
                 }.onFailure { err ->
@@ -655,7 +662,7 @@ fun KamweflexPortraitCameraPreview(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    scaleX = if (mirrorPreview) -1f else 1f
+                    scaleX = if (shouldMirrorCameraPreview(useFrontCamera, mirrorPreview)) -1f else 1f
                 }
         )
         if (cameraError != null && !compactTile) {
