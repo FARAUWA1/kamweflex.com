@@ -4024,12 +4024,20 @@ class KamweflexRepository(
                         raisedHands = voteMap[uid] ?: 0
                     )
                 }
-                // Only the top two distinct prize positions qualify. Every contestant
-                // tied at a qualifying position shares that position's allocation equally.
-                val payoutShares = calculateLiveBattlePrizeShares(ranked, prize)
-                    .associateTo(linkedMapOf()) { share ->
-                        share.contestantUid to (share.contestantName to share.amountCoins)
+                // Award the battle prize to the contestant(s) with the highest raised-hand
+                // total. If the highest total is tied, those tied leaders split the prize equally.
+                // Do not pay lower-ranked contestants.
+                val highestHands = ranked.maxOfOrNull { it.raisedHands } ?: 0
+                val leadingContestants = ranked.filter {
+                    highestHands > 0 && it.raisedHands == highestHands
+                }
+                val payoutShares = linkedMapOf<String, Pair<String, Double>>()
+                if (leadingContestants.isNotEmpty()) {
+                    val amountPerWinner = prize / leadingContestants.size.toDouble()
+                    leadingContestants.forEach { contestant ->
+                        payoutShares[contestant.uid] = contestant.name to amountPerWinner
                     }
+                }
 
                 val rawPayoutTotal = payoutShares.values.sumOf { it.second }
                 if (rawPayoutTotal > prize && rawPayoutTotal > 0.0) {
