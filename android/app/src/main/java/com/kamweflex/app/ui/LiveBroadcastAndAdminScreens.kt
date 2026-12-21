@@ -84,6 +84,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.Sync
@@ -149,6 +150,9 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -257,6 +261,7 @@ fun LiveTvScreen(
     val clipboardManager = LocalClipboardManager.current
     val currentUid = currentProfile?.uid.orEmpty()
     val activeTapNames by vm.activeBroadcastTapNames.collectAsState()
+    val lifecycleOwner = LocalLifecycleOwner.current
     val localPendingLikes by vm.localPendingLikes.collectAsState()
     val rtcEglContext by vm.rtcEglContext.collectAsState()
     val rtcLocalVideoTrack by vm.rtcLocalVideoTrack.collectAsState()
@@ -275,8 +280,26 @@ fun LiveTvScreen(
         vm.notifyLiveMediaPermissionsChanged()
     }
 
+    // Pause every local live publisher when Android backgrounds the app, then
+    // reacquire the user's existing camera/mic choices when it returns.
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> vm.onAppBackgrounded()
+                Lifecycle.Event.ON_RESUME -> vm.onAppForegrounded()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            vm.onAppForegrounded()
+        }
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     var categoryTab by remember { mutableStateOf("For You") }
     var commentDraft by remember(selectedBroadcastId) { mutableStateOf("") }
+    var commentInputFocused by remember(selectedBroadcastId) { mutableStateOf(false) }
     var showGiftDrawer by remember(selectedBroadcastId) { mutableStateOf(false) }
     var selectedGiftCategory by remember { mutableStateOf("All") }
     var selectedGiftRecipientUid by remember(selectedBroadcastId) { mutableStateOf("") }
@@ -305,7 +328,8 @@ fun LiveTvScreen(
     val heartBursts = remember { mutableStateListOf<FloatingHeartBurst>() }
 
     // Native Portrait Wide-Camera & TikTok Stage Look State
-    var wideFramingEnabled by remember { mutableStateOf(true) }
+    // Default to the standard Zoom Fill field; Wide 3:4 Fit remains user-selectable.
+    var wideFramingEnabled by remember { mutableStateOf(false) }
     var selfieMirrorEnabled by remember { mutableStateOf(true) }
     var liveStageZoomScale by remember { mutableFloatStateOf(1.3f) }
     var liveStageFilter by remember { mutableStateOf("Natural") }
@@ -604,9 +628,10 @@ fun LiveTvScreen(
                         .clipToBounds()
                         // Heart taps belong to the video surface only. Comment rows,
                         // composer, profile and action controls keep their own gestures.
-                        .pointerInput(room.id) {
+                        .pointerInput(room.id, commentInputFocused) {
                             detectTapGestures { tapOffset ->
-                                triggerHeartBurst(room, tapOffset)
+                                // Never let a background video tap steal a comment-composer tap.
+                                if (!commentInputFocused) triggerHeartBurst(room, tapOffset)
                             }
                         }
 
@@ -737,6 +762,27 @@ fun LiveTvScreen(
                     val fromViewers = viewers.filter { it.uid != room.artistId }.take(2).map { it.displayName to it.avatarUrl }
                     if (fromViewers.isNotEmpty()) fromViewers
                     else onStageGuests.take(2).map { it.displayName to it.avatarUrl }
+                }
+                val previousActiveViewerIds = remember(room.id) { mutableStateOf<Set<String>?>(null) }
+                LaunchedEffect(room.id, viewers, isHost) {
+                    val currentIds = viewers
+                        .filter { it.broadcastId == room.id && it.uid != room.artistId }
+                        .map { it.uid }
+                        .toSet()
+                    val previousIds = previousActiveViewerIds.value
+                    if (isHost && previousIds != null) {
+                        val joinedIds = currentIds - previousIds
+                        if (joinedIds.isNotEmpty()) {
+                            val names = viewers.filter { it.uid in joinedIds }.map { it.displayName }.take(2)
+                            val notice = if (names.size == 1) {
+                                "${names.first()} joined your live."
+                            } else {
+                                "${joinedIds.size} viewers joined your live."
+                            }
+                            vm.pushToast(notice, ToastTone.INFO)
+                        }
+                    }
+                    previousActiveViewerIds.value = currentIds
                 }
 
                 // Subtle top & bottom gradient scrims for crisp readability while keeping the video bright & visible
@@ -929,6 +975,25 @@ fun LiveTvScreen(
                                 modifier = Modifier.clickable { showViewersSheet = true }
                             )
 
+                            if (isHostOrAdmin) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(refPillDark)
+                                        .padding(horizontal = 6.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = "🪙 ${formatCompactCount(room.creatorEarnedCoins.toLong())} KM",
+                                        color = Color(0xFFFFD66B),
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = if (isSmallWidth) 9.sp else 10.sp,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
@@ -947,6 +1012,23 @@ fun LiveTvScreen(
                                     maxLines = 1,
                                     softWrap = false
                                 )
+                            }
+
+                            if (room.mode != "audio" && (isHostOrAdmin || isOnStageLocal)) {
+                                IconButton(
+                                    onClick = { showCameraToolsModal = true },
+                                    modifier = Modifier
+                                        .size(if (isSmallWidth) 30.dp else 34.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xA6000000))
+                                ) {
+                                    Icon(
+                                        Icons.Default.Settings,
+                                        contentDescription = "Camera settings",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
 
                             IconButton(
@@ -1987,6 +2069,7 @@ fun LiveTvScreen(
                                     keyboardActions = KeyboardActions(onSend = { submitComment() }),
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .onFocusChanged { commentInputFocused = it.isFocused }
                                         .focusRequester(commentInputFocusRequester)
                                 )
                             }

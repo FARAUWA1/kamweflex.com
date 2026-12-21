@@ -50,6 +50,21 @@ service cloud.firestore {
       );
     }
 
+    // Live actions accept any Firebase sign-in method, but only for an active
+    // Kamweflex profile. This supports phone-auth listeners without opening
+    // live-room writes to anonymous, missing, or suspended accounts.
+    function isActiveLiveAccount() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['listener', 'artist', 'admin'];
+    }
+
+    function isActiveLiveHost() {
+      return isActiveLiveAccount() &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['artist', 'admin'];
+    }
+
     function isOwner(uid) {
       return isSignedIn() && request.auth.uid == uid;
     }
@@ -462,6 +477,23 @@ service cloud.firestore {
     }
 
 
+    function isValidLiveTapEvent(data, broadcastId, tapId) {
+      return data.keys().hasAll(['uid', 'broadcastId', 'displayName', 'createdAtMs', 'tapCount']) &&
+        data.keys().hasOnly(['uid', 'broadcastId', 'displayName', 'createdAtMs', 'tapCount', 'updatedAt']) &&
+        data.uid == request.auth.uid && data.uid == tapId &&
+        data.broadcastId == broadcastId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.createdAtMs is number && data.createdAtMs > 0 &&
+        data.tapCount is number && data.tapCount >= 1 && data.tapCount <= 1000000000 &&
+        (
+          (resource == null && data.tapCount <= 500) ||
+          (resource != null &&
+            data.tapCount >= existingOrZero(existing(), 'tapCount') + 1 &&
+            data.tapCount <= existingOrZero(existing(), 'tapCount') + 500)
+        ) &&
+        (!('updatedAt' in data) || data.updatedAt == request.time);
+    }
+
     function isValidLiveStageGuest(d) {
       return d.keys().hasAll(['uid', 'broadcastId', 'displayName', 'status', 'seatIndex', 'cameraEnabled', 'micMuted', 'joinedAtMs', 'updatedAt']) &&
         d.keys().hasOnly(['uid', 'broadcastId', 'displayName', 'avatarUrl', 'role', 'status', 'seatIndex', 'cameraEnabled', 'micMuted', 'cheersCount', 'joinedAtMs', 'updatedAt']) &&
@@ -515,7 +547,7 @@ service cloud.firestore {
         isNonEmptyId(d.id) && isNonEmptyId(d.broadcastId) && isNonEmptyId(d.creatorId) &&
         d.creatorName is string && d.creatorName.size() >= 1 && d.creatorName.size() <= 120 &&
         d.title is string && d.title.size() >= 1 && d.title.size() <= 120 &&
-        d.category in ['Freestyle', 'Vocal Duel', 'Beat Battle', 'Acoustic Cover', 'Lyric Clash'] &&
+        d.category in ['Freestyle', 'Vocal', 'Duel', 'Vocal Duel', 'Beat Battle', 'Acoustic Cover', 'Lyrics Clash', 'Lyric Clash'] &&
         d.status in ['active', 'completed', 'cancelled'] &&
         isNonEmptyId(d.giftId) && d.giftName is string && d.giftName.size() >= 1 && d.giftName.size() <= 80 &&
         d.giftEmoji is string && d.giftEmoji.size() <= 24 &&
@@ -2757,6 +2789,37 @@ service cloud.firestore {
           )
         );
 
+      // Narrow live-host media-control path. It supports legacy live documents
+      // while allowing only the host's Music Deck fields to change.
+      allow update: if (
+        isActiveLiveHost() &&
+        resource != null &&
+        (existing().artistId == request.auth.uid || isAdmin()) &&
+        existing().status == 'live' &&
+        hasServerUpdatedAt() &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'nowPlayingTrackId', 'nowPlayingTrackTitle', 'nowPlayingArtistName',
+          'nowPlayingCoverUrl', 'nowPlayingStartedAtMs', 'nowPlayingPositionMs',
+          'nowPlayingPaused', 'updatedAt'
+        ]) &&
+        (!('nowPlayingTrackId' in incoming()) || (incoming().nowPlayingTrackId is string && incoming().nowPlayingTrackId.size() <= 128)) &&
+        (!('nowPlayingTrackTitle' in incoming()) || (incoming().nowPlayingTrackTitle is string && incoming().nowPlayingTrackTitle.size() <= 180)) &&
+        (!('nowPlayingArtistName' in incoming()) || (incoming().nowPlayingArtistName is string && incoming().nowPlayingArtistName.size() <= 140)) &&
+        (!('nowPlayingCoverUrl' in incoming()) || (incoming().nowPlayingCoverUrl is string && incoming().nowPlayingCoverUrl.size() <= 5000)) &&
+        (!('nowPlayingStartedAtMs' in incoming()) || (incoming().nowPlayingStartedAtMs is number && incoming().nowPlayingStartedAtMs >= 0)) &&
+        (!('nowPlayingPositionMs' in incoming()) || (incoming().nowPlayingPositionMs is number && incoming().nowPlayingPositionMs >= 0 && incoming().nowPlayingPositionMs <= 21600000)) &&
+        (!('nowPlayingPaused' in incoming()) || incoming().nowPlayingPaused is bool)
+      ) || (
+        isActiveLiveAccount() &&
+        resource != null &&
+        existing().status == 'live' &&
+        canTapLiveBroadcast(broadcastId) &&
+        hasServerUpdatedAt() &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['totalLikes', 'updatedAt']) &&
+        asFloat(existingOrZero(incoming(), 'totalLikes')) >= asFloat(existingOrZero(existing(), 'totalLikes')) + 1.0 &&
+        asFloat(existingOrZero(incoming(), 'totalLikes')) <= asFloat(existingOrZero(existing(), 'totalLikes')) + 500.0
+      );
+
       allow delete: if isValidId(broadcastId) && (
         isAdmin() ||
         (isAuthenticatedAccount() && existing().artistId == request.auth.uid)
@@ -2802,14 +2865,17 @@ service cloud.firestore {
       // Subcollection: One live tap record per authenticated viewer
       match /tapEvents/{tapId} {
         allow read: if canReadBroadcastParent(broadcastId);
-        allow create, update: if isOwner(tapId) && canTapLiveBroadcast(broadcastId);
+        allow create, update: if isActiveLiveAccount() &&
+          isOwner(tapId) &&
+          isValidLiveTapEvent(incoming(), broadcastId, tapId) &&
+          canTapLiveBroadcast(broadcastId);
       }
 
       // Subcollection: Live Broadcast Comments & Pinned Chat Feed
       match /comments/{commentId} {
         allow get, list: if canReadBroadcastParent(broadcastId);
 
-        allow create, update: if isAuthenticatedAccount() && isValidId(commentId) &&
+        allow create, update: if isActiveLiveAccount() && isValidId(commentId) &&
           isValidLiveBroadcastComment(incoming()) && (
             (
               resource == null &&
@@ -2843,7 +2909,7 @@ service cloud.firestore {
       match /viewers/{viewerId} {
         allow get, list: if canReadBroadcastParent(broadcastId);
 
-        allow create, update: if isAuthenticatedAccount() && isValidId(viewerId) &&
+        allow create, update: if isActiveLiveAccount() && isValidId(viewerId) &&
           isOwner(viewerId) &&
           isValidLiveBroadcastViewer(incoming()) &&
           incoming().uid == request.auth.uid &&
@@ -2863,7 +2929,7 @@ service cloud.firestore {
       match /guests/{guestId} {
         allow get, list: if canReadBroadcastParent(broadcastId);
 
-        allow create: if isAuthenticatedAccount() && isValidLiveStageGuest(incoming()) &&
+        allow create: if isActiveLiveAccount() && isValidLiveStageGuest(incoming()) &&
           incoming().uid == guestId && incoming().broadcastId == broadcastId && hasServerUpdatedAt() &&
           canTapLiveBroadcast(broadcastId) && (
             isBroadcastArtist(broadcastId) ||
@@ -2871,7 +2937,7 @@ service cloud.firestore {
             isSuperAdminEmail()
           );
 
-        allow update: if isAuthenticatedAccount() && isValidLiveStageGuest(incoming()) &&
+        allow update: if isActiveLiveAccount() && isValidLiveStageGuest(incoming()) &&
           incoming().uid == existing().uid && incoming().broadcastId == existing().broadcastId && hasServerUpdatedAt() &&
           canTapLiveBroadcast(broadcastId) && (
             isBroadcastArtist(broadcastId) ||
@@ -2900,7 +2966,7 @@ service cloud.firestore {
           isBroadcastArtist(broadcastId)
         );
 
-        allow create: if isAuthenticatedAccount() &&
+        allow create: if isActiveLiveAccount() &&
           isValidLiveRtcSignal(incoming()) &&
           incoming().id == signalId &&
           incoming().broadcastId == broadcastId &&
@@ -2921,7 +2987,7 @@ service cloud.firestore {
       match /challenges/{challengeId} {
         allow get, list: if canReadBroadcastParent(broadcastId);
 
-        allow create, update: if isAuthenticatedAccount() && isValidLiveMusicChallenge(incoming()) &&
+        allow create, update: if isActiveLiveAccount() && isValidLiveMusicChallenge(incoming()) &&
           hasServerUpdatedAt() && (
             (
               resource == null &&

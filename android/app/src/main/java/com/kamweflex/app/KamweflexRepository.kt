@@ -4655,22 +4655,32 @@ class KamweflexRepository(
         return try {
             val profile = _currentProfile.value
             val broadcastRef = db.collection("liveBroadcasts").document(broadcastId)
-            broadcastRef.update(
+            val batch = db.batch()
+            batch.update(
+                broadcastRef,
                 mapOf(
                     "totalLikes" to FieldValue.increment(incrementBy),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            )
             if (notifyHost) {
-                broadcastRef.collection("tapEvents").document(user.uid).set(
+                val tapRef = broadcastRef.collection("tapEvents").document(user.uid)
+                batch.set(
+                    tapRef,
                     mapOf(
+                        "uid" to user.uid,
+                        "broadcastId" to broadcastId,
                         "displayName" to (profile?.effectiveName?.takeIf { it.isNotBlank() } ?: user.displayName ?: "Listener").take(120),
                         "createdAtMs" to System.currentTimeMillis(),
-                        "tapCount" to FieldValue.increment(incrementBy)
+                        "tapCount" to FieldValue.increment(incrementBy),
+                        "updatedAt" to FieldValue.serverTimestamp()
                     ),
                     SetOptions.merge()
-                ).await()
+                )
             }
+            // Keep the public room total and this account's tap record atomic:
+            // a failed notification write must not leave an unannounced like.
+            batch.commit().await()
             true
         } catch (_: Throwable) {
             false
@@ -5693,6 +5703,7 @@ class KamweflexRepository(
             totalLikes = safeLong(doc, "totalLikes", 0L).toInt(),
             followersCount = safeLong(doc, "followersCount", 0L),
             totalGiftsCoins = safeDouble(doc, "totalGiftsCoins", 0.0),
+            creatorEarnedCoins = safeDouble(doc, "creatorEarnedCoins", 0.0),
             thumbnailUrl = resolveKamweflexUrl(doc.getString("artistAvatarUrl")),
             startedAtMs = startedMs,
             endedAtMs = endedMs,
