@@ -80,16 +80,16 @@ internal class KamweflexPitchTracker(
         val right = difference[(selectedTau + 1).coerceAtMost(limit)]
         val denominator = 2f * (2f * center - right - left)
         val correction = if (abs(denominator) > 1e-8f) (right - left) / denominator else 0f
-        val refinedTau = selectedTau + correction.coerceIn(-1f, 1f)
+        val refinedTau = selectedTau.toFloat() + correction.coerceIn(-1f, 1f)
         if (refinedTau <= 0f) return null
-        return (sampleRateHz / refinedTau).toFloat()
+        return (sampleRateHz.toFloat() / refinedTau)
             .takeIf { it.isFinite() && it in minFrequencyHz..maxFrequencyHz }
     }
 
     /** Converts a detected frequency to the nearest equal-tempered MIDI note number. */
     fun frequencyToMidi(frequencyHz: Float): Int? {
         if (!frequencyHz.isFinite() || frequencyHz <= 0f) return null
-        return (69.0 + 12.0 * ln(frequencyHz / 440.0) / ln(2.0)).roundToInt()
+        return (69.0 + 12.0 * ln(frequencyHz.toDouble() / 440.0) / ln(2.0)).roundToInt()
             .takeIf { it in 0..127 }
     }
 
