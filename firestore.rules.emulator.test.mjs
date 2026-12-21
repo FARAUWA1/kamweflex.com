@@ -759,10 +759,8 @@ test("live likes update the broadcast total and persist an account-keyed tap rec
     totalLikes: 3,
     updatedAt: serverTimestamp(),
   }));
-  await assertSucceeds(setDoc(doc(
-    viewerDb,
-    "liveBroadcasts/live_likes_phone/tapEvents/live_liker_phone"
-  ), {
+  const tapRef = doc(viewerDb, "liveBroadcasts/live_likes_phone/tapEvents/live_liker_phone");
+  await assertSucceeds(setDoc(tapRef, {
     uid: "live_liker_phone",
     broadcastId: "live_likes_phone",
     displayName: "Live Liker",
@@ -770,4 +768,14 @@ test("live likes update the broadcast total and persist an account-keyed tap rec
     tapCount: 3,
     updatedAt: serverTimestamp(),
   }, { merge: true }));
+  await assertSucceeds(updateDoc(tapRef, {
+    createdAtMs: Date.now(),
+    tapCount: 4,
+    updatedAt: serverTimestamp(),
+  }));
+  await assertFails(updateDoc(tapRef, {
+    createdAtMs: Date.now(),
+    tapCount: 1000,
+    updatedAt: serverTimestamp(),
+  }));
 });
