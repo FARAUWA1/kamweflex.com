@@ -13,6 +13,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  increment,
   query,
   serverTimestamp,
   setDoc,
@@ -681,6 +682,99 @@ test("active phone-auth audience can raise one hand for every category offered i
       updatedAt: serverTimestamp(),
     }));
   }
+});
+
+test("active phone-auth viewers can atomically increment one Live Battle hand without a transaction", async () => {
+  const broadcastId = "live_battle_atomic";
+  const challengeId = "challenge_battle_atomic";
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "users/live_voter_atomic"), {
+      uid: "live_voter_atomic",
+      role: "listener",
+      status: "active",
+    });
+    await setDoc(doc(db, "users/live_host_atomic"), {
+      uid: "live_host_atomic",
+      role: "artist",
+      status: "active",
+    });
+    await setDoc(doc(db, `liveBroadcasts/${broadcastId}`), {
+      id: broadcastId,
+      artistId: "live_host_atomic",
+      status: "live",
+      visibility: "public",
+      blockedUserIds: [],
+    });
+    await setDoc(doc(db, `liveBroadcasts/${broadcastId}/challenges/${challengeId}`), {
+      id: challengeId,
+      broadcastId,
+      creatorId: "live_host_atomic",
+      creatorName: "Host",
+      title: "Atomic Battle",
+      category: "Freestyle",
+      status: "active",
+      giftId: "gift_test",
+      giftName: "Test Gift",
+      giftEmoji: "🎁",
+      prizeCoins: 10,
+      contestantUids: ["contestant_a", "contestant_b"],
+      contestantNames: ["Contestant A", "Contestant B"],
+      contestantVotes: { contestant_a: 0, contestant_b: 0 },
+      contestantLikes: {},
+      voterSelections: {},
+      createdAtMs: Date.now(),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+  });
+
+  const viewerDb = testEnv.authenticatedContext("live_voter_atomic", {
+    firebase: { sign_in_provider: "phone" },
+  }).firestore();
+  const challengeRef = doc(viewerDb, `liveBroadcasts/${broadcastId}/challenges/${challengeId}`);
+  const voteRef = doc(viewerDb, `liveBroadcasts/${broadcastId}/challenges/${challengeId}/votes/live_voter_atomic`);
+
+  const firstVote = writeBatch(viewerDb);
+  firstVote.update(challengeRef, {
+    "contestantVotes.contestant_a": increment(1),
+    updatedAt: serverTimestamp(),
+  });
+  firstVote.set(voteRef, {
+    id: "live_voter_atomic",
+    broadcastId,
+    challengeId,
+    voterUid: "live_voter_atomic",
+    contestantUid: "contestant_a",
+    createdAtMs: Date.now(),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  await assertSucceeds(firstVote.commit());
+
+  const duplicateVote = writeBatch(viewerDb);
+  duplicateVote.update(challengeRef, {
+    "contestantVotes.contestant_a": increment(1),
+    updatedAt: serverTimestamp(),
+  });
+  duplicateVote.set(voteRef, {
+    id: "live_voter_atomic",
+    broadcastId,
+    challengeId,
+    voterUid: "live_voter_atomic",
+    contestantUid: "contestant_a",
+    createdAtMs: Date.now(),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  await assertFails(duplicateVote.commit());
+
+  const unpairedIncrement = writeBatch(viewerDb);
+  unpairedIncrement.update(challengeRef, {
+    "contestantVotes.contestant_a": increment(1),
+    updatedAt: serverTimestamp(),
+  });
+  await assertFails(unpairedIncrement.commit());
 });
 
 test("active phone-auth host can spin live music on their own room without gaining broader room-write access", async () => {
