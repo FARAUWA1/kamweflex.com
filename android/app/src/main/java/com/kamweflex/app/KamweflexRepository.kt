@@ -3392,6 +3392,15 @@ class KamweflexRepository(
         }
     }
 
+    suspend fun fetchLiveSessionEarnedCoins(broadcastId: String, recipientUid: String): Double {
+        if (broadcastId.isBlank() || recipientUid.isBlank()) return 0.0
+        return runCatching {
+            db.collection("liveBroadcasts").document(broadcastId)
+                .collection("earnings").document(recipientUid)
+                .get().await().getDouble("earnedCoins") ?: 0.0
+        }.getOrDefault(0.0)
+    }
+
     suspend fun sendLiveGift(
         broadcast: LiveBroadcastSession,
         gift: GiftCatalogItem,
