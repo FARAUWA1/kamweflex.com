@@ -629,6 +629,7 @@ test("live host can start a battle with zero contestants and publish the battle 
       status: "live",
       visibility: "public",
       viewerCount: 1,
+      legacyCloudSyncNotice: "metadata-from-older-web-client",
       startedAtMs: 1700000000000,
       lastHeartbeatMs: 1700000000000,
       createdAt: new Date(),
