@@ -2036,11 +2036,48 @@ class KamweflexRepository(
                         "createdAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
+                // Fire a single admin milestone alert when a creator reaches 10,000
+                // active followers. The deterministic alert ID prevents duplicates.
+                runCatching { createFollowerMilestoneAlertIfReached(artistId, cleanTargetName) }
             }
             true
         } catch (_: Throwable) {
             false
         }
+    }
+
+    private suspend fun createFollowerMilestoneAlertIfReached(artistId: String, artistName: String) {
+        if (artistId.isBlank()) return
+        val followers = db.collection("userFollows")
+            .whereEqualTo("followingId", artistId)
+            .get()
+            .await()
+            .documents
+            .count { it.getString("status") == "active" }
+        if (followers < 10_000) return
+
+        val alertId = "follower_10k_$artistId"
+        val alertRef = db.collection("notifications").document(alertId)
+        val existing = alertRef.get().await()
+        if (existing.exists()) return
+
+        val actor = auth.currentUser ?: return
+        val cleanName = artistName.trim().ifBlank { "Kamweflex Creator" }.take(120)
+        alertRef.set(
+            mapOf(
+                "id" to alertId,
+                "authorId" to actor.uid,
+                "type" to "account",
+                "title" to "Creator reached 10K followers",
+                "body" to "$cleanName has reached 10,000 active followers on Kamweflex. Admin review is required for the milestone coin gift.",
+                "trackBadge" to "10K FOLLOWERS",
+                "uploaderName" to cleanName,
+                "targetTab" to "users",
+                "timeLabel" to "Milestone",
+                "read" to false,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
     }
 
     suspend fun saveProfileAndBankDetails(
