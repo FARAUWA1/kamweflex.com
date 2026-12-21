@@ -46,7 +46,8 @@ service cloud.firestore {
     function isAuthenticatedAccount() {
       return isSignedIn() && (
         request.auth.token.email_verified == true ||
-        request.auth.token.firebase.sign_in_provider in ['password', 'google.com', 'phone']
+        request.auth.token.firebase.sign_in_provider in ['password', 'google.com', 'phone'] ||
+        ('phone_number' in request.auth.token && request.auth.token.phone_number is string && request.auth.token.phone_number.size() > 0)
       );
     }
 
