@@ -3359,6 +3359,37 @@ class KamweflexRepository(
         }
     }
 
+    suspend fun sendLivePrivateMessageToHost(broadcast: LiveBroadcastSession, text: String): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in to message the host."))
+        if (broadcast.id.isBlank() || broadcast.artistId.isBlank() || broadcast.artistId == user.uid) {
+            return Result.failure(IllegalStateException("A host message is not available for this account."))
+        }
+        val cleanBody = text.trim().take(1500)
+        if (cleanBody.isBlank()) return Result.failure(IllegalArgumentException("Enter a private message."))
+        val profile = ensureAndGetProfile(user)
+            ?: return Result.failure(IllegalStateException("Your account profile is still loading."))
+        val messageId = "live_dm_${broadcast.id}_${System.currentTimeMillis()}_${user.uid.take(6)}"
+        return try {
+            db.collection("messages").document(messageId).set(
+                mapOf(
+                    "id" to messageId,
+                    "artistId" to broadcast.artistId,
+                    "artistName" to broadcast.artistName.ifBlank { "Live Host" }.take(120),
+                    "senderId" to user.uid,
+                    "senderName" to profile.effectiveName.ifBlank { user.displayName ?: "Kamweflex Listener" }.take(120),
+                    "senderRole" to (profile.role.takeIf { it in listOf("artist", "admin", "listener") } ?: "listener"),
+                    "body" to cleanBody,
+                    "read" to false,
+                    "broadcastId" to broadcast.id,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
     suspend fun sendLiveGift(
         broadcast: LiveBroadcastSession,
         gift: GiftCatalogItem,
