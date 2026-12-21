@@ -512,7 +512,7 @@ fun LiveTvScreen(
             val latestGiftOrWin = remember(roomComments, room.id) {
                 if (room.id == activeRoom.id) roomComments.lastOrNull { it.type == "gift" } else null
             }
-            var sessionGiftCoins by remember(room.id, currentUid) { mutableDoubleStateOf(0.0) }
+            var sessionGiftCoins by remember(room.id, currentUid) { mutableStateOf(0.0) }
             LaunchedEffect(room.id, currentUid, latestGiftOrWin?.id) {
                 sessionGiftCoins = if (currentUid.isNotBlank()) {
                     vm.repository.fetchLiveSessionEarnedCoins(room.id, currentUid)
@@ -1616,7 +1616,7 @@ fun LiveTvScreen(
                         enter = fadeIn(tween(180)),
                         exit = fadeOut(tween(320)),
                         modifier = Modifier
-                            .align(Alignment.TopCenter)
+                            .align(Alignment.CenterHorizontally)
                             .zIndex(12f)
                             .padding(top = topIconSize + 18.dp)
                     ) {
