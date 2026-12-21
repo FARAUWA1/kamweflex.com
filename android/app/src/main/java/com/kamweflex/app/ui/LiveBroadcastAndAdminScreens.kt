@@ -772,9 +772,11 @@ fun LiveTvScreen(
                         .imePadding()
                         // Keep the video behind the overlay full-screen; move the composer and overlay content above the IME.
                         .padding(horizontal = if (isSmallWidth) 8.dp else 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 5.dp else 7.dp)
+                    // Keep the camera edge-to-edge; tighten only overlay spacing so the
+                    // controls use the available height without changing camera zoom.
+                    verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 3.dp else 5.dp)
                 ) {
-                    Spacer(Modifier.height(if (isCompactHeight) 2.dp else 4.dp))
+                    Spacer(Modifier.height(0.dp))
 
                     // 1. STREAMER PROFILE HEADER (Avatar | Name + likes | Pink + Follow | 2 Avatars | Eye Count | X)
                     Row(
@@ -984,6 +986,22 @@ fun LiveTvScreen(
                                 )
                             }
                         }
+                    }
+
+                    // Keep LIVE BATTLE immediately below the room identity header so it is
+                    // discoverable without scrolling or covering the camera surface.
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Start,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        StageQuickControlPill(
+                            icon = Icons.Default.EmojiEvents,
+                            label = "LIVE BATTLE",
+                            active = activeChallenge != null,
+                            activeColor = palette.secondaryAccent,
+                            compact = true
+                        ) { showChallengeModal = true }
                     }
 
                     // Host/guest quick controls remain available; the floating weekly-ranking trophy is hidden.
@@ -1728,14 +1746,7 @@ fun LiveTvScreen(
                                 buttonSize = railButtonSize,
                                 iconSize = railIconSize
                             ) { showMusicDeckModal = true }
-                            StageQuickControlIconButton(
-                                icon = Icons.Default.Mic,
-                                label = if (activeChallenge != null) "Live Match" else "Battle",
-                                active = activeChallenge != null,
-                                activeColor = palette.secondaryAccent,
-                                buttonSize = railButtonSize,
-                                iconSize = railIconSize
-                            ) { showChallengeModal = true }
+                            // LIVE BATTLE is now in the room header above; keep the rail focused on media and viewer actions.
 
 
 
