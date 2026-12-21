@@ -3734,7 +3734,7 @@ export const LiveBroadcastView: React.FC = () => {
           <div className="relative z-20 shrink-0 px-0 pt-[max(0.25rem,env(safe-area-inset-top))] space-y-1">
             {/* Row 1: Streamer Profile Pill | Participant Avatars | Viewer Count | Close */}
             <div className="flex items-center justify-between gap-1 min-w-0">
-              <div className="flex items-center gap-1.5 min-w-0 bg-black/35 backdrop-blur-xs rounded-full py-0.5 pl-0.5 pr-2.5 max-w-[68%]">
+              <div className="flex items-center gap-1.5 min-w-0 bg-black/35 backdrop-blur-xs rounded-none py-0.5 pl-0.5 pr-2.5 max-w-[68%]">
                 <ResilientImage
                   src={activeLiveBroadcast.artistAvatarUrl}
                   kind="avatar"
@@ -3770,7 +3770,7 @@ export const LiveBroadcastView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShowViewersSheet(true)}
-                  className="h-[26px] px-2 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-xs text-white text-[10px] sm:text-[11px] font-mono-num font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  className="h-[26px] px-2 rounded-none bg-black/45 hover:bg-black/65 backdrop-blur-xs text-white text-[10px] sm:text-[11px] font-mono-num font-semibold inline-flex items-center gap-1 cursor-pointer"
                 >
                   <Eye className="w-3.5 h-3.5 text-white" />
                   <span>
@@ -3801,7 +3801,7 @@ export const LiveBroadcastView: React.FC = () => {
                     setRankingTab('daily');
                     setShowRankingSheet(true);
                   }}
-                  className="h-[25px] px-2 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-xs text-white text-[10px] sm:text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                  className="h-[25px] px-2 rounded-none bg-black/45 hover:bg-black/65 backdrop-blur-xs text-white text-[10px] sm:text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <RefFlameSvg className="w-3.5 h-3.5" />
                   <span>Daily Ranking</span>
@@ -3810,7 +3810,7 @@ export const LiveBroadcastView: React.FC = () => {
                   type="button"
                   data-live-interactive="true"
                   onClick={() => setShowChallengeSheet(true)}
-                  className="h-[25px] px-2 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-xs text-white text-[10px] sm:text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                  className="h-[25px] px-2 rounded-none bg-black/45 hover:bg-black/65 backdrop-blur-xs text-white text-[10px] sm:text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <RefPlanetSvg className="w-3.5 h-3.5" />
                   <span>LIVE Match</span>
@@ -3821,9 +3821,9 @@ export const LiveBroadcastView: React.FC = () => {
                 type="button"
                 data-live-interactive="true"
                 onClick={() => setShowExploreSheet(true)}
-                className="h-[25px] pl-2 pr-1 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-xs text-white text-[10px] sm:text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                className="h-[25px] pl-2 pr-1 rounded-none bg-black/45 hover:bg-black/65 backdrop-blur-xs text-white text-[10px] sm:text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <span className="w-3 h-3 rounded-full bg-gradient-to-tr from-[#FF4D9E] to-[#C026D3] shrink-0" />
+                <span className="w-3 h-3 rounded-none bg-gradient-to-tr from-[#FF4D9E] to-[#C026D3] shrink-0" />
                 <span>Explore</span>
                 <ChevronRight className="w-3.5 h-3.5 text-white -ml-0.5" />
               </button>
@@ -3839,7 +3839,7 @@ export const LiveBroadcastView: React.FC = () => {
                   type="button"
                   onClick={toggleBroadcastMic}
                   aria-label={broadcastMicMuted ? 'Unmute Microphone' : 'Mute Microphone'}
-                  className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 cursor-pointer ${
+                  className={`w-7 h-7 rounded-none flex items-center justify-center shrink-0 cursor-pointer ${
                     broadcastMicMuted ? 'bg-[#FE2C55] text-white' : 'bg-white/10 text-white'
                   }`}
                 >
@@ -3849,7 +3849,7 @@ export const LiveBroadcastView: React.FC = () => {
                   type="button"
                   onClick={toggleBroadcastCamera}
                   aria-label={broadcastCameraOff ? 'Turn Camera On' : 'Turn Camera Off'}
-                  className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 cursor-pointer ${
+                  className={`w-7 h-7 rounded-none flex items-center justify-center shrink-0 cursor-pointer ${
                     broadcastCameraOff ? 'bg-amber-500 text-black' : 'bg-white/10 text-white'
                   }`}
                 >
@@ -3859,7 +3859,7 @@ export const LiveBroadcastView: React.FC = () => {
                   type="button"
                   onClick={() => void flipLiveBroadcastCamera()}
                   aria-label="Flip Camera"
-                  className="w-7 h-7 rounded-full bg-white/10 text-white flex items-center justify-center shrink-0 cursor-pointer"
+                  className="w-7 h-7 rounded-none bg-white/10 text-white flex items-center justify-center shrink-0 cursor-pointer"
                 >
                   <SwitchCamera className="w-3.5 h-3.5" />
                 </button>
@@ -3867,11 +3867,11 @@ export const LiveBroadcastView: React.FC = () => {
                   type="button"
                   onClick={() => setShowStageBoardSheet(true)}
                   aria-label="Co-Host Stage Board"
-                  className="relative w-7 h-7 rounded-full bg-white/10 text-white flex items-center justify-center shrink-0 cursor-pointer"
+                  className="relative w-7 h-7 rounded-none bg-white/10 text-white flex items-center justify-center shrink-0 cursor-pointer"
                 >
                   <UserPlus className="w-3.5 h-3.5" />
                   {(onStageGuests.length > 0 || requestedStageGuests.length > 0) && (
-                    <span className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#FE2C55] text-[8px] font-black text-white flex items-center justify-center">
+                    <span className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-none bg-[#FE2C55] text-[8px] font-black text-white flex items-center justify-center">
                       {onStageGuests.length + requestedStageGuests.length}
                     </span>
                   )}
@@ -3880,26 +3880,26 @@ export const LiveBroadcastView: React.FC = () => {
                   type="button"
                   onClick={() => setShowMusicDeckSheet(true)}
                   aria-label="Music Backing & Requests"
-                  className="relative w-7 h-7 rounded-full bg-white/10 text-white flex items-center justify-center shrink-0 cursor-pointer"
+                  className="relative w-7 h-7 rounded-none bg-white/10 text-white flex items-center justify-center shrink-0 cursor-pointer"
                 >
                   <Disc3 className="w-3.5 h-3.5" />
                   {liveSongRequests.filter((r) => r.status === 'pending').length > 0 && (
-                    <span className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-amber-400 text-[8px] font-black text-black flex items-center justify-center">
+                    <span className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-none bg-amber-400 text-[8px] font-black text-black flex items-center justify-center">
                       {liveSongRequests.filter((r) => r.status === 'pending').length}
                     </span>
                   )}
                 </button>
-                <span className="h-[24px] px-2 rounded-full bg-black/45 text-[#FFD66B] text-[10px] font-bold inline-flex items-center whitespace-nowrap shrink-0 font-mono-num">
+                <span className="h-[24px] px-2 rounded-none bg-black/45 text-[#FFD66B] text-[10px] font-bold inline-flex items-center whitespace-nowrap shrink-0 font-mono-num">
                   🪙 {formatCompactCount(activeLiveBroadcast.creatorEarnedCoins || 0)} KM
                 </span>
-                <span className="h-[24px] px-2 rounded-full bg-black/45 text-white text-[10px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 font-mono-num">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#FE2C55] animate-pulse" />
+                <span className="h-[24px] px-2 rounded-none bg-black/45 text-white text-[10px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 font-mono-num">
+                  <span className="w-1.5 h-1.5 rounded-none bg-[#FE2C55] animate-pulse" />
                   <span>{formatDurationClock(broadcastDurationSec)}</span>
                 </span>
                 <button
                   type="button"
                   onClick={() => void handleExitLivePage()}
-                  className="h-[24px] px-2.5 rounded-full bg-[#FE2C55] hover:bg-[#e11d48] text-white text-[10px] font-extrabold shrink-0 cursor-pointer"
+                  className="h-[24px] px-2.5 rounded-none bg-[#FE2C55] hover:bg-[#e11d48] text-white text-[10px] font-extrabold shrink-0 cursor-pointer"
                 >
                   End
                 </button>
@@ -3913,7 +3913,7 @@ export const LiveBroadcastView: React.FC = () => {
                     setRankingTab('weekly');
                     setShowRankingSheet(true);
                   }}
-                  className="flex items-center gap-2 px-2.5 py-1.5 rounded-l-[10px] rounded-r-none bg-[#16161B]/62 hover:bg-[#16161B]/80 backdrop-blur-xs text-left shrink-0 cursor-pointer shadow-lg"
+                  className="flex items-center gap-2 px-2.5 py-1.5 rounded-none rounded-none bg-[#16161B]/62 hover:bg-[#16161B]/80 backdrop-blur-xs text-left shrink-0 cursor-pointer shadow-lg"
                 >
                   <div className="leading-tight">
                     <div className="text-[10px] sm:text-[11px] font-bold text-white tracking-tight whitespace-nowrap">
@@ -3921,13 +3921,13 @@ export const LiveBroadcastView: React.FC = () => {
                     </div>
                     <div className="text-[9px] sm:text-[10px] text-[#D4D4D8] whitespace-nowrap">Weekly Ranking</div>
                   </div>
-                  <RefTrophySvg className="w-5 h-5 sm:w-6 sm:h-6 shrink-0" />
+                  <span className="text-[11px] font-extrabold tracking-wide">Rank</span>
                 </button>
               )}
             </div>
 
             {broadcastConnectionStatus === 'reconnecting' && (
-              <div className="px-3 py-1 rounded-full bg-amber-500/25 border border-amber-400/50 text-[10px] font-bold text-amber-200 text-center">
+              <div className="px-3 py-1 rounded-none bg-amber-500/25 border border-amber-400/50 text-[10px] font-bold text-amber-200 text-center">
                 Reconnecting live broadcast...
               </div>
             )}
@@ -3937,7 +3937,7 @@ export const LiveBroadcastView: React.FC = () => {
                 type="button"
                 onClick={() => setShowMusicDeckSheet(true)}
                 data-live-interactive="true"
-                className="w-fit max-w-full px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-md text-[10px] font-bold text-white inline-flex items-center gap-1.5 cursor-pointer"
+                className="w-fit max-w-full px-2.5 py-1 rounded-none bg-black/45 backdrop-blur-md text-[10px] font-bold text-white inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Music2 className="w-3 h-3 text-[#1DB954] shrink-0" />
                 <span className="truncate">{activeLiveBroadcast.nowPlayingTrackTitle}</span>
