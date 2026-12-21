@@ -507,8 +507,15 @@ export const LiveBroadcastView: React.FC = () => {
     'Freestyle' | 'Vocal Duel' | 'Beat Battle' | 'Acoustic Cover' | 'Lyric Clash'
   >('Freestyle');
   const [challengePrizeGiftId, setChallengePrizeGiftId] = useState('');
+  const [challengePrizeAmountInput, setChallengePrizeAmountInput] = useState('');
+  const [challengeDurationPreset, setChallengeDurationPreset] = useState(180);
+  const [challengeCustomDurationMinutes, setChallengeCustomDurationMinutes] = useState('');
   const [challengeSelectedUids, setChallengeSelectedUids] = useState<string[]>([]);
   const [creatingChallenge, setCreatingChallenge] = useState(false);
+  const [votedChallengeSelections, setVotedChallengeSelections] = useState<Record<string, string>>({});
+  const [challengeClockNowMs, setChallengeClockNowMs] = useState(Date.now());
+  const [settlingChallengeIds, setSettlingChallengeIds] = useState<string[]>([]);
+  const attemptedChallengeSettlementsRef = useRef(new Set<string>());
   const [musicDeckSearch, setMusicDeckSearch] = useState('');
   const [songRequestTitleInput, setSongRequestTitleInput] = useState('');
   const [songRequestArtistInput, setSongRequestArtistInput] = useState('');
@@ -725,6 +732,12 @@ export const LiveBroadcastView: React.FC = () => {
     [liveChallenges]
   );
 
+  useEffect(() => {
+    if (activeChallenges.length === 0) return;
+    const timer = window.setInterval(() => setChallengeClockNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [activeChallenges.length]);
+
   const stageChallengeCandidates = useMemo(() => {
     const map = new Map<string, string>();
     if (stageStream?.artistId) {
@@ -745,15 +758,23 @@ export const LiveBroadcastView: React.FC = () => {
         setShowAuthModal(true);
         return;
       }
-      if (challenge.status !== 'active' || challenge.voterSelections?.[firebaseUser.uid]) return;
+      if (
+        challenge.status !== 'active' ||
+        challenge.voterSelections?.[firebaseUser.uid] ||
+        votedChallengeSelections[challenge.id] ||
+        (challenge.endsAtMs && challengeClockNowMs >= challenge.endsAtMs)
+      ) return;
       setVotingChallengeId(challenge.id);
       try {
-        await voteInLiveMusicChallenge(challenge.id, contestantUid);
+        const counted = await voteInLiveMusicChallenge(challenge.id, contestantUid);
+        if (counted) {
+          setVotedChallengeSelections((prev) => ({ ...prev, [challenge.id]: contestantUid }));
+        }
       } finally {
         setVotingChallengeId(null);
       }
     },
-    [firebaseUser, setShowAuthModal, voteInLiveMusicChallenge]
+    [firebaseUser, setShowAuthModal, voteInLiveMusicChallenge, votedChallengeSelections, challengeClockNowMs]
   );
 
   // Sync stage backing audio track for active listeners/host
@@ -786,6 +807,34 @@ export const LiveBroadcastView: React.FC = () => {
       currentProfile &&
       (stageStream.artistId === currentProfile.uid || isAdmin)
   );
+  const settleLiveChallenge = useCallback(
+    async (challengeId: string, retry = false) => {
+      if (settlingChallengeIds.includes(challengeId)) return;
+      if (!retry && attemptedChallengeSettlementsRef.current.has(challengeId)) return;
+      attemptedChallengeSettlementsRef.current.add(challengeId);
+      setSettlingChallengeIds((prev) => [...prev, challengeId]);
+      try {
+        await awardLiveMusicChallengeWinner(challengeId);
+      } finally {
+        setSettlingChallengeIds((prev) => prev.filter((id) => id !== challengeId));
+      }
+    },
+    [settlingChallengeIds, awardLiveMusicChallengeWinner]
+  );
+
+  useEffect(() => {
+    if (!isHostOrAdminOnStage) return;
+    activeChallenges.forEach((challenge) => {
+      if (
+        challenge.endsAtMs &&
+        challengeClockNowMs >= challenge.endsAtMs &&
+        !attemptedChallengeSettlementsRef.current.has(challenge.id)
+      ) {
+        void settleLiveChallenge(challenge.id);
+      }
+    });
+  }, [activeChallenges, challengeClockNowMs, isHostOrAdminOnStage, settleLiveChallenge]);
+
   const amIMutedInBroadcast = Boolean(
     stageStream &&
       currentProfile &&
@@ -1279,17 +1328,40 @@ export const LiveBroadcastView: React.FC = () => {
       pushToast('Pick 2 or 3 contestants to launch a Live Music Challenge.', 'warning');
       return;
     }
+    const enteredPrize = challengePrizeAmountInput.trim()
+      ? Number(challengePrizeAmountInput)
+      : Number(chosenGift.priceCoins);
+    if (!Number.isFinite(enteredPrize) || enteredPrize < 1 || enteredPrize > 1_000_000) {
+      pushToast('Set a battle prize between 1 and 1,000,000 KM Coins.', 'warning');
+      return;
+    }
+    if (enteredPrize > Number(currentProfile?.kmCoins || 0)) {
+      pushToast('Your KM Coin balance is too low to back this battle.', 'warning');
+      return;
+    }
+    const customMinutes = challengeCustomDurationMinutes.trim()
+      ? Number(challengeCustomDurationMinutes)
+      : null;
+    if (customMinutes !== null && (!Number.isInteger(customMinutes) || customMinutes < 1 || customMinutes > 60)) {
+      pushToast('Enter a manual battle time between 1 and 60 minutes.', 'warning');
+      return;
+    }
+    const durationSeconds = customMinutes !== null ? customMinutes * 60 : challengeDurationPreset;
     setCreatingChallenge(true);
     try {
       const ok = await createLiveMusicChallenge({
         title: cleanTitle,
         category: challengeCategoryInput,
-        gift: chosenGift,
+        gift: { ...chosenGift, priceCoins: enteredPrize },
         contestantUids: candidates.map((c) => c.uid),
         contestantNames: candidates.map((c) => c.displayName),
+        durationSeconds,
       });
       if (ok) {
         setChallengeTitleInput('');
+        setChallengePrizeAmountInput('');
+        setChallengeCustomDurationMinutes('');
+        setChallengeDurationPreset(180);
         setChallengeSelectedUids([]);
       }
     } finally {
@@ -2464,26 +2536,41 @@ export const LiveBroadcastView: React.FC = () => {
               <div className="flex-1 overflow-y-auto space-y-3 pr-1">
                 {activeChallenges.map((challenge) => {
                   const mySelection = firebaseUser
-                    ? challenge.voterSelections?.[firebaseUser.uid]
+                    ? challenge.voterSelections?.[firebaseUser.uid] || votedChallengeSelections[challenge.id] || ''
                     : '';
+                  const secondsLeft = challenge.endsAtMs
+                    ? Math.max(0, Math.ceil((challenge.endsAtMs - challengeClockNowMs) / 1000))
+                    : 0;
+                  const timerFinished = Boolean(challenge.endsAtMs && challengeClockNowMs >= challenge.endsAtMs);
+                  const leadingUid = challenge.contestantUids.reduce((leader, uid) =>
+                    (challenge.contestantVotes[uid] || 0) > (challenge.contestantVotes[leader] || 0) ? uid : leader,
+                    challenge.contestantUids[0] || ''
+                  );
+                  const leadingName = challenge.contestantNames[challenge.contestantUids.indexOf(leadingUid)] || 'Winner';
                   return (
                     <div
                       key={challenge.id}
-                      className="rounded-2xl bg-[#242424] border border-[#FFD000]/45 p-3 space-y-2.5"
+                      className="rounded-none bg-[#101810] border border-[#39FF14]/45 p-3 space-y-2.5"
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <div>
+                        <div className="min-w-0">
                           <div className="text-xs font-extrabold text-white">{challenge.title}</div>
-                          <div className="text-[10px] text-zinc-400">
-                            {challenge.category} · Prize: {challenge.giftEmoji} {challenge.giftName} (
-                            {challenge.prizeCoins.toLocaleString()} KM Coins)
+                          <div className="text-[10px] text-zinc-300">
+                            {challenge.category} · Prize: {challenge.giftEmoji} {challenge.prizeCoins.toLocaleString()} KM Coins
+                          </div>
+                          <div className="text-[10px] font-bold text-[#39FF14]">
+                            {challenge.endsAtMs
+                              ? timerFinished
+                                ? 'Time ended · settling highest raised hands'
+                                : <>Time left {Math.floor(secondsLeft / 60)}:{String(secondsLeft % 60).padStart(2, '0')}</>
+                              : 'No timer set for this older battle'}
                           </div>
                         </div>
                         {isHostOrAdminOnStage && (
                           <button
                             type="button"
                             onClick={() => void cancelLiveMusicChallenge(challenge.id)}
-                            className="min-h-[28px] px-2 py-0.5 rounded-lg bg-zinc-800 text-rose-300 text-[10px] font-bold cursor-pointer"
+                            className="min-h-[28px] px-2 py-0.5 rounded-none bg-zinc-800 text-rose-300 text-[10px] font-bold cursor-pointer"
                           >
                             Cancel
                           </button>
@@ -2498,49 +2585,41 @@ export const LiveBroadcastView: React.FC = () => {
                           return (
                             <div
                               key={uid}
-                              className="p-2 rounded-xl bg-black/40 border border-white/10 flex items-center justify-between gap-2"
+                              className="p-2 rounded-none bg-black/40 border border-white/10 flex items-center justify-between gap-2"
                             >
                               <div className="min-w-0">
                                 <div className="text-xs font-extrabold truncate">{name}</div>
-                                <div className="text-[10px] font-mono-num text-[#FFD000]">
-                                  {votes.toLocaleString()} votes
+                                <div className="text-[10px] font-mono-num text-[#39FF14]">
+                                  {votes.toLocaleString()} raised hands
                                 </div>
                               </div>
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                <button
-                                  type="button"
-                                  disabled={
-                                    !firebaseUser ||
-                                    Boolean(mySelection) ||
-                                    votingChallengeId === challenge.id
-                                  }
-                                  onClick={() => void handleVoteInLiveChallenge(challenge, uid)}
-                                  className={`min-h-[32px] px-2.5 py-1 rounded-lg text-[10px] font-extrabold inline-flex items-center gap-1 cursor-pointer disabled:opacity-55 ${
-                                    selected
-                                      ? 'bg-[#1DB954] text-black'
-                                      : 'bg-white/10 hover:bg-white/20 text-white'
-                                  }`}
-                                >
-                                  <Hand className="w-3 h-3" />
-                                  <span>{selected ? 'Voted' : 'Vote'}</span>
-                                </button>
-                                {isHostOrAdminOnStage && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      void awardLiveMusicChallengeWinner(challenge.id, uid)
-                                    }
-                                    className="min-h-[32px] px-2.5 py-1 rounded-lg bg-[#FFD000] text-black text-[10px] font-extrabold inline-flex items-center gap-1 cursor-pointer"
-                                  >
-                                    <Crown className="w-3 h-3" />
-                                    <span>Crown</span>
-                                  </button>
-                                )}
-                              </div>
+                              <button
+                                type="button"
+                                disabled={!firebaseUser || Boolean(mySelection) || votingChallengeId === challenge.id || timerFinished}
+                                onClick={() => void handleVoteInLiveChallenge(challenge, uid)}
+                                className={selected
+                                  ? 'min-h-[32px] px-2.5 py-1 rounded-none text-[10px] font-extrabold inline-flex items-center gap-1 cursor-pointer disabled:opacity-55 bg-[#39FF14] text-black'
+                                  : 'min-h-[32px] px-2.5 py-1 rounded-none text-[10px] font-extrabold inline-flex items-center gap-1 cursor-pointer disabled:opacity-55 bg-white/10 hover:bg-white/20 text-white'}
+                              >
+                                <Hand className="w-3 h-3" />
+                                <span>{selected ? 'Hand Raised' : 'Raise Hand'}</span>
+                              </button>
                             </div>
                           );
                         })}
                       </div>
+                      {isHostOrAdminOnStage && timerFinished && (
+                        <button
+                          type="button"
+                          disabled={settlingChallengeIds.includes(challenge.id)}
+                          onClick={() => void settleLiveChallenge(challenge.id, true)}
+                          className="w-full min-h-[38px] px-3 py-2 rounded-none bg-[#39FF14] text-black text-[11px] font-extrabold disabled:opacity-55"
+                        >
+                          {settlingChallengeIds.includes(challenge.id)
+                            ? 'Paying winner...'
+                            : 'Settle Battle · Pay ' + leadingName}
+                        </button>
+                      )}
                     </div>
                   );
                 })}
@@ -2579,15 +2658,70 @@ export const LiveBroadcastView: React.FC = () => {
                       </select>
                       <select
                         value={challengePrizeGiftId || effectiveGiftCatalog[0]?.id || ''}
-                        onChange={(e) => setChallengePrizeGiftId(e.target.value)}
-                        className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-black/50 border border-white/15 text-xs text-white"
+                        onChange={(e) => {
+                          setChallengePrizeGiftId(e.target.value);
+                          const selectedGift = effectiveGiftCatalog.find((g) => g.id === e.target.value);
+                          if (selectedGift) setChallengePrizeAmountInput(String(selectedGift.priceCoins));
+                        }}
+                        className="min-h-[38px] px-2.5 py-1.5 rounded-none bg-black/50 border border-white/15 text-xs text-white"
                       >
                         {effectiveGiftCatalog.slice(0, 12).map((g) => (
                           <option key={g.id} value={g.id}>
-                            {g.iconEmoji} {g.name} ({g.priceCoins})
+                            {g.iconEmoji} {g.name} (preset)
                           </option>
                         ))}
                       </select>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="block text-[10px] font-bold text-zinc-300">
+                        Prize amount (KM Coins)
+                        <input
+                          type="number"
+                          min={1}
+                          max={1000000}
+                          step={1}
+                          value={challengePrizeAmountInput}
+                          onChange={(e) => setChallengePrizeAmountInput(e.target.value)}
+                          placeholder={String(effectiveGiftCatalog.find((g) => g.id === challengePrizeGiftId)?.priceCoins || effectiveGiftCatalog[0]?.priceCoins || 1)}
+                          className="mt-1 w-full min-h-[38px] px-2.5 py-1.5 rounded-none bg-black/50 border border-white/15 text-xs text-white"
+                        />
+                      </label>
+                      <label className="block text-[10px] font-bold text-zinc-300">
+                        Custom time (1–60 min)
+                        <input
+                          type="number"
+                          min={1}
+                          max={60}
+                          step={1}
+                          value={challengeCustomDurationMinutes}
+                          onChange={(e) => setChallengeCustomDurationMinutes(e.target.value)}
+                          placeholder="Use a preset below"
+                          className="mt-1 w-full min-h-[38px] px-2.5 py-1.5 rounded-none bg-black/50 border border-white/15 text-xs text-white"
+                        />
+                      </label>
+                    </div>
+                    <div className="space-y-1">
+                      <div className="text-[10px] font-bold text-zinc-400">Battle duration presets</div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {[60, 120, 180, 300, 600].map((seconds) => (
+                          <button
+                            key={seconds}
+                            type="button"
+                            onClick={() => {
+                              setChallengeDurationPreset(seconds);
+                              setChallengeCustomDurationMinutes('');
+                            }}
+                            className={challengeDurationPreset === seconds && !challengeCustomDurationMinutes
+                              ? 'min-h-[30px] px-2.5 py-1 rounded-none text-[10px] font-extrabold bg-[#39FF14] text-black'
+                              : 'min-h-[30px] px-2.5 py-1 rounded-none text-[10px] font-extrabold bg-zinc-900 text-zinc-200 border border-zinc-700'}
+                          >
+                            {seconds / 60} min
+                          </button>
+                        ))}
+                      </div>
+                      <div className="text-[9px] text-zinc-500">
+                        Available balance: {(currentProfile?.kmCoins || 0).toLocaleString()} KM Coins
+                      </div>
                     </div>
                     <div>
                       <div className="text-[10px] font-bold text-zinc-400 mb-1">
