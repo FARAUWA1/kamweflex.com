@@ -104,8 +104,14 @@ class MainActivity : ComponentActivity() {
         handleIntentNavigation(intent)
     }
 
+    override fun onPause() {
+        viewModel.onAppBackgrounded()
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
+        viewModel.onAppForegrounded()
         val pendingRef = viewModel.pendingPaystackRef.value
         if (!pendingRef.isNullOrBlank()) {
             viewModel.verifyPendingPaystackDeposit(pendingRef)
