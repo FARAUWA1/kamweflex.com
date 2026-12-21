@@ -7,8 +7,20 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.max
+import kotlin.math.ln
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.min
 import kotlin.math.pow
+
+data class KamweflexVoicePitchState(
+    val detectedNote: String = "—",
+    val targetNote: String = "—",
+    val frequencyHz: Float? = null,
+    val centsOff: Int = 0,
+    val isDetecting: Boolean = false
+)
 
 /**
  * LiveKit capture-side ambience and real-time monophonic vocal pitch correction.
@@ -18,6 +30,11 @@ import kotlin.math.pow
  * to each band with a dual-grain delay-line shifter to retain the split-band mix.
  */
 class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
+    private val _pitchState = MutableStateFlow(KamweflexVoicePitchState())
+    val pitchState: StateFlow<KamweflexVoicePitchState> = _pitchState.asStateFlow()
+    private val noteNames = arrayOf("C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B")
+
+    private fun noteLabel(midi: Int): String = "${noteNames[midi.mod(12)]}${(midi / 12) - 1}"
     @Volatile var reverbMix: Float = 0.07f
         private set
     @Volatile var delayMix: Float = 0.0f
@@ -95,6 +112,7 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
         analysisTicks = 0
         shiftSampleCounter = 0L
         currentShiftSemitones = 0f
+        _pitchState.value = KamweflexVoicePitchState()
         pitchTracker = KamweflexPitchTracker(this.sampleRateHz)
     }
 
@@ -128,11 +146,25 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
         val tracker = pitchTracker ?: return
         val frequency = tracker.estimateFrequency(analysisScratch)
         val detectedMidi = frequency?.let { tracker.frequencyToMidi(it) }
-        val targetShift = if (detectedMidi != null && autoTuneEnabled) {
-            val targetMidi = tracker.nearestScaleNote(detectedMidi, scaleMask())
+        val targetMidi = detectedMidi?.let { tracker.nearestScaleNote(it, scaleMask()) }
+        val targetShift = if (detectedMidi != null && targetMidi != null && autoTuneEnabled) {
             ((targetMidi - detectedMidi).toFloat() * autoTuneStrength).coerceIn(-6f, 6f)
         } else {
             0f
+        }
+        val centsOff = if (frequency != null && detectedMidi != null) {
+            ((12.0 * ln(frequency.toDouble() / 440.0) / ln(2.0) - (detectedMidi - 69)) * 100.0).toInt()
+        } else 0
+        _pitchState.value = if (detectedMidi != null && targetMidi != null && frequency != null) {
+            KamweflexVoicePitchState(
+                detectedNote = noteLabel(detectedMidi),
+                targetNote = noteLabel(targetMidi),
+                frequencyHz = frequency,
+                centsOff = centsOff.coerceIn(-99, 99),
+                isDetecting = true
+            )
+        } else {
+            KamweflexVoicePitchState(isDetecting = false)
         }
         // Higher retune speed follows the target more quickly; low values glide naturally.
         val smoothing = (0.08f + retuneSpeed * 0.72f).coerceIn(0.08f, 0.80f)
