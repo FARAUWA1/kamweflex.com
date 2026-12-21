@@ -570,6 +570,14 @@ service cloud.firestore {
         (!('contestantVotes' in d) || (d.contestantVotes is map && d.contestantVotes.size() <= 4)) &&
         (!('contestantLikes' in d) || (d.contestantLikes is map && d.contestantLikes.size() <= 4)) &&
         (!('voterSelections' in d) || (d.voterSelections is map && d.voterSelections.size() <= 10000)) &&
+        (
+          (!('durationSeconds' in d) && !('endsAtMs' in d)) ||
+          (
+            'durationSeconds' in d && 'endsAtMs' in d &&
+            d.durationSeconds is number && d.durationSeconds >= 30 && d.durationSeconds <= 3600 &&
+            d.endsAtMs is number && d.endsAtMs >= d.createdAtMs
+          )
+        ) &&
         d.createdAtMs is number && d.createdAtMs > 0 && d.createdAt is timestamp && d.updatedAt is timestamp;
     }
 
