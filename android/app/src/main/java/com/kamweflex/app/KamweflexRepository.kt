@@ -3662,29 +3662,57 @@ class KamweflexRepository(
         val nowMs = System.currentTimeMillis()
         val safeRole = targetRole.takeIf { it in listOf("listener", "artist", "admin") } ?: "listener"
 
-        // A paid stage approval is authorized and charged atomically by the trusted Worker.
-        // Never write "on_stage" from the Android client before that payment succeeds.
-        if (putDirectlyOnStage) {
-            val payment = apiClient.approveLiveStageRequest(broadcast.id, targetUid, seatIndex)
-            if (!payment.ok) {
-                return Result.failure(IllegalStateException(payment.error))
-            }
-        }
+        val guestRef = db.collection("liveBroadcasts").document(broadcast.id)
+            .collection("guests").document(targetUid)
+        val previousGuestSnapshot = if (putDirectlyOnStage) guestRef.get().await() else null
+        val previousGuestData = previousGuestSnapshot?.data
+        val existingStatus = previousGuestData?.get("status") as? String
 
         val payload = mutableMapOf<String, Any>(
             "uid" to targetUid,
             "broadcastId" to broadcast.id,
             "displayName" to targetName.ifBlank { "Stage Guest" }.take(120),
             "role" to safeRole,
-            "status" to if (putDirectlyOnStage) "on_stage" else "invited",
+            // The Worker requires an existing requested/invited guest record before
+            // it can atomically charge the entry fee and promote the guest to on_stage.
+            "status" to if (putDirectlyOnStage) "invited" else "invited",
             "seatIndex" to seatIndex,
             "cameraEnabled" to true,
             "micMuted" to false,
-            "cheersCount" to (existingGuest?.cheersCount ?: 0L),
-            "joinedAtMs" to (existingGuest?.joinedAtMs?.takeIf { it > 0L } ?: nowMs),
+            "cheersCount" to (existingGuest?.cheersCount ?: (previousGuestData?.get("cheersCount") as? Number)?.toLong() ?: 0L),
+            "joinedAtMs" to (existingGuest?.joinedAtMs?.takeIf { it > 0L }
+                ?: (previousGuestData?.get("joinedAtMs") as? Number)?.toLong()
+                ?: nowMs),
             "updatedAt" to FieldValue.serverTimestamp()
         )
         if (targetAvatarUrl.isNotBlank()) payload["avatarUrl"] = targetAvatarUrl.take(500)
+
+        // A viewer selected directly from the Watching Now list may not have a
+        // /guests/{uid} document yet. Create a temporary invited record so the
+        // trusted Worker can verify it, then roll it back if payment is rejected.
+        if (putDirectlyOnStage && existingStatus !in listOf("requested", "invited")) {
+            try {
+                guestRef.set(payload).await()
+            } catch (t: Throwable) {
+                return Result.failure(t)
+            }
+        }
+
+        // A paid stage approval is authorized and charged atomically by the trusted Worker.
+        // Never write "on_stage" from the Android client before that payment succeeds.
+        if (putDirectlyOnStage) {
+            val payment = apiClient.approveLiveStageRequest(broadcast.id, targetUid, seatIndex)
+            if (!payment.ok) {
+                runCatching {
+                    if (previousGuestSnapshot?.exists() == true && previousGuestData != null) {
+                        guestRef.set(previousGuestData).await()
+                    } else {
+                        guestRef.delete().await()
+                    }
+                }
+                return Result.failure(IllegalStateException(payment.error))
+            }
+        }
         val previousGuests = _activeBroadcastGuests.value
         val optimisticGuest = LiveStageGuest(
             uid = targetUid,
