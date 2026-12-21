@@ -468,6 +468,19 @@ fun LiveTvScreen(
                 }
             }
             val isHost = currentUid.isNotBlank() && currentUid == room.artistId
+            var knownAudienceUids by remember(room.id) { mutableStateOf<Set<String>?>(null) }
+            LaunchedEffect(room.id, viewers, isHost) {
+                if (!isHost) return@LaunchedEffect
+                val audience = viewers.filter { it.uid != room.artistId && it.uid.isNotBlank() }
+                val currentUids = audience.map { it.uid }.toSet()
+                val previousUids = knownAudienceUids
+                if (previousUids != null) {
+                    audience.filter { it.uid !in previousUids }.forEach { joined ->
+                        vm.pushToast("${joined.displayName} joined your live.", ToastTone.INFO)
+                    }
+                }
+                knownAudienceUids = currentUids
+            }
             val isHostOrAdmin = isHost || (currentProfile?.isPrivilegedAdmin == true)
             val isFollowed = followedIds.contains(room.artistId)
             val roomGuests = if (room.id == activeRoom.id) guests else emptyList()
