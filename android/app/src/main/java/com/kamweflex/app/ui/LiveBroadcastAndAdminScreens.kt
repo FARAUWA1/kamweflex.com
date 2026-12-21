@@ -1006,18 +1006,6 @@ fun LiveTvScreen(
                                     softWrap = false
                                 )
                             }
-
-                            if (isOnStageLocal) {
-                                IconButton(
-                                    onClick = { showCameraToolsModal = true },
-                                    modifier = Modifier
-                                        .size(if (isSmallWidth) 28.dp else 32.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xA6000000))
-                                ) {
-                                    Icon(Icons.Default.Tune, contentDescription = "Camera settings", tint = Color.White, modifier = Modifier.size(17.dp))
-                                }
-                            }
                             IconButton(
                                 onClick = {
                                     userExitedStage = true
@@ -1167,20 +1155,14 @@ fun LiveTvScreen(
                             } else {
                                 Spacer(Modifier.weight(1f))
                             }
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(refCharcoal)
-                                    .clickable {
-                                        rankingModalTab = "Weekly"
-                                        showRankingModal = true
-                                    }
-                                    .padding(horizontal = if (isSmallWidth) 8.dp else 10.dp, vertical = 6.dp)
+                            TextButton(
+                                onClick = {
+                                    rankingModalTab = "Weekly"
+                                    showRankingModal = true
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                             ) {
-                                RefTrophyIcon(modifier = Modifier.size(if (isSmallWidth) 24.dp else 28.dp))
+                                Text("Rank", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     } else if (isOnStageLocal && !isTypingComment) {
@@ -1332,7 +1314,6 @@ fun LiveTvScreen(
                                                         .border(1.dp, palette.primaryAccent.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
                                                         .clickable {
                                                             if (!isHost) openGiftSheetFor(room.artistId, room.artistName)
-                                                            else showCameraToolsModal = true
                                                         }
                                                 ) {
                                                     if (hasActiveLiveKitHostSurface) {
