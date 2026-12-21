@@ -3806,8 +3806,8 @@ class KamweflexRepository(
     ): Result<LiveMusicChallenge> {
         val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
         val prof = _currentProfile.value ?: return Result.failure(IllegalStateException("Profile loading."))
-        if (contestants.size !in 2..10) {
-            return Result.failure(IllegalArgumentException("Select 2 to 10 audience members who have accepted a stage invitation."))
+        if (contestants.size !in 0..10) {
+            return Result.failure(IllegalArgumentException("A battle can start with zero participants or up to 10 participants."))
         }
         if (prof.kmCoins < gift.priceCoins) {
             return Result.failure(IllegalArgumentException("You need ${gift.priceCoins.toInt()} KM Coins to back ${gift.name}."))
@@ -3866,7 +3866,11 @@ class KamweflexRepository(
                 "senderName" to prof.effectiveName.take(120),
                 "senderRole" to safeRole,
                 "kind" to "system",
-                "body" to "⚔️ Challenge Started: $cleanTitle (${names.joinToString(" vs ")}) · Top two positions share ${gift.iconEmoji} ${gift.name} (${gift.priceCoins.toInt()} KM) by raised hands!".take(500),
+                "body" to if (names.isEmpty()) {
+                    "⚔️ Battle Started: $cleanTitle · No participants yet. Viewers can request to join the stage and battle while it is live.".take(500)
+                } else {
+                    "⚔️ Challenge Started: $cleanTitle (${names.joinToString(" vs ")}) · Top positions share ${gift.iconEmoji} ${gift.name} (${gift.priceCoins.toInt()} KM) by raised hands!".take(500)
+                },
                 "createdAtMs" to nowMs,
                 "createdAt" to FieldValue.serverTimestamp()
             )
