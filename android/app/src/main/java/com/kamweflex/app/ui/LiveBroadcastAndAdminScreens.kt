@@ -152,6 +152,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -269,6 +270,7 @@ fun LiveTvScreen(
     }
     val density = LocalDensity.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     val clipboardManager = LocalClipboardManager.current
     val currentUid = currentProfile?.uid.orEmpty()
     val activeTapNames by vm.activeBroadcastTapNames.collectAsState()
@@ -470,7 +472,7 @@ fun LiveTvScreen(
             val rightRailScrollState = rememberScrollState()
             var commentInputFocused by remember(room.id) { mutableStateOf(false) }
             val isImeVisible = WindowInsets.ime.getBottom(density) > 0
-            val isTypingComment = commentInputFocused || isImeVisible
+            val isTypingComment = isImeVisible
             val roomComments = remember(comments, room.id, activeRoom.id) {
                 if (room.id == activeRoom.id) {
                     comments.filter { it.broadcastId.isBlank() || it.broadcastId == room.id }
@@ -1141,44 +1143,6 @@ fun LiveTvScreen(
                                         buttonSize = 30.dp,
                                         iconSize = 15.dp
                                     ) { showStageBoardSheet = true }
-                                    val stageCameraOn = if (isHost) room.mode != "audio" else myGuest?.cameraEnabled == true
-                                    val stageMicOn = if (isHost) room.hasAudio else myGuest?.micMuted == false
-                                    StageQuickControlIconButton(
-                                        icon = if (stageMicOn) Icons.Default.Mic else Icons.Default.MicOff,
-                                        label = if (stageMicOn) "Mute microphone" else "Unmute microphone",
-                                        active = stageMicOn,
-                                        activeColor = palette.primaryAccent,
-                                        buttonSize = 30.dp,
-                                        iconSize = 15.dp
-                                    ) {
-                                        if (!mediaPermissions.hasAudio) mediaPermissions.requestPermissions()
-                                        else if (isHost) vm.toggleHostMicMute(room)
-                                        else vm.toggleGuestCamOrMic(room.id, currentUid, micMuted = stageMicOn)
-                                    }
-                                    StageQuickControlIconButton(
-                                        icon = if (stageCameraOn) Icons.Default.Videocam else Icons.Default.VideocamOff,
-                                        label = if (stageCameraOn) "Turn video off" else "Turn video on",
-                                        active = stageCameraOn,
-                                        activeColor = palette.primaryAccent,
-                                        buttonSize = 30.dp,
-                                        iconSize = 15.dp
-                                    ) {
-                                        if (!mediaPermissions.hasCamera) mediaPermissions.requestPermissions()
-                                        else if (isHost) vm.toggleHostVideoCamera(room)
-                                        else vm.toggleGuestCamOrMic(room.id, currentUid, cameraEnabled = !stageCameraOn)
-                                    }
-                                    StageQuickControlIconButton(
-                                        icon = Icons.Default.Cameraswitch,
-                                        label = "Switch camera",
-                                        active = stageCameraOn,
-                                        activeColor = Color.White,
-                                        buttonSize = 30.dp,
-                                        iconSize = 15.dp
-                                    ) {
-                                        if (!mediaPermissions.hasCamera) mediaPermissions.requestPermissions()
-                                        else if (isHost) vm.toggleHostCameraFacing(room)
-                                        else vm.toggleGuestCameraFacing()
-                                    }
                                     if (isHostOrAdmin) {
                                         StageQuickControlPill(
                                             icon = Icons.Default.StopCircle,
@@ -2110,6 +2074,9 @@ fun LiveTvScreen(
                         }
                         commentDraft = ""
                         showEmojiPicker = false
+                        commentInputFocused = false
+                        keyboardController?.hide()
+                        focusManager.clearFocus(force = true)
                         scope.launch {
                             val res = vm.repository.sendLiveComment(room, txt)
                             if (res.isFailure) {
