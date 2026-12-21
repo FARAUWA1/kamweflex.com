@@ -3623,8 +3623,9 @@ fun LiveTvScreen(
                 }
             }
         }
-    } else {
 
+    }
+    } else {
     val filteredRooms = remember(visibleBroadcasts, recentBroadcasts, categoryTab, followedIds) {
         when (categoryTab) {
             "Recent Lives" -> recentBroadcasts
