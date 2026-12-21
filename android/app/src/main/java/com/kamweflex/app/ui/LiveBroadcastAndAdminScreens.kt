@@ -4379,10 +4379,8 @@ fun LiveTvScreen(
                                 }
                                 goLiveSubmitting = true
                                 userExitedStage = false
-                                scope.launch {
-                                    // Give CameraX preview a brief window to unbind before LiveKit/WebRTC claims Camera2
-                                    delay(180L)
-                                    vm.startNativeLiveBroadcast(
+                                // Start the native broadcast immediately; do not add an artificial UI delay.
+                                vm.startNativeLiveBroadcast(
                                         goLiveTitle,
                                         goLiveCategory,
                                         goLiveDesc,
@@ -4390,13 +4388,12 @@ fun LiveTvScreen(
                                         goLiveFacing,
                                         goLivePrivate,
                                         selectedPrivateInviteUids.toList()
-                                    ) { ok, _ ->
-                                        goLiveSubmitting = false
-                                        if (ok) {
-                                            showGoLiveModal = false
-                                            goLiveTitle = ""
-                                            goLiveDesc = ""
-                                        }
+                                ) { ok, _ ->
+                                    goLiveSubmitting = false
+                                    if (ok) {
+                                        showGoLiveModal = false
+                                        goLiveTitle = ""
+                                        goLiveDesc = ""
                                     }
                                 }
                             },
@@ -4449,16 +4446,13 @@ fun LiveTvScreen(
                                     }
                                     goLiveSubmitting = true
                                     userExitedStage = false
-                                    scope.launch {
-                                        delay(180L)
-                                        vm.resumeNativeLiveBroadcast(myRecentShow) { resumed ->
-                                            goLiveSubmitting = false
-                                            if (resumed) {
-                                                minimizedBroadcastId = null
-                                                showGoLiveModal = false
-                                                categoryTab = "For You"
-                                                userExitedStage = false
-                                            }
+                                    vm.resumeNativeLiveBroadcast(myRecentShow) { resumed ->
+                                        goLiveSubmitting = false
+                                        if (resumed) {
+                                            minimizedBroadcastId = null
+                                            showGoLiveModal = false
+                                            categoryTab = "For You"
+                                            userExitedStage = false
                                         }
                                     }
                                 },
