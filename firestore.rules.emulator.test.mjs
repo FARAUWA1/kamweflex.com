@@ -736,6 +736,12 @@ test("phone-authenticated live audience can raise a battle hand and sync likes",
   await testEnv.withSecurityRulesDisabled(async (context) => {
     const db = context.firestore();
     await setDoc(doc(db, "liveBroadcasts/live_rules_room"), liveRuleFixture());
+    await setDoc(doc(db, "users/phone_viewer_rules"), {
+      uid: "phone_viewer_rules",
+      displayName: "Phone Viewer",
+      role: "listener",
+      status: "active",
+    });
     await setDoc(doc(db, "liveBroadcasts/live_rules_room/challenges/challenge_phone_1"), {
       id: "challenge_phone_1",
       broadcastId: "live_rules_room",
