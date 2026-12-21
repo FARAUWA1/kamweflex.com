@@ -2508,7 +2508,9 @@ fun LiveTvScreen(
                                         }
                                     }
                                     if (isHostOrAdmin || g.uid == currentUid) {
-                                        IconButton(onClick = {
+                                        IconButton(
+                                            enabled = g.uid == currentUid || g.cameraEnabled,
+                                            onClick = {
                                             if (g.uid == currentUid && !g.cameraEnabled && !mediaPermissions.hasCamera) {
                                                 mediaPermissions.requestPermissions()
                                             } else {
@@ -2517,7 +2519,10 @@ fun LiveTvScreen(
                                         }) {
                                             Icon(if (g.cameraEnabled) Icons.Default.Videocam else Icons.Default.VideocamOff, null, tint = if (g.cameraEnabled) palette.primaryAccent else palette.textMuted, modifier = Modifier.size(18.dp))
                                         }
-                                        IconButton(onClick = { vm.toggleGuestCamOrMic(activeRoom.id, g.uid, micMuted = !g.micMuted) }) {
+                                        IconButton(
+                                            enabled = g.uid == currentUid || !g.micMuted,
+                                            onClick = { vm.toggleGuestCamOrMic(activeRoom.id, g.uid, micMuted = !g.micMuted) }
+                                        ) {
                                             Icon(if (g.micMuted) Icons.Default.MicOff else Icons.Default.Mic, null, tint = if (g.micMuted) palette.danger else palette.primaryAccent, modifier = Modifier.size(18.dp))
                                         }
                                         if (g.uid == currentUid) {
