@@ -1159,7 +1159,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             val res = repository.createLiveMusicChallenge(broadcast, title, category, contestants, gift, durationSeconds)
             if (res.isSuccess) {
-                pushToast("Battle LIVE! The top two positions share the prize by raised hands.", ToastTone.SUCCESS)
+                pushToast("Battle LIVE! The top three positions share the prize by raised hands.", ToastTone.SUCCESS)
                 onDone(true)
             } else {
                 pushToast(KamweflexFirebase.sanitizeErrorMessage(res.exceptionOrNull()?.message), ToastTone.WARNING)
