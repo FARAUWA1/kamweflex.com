@@ -659,6 +659,10 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         _guestUseFrontCamera.value = !_guestUseFrontCamera.value
     }
 
+    fun onAppBackgrounded() {
+        liveRtcManager.onAppBackgrounded()
+    }
+
     fun onAppForegrounded() {
         // Re-check permission state and explicitly ask the RTC manager to reacquire capture.
         notifyLiveMediaPermissionsChanged()
