@@ -535,7 +535,7 @@ service cloud.firestore {
       let oldVotes = ex.get('contestantVotes', {});
       let newVotes = inc.get('contestantVotes', {});
       let votePath = /databases/$(database)/documents/liveBroadcasts/$(broadcastId)/challenges/$(challengeId)/votes/$(request.auth.uid);
-      return existsAfter(votePath) &&
+      return !exists(votePath) && existsAfter(votePath) &&
         getAfter(votePath).data.voterUid == request.auth.uid &&
         getAfter(votePath).data.broadcastId == broadcastId &&
         getAfter(votePath).data.challengeId == challengeId &&
