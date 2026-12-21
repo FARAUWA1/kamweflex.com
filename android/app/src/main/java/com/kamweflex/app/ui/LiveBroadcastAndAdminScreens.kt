@@ -107,6 +107,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -258,6 +261,25 @@ fun LiveTvScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     val clipboardManager = LocalClipboardManager.current
     val currentUid = currentProfile?.uid.orEmpty()
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Keep the live room connected, but stop publishing camera and microphone
+    // whenever Android backgrounds the app. Resume the user's selected media
+    // when Kamweflex returns to the foreground.
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> vm.onAppBackgrounded()
+                Lifecycle.Event.ON_RESUME -> vm.onAppForegrounded()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            vm.onAppForegrounded()
+        }
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val activeTapNames by vm.activeBroadcastTapNames.collectAsState()
     val localPendingLikes by vm.localPendingLikes.collectAsState()
     val rtcEglContext by vm.rtcEglContext.collectAsState()
