@@ -3454,10 +3454,12 @@ class KamweflexRepository(
             val broadcastRef = db.collection("liveBroadcasts").document(broadcast.id)
             val transactionRef = db.collection("transactions").document(txId)
             val commentRef = broadcastRef.collection("comments").document(cId)
+            val earningRef = broadcastRef.collection("earnings").document(recipientUid)
             db.runTransaction { tx ->
                 val senderSnap = tx.get(senderRef)
                 val recipientSnap = tx.get(recipientRef)
                 val broadcastSnap = tx.get(broadcastRef)
+                val earningSnap = tx.get(earningRef)
                 if (!senderSnap.exists()) throw IllegalStateException("Your wallet account could not be found.")
                 if (!recipientSnap.exists()) throw IllegalStateException("Gift recipient account could not be found.")
                 if (!broadcastSnap.exists() || broadcastSnap.getString("status") != "live") {
@@ -3477,8 +3479,9 @@ class KamweflexRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
+                // Gift earnings are held against this live session. The secure Worker
+                // settlement step credits the recipient wallet only after the room ends.
                 val recipientUpdates = mutableMapOf<String, Any>(
-                    "kmCoins" to FieldValue.increment(netRecipientCoins),
                     "totalGiftCoinsReceived" to FieldValue.increment(gift.priceCoins),
                     "totalGiftsReceivedCount" to FieldValue.increment(1L),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -3487,6 +3490,25 @@ class KamweflexRepository(
                     recipientUpdates["creatorGiftEarningsCoins"] = FieldValue.increment(netRecipientCoins)
                 }
                 tx.update(recipientRef, recipientUpdates)
+                val previousEarned = earningSnap.getDouble("earnedCoins") ?: earningSnap.getLong("earnedCoins")?.toDouble() ?: 0.0
+                val previousGiftCount = earningSnap.getLong("giftCount") ?: 0L
+                val earningPayload = mutableMapOf<String, Any>(
+                    "id" to recipientUid,
+                    "broadcastId" to broadcast.id,
+                    "recipientUid" to recipientUid,
+                    "recipientName" to recipientName.take(120),
+                    "earnedCoins" to (previousEarned + netRecipientCoins),
+                    "giftCount" to (previousGiftCount + 1L),
+                    "settled" to false,
+                    "lastGiftId" to cId,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (earningSnap.exists()) {
+                    earningPayload["createdAt"] = earningSnap.get("createdAt") ?: FieldValue.serverTimestamp()
+                } else {
+                    earningPayload["createdAt"] = FieldValue.serverTimestamp()
+                }
+                tx.set(earningRef, earningPayload)
                 val broadcastUpdates = mutableMapOf<String, Any>(
                     "totalGiftsCoins" to FieldValue.increment(gift.priceCoins),
                     "giftsCount" to FieldValue.increment(1L),
@@ -3507,7 +3529,7 @@ class KamweflexRepository(
                         "type" to "tip",
                         "amountCoins" to gift.priceCoins,
                         "amountNaira" to (gift.priceCoins * econ.nairaPerCoin),
-                        "status" to "completed",
+                        "status" to "pending_live_settlement",
                         "reference" to "GIFT-${gift.id}-${broadcast.id}",
                         "recipientId" to recipientUid,
                         "giftId" to gift.id,
