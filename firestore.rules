@@ -2741,8 +2741,7 @@ service cloud.firestore {
         resource != null && incoming().id == existing().id &&
         incoming().artistId == existing().artistId && hasUnchangedCreatedAt() &&
         hasServerUpdatedAt() && (
-          isAdmin() || (
-            existing().artistId == request.auth.uid &&
+          (isAdmin() || existing().artistId == request.auth.uid) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'artistName', 'artistAvatarUrl', 'broadcasterClientId', 'title', 'category', 'description',
               'status', 'viewerCount', 'peakViewerCount', 'totalGiftsCoins', 'platformCommissionCoins',
@@ -2758,7 +2757,7 @@ service cloud.firestore {
             incoming().status in ['live', 'ended'] &&
             incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 140 &&
             incoming().lastHeartbeatMs is number && incoming().lastHeartbeatMs > 0
-          ) || (
+          || (
             exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
             incoming().diff(existing()).affectedKeys().hasOnly([
