@@ -81,14 +81,14 @@ import java.util.concurrent.Executors
 class KamweflexLiveRtcManager(
     context: Context,
     private val firestore: FirebaseFirestore,
-    private val liveKitTokenFetcher: (suspend (broadcastId: String) -> LiveKitTokenResult)? = null
+    private val liveKitTokenFetcher: (suspend (broadcastId: String) -> LiveKitTokenResult)? = null,
+    private val voiceEffectsProcessor: KamweflexLiveVoiceEffectsProcessor = KamweflexLiveVoiceEffectsProcessor()
 ) {
     private val appContext = context.applicationContext
     private val executor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val lkScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lkMediaMutex = Mutex()
-    private val voiceEffectsProcessor = KamweflexLiveVoiceEffectsProcessor()
 
     private var eglBase: EglBase? = null
     private var factory: PeerConnectionFactory? = null
