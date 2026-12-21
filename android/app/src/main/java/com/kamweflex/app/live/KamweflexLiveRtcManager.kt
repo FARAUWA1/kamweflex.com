@@ -51,6 +51,7 @@ import org.webrtc.DataChannel
 import org.webrtc.DefaultVideoDecoderFactory
 import org.webrtc.DefaultVideoEncoderFactory
 import org.webrtc.EglBase
+import org.webrtc.ExternalAudioProcessingFactory
 import org.webrtc.IceCandidate
 import org.webrtc.MediaConstraints
 import org.webrtc.MediaStream
@@ -92,6 +93,7 @@ class KamweflexLiveRtcManager(
 
     private var eglBase: EglBase? = null
     private var factory: PeerConnectionFactory? = null
+    private var p2pAudioProcessingFactory: ExternalAudioProcessingFactory? = null
     private var surfaceTextureHelper: SurfaceTextureHelper? = null
     private var cameraCapturer: CameraVideoCapturer? = null
     private var videoSource: VideoSource? = null
@@ -771,6 +773,25 @@ class KamweflexLiveRtcManager(
             .setUseHardwareNoiseSuppressor(true)
             .createAudioDeviceModule()
 
+        // P2P fallback must process the captured microphone before WebRTC encodes it.
+        // This adapter feeds the same DSP instance used by the LiveKit capture processor.
+        val externalAudioProcessing = ExternalAudioProcessingFactory().apply {
+            setCapturePostProcessing(object : ExternalAudioProcessingFactory.AudioProcessing {
+                override fun initialize(sampleRateHz: Int, numChannels: Int) {
+                    voiceEffectsProcessor.initializeAudioProcessing(sampleRateHz, numChannels)
+                }
+
+                override fun reset(newRate: Int) {
+                    voiceEffectsProcessor.resetAudioProcessing(newRate)
+                }
+
+                override fun process(numBands: Int, numFrames: Int, buffer: java.nio.ByteBuffer) {
+                    voiceEffectsProcessor.processAudio(numBands, numFrames, buffer)
+                }
+            })
+        }
+        p2pAudioProcessingFactory = externalAudioProcessing
+
         val encoderFactory = DefaultVideoEncoderFactory(
             createdEgl.eglBaseContext,
             true,
@@ -780,6 +801,7 @@ class KamweflexLiveRtcManager(
 
         factory = PeerConnectionFactory.builder()
             .setAudioDeviceModule(audioModule)
+            .setAudioProcessingFactory(externalAudioProcessing)
             .setVideoEncoderFactory(encoderFactory)
             .setVideoDecoderFactory(decoderFactory)
             .createPeerConnectionFactory()
