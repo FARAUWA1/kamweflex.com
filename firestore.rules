@@ -442,7 +442,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'id', 'broadcastId', 'senderId', 'senderName', 'senderAvatarUrl', 'senderRole',
           'kind', 'body', 'giftId', 'giftName', 'giftEmoji', 'giftCoins',
-          'recipientUid', 'recipientName',
+          'recipientUid', 'recipientName', 'recipientNetCoins',
           'isPinned', 'hiddenByHost', 'createdAtMs', 'createdAt'
         ]) &&
         isNonEmptyId(data.id) &&
@@ -453,6 +453,7 @@ service cloud.firestore {
         data.kind in ['chat', 'gift', 'system'] &&
         data.body is string && data.body.size() >= 1 && data.body.size() <= 500 &&
         (!('giftCoins' in data) || (data.giftCoins is number && data.giftCoins >= 0 && data.giftCoins <= 1000000)) &&
+        (!('recipientNetCoins' in data) || (data.recipientNetCoins is number && data.recipientNetCoins >= 0 && data.recipientNetCoins <= 1000000)) &&
         (!('recipientUid' in data) || (data.recipientUid is string && data.recipientUid.size() <= 128)) &&
         (!('recipientName' in data) || (data.recipientName is string && data.recipientName.size() <= 120)) &&
         (!('isPinned' in data) || data.isPinned is bool) &&
