@@ -10,8 +10,6 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 
 class KamweflexApp : Application(), ImageLoaderFactory {
 
@@ -43,13 +41,11 @@ class KamweflexApp : Application(), ImageLoaderFactory {
             override fun onActivityStarted(activity: Activity) {
                 startedActivityCount += 1
                 isAppInForeground = startedActivityCount > 0
-                _foregroundState.value = isAppInForeground
             }
 
             override fun onActivityStopped(activity: Activity) {
                 startedActivityCount = (startedActivityCount - 1).coerceAtLeast(0)
                 isAppInForeground = startedActivityCount > 0
-                _foregroundState.value = isAppInForeground
             }
 
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
@@ -90,9 +86,6 @@ class KamweflexApp : Application(), ImageLoaderFactory {
 
         @Volatile
         private var startedActivityCount: Int = 0
-
-        private val _foregroundState = MutableStateFlow(false)
-        val foregroundState: StateFlow<Boolean> = _foregroundState
 
         @Volatile
         var isAppInForeground: Boolean = false
