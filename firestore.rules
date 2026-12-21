@@ -2788,7 +2788,7 @@ service cloud.firestore {
       allow update: if (
         isActiveLiveHost() &&
         resource != null &&
-        existing().artistId == request.auth.uid &&
+        (existing().artistId == request.auth.uid || isAdmin()) &&
         existing().status == 'live' &&
         hasServerUpdatedAt() &&
         incoming().diff(existing()).affectedKeys().hasOnly([
