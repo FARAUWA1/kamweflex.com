@@ -21,14 +21,13 @@ import kotlin.math.max
  * This recorder is deliberately independent of LiveKit and is stopped before
  * a broadcast is started. It feeds the same DSP implementation/settings as live.
  */
-class KamweflexVoiceMicTest(context: Context) {
+class KamweflexVoiceMicTest(context: Context, private val processor: KamweflexLiveVoiceEffectsProcessor) {
     private val appContext = context.applicationContext
     private val running = AtomicBoolean(false)
     @Volatile private var worker: Thread? = null
     @Volatile private var recorder: AudioRecord? = null
     @Volatile private var player: AudioTrack? = null
     @Volatile private var audioManager: AudioManager? = null
-    private val processor = KamweflexLiveVoiceEffectsProcessor()
 
     @Synchronized
     fun start(
