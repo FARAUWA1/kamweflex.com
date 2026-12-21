@@ -788,4 +788,19 @@ test("phone-authenticated live audience can raise a battle hand and sync likes",
     tapCount: 1,
   }, { merge: true });
   await assertSucceeds(batch.commit());
+
+  const phoneHost = testEnv.authenticatedContext("host_rules", {
+    firebase: { sign_in_provider: "phone" },
+    phone_number: "+2348000000001",
+  });
+  await assertSucceeds(updateDoc(doc(phoneHost.firestore(), "liveBroadcasts/live_rules_room"), {
+    nowPlayingTrackId: "phone_host_track",
+    nowPlayingTrackTitle: "Phone Host Deck Track",
+    nowPlayingArtistName: "Host",
+    nowPlayingCoverUrl: "",
+    nowPlayingStartedAtMs: Date.now(),
+    nowPlayingPositionMs: 0,
+    nowPlayingPaused: false,
+    updatedAt: serverTimestamp(),
+  }));
 });
