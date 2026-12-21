@@ -10,6 +10,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.google.firebase.firestore.FieldValue
+import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 
@@ -71,6 +72,9 @@ class KamweflexFirebaseMessagingService : FirebaseMessagingService() {
             runCatching {
                 KamweflexFirebase.ensureInitialized(appContext)
                 val uid = KamweflexFirebase.auth.currentUser?.uid ?: return
+                // Battle announcements are delivered to the host's follower topic.
+                // Subscribe after authentication as well as token refresh so sign-in order does not matter.
+                FirebaseMessaging.getInstance().subscribeToTopic("live_battle_$uid")
                 val androidId = Settings.Secure.getString(
                     appContext.contentResolver,
                     Settings.Secure.ANDROID_ID
