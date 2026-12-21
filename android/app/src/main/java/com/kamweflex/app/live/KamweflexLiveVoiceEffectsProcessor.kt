@@ -38,7 +38,7 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
     private var delayCapacity: Int = 1
 
     // Preallocated pitch analysis and granular pitch-shift state; no per-frame allocations.
-    private val analysisWindowSize = 4096
+    private val analysisWindowSize = 2048
     private val analysisRing = FloatArray(analysisWindowSize)
     private val analysisScratch = FloatArray(analysisWindowSize)
     private var analysisWrite = 0
@@ -119,7 +119,8 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
         if (analysisCount < analysisWindowSize) analysisCount++
         if (analysisCount < analysisWindowSize) return
         analysisTicks++
-        if (analysisTicks % 4 != 0) return
+        if (analysisTicks < analysisWindowSize) return
+        analysisTicks = 0
 
         for (i in 0 until analysisWindowSize) {
             analysisScratch[i] = analysisRing[(analysisWrite + i) % analysisWindowSize]
