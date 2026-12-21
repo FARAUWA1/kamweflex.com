@@ -622,12 +622,6 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         liveRtcManager.onAppBackgrounded()
     }
 
-    fun onAppForegrounded() {
-        // Re-check permission state and restore the user's existing media choices.
-        notifyLiveMediaPermissionsChanged()
-        liveRtcManager.onAppForegrounded()
-    }
-
     fun notifyLiveMediaPermissionsChanged() {
         _rtcMediaSyncTick.value += 1L
     }
