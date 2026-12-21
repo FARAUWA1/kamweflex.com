@@ -2521,7 +2521,13 @@ fun LiveTvScreen(
                                         }
                                         IconButton(
                                             enabled = g.uid == currentUid || !g.micMuted,
-                                            onClick = { vm.toggleGuestCamOrMic(activeRoom.id, g.uid, micMuted = !g.micMuted) }
+                                            onClick = {
+                                                if (g.uid == currentUid && g.micMuted && !mediaPermissions.hasAudio) {
+                                                    mediaPermissions.requestPermissions()
+                                                } else {
+                                                    vm.toggleGuestCamOrMic(activeRoom.id, g.uid, micMuted = !g.micMuted)
+                                                }
+                                            }
                                         ) {
                                             Icon(if (g.micMuted) Icons.Default.MicOff else Icons.Default.Mic, null, tint = if (g.micMuted) palette.danger else palette.primaryAccent, modifier = Modifier.size(18.dp))
                                         }
