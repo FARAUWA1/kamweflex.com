@@ -6,6 +6,7 @@ import android.provider.OpenableColumns
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
+import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
@@ -2022,6 +2023,8 @@ class KamweflexRepository(
         return try {
             if (_followedArtistIds.value.contains(artistId)) {
                 ref.delete().await()
+                // Stop battle pushes from creators this account has unfollowed.
+                FirebaseMessaging.getInstance().unsubscribeFromTopic("live_battle_$artistId")
             } else {
                 val cleanTargetName = artistName.trim().ifBlank { "Kamweflex Artist" }.take(120)
                 val followerName = (_currentProfile.value?.effectiveName ?: "Listener").trim().ifBlank { "Listener" }.take(120)
@@ -2036,6 +2039,8 @@ class KamweflexRepository(
                         "createdAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
+                // Battle alerts are sent to each host's follower topic.
+                FirebaseMessaging.getInstance().subscribeToTopic("live_battle_$artistId")
                 // Fire a single admin milestone alert when a creator reaches 10,000
                 // active followers. The deterministic alert ID prevents duplicates.
                 runCatching { createFollowerMilestoneAlertIfReached(artistId, cleanTargetName) }
