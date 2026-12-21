@@ -2761,7 +2761,6 @@ fun LiveTvScreen(
                         }
 
                         if (currentChallenge != null) {
-                            var optimisticHandVotes by remember(currentChallenge.id) { mutableStateOf(emptyMap<String, Int>()) }
                             var raiseHandPending by remember(currentChallenge.id) { mutableStateOf(false) }
                             var hasRaisedHand by remember(currentChallenge.id) { mutableStateOf(false) }
                             var modalNowMs by remember(currentChallenge.id) { mutableStateOf(System.currentTimeMillis()) }
@@ -2802,7 +2801,7 @@ fun LiveTvScreen(
                                 )
                                 currentChallenge.contestantUids.forEachIndexed { idx, cUid ->
                                     val cName = currentChallenge.contestantNames.getOrNull(idx) ?: "Challenger"
-                                    val votes = (currentChallenge.contestantVotes[cUid] ?: 0) + (optimisticHandVotes[cUid] ?: 0)
+                                    val votes = currentChallenge.contestantVotes[cUid] ?: 0
                                     val likes = currentChallenge.contestantLikes[cUid] ?: 0
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -2826,18 +2825,10 @@ fun LiveTvScreen(
                                             enabled = !raiseHandPending && !hasRaisedHand && !challengeTimerDone,
                                             onClick = {
                                                 if (raiseHandPending || hasRaisedHand) return@OutlinedButton
-                                                optimisticHandVotes = optimisticHandVotes + (cUid to ((optimisticHandVotes[cUid] ?: 0) + 1))
                                                 raiseHandPending = true
                                                 vm.voteInLiveChallenge(activeRoom.id, currentChallenge.id, cUid) { ok ->
                                                     raiseHandPending = false
-                                                    if (ok) {
-                                                        hasRaisedHand = true
-                                                    } else {
-                                                        val rollback = optimisticHandVotes.toMutableMap()
-                                                        val remaining = ((rollback[cUid] ?: 1) - 1).coerceAtLeast(0)
-                                                        if (remaining == 0) rollback.remove(cUid) else rollback[cUid] = remaining
-                                                        optimisticHandVotes = rollback
-                                                    }
+                                                    if (ok) hasRaisedHand = true
                                                 }
                                             },
                                             contentPadding = PaddingValues(horizontal = 8.dp),
