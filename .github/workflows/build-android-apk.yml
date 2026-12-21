@@ -78,8 +78,8 @@ jobs:
         run: |
           gradle :app:testDebugUnitTest -PKAMWEFLEX_API_BASE_URL=https://kamweflex-backend.kamweflex.workers.dev -PKAMWEFLEX_MEDIA_BASE_URL=https://kamweflex-bf4ae.web.app --no-daemon
 
-      - name: Build signed release APK (main branch release only)
-        if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+      - name: Build signed release APK (main release or pull-request test artifact)
+        if: (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')) || github.event_name == 'pull_request'
         working-directory: android
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -223,7 +223,7 @@ jobs:
           done
 
       - name: Upload APK build artifact
-        if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+        if: (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')) || github.event_name == 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: kamweflex-android-native-apk
