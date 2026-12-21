@@ -458,9 +458,10 @@ fun LiveTvScreen(
             val room = pagerRooms[pageIdx]
             val commentsListState = rememberLazyListState()
             val rightRailScrollState = rememberScrollState()
-            var commentInputFocused by remember(room.id) { mutableStateOf(false) }
             val isImeVisible = WindowInsets.ime.getBottom(density) > 0
-            val isTypingComment = commentInputFocused || isImeVisible
+            // Drive compact rail sizing from the actual keyboard visibility so it always restores
+            // when the IME is dismissed, even if the text field keeps focus.
+            val isTypingComment = isImeVisible
             val roomComments = remember(comments, room.id, activeRoom.id) {
                 if (room.id == activeRoom.id) {
                     comments.filter { it.broadcastId.isBlank() || it.broadcastId == room.id }
@@ -998,130 +999,41 @@ fun LiveTvScreen(
                         }
                     }
 
-                    // 2. DISCOVERY & RANKING ROW (Daily Ranking | LIVE Match | ... | Explore >)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
+                    // Host/guest quick controls remain available; the floating weekly-ranking trophy is hidden.
+                    if (!hasStageBoxes && isOnStageLocal) {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(if (isSmallWidth) 5.dp else 7.dp),
-                            modifier = Modifier.weight(1f, fill = false)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(refPillDark)
-                                    .clickable {
-                                        rankingModalTab = "Daily"
-                                        showRankingModal = true
-                                    }
-                                    .padding(horizontal = if (isSmallWidth) 7.dp else 9.dp, vertical = 5.dp)
-                            ) {
-                                RefFlameIcon(modifier = Modifier.size(13.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = "Daily Ranking",
-                                    color = Color.White,
-                                    fontSize = if (isSmallWidth) 10.sp else 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(refPillDark)
-                                    .clickable { showChallengeModal = true }
-                                    .padding(horizontal = if (isSmallWidth) 7.dp else 9.dp, vertical = 5.dp)
-                            ) {
-                                RefPlanetIcon(
-                                    planetColor = Color(0xFFB37FEB),
-                                    ringColor = Color(0xFFE0BBE4),
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = "LIVE Match",
-                                    color = Color.White,
-                                    fontSize = if (isSmallWidth) 10.sp else 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-
-
-                    }
-
-                    // 3. FLOATING WEEKLY RANKING CARD (Upper-right, below discovery row)
-                    if (!hasStageBoxes) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            // Subtle host/guest media toolbar on the left ONLY when host or on-stage guest
-                            if (isOnStageLocal) {
-                                Row(
-                                    modifier = Modifier
-                                        .weight(1f, fill = false)
-                                        .padding(end = 6.dp)
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                            StageQuickControlIconButton(
+                                icon = Icons.Default.Group,
+                                label = "Stage Board",
+                                active = pendingRequests.isNotEmpty(),
+                                activeColor = palette.primaryAccent,
+                                buttonSize = 30.dp,
+                                iconSize = 15.dp
+                            ) { showStageBoardSheet = true }
+                            if (isHostOrAdmin) {
+                                StageQuickControlPill(
+                                    icon = Icons.Default.StopCircle,
+                                    label = "End",
+                                    active = false,
+                                    activeColor = refPink,
+                                    compact = true
                                 ) {
-                                    StageQuickControlIconButton(
-                                        icon = Icons.Default.Group,
-                                        label = "Stage Board",
-                                        active = pendingRequests.isNotEmpty(),
-                                        activeColor = palette.primaryAccent,
-                                        buttonSize = 30.dp,
-                                        iconSize = 15.dp
-                                    ) { showStageBoardSheet = true }
-                                    if (isHostOrAdmin) {
-                                        StageQuickControlPill(
-                                            icon = Icons.Default.StopCircle,
-                                            label = "End",
-                                            active = false,
-                                            activeColor = refPink,
-                                            compact = true
-                                        ) {
-                                            showEndLiveConfirmDialog = true
-                                        }
-                                    } else {
-                                        StageQuickControlPill(
-                                            icon = Icons.Default.Close,
-                                            label = "Step Down",
-                                            active = false,
-                                            activeColor = refPink,
-                                            compact = true
-                                        ) { vm.leaveStageSeat(room.id, currentUid) }
-                                    }
+                                    showEndLiveConfirmDialog = true
                                 }
                             } else {
-                                Spacer(Modifier.weight(1f))
-                            }
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(refCharcoal)
-                                    .clickable {
-                                        rankingModalTab = "Weekly"
-                                        showRankingModal = true
-                                    }
-                                    .padding(horizontal = if (isSmallWidth) 8.dp else 10.dp, vertical = 6.dp)
-                            ) {
-                                RefTrophyIcon(modifier = Modifier.size(if (isSmallWidth) 24.dp else 28.dp))
+                                StageQuickControlPill(
+                                    icon = Icons.Default.Close,
+                                    label = "Step Down",
+                                    active = false,
+                                    activeColor = refPink,
+                                    compact = true
+                                ) { vm.leaveStageSeat(room.id, currentUid) }
                             }
                         }
                     } else if (isOnStageLocal) {
@@ -2016,6 +1928,8 @@ fun LiveTvScreen(
                         }
                         commentDraft = ""
                         showEmojiPicker = false
+                        keyboardController?.hide()
+                        runCatching { commentInputFocusRequester.freeFocus() }
                         scope.launch {
                             val res = vm.repository.sendLiveComment(room, txt)
                             if (res.isFailure) {
@@ -2076,7 +1990,6 @@ fun LiveTvScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .focusRequester(commentInputFocusRequester)
-                                        .onFocusChanged { commentInputFocused = it.isFocused }
                                 )
                             }
                             if (commentDraft.isNotBlank()) {
