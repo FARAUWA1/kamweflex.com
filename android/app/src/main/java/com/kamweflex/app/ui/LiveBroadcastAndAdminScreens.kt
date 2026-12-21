@@ -314,7 +314,7 @@ fun LiveTvScreen(
     var liveStageFilter by remember { mutableStateOf("Natural") }
     var stageGiftGoalCoins by remember(selectedBroadcastId) { mutableIntStateOf(500) }
     var preLiveWideFit by remember { mutableStateOf(false) }
-    var preLiveZoomMultiplier by remember { mutableFloatStateOf(1.0f) }
+    var preLiveZoomMultiplier by remember { mutableFloatStateOf(0.5f) }
 
     // Go Live form state
     var goLiveTitle by remember { mutableStateOf("") }
@@ -569,9 +569,7 @@ fun LiveTvScreen(
                     rtcEglContext != null
                 val mirrorHost = isHost && room.cameraFacing != "back" && selfieMirrorEnabled
                 val stageLookTint = when (liveStageFilter) {
-                    "Warm Stage" -> Color(0x1FF59E0B)
-                    "Studio Crisp" -> Color(0x181DB954)
-                    "Golden Hour" -> Color(0x22FB7185)
+                    "Warm Stage", "Studio Crisp", "Golden Hour" -> palette.primaryAccent.copy(alpha = 0.08f)
                     else -> Color.Transparent
                 }
                 val hasStageBoxes = onStageGuests.isNotEmpty() && room.id == activeRoom.id
@@ -713,7 +711,7 @@ fun LiveTvScreen(
                 // LAYER 2: EXACT REFERENCE LIVE ROOM OVERLAY
                 // Edge-to-edge full-screen composition overlaying the live video feed.
                 val commentInputFocusRequester = remember { FocusRequester() }
-                val refPink = Color(0xFFFE2C55)
+                val refPink = palette.primaryAccent
                 val refCharcoal = Color(0x9E16161B)
                 val refPillDark = Color(0x78000000)
                 val refInputBg = Color(0x9C2B2B30)
@@ -952,7 +950,7 @@ fun LiveTvScreen(
                         }
                     }
 
-                    // 2. DISCOVERY & RANKING ROW (Daily Ranking | LIVE Match | ... | Explore >)
+                    // 2. DISCOVERY & RANKING ROW (Daily Ranking | LIVE Match)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -966,13 +964,11 @@ fun LiveTvScreen(
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(refPillDark)
-                                    .clickable {
+                                                                        .clickable {
                                         rankingModalTab = "Daily"
                                         showRankingModal = true
                                     }
-                                    .padding(horizontal = if (isSmallWidth) 7.dp else 9.dp, vertical = 5.dp)
+                                    
                             ) {
                                 RefFlameIcon(modifier = Modifier.size(13.dp))
                                 Spacer(Modifier.width(4.dp))
@@ -989,10 +985,8 @@ fun LiveTvScreen(
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(refPillDark)
-                                    .clickable { showChallengeModal = true }
-                                    .padding(horizontal = if (isSmallWidth) 7.dp else 9.dp, vertical = 5.dp)
+                                                                        .clickable { showChallengeModal = true }
+                                    
                             ) {
                                 RefPlanetIcon(
                                     planetColor = Color(0xFFB37FEB),
@@ -1011,47 +1005,10 @@ fun LiveTvScreen(
                             }
                         }
 
-                        Spacer(Modifier.width(4.dp))
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(refPillDark)
-                                .clickable {
-                                    userExitedStage = true
-                                    vm.leaveLiveBroadcastRoom()
-                                }
-                                .padding(
-                                    start = if (isSmallWidth) 6.dp else 8.dp,
-                                    end = if (isSmallWidth) 4.dp else 6.dp,
-                                    top = 5.dp,
-                                    bottom = 5.dp
-                                )
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(12.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        Brush.linearGradient(listOf(Color(0xFFFF4D9E), Color(0xFFC026D3)))
-                                    )
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = "Explore",
-                                color = Color.White,
-                                fontSize = if (isSmallWidth) 10.sp else 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                            Icon(Icons.Default.ChevronRight, null, tint = Color.White, modifier = Modifier.size(14.dp))
-                        }
                     }
 
                     // 3. FLOATING WEEKLY RANKING CARD (Upper-right, below discovery row)
-                    if (!isTypingComment && !hasStageBoxes) {
+                    if (!hasStageBoxes) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1987,7 +1944,7 @@ fun LiveTvScreen(
                             ) {
                                 RefCommentDotsIcon(modifier = Modifier.size(railIconDim))
                                 Text(
-                                    text = formatCompactCount(roomComments.size.toLong()),
+                                    text = formatCompactCount(roomComments.count { it.userId != room.artistId }.toLong()),
                                     color = Color.White,
                                     fontSize = if (isSmallWidth) 10.sp else 11.sp,
                                     fontWeight = FontWeight.Bold,
@@ -2117,7 +2074,7 @@ fun LiveTvScreen(
                         }
                     }
 
-                    // 5. BOTTOM BAR: [Add comment...  ☺] + compact Gift + Recharge
+                    // 5. BOTTOM BAR: [Add comment...  ☺] + Top Up
                     val submitComment: () -> Unit = submit@{
                         val txt = commentDraft.trim()
                         if (txt.isEmpty()) return@submit
@@ -2127,6 +2084,9 @@ fun LiveTvScreen(
                         }
                         commentDraft = ""
                         showEmojiPicker = false
+                        focusManager.clearFocus(force = true)
+                        keyboardController?.hide()
+                        commentInputFocused = false
                         scope.launch {
                             val res = vm.repository.sendLiveComment(room, txt)
                             if (res.isFailure) {
@@ -2217,29 +2177,7 @@ fun LiveTvScreen(
                             }
                         }
 
-                        // Compact Bottom Gift shortcut
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .width(bottomActionColWidth)
-                                .clickable {
-                                    if (isHost) openGiftSheetFor("", "")
-                                    else openGiftSheetFor(room.artistId, room.artistName)
-                                }
-                        ) {
-                            RefGiftBoxIcon(modifier = Modifier.size(if (isSmallWidth) 22.dp else 25.dp))
-                            Spacer(Modifier.height(1.dp))
-                            Text(
-                                text = "Gift",
-                                color = Color.White,
-                                fontSize = if (isSmallWidth) 9.sp else 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                softWrap = false,
-                                style = TextStyle(shadow = refTextShadow)
-                            )
-                        }
-
+                        // Keep one Gift action on the right-side interaction rail.
                         // Bottom-Right Recharge Coin shortcut
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -2253,7 +2191,7 @@ fun LiveTvScreen(
                             RefRechargeCoinIcon(modifier = Modifier.size(if (isSmallWidth) 22.dp else 25.dp))
                             Spacer(Modifier.height(1.dp))
                             Text(
-                                text = "Recharge",
+                                text = "Top Up",
                                 color = Color.White,
                                 fontSize = if (isSmallWidth) 9.sp else 10.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -4186,106 +4124,6 @@ fun LiveTvScreen(
                         }
                     }
 
-                    if (goLiveMode == "video") {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(3f / 4f)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Color.Black)
-                                .border(1.5.dp, palette.primaryAccent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
-                        ) {
-                            KamweflexPortraitCameraPreview(
-                                useFrontCamera = goLiveFacing == "front",
-                                enabled = !goLiveSubmitting && goLiveMode == "video",
-                                hasCameraPermission = mediaPermissions.hasCamera,
-                                onRequestPermission = mediaPermissions.requestPermissions,
-                                wideFit = preLiveWideFit,
-                                zoomMultiplier = preLiveZoomMultiplier,
-                                mirrorPreview = false,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .background(if (!preLiveWideFit) palette.primaryAccent else Color(0xB8000000))
-                                        .clickable {
-                                            preLiveWideFit = !preLiveWideFit
-                                            wideFramingEnabled = preLiveWideFit
-                                        }
-                                        .padding(horizontal = 9.dp, vertical = 5.dp)
-                                ) {
-                                    Text(
-                                        text = if (preLiveWideFit) "Full 3:4" else "Auto Fill",
-                                        color = if (!preLiveWideFit) Color.Black else Color.White,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 10.sp
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .background(Color(0xB8000000))
-                                        .clickable {
-                                            goLiveFacing = if (goLiveFacing == "front") "back" else "front"
-                                        }
-                                        .padding(horizontal = 9.dp, vertical = 5.dp)
-                                ) {
-                                    Text(
-                                        text = if (goLiveFacing == "front") "Front" else "Back",
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 10.sp
-                                    )
-                                }
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .fillMaxWidth()
-                                    .background(Color(0x9E000000))
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Wide Selfie View · Head, shoulders & background",
-                                    color = Color.White,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(
-                                    text = when {
-                                        preLiveZoomMultiplier <= 1.0f -> "1.0x Auto"
-                                        preLiveZoomMultiplier <= 1.15f -> "1.15x"
-                                        else -> "1.3x"
-                                    },
-                                    color = palette.secondaryAccent,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    modifier = Modifier
-                                        .clickable {
-                                            preLiveZoomMultiplier = when {
-                                                preLiveZoomMultiplier <= 1.0f -> 1.15f
-                                                preLiveZoomMultiplier <= 1.15f -> 1.3f
-                                                else -> 1.0f
-                                            }
-                                        }
-                                        .padding(start = 8.dp)
-                                )
-                            }
-                        }
-                    }
-
                     Text("Or Start a New Live", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     OutlinedTextField(
                         value = goLiveTitle,
@@ -4444,13 +4282,12 @@ fun LiveTvScreen(
                                     mediaPermissions.requestPermissions()
                                     return@Button
                                 }
-                                wideFramingEnabled = preLiveWideFit
+                                wideFramingEnabled = true
                                 goLiveSubmitting = true
                                 userExitedStage = false
                                 scope.launch {
                                     // Give CameraX preview a brief window to unbind before LiveKit/WebRTC claims Camera2
-                                    delay(180L)
-                                    vm.startNativeLiveBroadcast(
+                                                                        vm.startNativeLiveBroadcast(
                                         goLiveTitle,
                                         goLiveCategory,
                                         goLiveDesc,
@@ -4515,7 +4352,7 @@ fun LiveTvScreen(
                                         mediaPermissions.requestPermissions()
                                         return@Button
                                     }
-                                    wideFramingEnabled = preLiveWideFit
+                                    wideFramingEnabled = true
                                     goLiveSubmitting = true
                                     userExitedStage = false
                                     scope.launch {
