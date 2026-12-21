@@ -1894,11 +1894,15 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
       if (String(broadcast.status || "").toLowerCase() !== "live") {
         return json({ ok: false, code: "ROOM_NOT_LIVE", error: "This live broadcast has ended." }, 409);
       }
-      if (String(guest.status || "").toLowerCase() !== "requested" && String(guest.status || "").toLowerCase() !== "invited") {
-        if (String(guest.status || "").toLowerCase() === "on_stage" && guest.stageEntryPaid === true) {
+      const guestStageStatus = String(guest.status || "").toLowerCase();
+      if (guestStageStatus === "invited") {
+        return json({ ok: false, code: "INVITE_ACCEPTANCE_REQUIRED", error: "A host-initiated stage invitation is free. The guest must accept it in the Live Room; no wallet charge is allowed for this invitation." }, 409);
+      }
+      if (guestStageStatus !== "requested") {
+        if (guestStageStatus === "on_stage" && guest.stageEntryPaid === true) {
           return json({ ok: true, alreadyPaid: true, paymentId, feeCoins: 2, hostCoins: 1.4, platformCoins: 0.6 });
         }
-        return json({ ok: false, code: "REQUEST_NOT_PENDING", error: "This stage request is no longer pending." }, 409);
+        return json({ ok: false, code: "REQUEST_NOT_PENDING", error: "Only a stage request sent by the guest can use the paid approval flow." }, 409);
       }
       if (String(guestUser.status || "active").toLowerCase() !== "active" || String(hostUser.status || "active").toLowerCase() !== "active") {
         return json({ ok: false, code: "ACCOUNT_INACTIVE", error: "An account involved in this stage request is not active." }, 403);
