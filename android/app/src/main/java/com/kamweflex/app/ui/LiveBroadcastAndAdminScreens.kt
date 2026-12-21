@@ -449,7 +449,7 @@ fun LiveTvScreen(
                     comments.filter { it.broadcastId.isBlank() || it.broadcastId == room.id }
                 } else emptyList()
             }
-            val audienceCommentCount = roomComments.count { it.userId.isNotBlank() && it.userId != room.artistId }
+            val audienceCommentCount = roomComments.count { it.type == "comment" && it.userId.isNotBlank() && it.userId != room.artistId }
             var pendingAudienceCommentEntries by remember(room.id) { mutableStateOf(emptyList<Pair<String, Long>>()) }
             var optimisticShareCount by remember(room.id) { mutableIntStateOf(0) }
             LaunchedEffect(roomComments, currentUid) {
@@ -1041,9 +1041,9 @@ fun LiveTvScreen(
                     // 3. FLOATING WEEKLY RANKING CARD (Upper-right, below discovery row)
                     if (!hasStageBoxes) {
                         Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().height(36.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Top
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                             // Subtle host/guest media toolbar on the left ONLY when host or on-stage guest
                             if (isOnStageLocal) {
@@ -1051,7 +1051,7 @@ fun LiveTvScreen(
                                 val micOn = if (isHost) room.hasAudio else (myGuest?.micMuted == false)
                                 Row(
                                     modifier = Modifier
-                                        .weight(1f, fill = false)
+                                        .weight(1f)
                                         .padding(end = 6.dp)
                                         .horizontalScroll(rememberScrollState()),
                                     horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -4324,7 +4324,6 @@ fun LiveTvScreen(
                                     goLiveSubmitting = true
                                     userExitedStage = false
                                     scope.launch {
-                                        delay(180L)
                                         vm.resumeNativeLiveBroadcast(myRecentShow) { resumed ->
                                             goLiveSubmitting = false
                                             if (resumed) {
