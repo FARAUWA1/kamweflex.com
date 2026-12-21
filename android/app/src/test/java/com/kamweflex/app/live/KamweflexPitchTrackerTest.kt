@@ -23,7 +23,9 @@ class KamweflexPitchTrackerTest {
         // C major pitch classes: C, D, E, F, G, A, B.
         val cMajor = (1 shl 0) or (1 shl 2) or (1 shl 4) or (1 shl 5) or
             (1 shl 7) or (1 shl 9) or (1 shl 11)
-        assertEquals(61, tracker.nearestScaleNote(62, cMajor))
+        // D (MIDI 62) is already in C major, so it must remain unchanged.
+        assertEquals(62, tracker.nearestScaleNote(62, cMajor))
+        // C# (MIDI 61) is exactly between C and D; ties prefer the lower note.
         assertEquals(60, tracker.nearestScaleNote(61, cMajor))
     }
 }
