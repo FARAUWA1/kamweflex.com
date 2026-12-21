@@ -601,7 +601,7 @@ service cloud.firestore {
 
     function isValidDirectMessage(data) {
       return data.keys().hasAll(['id', 'artistId', 'artistName', 'senderId', 'senderName', 'senderRole', 'body', 'read', 'createdAt']) &&
-        data.keys().hasOnly(['id', 'artistId', 'artistName', 'senderId', 'senderName', 'senderRole', 'body', 'read', 'adminAclUids', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'artistId', 'artistName', 'senderId', 'senderName', 'senderRole', 'body', 'read', 'adminAclUids', 'broadcastId', 'createdAt']) &&
         isNonEmptyId(data.id) &&
         isNonEmptyId(data.artistId) &&
         data.artistName is string && data.artistName.size() >= 1 && data.artistName.size() <= 120 &&
@@ -610,6 +610,7 @@ service cloud.firestore {
         data.senderRole in ['artist', 'admin', 'listener'] &&
         data.body is string && data.body.size() >= 1 && data.body.size() <= 1500 &&
         data.read is bool &&
+        (!('broadcastId' in data) || isNonEmptyId(data.broadcastId)) &&
         hasValidAdminAcl(data) &&
         data.createdAt is timestamp;
     }
@@ -1873,6 +1874,17 @@ service cloud.firestore {
             incoming().senderRole in ['artist', 'listener'] &&
             exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active'
+          ) || (
+            incoming().senderId == request.auth.uid &&
+            incoming().senderId != incoming().artistId &&
+            incoming().senderRole in ['artist', 'listener'] &&
+            'broadcastId' in incoming() &&
+            exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
+            exists(/databases/$(database)/documents/liveBroadcasts/$(incoming().broadcastId)) &&
+            get(/databases/$(database)/documents/liveBroadcasts/$(incoming().broadcastId)).data.artistId == incoming().artistId &&
+            get(/databases/$(database)/documents/liveBroadcasts/$(incoming().broadcastId)).data.status == 'live' &&
+            canReadBroadcastParent(incoming().broadcastId)
           )
         );
 
