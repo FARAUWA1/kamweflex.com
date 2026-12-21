@@ -449,6 +449,17 @@ fun LiveTvScreen(
                     comments.filter { it.broadcastId.isBlank() || it.broadcastId == room.id }
                 } else emptyList()
             }
+            val audienceCommentCount = roomComments.count { it.userId.isNotBlank() && it.userId != room.artistId }
+            var optimisticAudienceCommentCount by remember(room.id) { mutableIntStateOf(0) }
+            var lastObservedAudienceCommentCount by remember(room.id) { mutableIntStateOf(0) }
+            var optimisticShareCount by remember(room.id) { mutableIntStateOf(0) }
+            LaunchedEffect(room.id, audienceCommentCount) {
+                val newlyObserved = (audienceCommentCount - lastObservedAudienceCommentCount).coerceAtLeast(0)
+                if (newlyObserved > 0) {
+                    optimisticAudienceCommentCount = (optimisticAudienceCommentCount - newlyObserved).coerceAtLeast(0)
+                }
+                lastObservedAudienceCommentCount = audienceCommentCount
+            }
             val displayedComments = remember(roomComments, isTypingComment) {
                 if (isTypingComment) roomComments.takeLast(5) else roomComments
             }
@@ -1958,7 +1969,7 @@ fun LiveTvScreen(
                             ) {
                                 RefCommentDotsIcon(modifier = Modifier.size(railIconDim))
                                 Text(
-                                    text = formatCompactCount(roomComments.count { it.userId != room.artistId }.toLong()),
+                                    text = formatCompactCount((audienceCommentCount + optimisticAudienceCommentCount).toLong()),
                                     color = Color.White,
                                     fontSize = if (isSmallWidth) 10.sp else 11.sp,
                                     fontWeight = FontWeight.Bold,
@@ -1972,14 +1983,17 @@ fun LiveTvScreen(
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier.clickable {
+                                    optimisticShareCount += 1
                                     val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                         type = "text/plain"
                                         putExtra(Intent.EXTRA_TEXT, "Watch ${room.artistName} LIVE on Kamweflex!\n$shareLiveUrl")
                                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                     }
-                                    context.startActivity(Intent.createChooser(sendIntent, "Share Live").apply {
-                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    })
+                                    runCatching {
+                                        context.startActivity(Intent.createChooser(sendIntent, "Share Live").apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        })
+                                    }
                                 }
                             ) {
                                 RefShareArrowIcon(modifier = Modifier.size(railIconDim))
@@ -1987,6 +2001,15 @@ fun LiveTvScreen(
                                     text = "Share",
                                     color = Color.White,
                                     fontSize = if (isSmallWidth) 10.sp else 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    style = TextStyle(shadow = refTextShadow)
+                                )
+                                Text(
+                                    text = formatCompactCount(optimisticShareCount.toLong()),
+                                    color = Color.White,
+                                    fontSize = if (isSmallWidth) 9.sp else 10.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     softWrap = false,
@@ -2101,9 +2124,12 @@ fun LiveTvScreen(
                         focusManager.clearFocus(force = true)
                         keyboardController?.hide()
                         commentInputFocused = false
+                        val countsForAudience = currentUid.isNotBlank() && currentUid != room.artistId
+                        if (countsForAudience) optimisticAudienceCommentCount += 1
                         scope.launch {
                             val res = vm.repository.sendLiveComment(room, txt)
                             if (res.isFailure) {
+                                if (countsForAudience) optimisticAudienceCommentCount = (optimisticAudienceCommentCount - 1).coerceAtLeast(0)
                                 if (commentDraft.isEmpty()) commentDraft = txt
                                 vm.pushToast(
                                     KamweflexFirebase.sanitizeErrorMessage(
