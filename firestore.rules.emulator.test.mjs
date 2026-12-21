@@ -729,3 +729,31 @@ test("viewer can privately message the host of a public live room", async () => 
   }));
 });
 
+
+
+test("authenticated user can create the admin 10K follower milestone alert", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "users/milestone_follower"), {
+      uid: "milestone_follower", role: "listener", status: "active",
+    });
+  });
+  const followerDb = testEnv.authenticatedContext("milestone_follower", {
+    email: "follower@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  }).firestore();
+  await assertSucceeds(setDoc(doc(followerDb, "notifications/follower_10k_creator_1"), {
+    id: "follower_10k_creator_1",
+    authorId: "milestone_follower",
+    type: "account",
+    title: "Creator reached 10K followers",
+    body: "Creator One has reached 10,000 active followers. Admin review is required.",
+    trackBadge: "10K FOLLOWERS",
+    uploaderName: "Creator One",
+    targetTab: "users",
+    timeLabel: "Milestone",
+    read: false,
+    createdAt: serverTimestamp(),
+  }));
+});
+
