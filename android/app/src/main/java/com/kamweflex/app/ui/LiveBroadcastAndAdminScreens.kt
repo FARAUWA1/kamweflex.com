@@ -88,6 +88,7 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
@@ -510,6 +511,7 @@ fun LiveTvScreen(
                 }
             }
             val displayLikes = room.totalLikes.toLong() + (localPendingLikes[room.id] ?: 0L)
+            val sessionGiftCoins = roomComments.filter { it.recipientUid == currentUid && currentUid.isNotBlank() }.sumOf { it.giftCoins.coerceAtLeast(0.0) }
             // The host is not an audience viewer. Firestore's room.viewerCount currently
             // includes the host session, so subtract one and also exclude the host UID from
             // the live audience list before showing the counter.
@@ -861,6 +863,12 @@ fun LiveTvScreen(
                                     overflow = TextOverflow.Ellipsis,
                                     style = TextStyle(shadow = refTextShadow)
                                 )
+                                if (sessionGiftCoins > 0.0) Text(
+                                    text = "Earned this live: ${formatCompactCount(sessionGiftCoins.toLong())} KM",
+                                    color = Color(0xFF55E58A), fontSize = if (isSmallWidth) 8.sp else 9.sp,
+                                    fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false,
+                                    style = TextStyle(shadow = refTextShadow)
+                                )
                             }
                             if (!isHost) {
                                 Spacer(Modifier.width(if (isSmallWidth) 5.dp else 7.dp))
@@ -962,6 +970,14 @@ fun LiveTvScreen(
                                     maxLines = 1,
                                     softWrap = false
                                 )
+                            }
+
+                            if (isHost) {
+                                Box(
+                                    modifier = Modifier.clip(RoundedCornerShape(50)).background(palette.primaryAccent)
+                                        .clickable { showStageBoardSheet = true }
+                                        .padding(horizontal = if (isSmallWidth) 7.dp else 9.dp, vertical = 5.dp)
+                                ) { Text("Stage", color = Color.Black, fontWeight = FontWeight.ExtraBold, fontSize = if (isSmallWidth) 9.sp else 10.sp, maxLines = 1) }
                             }
 
                             IconButton(
@@ -1434,6 +1450,11 @@ fun LiveTvScreen(
                                                             }
                                                         }
                                                     }
+                                                    if (activeChallenge != null && guest.uid in activeChallenge.contestantUids) {
+                                                        Box(modifier = Modifier.align(Alignment.TopEnd).padding(5.dp).size(stageBadgeSize + 7.dp).clip(CircleShape).background(Color(0xDDFFFFFF)).clickable { vm.likeLiveContestant(room.id, activeChallenge.id, guest.uid) }, contentAlignment = Alignment.Center) {
+                                                            Icon(Icons.Default.ThumbUp, contentDescription = "Support ${guest.displayName}", tint = Color(0xFF16A34A), modifier = Modifier.size(stageBadgeIcon + 3.dp))
+                                                        }
+                                                    }
                                                     Row(
                                                         modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0xB8000000)).padding(horizontal = 6.dp, vertical = 3.dp),
                                                         verticalAlignment = Alignment.CenterVertically,
@@ -1850,12 +1871,10 @@ fun LiveTvScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier.clickable { triggerHeartBurst(room, null) }
                             ) {
-                                Icon(
-                                    Icons.Default.Favorite,
-                                    contentDescription = "Like",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(railIconDim)
-                                )
+                                Box(modifier = Modifier.size(railIconDim + 4.dp), contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Default.Favorite, contentDescription = "Tap to like", tint = Color.White, modifier = Modifier.size(railIconDim))
+                                    Text("Tap", color = Color.White, fontSize = 6.sp, fontWeight = FontWeight.Black, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 3.dp))
+                                }
                                 Text(
                                     text = formatCompactCount(displayLikes),
                                     color = Color.White,
