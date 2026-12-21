@@ -7249,8 +7249,16 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                   raw.voterSelections && typeof raw.voterSelections === 'object'
                     ? (raw.voterSelections as Record<string, string>)
                     : {},
+                durationSeconds: typeof raw.durationSeconds === 'number' ? raw.durationSeconds : undefined,
+                endsAtMs: typeof raw.endsAtMs === 'number' ? raw.endsAtMs : undefined,
                 winnerUid: typeof raw.winnerUid === 'string' ? raw.winnerUid : undefined,
                 winnerName: typeof raw.winnerName === 'string' ? raw.winnerName : undefined,
+                winnerUids: Array.isArray(raw.winnerUids) ? raw.winnerUids.map(String) : undefined,
+                winnerShares:
+                  raw.winnerShares && typeof raw.winnerShares === 'object'
+                    ? (raw.winnerShares as Record<string, number>)
+                    : undefined,
+                payoutTotalCoins: typeof raw.payoutTotalCoins === 'number' ? raw.payoutTotalCoins : undefined,
                 createdAtMs: Number(raw.createdAtMs || 0),
                 completedAtMs: typeof raw.completedAtMs === 'number' ? raw.completedAtMs : undefined,
               });
