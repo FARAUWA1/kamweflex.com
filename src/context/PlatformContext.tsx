@@ -6958,7 +6958,12 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           operationType: OperationType.LIST,
           path: 'liveBroadcasts',
           enabled: liveBcastFeedEnabled,
-          target: query(collection(db, 'liveBroadcasts'), where('status', '==', 'live'), limit(30)),
+          target: query(
+            collection(db, 'liveBroadcasts'),
+            where('status', '==', 'live'),
+            where('visibility', '==', 'public'),
+            limit(30)
+          ),
           onData: (rawSnap) => {
             const snap = rawSnap as import('firebase/firestore').QuerySnapshot<DocumentData>;
             const now = getServerNowMs();
@@ -7000,7 +7005,12 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           operationType: OperationType.LIST,
           path: 'liveBroadcasts/recent',
           enabled: liveBcastFeedEnabled,
-          target: query(collection(db, 'liveBroadcasts'), where('status', '==', 'ended'), limit(35)),
+          target: query(
+            collection(db, 'liveBroadcasts'),
+            where('status', '==', 'ended'),
+            where('visibility', '==', 'public'),
+            limit(35)
+          ),
           onData: (rawSnap) => {
             const snap = rawSnap as import('firebase/firestore').QuerySnapshot<DocumentData>;
             const now = getServerNowMs();
@@ -13049,6 +13059,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             category: session.category || 'Music Showcase',
             ...(session.description ? { description: session.description } : {}),
             status: 'live',
+            visibility: 'public',
             viewerCount: Number(session.viewerCount || 0),
             peakViewerCount: Number(session.peakViewerCount || 0),
             totalGiftsCoins: Number(session.totalGiftsCoins || 0),
@@ -13879,6 +13890,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                   category: bcast.category || 'Music Showcase',
                   ...(bcast.description ? { description: bcast.description.slice(0, 500) } : {}),
                   status: 'live',
+                  visibility: 'public',
                   viewerCount: Number(bcast.viewerCount || 0),
                   peakViewerCount: Number(bcast.peakViewerCount || 0),
                   totalGiftsCoins: Number(bcast.totalGiftsCoins || 0),

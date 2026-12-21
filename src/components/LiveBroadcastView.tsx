@@ -123,6 +123,7 @@ const StageParticipantVideo = React.memo(function StageParticipantVideo({
   stream,
   muted,
   wideMode,
+  stageZoomScale = 1,
   mirror,
   filterClassName,
   hiddenVideo,
@@ -131,6 +132,7 @@ const StageParticipantVideo = React.memo(function StageParticipantVideo({
   stream: MediaStream | null;
   muted: boolean;
   wideMode: boolean;
+  stageZoomScale?: number;
   mirror?: boolean;
   filterClassName?: string;
   hiddenVideo?: boolean;
@@ -156,15 +158,22 @@ const StageParticipantVideo = React.memo(function StageParticipantVideo({
     }
   }, [stream, muted, onAutoplayBlocked]);
 
+  const safeScale = wideMode ? 1 : Math.min(1.6, Math.max(1.0, stageZoomScale));
+  const mirrorFactor = mirror ? -1 : 1;
+
   return (
     <video
       ref={vidRef}
       autoPlay
       playsInline
       muted={muted}
+      style={{
+        transform: `scaleX(${safeScale * mirrorFactor}) scaleY(${safeScale})`,
+        transformOrigin: '50% 35%',
+      }}
       className={`w-full h-full transition-opacity duration-200 ${
         wideMode ? 'object-contain' : 'object-cover'
-      } ${mirror ? '-scale-x-100' : ''} ${filterClassName || ''} ${
+      } ${filterClassName || ''} ${
         hiddenVideo ? 'opacity-0 pointer-events-none' : 'opacity-100'
       }`}
     />
@@ -440,9 +449,12 @@ export const LiveBroadcastView: React.FC = () => {
   const [previewPermissionError, setPreviewPermissionError] = useState<string | null>(null);
   const [startingLive, setStartingLive] = useState(false);
   const [resumingLiveId, setResumingLiveId] = useState<string | null>(null);
-  // Default 'wide' uses uncropped portrait framing (object-contain inside 9:16 portrait stage)
-  // so full head & shoulders remain visible even at close phone range.
-  const [wideFramingMode, setWideFramingMode] = useState<'wide' | 'fill'>('wide');
+  // Default 'fill' matches the native Android edge-to-edge Auto Fill portrait stage
+  // with zero black padding borders; users can toggle 'Full 3:4 Sensor' anytime.
+  const [wideFramingMode, setWideFramingMode] = useState<'wide' | 'fill'>('fill');
+  const [liveStageZoomScale, setLiveStageZoomScale] = useState(1.0);
+  const [heartPulseActive, setHeartPulseActive] = useState(false);
+  const heartPulseTimerRef = useRef<number | null>(null);
   const [cameraZoomCaps, setCameraZoomCaps] = useState<VideoTrackZoomCapabilities>({
     supported: false,
     min: 1,
@@ -505,6 +517,25 @@ export const LiveBroadcastView: React.FC = () => {
   const [recentRecapData, setRecentRecapData] = useState<LiveBroadcastActivityRecap | null>(null);
   const [recentRecapLoading, setRecentRecapLoading] = useState(false);
 
+  const triggerHeartPulse = useCallback(() => {
+    setHeartPulseActive(true);
+    if (heartPulseTimerRef.current !== null) {
+      window.clearTimeout(heartPulseTimerRef.current);
+    }
+    heartPulseTimerRef.current = window.setTimeout(() => {
+      setHeartPulseActive(false);
+      heartPulseTimerRef.current = null;
+    }, 180);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (heartPulseTimerRef.current !== null) {
+        window.clearTimeout(heartPulseTimerRef.current);
+      }
+    };
+  }, []);
+
   const handleStagePointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     stagePointerDownRef.current = { x: e.clientX, y: e.clientY };
   }, []);
@@ -528,6 +559,12 @@ export const LiveBroadcastView: React.FC = () => {
           return;
         }
       }
+      if (commentComposerFocused) {
+        setShowEmojiPicker(false);
+        viewerCommentInputRef.current?.blur();
+        hostCommentInputRef.current?.blur();
+        return;
+      }
       const rect = e.currentTarget.getBoundingClientRect();
       const baseX = Math.max(24, Math.min(rect.width - 24, e.clientX - rect.left));
       const baseY = Math.max(24, Math.min(rect.height - 24, e.clientY - rect.top));
@@ -543,6 +580,7 @@ export const LiveBroadcastView: React.FC = () => {
         scale: i === 0 ? 1.08 : 0.82 + Math.random() * 0.25,
       }));
       setStageTapHearts((prev) => [...prev.slice(-18), ...newHearts]);
+      triggerHeartPulse();
       const createdIds = new Set(newHearts.map((h) => h.id));
       window.setTimeout(() => {
         setStageTapHearts((prev) => prev.filter((item) => !createdIds.has(item.id)));
@@ -551,7 +589,7 @@ export const LiveBroadcastView: React.FC = () => {
         sendBroadcastReaction('❤️');
       }
     },
-    [firebaseUser, sendBroadcastReaction]
+    [commentComposerFocused, firebaseUser, sendBroadcastReaction, triggerHeartPulse]
   );
 
   const handleOpenRecentActivity = useCallback(
@@ -1509,6 +1547,7 @@ export const LiveBroadcastView: React.FC = () => {
                 stream={hostStream}
                 muted={isHostStage ? true : viewerAudioMuted}
                 wideMode={wideFramingMode === 'wide'}
+                stageZoomScale={liveStageZoomScale}
                 mirror={isHostStage && broadcastFacingMode === 'user' && mirrorLocalVideo}
                 filterClassName={isHostStage ? activeStageFilterClass : ''}
                 hiddenVideo={!hostCameraOn}
@@ -1576,10 +1615,10 @@ export const LiveBroadcastView: React.FC = () => {
 
     return (
       <div
-        className={`absolute inset-0 bg-[#0A0A0A] pt-[clamp(5.5rem,14dvh,7.5rem)] pb-[clamp(10.5rem,26dvh,14rem)] px-1.5 sm:px-2 grid ${gridClass} gap-1.5 sm:gap-2`}
+        className={`absolute inset-0 bg-[#0A0A0A] pt-[clamp(5.2rem,13dvh,7rem)] pb-[clamp(10rem,25dvh,13.5rem)] px-0 grid ${gridClass} gap-1`}
       >
         {/* Host Box */}
-        <div className="relative rounded-2xl overflow-hidden bg-zinc-950 border border-[#1DB954]/55 shadow-lg">
+        <div className="relative rounded-[10px] overflow-hidden bg-zinc-950 border border-[#1DB954]/55 shadow-lg">
           {hostStream && (
             <StageParticipantVideo
               stream={hostStream}
@@ -1643,7 +1682,7 @@ export const LiveBroadcastView: React.FC = () => {
           return (
             <div
               key={guest.uid}
-              className={`relative rounded-2xl overflow-hidden bg-zinc-950 border shadow-lg ${
+              className={`relative rounded-[10px] overflow-hidden bg-zinc-950 border shadow-lg ${
                 isSelfGuest ? 'border-[#FFD000]/75' : 'border-white/20'
               }`}
             >
@@ -2611,19 +2650,64 @@ export const LiveBroadcastView: React.FC = () => {
               )}
 
               <div className="space-y-1.5">
-                <div className="text-xs font-bold text-zinc-300">Portrait Framing &amp; Mirror</div>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="text-xs font-bold text-zinc-300">Portrait Sensor Framing (All Phones)</div>
+                <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    onClick={() => setWideFramingMode((p) => (p === 'wide' ? 'fill' : 'wide'))}
-                    className={`min-h-[40px] px-2.5 py-1.5 rounded-xl border text-[11px] font-extrabold cursor-pointer ${
-                      wideFramingMode === 'wide'
-                        ? 'bg-[#1DB954]/20 border-[#1DB954] text-[#1DB954]'
-                        : 'bg-[#242424] border-[#333] text-white'
+                    onClick={() => setWideFramingMode('fill')}
+                    className={`min-h-[38px] px-2.5 py-1.5 rounded-full text-[11px] font-extrabold cursor-pointer ${
+                      wideFramingMode === 'fill'
+                        ? 'bg-[#1DB954] text-black'
+                        : 'bg-[#242424] text-white'
                     }`}
                   >
-                    {wideFramingMode === 'wide' ? 'Wide 3:4 Fit' : 'Zoom Fill'}
+                    Auto Fill (Full Screen)
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setWideFramingMode('wide')}
+                    className={`min-h-[38px] px-2.5 py-1.5 rounded-full text-[11px] font-extrabold cursor-pointer ${
+                      wideFramingMode === 'wide'
+                        ? 'bg-[#1DB954] text-black'
+                        : 'bg-[#242424] text-white'
+                    }`}
+                  >
+                    Full 3:4 Sensor
+                  </button>
+                </div>
+              </div>
+
+              {onStageGuests.length === 0 && (
+                <div className="space-y-1.5">
+                  <div className="text-xs font-bold text-zinc-300">Stage Zoom (No Black Borders)</div>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {[
+                      { val: 1.0, lbl: '1.0x Auto' },
+                      { val: 1.1, lbl: '1.1x' },
+                      { val: 1.25, lbl: '1.25x' },
+                      { val: 1.4, lbl: '1.4x' },
+                    ].map(({ val, lbl }) => {
+                      const active = Math.abs(liveStageZoomScale - val) < 0.04;
+                      return (
+                        <button
+                          key={lbl}
+                          type="button"
+                          onClick={() => setLiveStageZoomScale(val)}
+                          className={`min-h-[34px] px-1.5 py-1 rounded-full text-[10px] font-extrabold cursor-pointer ${
+                            active ? 'bg-[#FFD000] text-black' : 'bg-[#242424] text-white'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <div className="text-xs font-bold text-zinc-300">Mirror &amp; Camera Lens</div>
+                <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={() => setMirrorLocalVideo((v) => !v)}
@@ -2633,7 +2717,7 @@ export const LiveBroadcastView: React.FC = () => {
                         : 'bg-[#242424] border-[#333] text-white'
                     }`}
                   >
-                    {mirrorLocalVideo ? 'Selfie Mirror' : 'Unmirrored'}
+                    {mirrorLocalVideo ? 'Mirror Front Selfie' : 'Unmirrored'}
                   </button>
                   <button
                     type="button"
@@ -3279,7 +3363,7 @@ export const LiveBroadcastView: React.FC = () => {
                       ) : (
                         <Minimize2 className="w-3.5 h-3.5 text-[#FFD000]" />
                       )}
-                      <span>{wideFramingMode === 'wide' ? 'Wide Fit' : 'Zoom Fill'}</span>
+                      <span>{wideFramingMode === 'wide' ? 'Full 3:4' : 'Auto Fill'}</span>
                     </button>
 
                     <button
@@ -3590,7 +3674,7 @@ export const LiveBroadcastView: React.FC = () => {
         <div
           onPointerDown={handleStagePointerDown}
           onClick={handleStageTap}
-          className="kfx-live-stage-frame relative w-full h-full sm:h-full sm:max-h-[94dvh] sm:w-auto sm:aspect-[9/16] sm:max-w-[460px] sm:rounded-3xl overflow-hidden bg-zinc-950 sm:border sm:border-white/15 shadow-2xl flex flex-col justify-between select-none"
+          className="kfx-live-stage-frame relative w-full h-full sm:h-full sm:max-h-[94dvh] sm:w-auto sm:aspect-[9/16] sm:max-w-[460px] sm:rounded-3xl overflow-hidden bg-[#050505] sm:border sm:border-white/15 shadow-2xl flex flex-col justify-between select-none"
         >
           {/* Host + Multi-Guest Portrait Stage Canvas */}
           {renderStageParticipantsCanvas(activeLiveBroadcast, true)}
@@ -3639,65 +3723,68 @@ export const LiveBroadcastView: React.FC = () => {
           {/* Subtle top & bottom gradient scrims for legibility over real camera video */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute top-0 inset-x-0 h-44 z-10 bg-gradient-to-b from-black/70 via-black/30 to-transparent"
+            className="pointer-events-none absolute top-0 inset-x-0 h-32 z-10 bg-gradient-to-b from-black/62 via-black/22 to-transparent"
           />
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute bottom-0 inset-x-0 h-72 z-10 bg-gradient-to-t from-black/80 via-black/40 to-transparent"
+            className="pointer-events-none absolute bottom-0 inset-x-0 h-60 z-10 bg-gradient-to-t from-black/72 via-black/32 to-transparent"
           />
 
-          {/* Host Top Header & Discovery Rows (Reference Replica) */}
-          <div className="relative z-20 shrink-0 px-2.5 sm:px-3 pt-[max(0.5rem,env(safe-area-inset-top))] space-y-1.5">
+          {/* Host Top Header & Discovery Rows (Zero-Padding Native Replica) */}
+          <div className="relative z-20 shrink-0 px-0 pt-[max(0.25rem,env(safe-area-inset-top))] space-y-1">
             {/* Row 1: Streamer Profile Pill | Participant Avatars | Viewer Count | Close */}
-            <div className="flex items-center justify-between gap-1.5 min-w-0">
-              <div className="flex items-center gap-1.5 min-w-0 bg-black/40 backdrop-blur-md rounded-full p-0.5 pr-2 max-w-[66%]">
+            <div className="flex items-center justify-between gap-1 min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0 bg-black/35 backdrop-blur-xs rounded-full py-0.5 pl-0.5 pr-2.5 max-w-[68%]">
                 <ResilientImage
                   src={activeLiveBroadcast.artistAvatarUrl}
                   kind="avatar"
                   alt={activeLiveBroadcast.artistName}
-                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-full object-cover ring-[1.5px] ring-[#FE2C55]/85 shrink-0"
+                  className="w-8 h-8 sm:w-10 sm:h-10 rounded-full object-cover shrink-0"
                 />
                 <div className="min-w-0 leading-tight">
-                  <div className="text-[12px] sm:text-[13px] font-bold text-white truncate flex items-center gap-1">
+                  <div className="text-[12px] sm:text-[13px] font-bold text-white truncate flex items-center gap-1 [text-shadow:0_1px_4px_rgba(0,0,0,0.8)]">
                     <span className="truncate">{activeLiveBroadcast.artistName}</span>
-                    <CheckCircle2 className="w-3 h-3 text-[#25F4EE] shrink-0" />
+                    <CheckCircle2 className="w-3 h-3 text-[#1DB954] shrink-0" />
                   </div>
-                  <div className="text-[10px] text-white/80 font-mono-num truncate">
+                  <div className="text-[10px] sm:text-[11px] text-[#E4E4E7] font-mono-num truncate [text-shadow:0_1px_4px_rgba(0,0,0,0.8)]">
                     {formatCompactCount(activeLiveBroadcast.totalLikes || 0)} likes
                   </div>
                 </div>
-                <span className="ml-0.5 px-2 py-1 rounded-full bg-[#FE2C55] text-white text-[10px] font-extrabold inline-flex items-center gap-1 shrink-0 font-mono-num">
-                  <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-                  <span>{formatDurationClock(broadcastDurationSec)}</span>
-                </span>
               </div>
 
-              <div className="flex items-center gap-1.5 shrink-0">
-                <div className="hidden min-[350px]:flex items-center -space-x-1.5">
-                  {broadcastViewers.slice(0, 2).map((v) => (
-                    <ResilientImage
-                      key={v.uid}
-                      src={v.avatarUrl}
-                      kind="avatar"
-                      alt={v.displayName}
-                      className="w-6 h-6 rounded-full object-cover ring-1 ring-amber-400/80 bg-zinc-800"
-                    />
-                  ))}
+              <div className="flex items-center gap-1 shrink-0">
+                <div className="hidden min-[360px]:flex items-center -space-x-1">
+                  {broadcastViewers
+                    .filter((v) => v.uid !== activeLiveBroadcast.artistId)
+                    .slice(0, 2)
+                    .map((v) => (
+                      <ResilientImage
+                        key={v.uid}
+                        src={v.avatarUrl}
+                        kind="avatar"
+                        alt={v.displayName}
+                        className="w-[26px] h-[26px] rounded-full object-cover ring-1 ring-white/60 bg-zinc-800"
+                      />
+                    ))}
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowViewersSheet(true)}
-                  className="h-7 px-2 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-md text-white text-[11px] font-mono-num font-bold inline-flex items-center gap-1 cursor-pointer"
+                  className="h-[26px] px-2 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-xs text-white text-[10px] sm:text-[11px] font-mono-num font-semibold inline-flex items-center gap-1 cursor-pointer"
                 >
-                  <Eye className="w-3.5 h-3.5 text-white/90" />
-                  <span>{formatCompactCount(broadcastViewers.length)}</span>
+                  <Eye className="w-3.5 h-3.5 text-white" />
+                  <span>
+                    {formatCompactCount(
+                      broadcastViewers.filter((v) => v.uid !== activeLiveBroadcast.artistId).length
+                    )}
+                  </span>
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleExitLivePage()}
                   aria-label="End Live Broadcast"
                   title="End Live Broadcast"
-                  className="w-8 h-8 rounded-full flex items-center justify-center text-white hover:bg-white/15 cursor-pointer shrink-0"
+                  className="w-8 h-8 flex items-center justify-center text-white hover:opacity-80 cursor-pointer shrink-0"
                 >
                   <X className="w-6 h-6 stroke-[2.2]" />
                 </button>
@@ -3705,7 +3792,7 @@ export const LiveBroadcastView: React.FC = () => {
             </div>
 
             {/* Row 2: Daily Ranking | LIVE Match | Explore > */}
-            <div className="flex items-center justify-between gap-1.5">
+            <div className="flex items-center justify-between gap-1">
               <div className="flex items-center gap-1.5 min-w-0 overflow-x-auto no-scrollbar">
                 <button
                   type="button"
@@ -3714,7 +3801,7 @@ export const LiveBroadcastView: React.FC = () => {
                     setRankingTab('daily');
                     setShowRankingSheet(true);
                   }}
-                  className="h-[26px] px-2.5 rounded-full bg-black/40 hover:bg-black/60 backdrop-blur-md text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                  className="h-[25px] px-2 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-xs text-white text-[10px] sm:text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <RefFlameSvg className="w-3.5 h-3.5" />
                   <span>Daily Ranking</span>
@@ -3723,7 +3810,7 @@ export const LiveBroadcastView: React.FC = () => {
                   type="button"
                   data-live-interactive="true"
                   onClick={() => setShowChallengeSheet(true)}
-                  className="h-[26px] px-2.5 rounded-full bg-black/40 hover:bg-black/60 backdrop-blur-md text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                  className="h-[25px] px-2 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-xs text-white text-[10px] sm:text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <RefPlanetSvg className="w-3.5 h-3.5" />
                   <span>LIVE Match</span>
@@ -3734,19 +3821,19 @@ export const LiveBroadcastView: React.FC = () => {
                 type="button"
                 data-live-interactive="true"
                 onClick={() => setShowExploreSheet(true)}
-                className="h-[26px] px-2.5 rounded-full bg-black/40 hover:bg-black/60 backdrop-blur-md text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                className="h-[25px] pl-2 pr-1 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-xs text-white text-[10px] sm:text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <span className="w-3.5 h-3.5 rounded-full bg-gradient-to-tr from-[#FE2C55] via-fuchsia-500 to-purple-500 shrink-0" />
+                <span className="w-3 h-3 rounded-full bg-gradient-to-tr from-[#FF4D9E] to-[#C026D3] shrink-0" />
                 <span>Explore</span>
-                <ChevronRight className="w-3.5 h-3.5 text-white/90 -ml-0.5" />
+                <ChevronRight className="w-3.5 h-3.5 text-white -ml-0.5" />
               </button>
             </div>
 
-            {/* Row 3: Compact Host Controls (Left) + Floating Kamweflex LIVE Weekly Ranking Card (Right) */}
-            <div className="flex items-start justify-between gap-2 pt-0.5">
+            {/* Row 3: Compact Host Controls (Left) + Edge-Docked Kamweflex LIVE Weekly Ranking Card (Right) */}
+            <div className="flex items-start justify-between gap-1.5">
               <div
                 data-live-interactive="true"
-                className="flex items-center gap-1 bg-black/45 backdrop-blur-md rounded-full p-1 border border-white/10 max-w-[60%] overflow-x-auto no-scrollbar"
+                className="flex items-center gap-1 max-w-[65%] overflow-x-auto no-scrollbar"
               >
                 <button
                   type="button"
@@ -3810,16 +3897,23 @@ export const LiveBroadcastView: React.FC = () => {
                     </span>
                   )}
                 </button>
+                <span className="h-[24px] px-2 rounded-full bg-black/45 text-[#FFD66B] text-[10px] font-bold inline-flex items-center whitespace-nowrap shrink-0 font-mono-num">
+                  🪙 {formatCompactCount(activeLiveBroadcast.creatorEarnedCoins || 0)} KM
+                </span>
+                <span className="h-[24px] px-2 rounded-full bg-black/45 text-white text-[10px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 font-mono-num">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#FE2C55] animate-pulse" />
+                  <span>{formatDurationClock(broadcastDurationSec)}</span>
+                </span>
                 <button
                   type="button"
                   onClick={() => void handleExitLivePage()}
-                  className="h-7 px-2 rounded-full bg-[#FE2C55] hover:bg-[#e11d48] text-white text-[10px] font-extrabold shrink-0 cursor-pointer"
+                  className="h-[24px] px-2.5 rounded-full bg-[#FE2C55] hover:bg-[#e11d48] text-white text-[10px] font-extrabold shrink-0 cursor-pointer"
                 >
                   End
                 </button>
               </div>
 
-              {!commentComposerFocused && (
+              {!commentComposerFocused && onStageGuests.length === 0 && (
                 <button
                   type="button"
                   data-live-interactive="true"
@@ -3827,15 +3921,15 @@ export const LiveBroadcastView: React.FC = () => {
                     setRankingTab('weekly');
                     setShowRankingSheet(true);
                   }}
-                  className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-black/50 hover:bg-black/65 backdrop-blur-md text-left shrink-0 cursor-pointer shadow-lg"
+                  className="flex items-center gap-2 px-2.5 py-1.5 rounded-l-[10px] rounded-r-none bg-[#16161B]/62 hover:bg-[#16161B]/80 backdrop-blur-xs text-left shrink-0 cursor-pointer shadow-lg"
                 >
                   <div className="leading-tight">
-                    <div className="text-[11px] font-extrabold text-white tracking-tight">
+                    <div className="text-[10px] sm:text-[11px] font-bold text-white tracking-tight whitespace-nowrap">
                       Kamweflex LIVE
                     </div>
-                    <div className="text-[10px] text-white/80">Weekly Ranking</div>
+                    <div className="text-[9px] sm:text-[10px] text-[#D4D4D8] whitespace-nowrap">Weekly Ranking</div>
                   </div>
-                  <RefTrophySvg className="w-6 h-6 shrink-0" />
+                  <RefTrophySvg className="w-5 h-5 sm:w-6 sm:h-6 shrink-0" />
                 </button>
               )}
             </div>
@@ -3862,9 +3956,9 @@ export const LiveBroadcastView: React.FC = () => {
           </div>
 
           {/* Middle & Lower Region: Floating Left Comments + Right Vertical Interaction Rail */}
-          <div className="relative z-20 flex-1 min-h-0 flex flex-col justify-end px-2.5 sm:px-3 pb-[max(0.65rem,env(safe-area-inset-bottom))] gap-2">
+          <div className="relative z-20 flex-1 min-h-0 flex flex-col justify-end px-0 pb-[max(0.15rem,env(safe-area-inset-bottom))] gap-1.5">
             {activeLiveBroadcast.pinnedCommentText && (
-              <div className="max-w-[76%] px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-md flex items-center justify-between gap-2 text-[11px]">
+              <div className="max-w-[78%] px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-xs flex items-center justify-between gap-2 text-[11px]">
                 <div className="flex items-center gap-1.5 min-w-0">
                   <Pin className="w-3 h-3 text-[#FE2C55] shrink-0" />
                   <span className="text-white truncate">
@@ -3883,8 +3977,8 @@ export const LiveBroadcastView: React.FC = () => {
               </div>
             )}
 
-            <div className="flex items-end justify-between gap-2 min-h-0">
-              {/* Lower-left Floating Live Comments (NO rectangular card boxes) */}
+            <div className="flex items-end justify-between gap-1 min-h-0">
+              {/* Lower-left Floating Live Comments (NO rectangular card boxes, soft top fade) */}
               <div
                 ref={commentsFeedRef}
                 data-live-interactive="true"
@@ -3892,7 +3986,7 @@ export const LiveBroadcastView: React.FC = () => {
                   commentComposerFocused
                     ? 'max-h-[clamp(6rem,26dvh,12rem)]'
                     : 'max-h-[clamp(8.5rem,33dvh,17rem)]'
-                } overflow-y-auto overscroll-contain no-scrollbar space-y-2 pr-1`}
+                } overflow-y-auto overscroll-contain no-scrollbar space-y-2 pr-1 [mask-image:linear-gradient(to_bottom,transparent_0%,black_16%,black_100%)] [-webkit-mask-image:linear-gradient(to_bottom,transparent_0%,black_16%,black_100%)]`}
               >
                 {visibleBroadcastComments.length === 0 ? (
                   <div className="flex items-center gap-2 text-[12px] text-white/75 [text-shadow:0_1px_4px_rgba(0,0,0,0.85)] py-1">
@@ -3968,35 +4062,46 @@ export const LiveBroadcastView: React.FC = () => {
                 )}
               </div>
 
-              {/* Right-Side Vertical Interaction Rail (Exact Reference Order) */}
-              <div className="flex flex-col items-center gap-3 shrink-0 pb-1 max-h-full overflow-y-auto no-scrollbar">
-                {/* A. Host Avatar with White Ring + Pink + */}
-                <button
-                  type="button"
-                  onClick={() => setShowStageBoardSheet(true)}
-                  aria-label="Co-Host Stage Board"
-                  className="relative mb-1 cursor-pointer"
-                >
-                  <ResilientImage
-                    src={activeLiveBroadcast.artistAvatarUrl}
-                    kind="avatar"
-                    alt={activeLiveBroadcast.artistName}
-                    className="w-10 h-10 rounded-full object-cover ring-2 ring-white shadow-lg"
-                  />
-                  <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-5 h-5 rounded-full bg-[#FE2C55] text-white flex items-center justify-center shadow-md">
-                    <Plus className="w-3.5 h-3.5 stroke-[3]" />
-                  </span>
-                </button>
+              {/* Right-Side Vertical Interaction Rail (Exact Native Order) */}
+              <div className="flex flex-col items-center gap-3 shrink-0 pb-0.5 w-[52px] sm:w-[58px] max-h-full overflow-y-auto no-scrollbar">
+                {/* A. Host Avatar with White Ring + Pink + (hidden when typing) */}
+                {!commentComposerFocused && (
+                  <button
+                    type="button"
+                    onClick={() => setShowStageBoardSheet(true)}
+                    aria-label="Co-Host Stage Board"
+                    className="relative mb-1 cursor-pointer"
+                  >
+                    <ResilientImage
+                      src={activeLiveBroadcast.artistAvatarUrl}
+                      kind="avatar"
+                      alt={activeLiveBroadcast.artistName}
+                      className="w-10 h-10 sm:w-[46px] sm:h-[46px] rounded-full object-cover ring-2 ring-white shadow-lg"
+                    />
+                    <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-5 h-5 rounded-full bg-[#FE2C55] text-white flex items-center justify-center shadow-md">
+                      <Plus className="w-3.5 h-3.5 stroke-[3]" />
+                    </span>
+                  </button>
+                )}
 
-                {/* B. White Heart + Count */}
+                {/* B. White Heart + Count (pulses pink on tap) */}
                 <button
                   type="button"
-                  onClick={() => sendBroadcastReaction('❤️')}
+                  onClick={() => {
+                    triggerHeartPulse();
+                    sendBroadcastReaction('❤️');
+                  }}
                   aria-label="Send Heart"
                   className="flex flex-col items-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
                 >
-                  <Heart className="w-7 h-7 fill-white text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.7)]" />
-                  <span className="text-[11px] font-bold text-white font-mono-num [text-shadow:0_1px_4px_rgba(0,0,0,0.85)]">
+                  <Heart
+                    className={`w-7 h-7 sm:w-8 sm:h-8 transition-transform duration-150 drop-shadow-[0_1px_4px_rgba(0,0,0,0.7)] ${
+                      heartPulseActive
+                        ? 'fill-[#FE2C55] text-[#FE2C55] scale-125'
+                        : 'fill-white text-white scale-100'
+                    }`}
+                  />
+                  <span className="text-[10px] sm:text-[11px] font-bold text-white font-mono-num [text-shadow:0_1px_4px_rgba(0,0,0,0.85)]">
                     {formatCompactCount(activeLiveBroadcast.totalLikes || 0)}
                   </span>
                 </button>
@@ -4069,9 +4174,9 @@ export const LiveBroadcastView: React.FC = () => {
             <form
               onSubmit={handleSendCommentSubmit}
               data-live-interactive="true"
-              className="flex items-center gap-2.5 min-w-0 shrink-0"
+              className="flex items-center gap-1 min-w-0 shrink-0"
             >
-              <div className="flex-1 min-w-0 h-10 rounded-full bg-[#1C1C1E]/80 backdrop-blur-md flex items-center pl-3.5 pr-1.5 gap-1.5">
+              <div className="flex-1 min-w-0 h-10 sm:h-11 rounded-full bg-[#2B2B30]/62 backdrop-blur-xs flex items-center pl-4 pr-2.5 gap-1.5">
                 <input
                   ref={hostCommentInputRef}
                   type="text"
@@ -4080,7 +4185,7 @@ export const LiveBroadcastView: React.FC = () => {
                   onFocus={() => setCommentComposerFocused(true)}
                   onBlur={() => setCommentComposerFocused(false)}
                   placeholder="Add comment..."
-                  className="flex-1 min-w-0 bg-transparent text-[13px] text-white placeholder:text-white/65 focus:outline-none"
+                  className="flex-1 min-w-0 bg-transparent text-[13px] sm:text-[14px] text-white placeholder:text-[#D4D4D8] focus:outline-none"
                 />
                 {commentInput.trim().length > 0 ? (
                   <button
@@ -4805,18 +4910,18 @@ export const LiveBroadcastView: React.FC = () => {
                   {/* Subtle top & bottom translucent gradient scrims for crisp legibility over live video */}
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute top-0 inset-x-0 h-44 z-10 bg-gradient-to-b from-black/70 via-black/28 to-transparent"
+                    className="pointer-events-none absolute top-0 inset-x-0 h-32 z-10 bg-gradient-to-b from-black/62 via-black/22 to-transparent"
                   />
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute bottom-0 inset-x-0 h-72 z-10 bg-gradient-to-t from-black/80 via-black/38 to-transparent"
+                    className="pointer-events-none absolute bottom-0 inset-x-0 h-60 z-10 bg-gradient-to-t from-black/72 via-black/32 to-transparent"
                   />
 
-                  {/* Top Section: Streamer Profile Header | Discovery Row | Floating Weekly Ranking Card */}
-                  <div className="relative z-20 shrink-0 pt-[max(0.5rem,env(safe-area-inset-top))] px-2.5 sm:px-3 space-y-1.5">
+                  {/* Top Section: Streamer Profile Header | Discovery Row | Edge-Docked Weekly Ranking Card (Zero Padding) */}
+                  <div className="relative z-20 shrink-0 pt-[max(0.25rem,env(safe-area-inset-top))] px-0 space-y-1">
                     {/* Row 1: Streamer Profile Header */}
-                    <div className="flex items-center justify-between gap-1.5 min-w-0">
-                      <div className="flex items-center gap-1.5 min-w-0 bg-black/40 backdrop-blur-md rounded-full p-0.5 pr-1 max-w-[66%]">
+                    <div className="flex items-center justify-between gap-1 min-w-0">
+                      <div className="flex items-center gap-1.5 min-w-0 bg-black/35 backdrop-blur-xs rounded-full py-0.5 pl-0.5 pr-[3px] max-w-[68%]">
                         <button
                           type="button"
                           onClick={() => setProfileSheetBroadcast(stream)}
@@ -4826,14 +4931,14 @@ export const LiveBroadcastView: React.FC = () => {
                             src={stream.artistAvatarUrl}
                             kind="avatar"
                             alt={stream.artistName}
-                            className="w-8 h-8 sm:w-9 sm:h-9 rounded-full object-cover ring-[1.5px] ring-[#FE2C55]/85 shrink-0"
+                            className="w-8 h-8 sm:w-10 sm:h-10 rounded-full object-cover shrink-0"
                           />
                           <div className="min-w-0 leading-tight pr-0.5">
-                            <div className="text-[12px] sm:text-[13px] font-bold text-white truncate flex items-center gap-1">
+                            <div className="text-[12px] sm:text-[13px] font-bold text-white truncate flex items-center gap-1 [text-shadow:0_1px_4px_rgba(0,0,0,0.8)]">
                               <span className="truncate">{stream.artistName}</span>
-                              <CheckCircle2 className="w-3 h-3 text-[#25F4EE] shrink-0" />
+                              <CheckCircle2 className="w-3 h-3 text-[#1DB954] shrink-0" />
                             </div>
-                            <div className="text-[10px] text-white/80 font-mono-num truncate">
+                            <div className="text-[10px] sm:text-[11px] text-[#E4E4E7] font-mono-num truncate [text-shadow:0_1px_4px_rgba(0,0,0,0.8)]">
                               {formatCompactCount(stream.totalLikes || 0)} likes
                             </div>
                           </div>
@@ -4853,17 +4958,14 @@ export const LiveBroadcastView: React.FC = () => {
                                 avatarUrl: stream.artistAvatarUrl,
                               });
                             }}
-                            className={`h-7 px-2.5 rounded-full text-[11px] font-bold inline-flex items-center gap-0.5 shrink-0 cursor-pointer transition ${
+                            className={`h-7 px-2.5 sm:px-3 rounded-full text-[11px] sm:text-[12px] font-bold inline-flex items-center gap-0.5 shrink-0 cursor-pointer transition ${
                               isFollowingThis
-                                ? 'bg-white/20 text-white'
-                                : 'bg-[#FE2C55] hover:bg-[#e11d48] text-white shadow-sm'
+                                ? 'bg-zinc-800/45 text-white'
+                                : 'bg-[#FE2C55] hover:bg-[#e11d48] text-white'
                             }`}
                           >
                             {isFollowingThis ? (
-                              <>
-                                <Check className="w-3 h-3" />
-                                <span>Following</span>
-                              </>
+                              <span>Following</span>
                             ) : (
                               <>
                                 <Plus className="w-3 h-3 stroke-[3]" />
@@ -4874,29 +4976,30 @@ export const LiveBroadcastView: React.FC = () => {
                         )}
                       </div>
 
-                      {/* Right Cluster: 2 participant avatars | eye viewer pill | large X close */}
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <div className="hidden min-[350px]:flex items-center -space-x-1.5">
+                      {/* Right Cluster: 2 participant avatars | eye viewer pill | crisp white X close */}
+                      <div className="flex items-center gap-1 shrink-0">
+                        <div className="hidden min-[360px]:flex items-center -space-x-1">
                           {(isConnectedToThis && broadcastViewers.length > 0
-                            ? broadcastViewers.slice(0, 2).map((v) => ({
-                                id: v.uid,
-                                url: v.avatarUrl,
-                                name: v.displayName,
-                              }))
+                            ? broadcastViewers
+                                .filter((v) => v.uid !== stream.artistId)
+                                .slice(0, 2)
+                                .map((v) => ({
+                                  id: v.uid,
+                                  url: v.avatarUrl,
+                                  name: v.displayName,
+                                }))
                             : onStageGuests.slice(0, 2).map((g) => ({
                                 id: g.uid,
                                 url: g.avatarUrl,
                                 name: g.displayName,
                               }))
-                          ).map((p, idx) => (
+                          ).map((p) => (
                             <ResilientImage
                               key={p.id}
                               src={p.url}
                               kind="avatar"
                               alt={p.name}
-                              className={`w-6 h-6 rounded-full object-cover bg-zinc-800 ${
-                                idx === 0 ? 'ring-1 ring-amber-400/90' : 'ring-1 ring-sky-400/90'
-                              }`}
+                              className="w-[26px] h-[26px] rounded-full object-cover bg-zinc-800 ring-1 ring-white/60"
                             />
                           ))}
                         </div>
@@ -4904,12 +5007,17 @@ export const LiveBroadcastView: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => setShowViewersSheet(true)}
-                          className="h-7 px-2 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-md text-white text-[11px] font-mono-num font-bold inline-flex items-center gap-1 cursor-pointer"
+                          className="h-[26px] px-2 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-xs text-white text-[10px] sm:text-[11px] font-mono-num font-semibold inline-flex items-center gap-1 cursor-pointer"
                         >
-                          <Eye className="w-3.5 h-3.5 text-white/90" />
+                          <Eye className="w-3.5 h-3.5 text-white" />
                           <span>
                             {formatCompactCount(
-                              isConnectedToThis ? broadcastViewers.length : stream.viewerCount
+                              Math.max(
+                                Math.max(0, (stream.viewerCount || 0) - 1),
+                                isConnectedToThis
+                                  ? broadcastViewers.filter((v) => v.uid !== stream.artistId).length
+                                  : 0
+                              )
                             )}
                           </span>
                         </button>
@@ -4918,7 +5026,7 @@ export const LiveBroadcastView: React.FC = () => {
                           type="button"
                           onClick={() => void handleExitLivePage()}
                           aria-label="Close Live Room"
-                          className="w-8 h-8 rounded-full flex items-center justify-center text-white hover:bg-white/15 cursor-pointer shrink-0"
+                          className="w-8 h-8 flex items-center justify-center text-white hover:opacity-80 cursor-pointer shrink-0"
                         >
                           <X className="w-6 h-6 stroke-[2.2]" />
                         </button>
@@ -4926,7 +5034,7 @@ export const LiveBroadcastView: React.FC = () => {
                     </div>
 
                     {/* Row 2: Daily Ranking | LIVE Match | Explore > */}
-                    <div className="flex items-center justify-between gap-1.5">
+                    <div className="flex items-center justify-between gap-1">
                       <div className="flex items-center gap-1.5 min-w-0 overflow-x-auto no-scrollbar">
                         <button
                           type="button"
@@ -4935,7 +5043,7 @@ export const LiveBroadcastView: React.FC = () => {
                             setRankingTab('daily');
                             setShowRankingSheet(true);
                           }}
-                          className="h-[26px] px-2.5 rounded-full bg-black/40 hover:bg-black/60 backdrop-blur-md text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                          className="h-[25px] px-2 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-xs text-white text-[10px] sm:text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                         >
                           <RefFlameSvg className="w-3.5 h-3.5" />
                           <span>Daily Ranking</span>
@@ -4944,7 +5052,7 @@ export const LiveBroadcastView: React.FC = () => {
                           type="button"
                           data-live-interactive="true"
                           onClick={() => setShowChallengeSheet(true)}
-                          className="h-[26px] px-2.5 rounded-full bg-black/40 hover:bg-black/60 backdrop-blur-md text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                          className="h-[25px] px-2 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-xs text-white text-[10px] sm:text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                         >
                           <RefPlanetSvg className="w-3.5 h-3.5" />
                           <span>LIVE Match</span>
@@ -4955,11 +5063,11 @@ export const LiveBroadcastView: React.FC = () => {
                         type="button"
                         data-live-interactive="true"
                         onClick={() => setShowExploreSheet(true)}
-                        className="h-[26px] px-2.5 rounded-full bg-black/40 hover:bg-black/60 backdrop-blur-md text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                        className="h-[25px] pl-2 pr-1 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-xs text-white text-[10px] sm:text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                       >
-                        <span className="w-3.5 h-3.5 rounded-full bg-gradient-to-tr from-[#FE2C55] via-fuchsia-500 to-purple-500 shrink-0" />
+                        <span className="w-3 h-3 rounded-full bg-gradient-to-tr from-[#FF4D9E] to-[#C026D3] shrink-0" />
                         <span>Explore</span>
-                        <ChevronRight className="w-3.5 h-3.5 text-white/90 -ml-0.5" />
+                        <ChevronRight className="w-3.5 h-3.5 text-white -ml-0.5" />
                       </button>
                     </div>
 
@@ -5044,15 +5152,15 @@ export const LiveBroadcastView: React.FC = () => {
                             setRankingTab('weekly');
                             setShowRankingSheet(true);
                           }}
-                          className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-black/50 hover:bg-black/65 backdrop-blur-md text-left shrink-0 cursor-pointer shadow-lg"
+                          className="flex items-center gap-2 px-2.5 py-1.5 rounded-l-[10px] rounded-r-none bg-[#16161B]/62 hover:bg-[#16161B]/80 backdrop-blur-xs text-left shrink-0 cursor-pointer shadow-lg"
                         >
                           <div className="leading-tight">
-                            <div className="text-[11px] font-extrabold text-white tracking-tight">
+                            <div className="text-[10px] sm:text-[11px] font-bold text-white tracking-tight whitespace-nowrap">
                               Kamweflex LIVE
                             </div>
-                            <div className="text-[10px] text-white/80">Weekly Ranking</div>
+                            <div className="text-[9px] sm:text-[10px] text-[#D4D4D8] whitespace-nowrap">Weekly Ranking</div>
                           </div>
-                          <RefTrophySvg className="w-6 h-6 shrink-0" />
+                          <RefTrophySvg className="w-5 h-5 sm:w-6 sm:h-6 shrink-0" />
                         </button>
                       )}
                     </div>
@@ -5114,9 +5222,9 @@ export const LiveBroadcastView: React.FC = () => {
                   </div>
 
                   {/* Lower Section: Floating Left Comments + Right Vertical Interaction Rail + Bottom Bar */}
-                  <div className="relative z-20 flex-1 min-h-0 flex flex-col justify-end px-2.5 sm:px-3 pb-[max(0.65rem,env(safe-area-inset-bottom))] gap-2">
+                  <div className="relative z-20 flex-1 min-h-0 flex flex-col justify-end px-0 pb-[max(0.15rem,env(safe-area-inset-bottom))] gap-1.5">
                     {isActiveSlide && stream.pinnedCommentText && (
-                      <div className="max-w-[76%] px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-md flex items-center justify-between gap-2 text-[11px]">
+                      <div className="max-w-[78%] px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-xs flex items-center justify-between gap-2 text-[11px]">
                         <div className="flex items-center gap-1.5 min-w-0">
                           <Pin className="w-3 h-3 text-[#FE2C55] shrink-0" />
                           <span className="text-white truncate">
@@ -5137,16 +5245,15 @@ export const LiveBroadcastView: React.FC = () => {
                       </div>
                     )}
 
-                    <div className="flex items-end justify-between gap-2 min-h-0">
-                      {/* Lower-left Floating Live Comments (NO rectangular card boxes) */}
+                    <div className="flex items-end justify-between gap-1 min-h-0">
+                      {/* Lower-left Floating Live Comments (NO rectangular card boxes, soft top fade) */}
                       <div
                         ref={isActiveSlide ? commentsFeedRef : undefined}
-                        data-live-interactive="true"
                         className={`flex-1 min-w-0 ${
                           commentComposerFocused
                             ? 'max-h-[clamp(6rem,26dvh,12rem)]'
                             : 'max-h-[clamp(8.5rem,33dvh,17rem)]'
-                        } overflow-y-auto overscroll-contain no-scrollbar space-y-2 pr-1`}
+                        } overflow-y-auto overscroll-contain no-scrollbar space-y-2 pr-1 [mask-image:linear-gradient(to_bottom,transparent_0%,black_16%,black_100%)] [-webkit-mask-image:linear-gradient(to_bottom,transparent_0%,black_16%,black_100%)]`}
                       >
                         {isActiveSlide && (isConnectedToThis || activeLiveBroadcast?.id === stream.id) ? (
                           visibleBroadcastComments.length === 0 ? (
@@ -5177,13 +5284,8 @@ export const LiveBroadcastView: React.FC = () => {
                               const isGift = comment.kind === 'gift';
                               const isHostComment =
                                 comment.senderId === stream.artistId || comment.senderRole === 'artist';
-                              return (
-                                <button
-                                  key={comment.id}
-                                  type="button"
-                                  onClick={() => setSelectedComment(comment)}
-                                  className="kfx-live-chat-pop w-full text-left flex items-start gap-2 cursor-pointer [text-shadow:0_1px_4px_rgba(0,0,0,0.88)]"
-                                >
+                              const innerCommentContent = (
+                                <>
                                   <ResilientImage
                                     src={comment.senderAvatarUrl}
                                     kind="avatar"
@@ -5218,50 +5320,70 @@ export const LiveBroadcastView: React.FC = () => {
                                       <span>{comment.body}</span>
                                     </div>
                                   </div>
+                                </>
+                              );
+                              return isHostOrAdminOnStage ? (
+                                <button
+                                  key={comment.id}
+                                  type="button"
+                                  data-live-interactive="true"
+                                  onClick={() => setSelectedComment(comment)}
+                                  className="kfx-live-chat-pop w-full text-left flex items-start gap-2 cursor-pointer [text-shadow:0_1px_4px_rgba(0,0,0,0.88)]"
+                                >
+                                  {innerCommentContent}
                                 </button>
+                              ) : (
+                                <div
+                                  key={comment.id}
+                                  className="kfx-live-chat-pop w-full text-left flex items-start gap-2 [text-shadow:0_1px_4px_rgba(0,0,0,0.88)]"
+                                >
+                                  {innerCommentContent}
+                                </div>
                               );
                             })
                           )
                         ) : null}
                       </div>
 
-                      {/* Right-Side Vertical Interaction Rail (Exact Reference Order) */}
-                      <div className="flex flex-col items-center gap-3 shrink-0 pb-1 max-h-full overflow-y-auto no-scrollbar">
-                        {/* A. Streamer Avatar with White Ring + Pink + Follow Shortcut */}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (currentProfile?.uid === stream.artistId || isFollowingThis) {
-                              setProfileSheetBroadcast(stream);
-                              return;
-                            }
-                            if (!firebaseUser) {
-                              setShowAuthModal(true);
-                              return;
-                            }
-                            void toggleFollowUser({
-                              uid: stream.artistId,
-                              displayName: stream.artistName,
-                              avatarUrl: stream.artistAvatarUrl,
-                            });
-                          }}
-                          aria-label={isFollowingThis ? 'View Streamer Profile' : 'Follow Streamer'}
-                          className="relative mb-1 cursor-pointer"
-                        >
-                          <ResilientImage
-                            src={stream.artistAvatarUrl}
-                            kind="avatar"
-                            alt={stream.artistName}
-                            className="w-10 h-10 rounded-full object-cover ring-2 ring-white shadow-lg"
-                          />
-                          {currentProfile?.uid !== stream.artistId && !isFollowingThis && (
-                            <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-5 h-5 rounded-full bg-[#FE2C55] text-white flex items-center justify-center shadow-md">
-                              <Plus className="w-3.5 h-3.5 stroke-[3]" />
-                            </span>
-                          )}
-                        </button>
+                      {/* Right-Side Vertical Interaction Rail (Exact Native Order) */}
+                      <div className="flex flex-col items-center gap-3 shrink-0 pb-0.5 w-[52px] sm:w-[58px] max-h-full overflow-y-auto no-scrollbar">
+                        {/* A. Streamer Avatar with White Ring + Pink + Follow Shortcut (hidden when typing) */}
+                        {!commentComposerFocused && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (currentProfile?.uid === stream.artistId || isFollowingThis) {
+                                setProfileSheetBroadcast(stream);
+                                return;
+                              }
+                              if (!firebaseUser) {
+                                setShowAuthModal(true);
+                                return;
+                              }
+                              void toggleFollowUser({
+                                uid: stream.artistId,
+                                displayName: stream.artistName,
+                                avatarUrl: stream.artistAvatarUrl,
+                              });
+                            }}
+                            aria-label={isFollowingThis ? 'View Streamer Profile' : 'Follow Streamer'}
+                            className="relative mb-1 cursor-pointer"
+                          >
+                            <ResilientImage
+                              src={stream.artistAvatarUrl}
+                              kind="avatar"
+                              alt={stream.artistName}
+                              className="w-10 h-10 sm:w-[46px] sm:h-[46px] rounded-full object-cover ring-2 ring-white shadow-lg"
+                            />
+                            {currentProfile?.uid !== stream.artistId && !isFollowingThis && (
+                              <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-5 h-5 rounded-full bg-[#FE2C55] text-white flex items-center justify-center shadow-md">
+                                <Plus className="w-3.5 h-3.5 stroke-[3]" />
+                              </span>
+                            )}
+                          </button>
+                        )}
 
-                        {/* B. White Heart Icon + Compact Bold Like Count */}
+                        {/* B. White Heart Icon + Compact Bold Like Count (pulses pink on tap) */}
                         <button
                           type="button"
                           onClick={() => {
@@ -5269,13 +5391,20 @@ export const LiveBroadcastView: React.FC = () => {
                               setShowAuthModal(true);
                               return;
                             }
+                            triggerHeartPulse();
                             sendBroadcastReaction('❤️');
                           }}
                           aria-label="Send Heart Tap"
                           className="flex flex-col items-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
                         >
-                          <Heart className="w-7 h-7 fill-white text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.7)]" />
-                          <span className="text-[11px] font-bold text-white font-mono-num [text-shadow:0_1px_4px_rgba(0,0,0,0.85)]">
+                          <Heart
+                            className={`w-7 h-7 sm:w-8 sm:h-8 transition-transform duration-150 drop-shadow-[0_1px_4px_rgba(0,0,0,0.7)] ${
+                              heartPulseActive
+                                ? 'fill-[#FE2C55] text-[#FE2C55] scale-125'
+                                : 'fill-white text-white scale-100'
+                            }`}
+                          />
+                          <span className="text-[10px] sm:text-[11px] font-bold text-white font-mono-num [text-shadow:0_1px_4px_rgba(0,0,0,0.85)]">
                             {formatCompactCount(stream.totalLikes || 0)}
                           </span>
                         </button>
@@ -5366,9 +5495,9 @@ export const LiveBroadcastView: React.FC = () => {
                       <form
                         onSubmit={handleSendCommentSubmit}
                         data-live-interactive="true"
-                        className="flex items-center gap-2.5 min-w-0 shrink-0"
+                        className="flex items-center gap-1 min-w-0 shrink-0"
                       >
-                        <div className="flex-1 min-w-0 h-10 rounded-full bg-[#1C1C1E]/80 backdrop-blur-md flex items-center pl-3.5 pr-1.5 gap-1.5">
+                        <div className="flex-1 min-w-0 h-10 sm:h-11 rounded-full bg-[#2B2B30]/62 backdrop-blur-xs flex items-center pl-4 pr-2.5 gap-1.5">
                           <input
                             ref={isActiveSlide ? viewerCommentInputRef : undefined}
                             type="text"
@@ -5377,7 +5506,7 @@ export const LiveBroadcastView: React.FC = () => {
                             onFocus={() => setCommentComposerFocused(true)}
                             onBlur={() => setCommentComposerFocused(false)}
                             placeholder="Add comment..."
-                            className="flex-1 min-w-0 bg-transparent text-[13px] text-white placeholder:text-white/65 focus:outline-none"
+                            className="flex-1 min-w-0 bg-transparent text-[13px] sm:text-[14px] text-white placeholder:text-[#D4D4D8] focus:outline-none"
                           />
                           {isActiveSlide && commentInput.trim().length > 0 ? (
                             <button

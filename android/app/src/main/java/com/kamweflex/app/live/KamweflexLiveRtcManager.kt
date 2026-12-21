@@ -125,6 +125,7 @@ class KamweflexLiveRtcManager(
     private var lkDeciding: Boolean = false
     private var lkCanPublish: Boolean = false
     private var lkAppliedFrontCamera: Boolean = true
+    private var lkInitialFrontCamera: Boolean = true
     private var lkAppliedCameraEnabled: Boolean = false
     private var lkUpgradeAttempts: Int = 0
     private var lastLkUpgradeAttemptMs: Long = 0L
@@ -518,6 +519,7 @@ class KamweflexLiveRtcManager(
                 }
                 lkReconnectAttempts = 0
                 lkActiveRoom = room
+                lkInitialFrontCamera = activeUseFrontCamera
                 lkAppliedFrontCamera = activeUseFrontCamera
                 lkAppliedCameraEnabled = false
                 _liveKitRoom.value = room
@@ -547,6 +549,7 @@ class KamweflexLiveRtcManager(
                 }
 
                 runCatching {
+                    val wasCamEnabled = lkAppliedCameraEnabled
                     room.localParticipant.setCameraEnabled(wantCam)
                     lkAppliedCameraEnabled = wantCam
                     val localCamTrack = room.localParticipant
@@ -554,13 +557,16 @@ class KamweflexLiveRtcManager(
                         ?.track as? LocalVideoTrack
                     if (wantCam) {
                         _liveKitLocalVideoTrack.value = localCamTrack
-                        if (localCamTrack != null && lkAppliedFrontCamera != wantFront) {
+                        // A freshly re-enabled LiveKit track starts on the room's initial lens,
+                        // so check lkInitialFrontCamera when transitioning off -> on.
+                        val trackStartsOnFront = if (wasCamEnabled) lkAppliedFrontCamera else lkInitialFrontCamera
+                        if (localCamTrack != null && trackStartsOnFront != wantFront) {
                             localCamTrack.switchCamera(
                                 deviceId = selectWidestCamera2DeviceId(wantFront),
                                 position = if (wantFront) CameraPosition.FRONT else CameraPosition.BACK
                             )
-                            lkAppliedFrontCamera = wantFront
                         }
+                        lkAppliedFrontCamera = wantFront
                     } else {
                         _liveKitLocalVideoTrack.value = null
                     }
@@ -657,7 +663,7 @@ class KamweflexLiveRtcManager(
                                     ?.track as? LocalVideoTrack
                                 _liveKitLocalVideoTrack.value = track
                                 lkAppliedCameraEnabled = true
-                                if (track != null && (lkAppliedFrontCamera != activeUseFrontCamera || !activeUseFrontCamera)) {
+                                if (track != null && lkInitialFrontCamera != activeUseFrontCamera) {
                                     track.switchCamera(
                                         deviceId = selectWidestCamera2DeviceId(activeUseFrontCamera),
                                         position = if (activeUseFrontCamera) CameraPosition.FRONT else CameraPosition.BACK

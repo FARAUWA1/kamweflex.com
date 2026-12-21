@@ -96,6 +96,13 @@ import kotlin.math.sqrt
 fun shouldMirrorCameraPreview(useFrontCamera: Boolean, mirrorPreview: Boolean): Boolean =
     useFrontCamera != mirrorPreview
 
+/**
+ * Ensures full-bleed live video never shrinks below 1.0f (which creates black padding
+ * borders around the stage) while allowing controlled digital zoom when requested.
+ */
+fun normalizeLiveStageZoomScale(requestedScale: Float): Float =
+    requestedScale.coerceIn(1.0f, 1.6f)
+
 data class LiveMediaPermissionState(
     val hasCamera: Boolean,
     val hasAudio: Boolean,
@@ -233,7 +240,7 @@ fun KamweflexWebRtcVideoSurface(
     mirror: Boolean,
     modifier: Modifier = Modifier,
     useTextureOverlay: Boolean = true,
-    wideFit: Boolean = true
+    wideFit: Boolean = false
 ) {
     if (videoTrack == null || eglContext == null) return
     val context = LocalContext.current
@@ -295,10 +302,12 @@ fun KamweflexWebRtcVideoSurface(
         val renderer = remember(context, eglContext) {
             SurfaceViewRenderer(context).apply {
                 init(eglContext, null)
-                setScalingType(
-                    if (wideFit) RendererCommon.ScalingType.SCALE_ASPECT_FIT
-                    else RendererCommon.ScalingType.SCALE_ASPECT_FILL
-                )
+                val scalingMode = if (wideFit) {
+                    RendererCommon.ScalingType.SCALE_ASPECT_FIT
+                } else {
+                    RendererCommon.ScalingType.SCALE_ASPECT_FILL
+                }
+                setScalingType(scalingMode, scalingMode)
                 setEnableHardwareScaler(true)
                 setZOrderMediaOverlay(false)
             }
@@ -310,10 +319,12 @@ fun KamweflexWebRtcVideoSurface(
 
         LaunchedEffect(renderer, wideFit) {
             runCatching {
-                renderer.setScalingType(
-                    if (wideFit) RendererCommon.ScalingType.SCALE_ASPECT_FIT
-                    else RendererCommon.ScalingType.SCALE_ASPECT_FILL
-                )
+                val scalingMode = if (wideFit) {
+                    RendererCommon.ScalingType.SCALE_ASPECT_FIT
+                } else {
+                    RendererCommon.ScalingType.SCALE_ASPECT_FILL
+                }
+                renderer.setScalingType(scalingMode, scalingMode)
                 renderer.requestLayout()
             }
         }
@@ -345,18 +356,20 @@ fun KamweflexLiveKitVideoSurface(
     mirror: Boolean,
     modifier: Modifier = Modifier,
     useTextureOverlay: Boolean = true,
-    wideFit: Boolean = true
+    wideFit: Boolean = false
 ) {
     if (room == null || videoTrack == null) return
     val context = LocalContext.current
+    val targetScaling = if (wideFit) {
+        LiveKitRendererCommon.ScalingType.SCALE_ASPECT_FIT
+    } else {
+        LiveKitRendererCommon.ScalingType.SCALE_ASPECT_FILL
+    }
     if (useTextureOverlay) {
         val renderer = remember(context, room) {
             LiveKitTextureViewRenderer(context).apply {
                 runCatching { room.initVideoRenderer(this) }
-                setScalingType(
-                    if (wideFit) LiveKitRendererCommon.ScalingType.SCALE_ASPECT_FIT
-                    else LiveKitRendererCommon.ScalingType.SCALE_ASPECT_FILL
-                )
+                setScalingType(targetScaling, targetScaling)
             }
         }
 
@@ -366,10 +379,7 @@ fun KamweflexLiveKitVideoSurface(
 
         LaunchedEffect(renderer, wideFit) {
             runCatching {
-                renderer.setScalingType(
-                    if (wideFit) LiveKitRendererCommon.ScalingType.SCALE_ASPECT_FIT
-                    else LiveKitRendererCommon.ScalingType.SCALE_ASPECT_FILL
-                )
+                renderer.setScalingType(targetScaling, targetScaling)
                 renderer.requestLayout()
             }
         }
@@ -395,10 +405,7 @@ fun KamweflexLiveKitVideoSurface(
         val renderer = remember(context, room) {
             LiveKitSurfaceViewRenderer(context).apply {
                 runCatching { room.initVideoRenderer(this) }
-                setScalingType(
-                    if (wideFit) LiveKitRendererCommon.ScalingType.SCALE_ASPECT_FIT
-                    else LiveKitRendererCommon.ScalingType.SCALE_ASPECT_FILL
-                )
+                setScalingType(targetScaling, targetScaling)
                 setEnableHardwareScaler(true)
                 setZOrderMediaOverlay(false)
             }
@@ -410,10 +417,7 @@ fun KamweflexLiveKitVideoSurface(
 
         LaunchedEffect(renderer, wideFit) {
             runCatching {
-                renderer.setScalingType(
-                    if (wideFit) LiveKitRendererCommon.ScalingType.SCALE_ASPECT_FIT
-                    else LiveKitRendererCommon.ScalingType.SCALE_ASPECT_FILL
-                )
+                renderer.setScalingType(targetScaling, targetScaling)
                 renderer.requestLayout()
             }
         }
@@ -491,7 +495,7 @@ fun KamweflexPortraitCameraPreview(
     onRequestPermission: () -> Unit,
     modifier: Modifier = Modifier,
     compactTile: Boolean = false,
-    wideFit: Boolean = true,
+    wideFit: Boolean = false,
     zoomMultiplier: Float = 1.0f,
     mirrorPreview: Boolean = false
 ) {
@@ -576,8 +580,9 @@ fun KamweflexPortraitCameraPreview(
         val zState = cam.cameraInfo.zoomState.value ?: return@LaunchedEffect
         val minZ = zState.minZoomRatio
         val maxZ = zState.maxZoomRatio.coerceAtLeast(minZ)
-        // zoomMultiplier is the requested absolute zoom ratio (for example 1.30x).
-        val target = zoomMultiplier.coerceIn(minZ, maxZ)
+        // At <= 1.0x, prefer the device's widest supported optical/logical zoom ratio
+        // (e.g. 0.5x–0.7x on multi-lens front cameras, 1.0x on standard single-lens phones).
+        val target = if (zoomMultiplier <= 1.0f) minZ else zoomMultiplier.coerceIn(minZ, maxZ)
         runCatching { cam.cameraControl.setZoomRatio(target) }
     }
 
@@ -636,8 +641,12 @@ fun KamweflexPortraitCameraPreview(
                     boundCameraRef = boundCamera
                     val minZoom = boundCamera.cameraInfo.zoomState.value?.minZoomRatio ?: 1f
                     val maxZoom = boundCamera.cameraInfo.zoomState.value?.maxZoomRatio ?: minZoom
-                    // Start at the requested absolute zoom ratio, bounded by hardware capability.
-                    val desiredZoom = zoomMultiplier.coerceIn(minZoom, maxZoom.coerceAtLeast(minZoom))
+                    // Start at the widest hardware FOV when zoomMultiplier <= 1.0f.
+                    val desiredZoom = if (zoomMultiplier <= 1.0f) {
+                        minZoom
+                    } else {
+                        zoomMultiplier.coerceIn(minZoom, maxZoom.coerceAtLeast(minZoom))
+                    }
                     runCatching { boundCamera.cameraControl.setZoomRatio(desiredZoom) }
                     cameraError = null
                 }.onFailure { err ->

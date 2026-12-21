@@ -292,6 +292,9 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
                     if (isHost && tapEventsAttachedForId != broadcastId) {
                         tapEventsAttachedForId = broadcastId
                         repository.observeBroadcastTapEvents(broadcastId)
+                    } else if (!isHost && tapEventsAttachedForId != null) {
+                        tapEventsAttachedForId = null
+                        repository.observeBroadcastTapEvents("")
                     }
                     val onStageGuests = guests.filter { it.status == "on_stage" }
                     val selfGuest = onStageGuests.firstOrNull { it.uid == uid }
@@ -536,6 +539,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     fun joinLiveBroadcast(broadcastId: String) {
         val prevId = liveJoinedBroadcastId
         if (!prevId.isNullOrBlank() && prevId != broadcastId) {
+            flushPendingHeartTaps()
             val previousRoom = liveBroadcasts.value.firstOrNull { it.id == prevId }
             if (previousRoom?.artistId == currentUser.value?.uid) {
                 viewModelScope.launch { repository.endNativeLiveBroadcast(prevId, "host_paused") }
@@ -547,9 +551,9 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         repository.observeBroadcastComments(broadcastId)
         repository.observeBroadcastViewers(broadcastId)
         val joinedRoom = liveBroadcasts.value.firstOrNull { it.id == broadcastId }
-        repository.observeBroadcastTapEvents(
-            if (joinedRoom?.artistId == currentUser.value?.uid) broadcastId else ""
-        )
+        val joinedAsHost = joinedRoom?.artistId == currentUser.value?.uid
+        tapEventsAttachedForId = if (joinedAsHost) broadcastId else null
+        repository.observeBroadcastTapEvents(if (joinedAsHost) broadcastId else "")
         repository.observeBroadcastGuests(broadcastId)
         repository.observeBroadcastChallenges(broadcastId)
         repository.observeBroadcastSongRequests(broadcastId)

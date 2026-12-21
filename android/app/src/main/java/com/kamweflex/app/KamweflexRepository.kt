@@ -2594,7 +2594,7 @@ class KamweflexRepository(
                     val nowMs = System.currentTimeMillis()
                     val cutoff = nowMs - 5_000L
                     _activeBroadcastTapNames.value = latestTapEvents
-                        .filter { it.first in cutoff..nowMs }
+                        .filter { it.first in cutoff..(nowMs + 60_000L) }
                         .map { it.second }
                         .distinct()
                         .take(8)
@@ -2604,7 +2604,7 @@ class KamweflexRepository(
                 liveTapExpiryJob = scope.launch {
                     while (latestTapEvents.any {
                         val nowMs = System.currentTimeMillis()
-                        nowMs >= it.first && nowMs - it.first < 5_000L
+                        it.first > nowMs - 5_000L && it.first <= nowMs + 60_000L
                     }) {
                         delay(1_000L)
                         publishRecentTapNames()

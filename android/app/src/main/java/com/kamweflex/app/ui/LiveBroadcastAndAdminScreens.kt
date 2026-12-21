@@ -125,6 +125,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -132,13 +133,16 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -148,6 +152,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -233,6 +238,7 @@ fun LiveTvScreen(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val density = LocalDensity.current
+    val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val clipboardManager = LocalClipboardManager.current
     val currentUid = currentProfile?.uid.orEmpty()
@@ -298,16 +304,17 @@ fun LiveTvScreen(
     var userExitedStage by remember { mutableStateOf(false) }
     var stageAudioSyncEnabled by remember(selectedBroadcastId) { mutableStateOf(true) }
     var stageSizePx by remember { mutableStateOf(IntSize.Zero) }
+    var heartPulseToken by remember { mutableLongStateOf(0L) }
     val heartBursts = remember { mutableStateListOf<FloatingHeartBurst>() }
 
-    // Native Portrait Wide-Camera & TikTok Stage Look State
+    // Native Portrait Universal Edge-to-Edge Camera & Stage Look State
     var wideFramingEnabled by remember { mutableStateOf(false) }
     var selfieMirrorEnabled by remember { mutableStateOf(true) }
-    var liveStageZoomScale by remember { mutableFloatStateOf(1.3f) }
+    var liveStageZoomScale by remember { mutableFloatStateOf(1.0f) }
     var liveStageFilter by remember { mutableStateOf("Natural") }
     var stageGiftGoalCoins by remember(selectedBroadcastId) { mutableIntStateOf(500) }
-    var preLiveWideFit by remember { mutableStateOf(true) }
-    var preLiveZoomMultiplier by remember { mutableFloatStateOf(0.75f) }
+    var preLiveWideFit by remember { mutableStateOf(false) }
+    var preLiveZoomMultiplier by remember { mutableFloatStateOf(1.0f) }
 
     // Go Live form state
     var goLiveTitle by remember { mutableStateOf("") }
@@ -406,6 +413,7 @@ fun LiveTvScreen(
             val risePx = with(density) { (130..195).random().dp.toPx() }
             val tiltDeg = ((-22)..22).random().toFloat()
             val emoji = TIKTOK_HEART_EMOJIS.random()
+            heartPulseToken = burstId
             heartBursts.add(FloatingHeartBurst(burstId, xPx, yPx, driftPx, risePx, tiltDeg, emoji))
             if (heartBursts.size > 48) {
                 heartBursts.removeAt(0)
@@ -425,6 +433,7 @@ fun LiveTvScreen(
 
         VerticalPager(
             state = pagerState,
+            userScrollEnabled = activeRoom.artistId != currentUid,
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0xFF050505))
@@ -558,7 +567,7 @@ fun LiveTvScreen(
                     room.mode != "audio" &&
                     hostVideoTrack != null &&
                     rtcEglContext != null
-                val mirrorHost = false // Keep host preview identical to the unmirrored audience stream.
+                val mirrorHost = isHost && room.cameraFacing != "back" && selfieMirrorEnabled
                 val stageLookTint = when (liveStageFilter) {
                     "Warm Stage" -> Color(0x1FF59E0B)
                     "Studio Crisp" -> Color(0x181DB954)
@@ -568,12 +577,15 @@ fun LiveTvScreen(
                 val hasStageBoxes = onStageGuests.isNotEmpty() && room.id == activeRoom.id
 
                 if (!hasStageBoxes) {
+                    val safeStageScale = normalizeLiveStageZoomScale(liveStageZoomScale)
                     val videoFramingModifier = Modifier
                         .fillMaxSize()
+                        .clipToBounds()
                         .graphicsLayer {
-                            val clamped = liveStageZoomScale.coerceIn(0.80f, 1.35f)
-                            scaleX = clamped
-                            scaleY = clamped
+                            scaleX = safeStageScale
+                            scaleY = safeStageScale
+                            // Anchor zoom near the upper third so head & eyes stay framed on all phones.
+                            transformOrigin = TransformOrigin(0.5f, 0.35f)
                         }
 
                     if (hasActiveLiveKitHostSurface) {
@@ -679,14 +691,20 @@ fun LiveTvScreen(
                     }
                 }
 
-                // TAP-ANYWHERE HEART LAYER (Sits below Foreground HUD, Rail & Chat input so controls never get intercepted)
-                if (onStageGuests.isEmpty()) Box(
+                // TAP-ANYWHERE HEART LAYER (Sits below Foreground HUD, Rail, Stage Boxes & Buttons so every control keeps priority)
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(room.id) {
+                        .pointerInput(room.id, isTypingComment) {
                             detectTapGestures(
                                 onTap = { tapOffset ->
-                                    triggerHeartBurst(room, tapOffset)
+                                    if (isTypingComment) {
+                                        showEmojiPicker = false
+                                        focusManager.clearFocus()
+                                        keyboardController?.hide()
+                                    } else {
+                                        triggerHeartBurst(room, tapOffset)
+                                    }
                                 }
                             )
                         }
@@ -715,41 +733,39 @@ fun LiveTvScreen(
                     else onStageGuests.take(2).map { it.displayName to it.avatarUrl }
                 }
 
-                // Subtle top & bottom gradient scrims for crisp readability while keeping the video bright & visible
+                // Subtle top & bottom gradient scrims for crisp readability while keeping the video bright & full-bleed
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(148.dp)
+                        .height(128.dp)
                         .align(Alignment.TopCenter)
                         .background(
                             Brush.verticalGradient(
-                                colors = listOf(Color(0xAA000000), Color(0x40000000), Color.Transparent)
+                                colors = listOf(Color(0x9E000000), Color(0x38000000), Color.Transparent)
                             )
                         )
                 )
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(260.dp)
+                        .height(240.dp)
                         .align(Alignment.BottomCenter)
                         .background(
                             Brush.verticalGradient(
-                                colors = listOf(Color.Transparent, Color(0x5E000000), Color(0xC2000000))
+                                colors = listOf(Color.Transparent, Color(0x52000000), Color(0xB8000000))
                             )
                         )
                 )
 
+                // Zero outer padding overlay matching full-bleed edge-to-edge Live Room framing.
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .statusBarsPadding()
-                        .displayCutoutPadding()
                         .navigationBarsPadding()
-                        .imePadding()
-                        .padding(horizontal = if (isSmallWidth) 8.dp else 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 5.dp else 7.dp)
+                        .imePadding(),
+                    verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 4.dp else 6.dp)
                 ) {
-                    Spacer(Modifier.height(if (isCompactHeight) 2.dp else 4.dp))
 
                     // 1. STREAMER PROFILE HEADER (Avatar | Name + likes | Pink + Follow | 2 Avatars | Eye Count | X)
                     Row(
@@ -892,42 +908,6 @@ fun LiveTvScreen(
                                 }
                             }
 
-                            if (isHostOrAdmin) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .background(refPillDark)
-                                        .padding(horizontal = 6.dp, vertical = 5.dp)
-                                ) {
-                                    Text(
-                                        text = "🪙 ${formatCompactCount(room.creatorEarnedCoins.toLong())} KM",
-                                        color = Color(0xFFFFD66B),
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = if (isSmallWidth) 9.sp else 10.sp,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-
-                            if (room.mode != "audio" && (isHostOrAdmin || isOnStageLocal)) {
-                                IconButton(
-                                    onClick = { showCameraToolsModal = true },
-                                    modifier = Modifier
-                                        .size(if (isSmallWidth) 30.dp else 34.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xA6000000))
-                                ) {
-                                    Icon(
-                                        Icons.Default.Settings,
-                                        contentDescription = "Camera settings",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
@@ -950,7 +930,7 @@ fun LiveTvScreen(
 
                             Box(
                                 modifier = Modifier
-                                    .size(if (isSmallWidth) 30.dp else 34.dp)
+                                    .size(if (isSmallWidth) 28.dp else 32.dp)
                                     .clip(CircleShape)
                                     .clickable {
                                         if (isHost) {
@@ -966,7 +946,7 @@ fun LiveTvScreen(
                                     Icons.Default.Close,
                                     contentDescription = "Close Live",
                                     tint = Color.White,
-                                    modifier = Modifier.size(if (isSmallWidth) 22.dp else 25.dp)
+                                    modifier = Modifier.size(if (isSmallWidth) 22.dp else 26.dp)
                                 )
                             }
                         }
@@ -1150,6 +1130,22 @@ fun LiveTvScreen(
                                         iconSize = 15.dp
                                     ) { showCameraToolsModal = true }
                                     if (isHostOrAdmin) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .background(refPillDark)
+                                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                                        ) {
+                                            Text(
+                                                text = "🪙 ${formatCompactCount(room.creatorEarnedCoins.toLong())} KM",
+                                                color = Color(0xFFFFD66B),
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = if (isSmallWidth) 9.sp else 10.sp,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
                                         StageQuickControlPill(
                                             icon = Icons.Default.StopCircle,
                                             label = "End",
@@ -1177,7 +1173,7 @@ fun LiveTvScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(topStart = 10.dp, bottomStart = 10.dp, topEnd = 0.dp, bottomEnd = 0.dp))
                                     .background(refCharcoal)
                                     .clickable {
                                         rankingModalTab = "Weekly"
@@ -1276,6 +1272,22 @@ fun LiveTvScreen(
                                 compact = true
                             ) { showStageBoardSheet = true }
                             if (isHostOrAdmin) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(refPillDark)
+                                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = "🪙 ${formatCompactCount(room.creatorEarnedCoins.toLong())} KM",
+                                        color = Color(0xFFFFD66B),
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = if (isSmallWidth) 9.sp else 10.sp,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                                 StageQuickControlPill(
                                     icon = Icons.Default.StopCircle,
                                     label = "End",
@@ -1406,14 +1418,14 @@ fun LiveTvScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .then(if (stageRows.size > 2) Modifier.verticalScroll(rememberScrollState()) else Modifier),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 stageRows.forEach { rowEntries ->
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(stageRowHeight),
-                                        horizontalArrangement = Arrangement.spacedBy(if (isSmallWidth) 6.dp else 8.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         rowEntries.forEach { guestOrNull ->
                                             if (guestOrNull == null) {
@@ -1528,10 +1540,11 @@ fun LiveTvScreen(
                                                             else showStageBoardSheet = true
                                                         }
                                                 ) {
+                                                    val mirrorGuest = isSelfGuest && guestUseFrontCamera && selfieMirrorEnabled
                                                     if (canRenderLkGuestVideo) {
-                                                        KamweflexLiveKitVideoSurface(room = liveKitRoom, videoTrack = lkGuestVideoTrack, mirror = false, useTextureOverlay = true, wideFit = wideFramingEnabled, modifier = Modifier.fillMaxSize())
+                                                        KamweflexLiveKitVideoSurface(room = liveKitRoom, videoTrack = lkGuestVideoTrack, mirror = mirrorGuest, useTextureOverlay = true, wideFit = wideFramingEnabled, modifier = Modifier.fillMaxSize())
                                                     } else if (canRenderGuestVideo) {
-                                                        KamweflexWebRtcVideoSurface(videoTrack = guestVideoTrack, eglContext = rtcEglContext, mirror = false, useTextureOverlay = true, wideFit = wideFramingEnabled, modifier = Modifier.fillMaxSize())
+                                                        KamweflexWebRtcVideoSurface(videoTrack = guestVideoTrack, eglContext = rtcEglContext, mirror = mirrorGuest, useTextureOverlay = true, wideFit = wideFramingEnabled, modifier = Modifier.fillMaxSize())
                                                     } else if (isSelfGuest && guest.cameraEnabled && !mediaPermissions.hasCamera) {
                                                         KamweflexPortraitCameraPreview(useFrontCamera = guestUseFrontCamera, enabled = true, hasCameraPermission = false, onRequestPermission = mediaPermissions.requestPermissions, compactTile = true, modifier = Modifier.fillMaxSize())
                                                     } else {
@@ -1679,7 +1692,10 @@ fun LiveTvScreen(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(Color(0x9918181B))
-                                .clickable { if (isHostOrAdmin) vm.pinLiveComment(room, null) }
+                                .then(
+                                    if (isHostOrAdmin) Modifier.clickable { vm.pinLiveComment(room, null) }
+                                    else Modifier
+                                )
                                 .padding(horizontal = 8.dp, vertical = 3.dp)
                         ) {
                             Icon(Icons.Default.PushPin, null, tint = Color(0xFFFACC15), modifier = Modifier.size(11.dp))
@@ -1739,21 +1755,32 @@ fun LiveTvScreen(
                             .clipToBounds(),
                         verticalAlignment = Alignment.Bottom
                     ) {
-                        // LOWER-LEFT: Floating Live Comment Feed (NO rectangular cards around comments!)
+                        // LOWER-LEFT: Floating Live Comment Feed (NO rectangular cards around comments, soft top fade)
                         Column(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
-                                .padding(end = if (isSmallWidth) 6.dp else 10.dp),
+                                .padding(end = 4.dp),
                             verticalArrangement = Arrangement.Bottom
                         ) {
                             LazyColumn(
                                 state = commentsListState,
-                                verticalArrangement = Arrangement.spacedBy(if (isTypingComment) 6.dp else 9.dp),
+                                verticalArrangement = Arrangement.spacedBy(if (isTypingComment) 6.dp else 8.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .weight(1f, fill = false)
-                                    .clipToBounds()
+                                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                                    .drawWithContent {
+                                        drawContent()
+                                        drawRect(
+                                            brush = Brush.verticalGradient(
+                                                0.0f to Color.Transparent,
+                                                0.16f to Color.Black,
+                                                1.0f to Color.Black
+                                            ),
+                                            blendMode = BlendMode.DstIn
+                                        )
+                                    }
                             ) {
                                 if (displayedComments.isNotEmpty()) {
                                     items(displayedComments, key = { it.id }) { msg ->
@@ -1796,9 +1823,10 @@ fun LiveTvScreen(
                                                 verticalAlignment = Alignment.Top,
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .clickable {
-                                                        if (isHostOrAdmin) vm.pinLiveComment(room, msg)
-                                                    }
+                                                    .then(
+                                                        if (isHostOrAdmin) Modifier.clickable { vm.pinLiveComment(room, msg) }
+                                                        else Modifier
+                                                    )
                                             ) {
                                                 Box(
                                                     modifier = Modifier
@@ -1896,7 +1924,6 @@ fun LiveTvScreen(
                                 .width(railColWidth)
                                 .fillMaxHeight()
                                 .verticalScroll(rightRailScrollState)
-                                .padding(bottom = 2.dp)
                         ) {
                             // A. Streamer Profile Avatar + White Ring + Overlapping Pink Plus
                             if (!isTypingComment) {
@@ -1948,7 +1975,23 @@ fun LiveTvScreen(
                                 }
                             }
 
-                            // B. Like Heart + Count
+                            // B. Like Heart + Count (pulses when user taps screen or button)
+                            var heartFlashing by remember { mutableStateOf(false) }
+                            LaunchedEffect(heartPulseToken) {
+                                if (heartPulseToken > 0L) {
+                                    heartFlashing = true
+                                    delay(160L)
+                                    heartFlashing = false
+                                }
+                            }
+                            val heartRailScale by animateFloatAsState(
+                                targetValue = if (heartFlashing) 1.24f else 1.0f,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                    stiffness = Spring.StiffnessHigh
+                                ),
+                                label = "railHeartPulse"
+                            )
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier.clickable { triggerHeartBurst(room, null) }
@@ -1956,8 +1999,10 @@ fun LiveTvScreen(
                                 Icon(
                                     Icons.Default.Favorite,
                                     contentDescription = "Like",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(railIconDim)
+                                    tint = if (heartFlashing) refPink else Color.White,
+                                    modifier = Modifier
+                                        .size(railIconDim)
+                                        .scale(heartRailScale)
                                 )
                                 Text(
                                     text = formatCompactCount(displayLikes),
@@ -2136,11 +2181,9 @@ fun LiveTvScreen(
                         }
                     }
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = if (isTypingComment) 4.dp else 8.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(if (isSmallWidth) 6.dp else 8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(if (isSmallWidth) 4.dp else 6.dp)
                     ) {
                         // Wide translucent rounded "Add comment..." capsule
                         Row(
@@ -3271,9 +3314,9 @@ fun LiveTvScreen(
                             }
                         }
 
-                        Text("Portrait Sensor Framing", color = palette.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("Portrait Sensor Framing (All Phones)", color = palette.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            listOf(true to "Wide 3:4 Fit (Uncropped)", false to "Zoom Fill").forEach { (isWide, label) ->
+                            listOf(false to "Auto Fill (Full Screen)", true to "Full 3:4 Sensor").forEach { (isWide, label) ->
                                 val active = wideFramingEnabled == isWide
                                 Box(
                                     modifier = Modifier
@@ -3290,9 +3333,9 @@ fun LiveTvScreen(
                         }
 
                         if (guests.none { it.status == "on_stage" }) {
-                            Text("Stage Field Scale", color = palette.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text("Stage Zoom (No Black Borders)", color = palette.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                                listOf(0.84f to "0.8x Wide", 1.0f to "1.0x Full", 1.15f to "1.15x", 1.3f to "1.3x").forEach { (scaleVal, lbl) ->
+                                listOf(1.0f to "1.0x Auto", 1.1f to "1.1x", 1.25f to "1.25x", 1.4f to "1.4x").forEach { (scaleVal, lbl) ->
                                     val selected = kotlin.math.abs(liveStageZoomScale - scaleVal) < 0.04f
                                     Box(
                                         modifier = Modifier
@@ -4221,7 +4264,7 @@ fun LiveTvScreen(
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(50))
-                                        .background(if (preLiveWideFit) palette.primaryAccent else Color(0xB8000000))
+                                        .background(if (!preLiveWideFit) palette.primaryAccent else Color(0xB8000000))
                                         .clickable {
                                             preLiveWideFit = !preLiveWideFit
                                             wideFramingEnabled = preLiveWideFit
@@ -4229,8 +4272,8 @@ fun LiveTvScreen(
                                         .padding(horizontal = 9.dp, vertical = 5.dp)
                                 ) {
                                     Text(
-                                        text = if (preLiveWideFit) "Wide 3:4" else "Fill",
-                                        color = if (preLiveWideFit) Color.Black else Color.White,
+                                        text = if (preLiveWideFit) "Full 3:4" else "Auto Fill",
+                                        color = if (!preLiveWideFit) Color.Black else Color.White,
                                         fontWeight = FontWeight.ExtraBold,
                                         fontSize = 10.sp
                                     )
@@ -4271,13 +4314,21 @@ fun LiveTvScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                                 Text(
-                                    text = if (preLiveZoomMultiplier <= 0.85f) "0.75x" else "1.0x",
+                                    text = when {
+                                        preLiveZoomMultiplier <= 1.0f -> "1.0x Auto"
+                                        preLiveZoomMultiplier <= 1.15f -> "1.15x"
+                                        else -> "1.3x"
+                                    },
                                     color = palette.secondaryAccent,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     modifier = Modifier
                                         .clickable {
-                                            preLiveZoomMultiplier = if (preLiveZoomMultiplier <= 0.85f) 1.0f else 0.75f
+                                            preLiveZoomMultiplier = when {
+                                                preLiveZoomMultiplier <= 1.0f -> 1.15f
+                                                preLiveZoomMultiplier <= 1.15f -> 1.3f
+                                                else -> 1.0f
+                                            }
                                         }
                                         .padding(start = 8.dp)
                                 )
