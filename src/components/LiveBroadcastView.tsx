@@ -825,6 +825,38 @@ export const LiveBroadcastView: React.FC = () => {
     };
   }, [stopPreviewStream]);
 
+  useEffect(() => {
+    if (!isBroadcastingLive || !localBroadcastStream) return;
+
+    const syncPublisherMediaToVisibility = (isVisible: boolean) => {
+      localBroadcastStream.getVideoTracks().forEach((track) => {
+        track.enabled = isVisible && !broadcastCameraOff;
+      });
+      localBroadcastStream.getAudioTracks().forEach((track) => {
+        track.enabled = isVisible && !broadcastMicMuted;
+      });
+    };
+
+    const handleVisibilityChange = () => {
+      syncPublisherMediaToVisibility(document.visibilityState === 'visible');
+    };
+    const handlePageHide = () => syncPublisherMediaToVisibility(false);
+    const handlePageShow = () => {
+      syncPublisherMediaToVisibility(document.visibilityState === 'visible');
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('pageshow', handlePageShow);
+    syncPublisherMediaToVisibility(document.visibilityState === 'visible');
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('pageshow', handlePageShow);
+    };
+  }, [isBroadcastingLive, localBroadcastStream, broadcastCameraOff, broadcastMicMuted]);
+
   // Single-active-WebRTC discipline: connect ONLY to the active settled stream for signed-in viewers
   const joinedStreamIdRef = useRef<string | null>(null);
   const leaveRef = useRef(leaveLiveBroadcastStream);
