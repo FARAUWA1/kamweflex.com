@@ -2722,38 +2722,53 @@ service cloud.firestore {
   resource.data.get('visibility', '') == 'public' &&
   resource.data.get('status', '') in ['live', 'ended'];
 
-      allow create, update: if isAuthenticatedAccount() && isValidId(broadcastId) && isValidLiveBroadcast(incoming()) &&
+      allow create: if isAuthenticatedAccount() && isValidId(broadcastId) &&
+        isValidLiveBroadcast(incoming()) && hasServerUpdatedAt() &&
+        resource == null && incoming().id == broadcastId &&
+        incoming().createdAt == request.time && (
+          isAdmin() || (
+            incoming().artistId == request.auth.uid &&
+            exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['artist', 'admin']
+          )
+        );
+
+      // Existing broadcast documents were fully validated at creation. Keep
+      // updates bounded to known fields and preserve immutable identity fields,
+      // avoiding the expensive full-document validator on every live-room write.
+      allow update: if isAuthenticatedAccount() && isValidId(broadcastId) &&
+        resource != null && incoming().id == existing().id &&
+        incoming().artistId == existing().artistId && hasUnchangedCreatedAt() &&
         hasServerUpdatedAt() && (
-          (
-            resource == null &&
-            incoming().id == broadcastId &&
-            incoming().createdAt == request.time && (
-              isAdmin() || (
-                incoming().artistId == request.auth.uid &&
-                exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-                get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
-                get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['artist', 'admin']
-              )
-            )
+          isAdmin() || (
+            existing().artistId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'artistName', 'artistAvatarUrl', 'broadcasterClientId', 'title', 'category', 'description',
+              'status', 'viewerCount', 'peakViewerCount', 'totalGiftsCoins', 'platformCommissionCoins',
+              'creatorEarnedCoins', 'giftsCount', 'totalLikes', 'followersCount', 'lastGiftAtMs',
+              'pinnedCommentId', 'pinnedCommentText', 'pinnedCommentAuthor', 'mutedUserIds', 'blockedUserIds',
+              'startedAtMs', 'endedAtMs', 'lastHeartbeatMs', 'hasVideo', 'hasAudio', 'endedReason',
+              'durationSec', 'commentsCount', 'challengesCount', 'guestsCount', 'songRequestsCount',
+              'cameraFacing', 'nowPlayingTrackId', 'nowPlayingTrackTitle', 'nowPlayingArtistName',
+              'nowPlayingCoverUrl', 'nowPlayingStartedAtMs', 'nowPlayingPositionMs', 'nowPlayingPaused',
+              'activeChallengeId', 'maxStageGuests', 'visibility', 'updatedAt'
+            ]) &&
+            incoming().viewerCount is number && incoming().viewerCount >= 0 &&
+            incoming().status in ['live', 'ended'] &&
+            incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 140 &&
+            incoming().lastHeartbeatMs is number && incoming().lastHeartbeatMs > 0
           ) || (
-            resource != null &&
-            incoming().id == existing().id &&
-            incoming().artistId == existing().artistId &&
-            hasUnchangedCreatedAt() && (
-              isAdmin() ||
-              existing().artistId == request.auth.uid || (
-                exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-                get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
-                existingOrZero(incoming(), 'totalGiftsCoins') >= existingOrZero(existing(), 'totalGiftsCoins') &&
-                existingOrZero(incoming(), 'creatorEarnedCoins') >= existingOrZero(existing(), 'creatorEarnedCoins') &&
-                existingOrZero(incoming(), 'platformCommissionCoins') >= existingOrZero(existing(), 'platformCommissionCoins') &&
-                existingOrZero(incoming(), 'totalLikes') >= existingOrZero(existing(), 'totalLikes') &&
-                incoming().diff(existing()).affectedKeys().hasOnly([
-                  'viewerCount', 'peakViewerCount', 'totalGiftsCoins', 'platformCommissionCoins',
-                  'creatorEarnedCoins', 'giftsCount', 'totalLikes', 'lastGiftAtMs', 'updatedAt'
-                ])
-              )
-            )
+            exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'viewerCount', 'peakViewerCount', 'totalGiftsCoins', 'platformCommissionCoins',
+              'creatorEarnedCoins', 'giftsCount', 'totalLikes', 'lastGiftAtMs', 'updatedAt'
+            ]) &&
+            existingOrZero(incoming(), 'totalGiftsCoins') >= existingOrZero(existing(), 'totalGiftsCoins') &&
+            existingOrZero(incoming(), 'creatorEarnedCoins') >= existingOrZero(existing(), 'creatorEarnedCoins') &&
+            existingOrZero(incoming(), 'platformCommissionCoins') >= existingOrZero(existing(), 'platformCommissionCoins') &&
+            existingOrZero(incoming(), 'totalLikes') >= existingOrZero(existing(), 'totalLikes')
           )
         );
 
@@ -2802,7 +2817,15 @@ service cloud.firestore {
       // Subcollection: One live tap record per authenticated viewer
       match /tapEvents/{tapId} {
         allow read: if canReadBroadcastParent(broadcastId);
-        allow create, update: if isOwner(tapId) && canTapLiveBroadcast(broadcastId);
+        allow create, update: if isAuthenticatedAccount() && isOwner(tapId) &&
+          canTapLiveBroadcast(broadcastId) &&
+          incoming().keys().hasAll(['displayName', 'createdAtMs', 'tapCount']) &&
+          incoming().keys().hasOnly(['displayName', 'createdAtMs', 'tapCount']) &&
+          incoming().displayName is string && incoming().displayName.size() >= 1 &&
+          incoming().displayName.size() <= 120 &&
+          incoming().createdAtMs is number && incoming().createdAtMs > 0 &&
+          incoming().tapCount is number && incoming().tapCount >= 1 &&
+          (resource == null || incoming().tapCount >= existing().tapCount);
       }
 
       // Subcollection: Live Broadcast Comments & Pinned Chat Feed
