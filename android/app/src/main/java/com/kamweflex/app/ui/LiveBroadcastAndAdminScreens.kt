@@ -330,6 +330,7 @@ fun LiveTvScreen(
     var chalTitle by remember { mutableStateOf("") }
     var chalCategory by remember { mutableStateOf("Freestyle") }
     var chalDurationSeconds by remember { mutableIntStateOf(180) }
+    var chalEntryMode by remember(selectedBroadcastId) { mutableStateOf("free") }
     val selectedContestantUids = remember(selectedBroadcastId) { mutableStateListOf<String>() }
     var selectedPrizeGiftId by remember(giftCatalog) {
         mutableStateOf(giftCatalog.firstOrNull()?.id.orEmpty())
@@ -1947,6 +1948,39 @@ fun LiveTvScreen(
                         }
                     }
 
+                    // Audience stage request control stays visible on the live room, not hidden inside the Stage Board.
+                    if (!isHost && myGuest?.status != "on_stage" && myGuest?.status != "invited") {
+                        val requestPending = myGuest?.status == "requested"
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(if (requestPending) Color(0xCC303030) else palette.primaryAccent)
+                                .clickable(enabled = !requestPending) { vm.requestToJoinStage(room.id) }
+                                .padding(horizontal = 14.dp, vertical = 9.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.GroupAdd, null, tint = if (requestPending) Color.White else Color.Black, modifier = Modifier.size(17.dp))
+                            Spacer(Modifier.width(7.dp))
+                            Text(
+                                text = when {
+                                    requestPending -> "Stage Request Pending"
+                                    activeChallenge != null -> "Request to Join Battle"
+                                    else -> "Request to Join Stage"
+                                },
+                                color = if (requestPending) Color.White else Color.Black,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 12.sp
+                            )
+                            if (!requestPending && activeChallenge?.entryMode == "paid") {
+                                Spacer(Modifier.width(6.dp))
+                                Text("· 2 KM", color = Color.Black, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
                     // Optional Inline Emoji Picker (toggled by smiley icon in comment capsule)
                     if (showEmojiPicker) {
                         Row(
@@ -2371,6 +2405,7 @@ fun LiveTvScreen(
                 (currentUid == activeRoom.artistId || currentProfile?.isPrivilegedAdmin == true)
             val onStageList = guests.filter { it.status == "on_stage" }
             val requestsList = guests.filter { it.status == "requested" }
+            val activeBattleForStage = challenges.firstOrNull { it.id == activeRoom.activeChallengeId && it.status == "active" }
             val myGuest = guests.firstOrNull { it.uid == currentUid }
             val availableWatchers = viewers.filter { v ->
                 v.uid != activeRoom.artistId && guests.none { it.uid == v.uid && (it.status == "on_stage" || it.status == "invited") }
@@ -2517,7 +2552,11 @@ fun LiveTvScreen(
                                     Text(req.displayName, color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.weight(1f))
                                     Button(
                                         onClick = {
-                                            vm.inviteOrApproveStageGuest(activeRoom, req.uid, req.displayName, req.avatarUrl, req.role, putDirectlyOnStage = true)
+                                            vm.inviteOrApproveStageGuest(
+                                                activeRoom, req.uid, req.displayName, req.avatarUrl, req.role,
+                                                putDirectlyOnStage = true,
+                                                chargeForStageEntry = activeBattleForStage?.entryMode == "paid"
+                                            )
                                         },
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                         colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
@@ -2549,13 +2588,13 @@ fun LiveTvScreen(
                                         }
                                         Button(
                                             onClick = {
-                                                vm.inviteOrApproveStageGuest(activeRoom, v.uid, v.displayName, v.avatarUrl, v.role, putDirectlyOnStage = false)
+                                                vm.inviteOrApproveStageGuest(activeRoom, v.uid, v.displayName, v.avatarUrl, v.role, putDirectlyOnStage = true)
                                             },
                                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                             colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
                                             modifier = Modifier.height(30.dp)
                                         ) {
-                                            Text("+ Stage", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                                            Text("+ Add Now", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
                                         }
                                     }
                                 }
@@ -2779,7 +2818,8 @@ fun LiveTvScreen(
                                             if (name.isNotBlank()) {
                                                 vm.inviteOrApproveStageGuest(
                                                     activeRoom, uid, name, avatar, role,
-                                                    putDirectlyOnStage = guest?.status == "requested"
+                                                    putDirectlyOnStage = true,
+                                                    chargeForStageEntry = false
                                                 )
                                             }
                                         }
@@ -2797,6 +2837,30 @@ fun LiveTvScreen(
                                 fontWeight = FontWeight.Bold
                             )
 
+                            Text("Who can join the stage?", color = palette.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf("free" to "Free to Join", "paid" to "Paid · 2 KM").forEach { (mode, label) ->
+                                    val selected = chalEntryMode == mode
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(if (selected) palette.secondaryAccent else palette.surfaceElevated)
+                                            .clickable { chalEntryMode = mode }
+                                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                                    ) {
+                                        Text(label, color = if (selected) Color.Black else palette.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                            Text(
+                                if (chalEntryMode == "paid") "Viewers who request to join must pay 2 KM Coins when you approve them. People you add directly are not charged."
+                                else "Stage requests and host-added guests are free. You can add viewers directly from the Stage Board.",
+                                color = palette.textMuted,
+                                fontSize = 10.sp
+                            )
                             Text("Battle Duration", color = palette.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             Row(
                                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -2860,7 +2924,7 @@ fun LiveTvScreen(
                                         cleanLabel?.let { uid to it }
                                     }
                                     chalSubmitting = true
-                                    vm.createLiveMusicChallenge(activeRoom, chalTitle, chalCategory, pairs, chosenGift, chalDurationSeconds) { ok ->
+                                    vm.createLiveMusicChallenge(activeRoom, chalTitle, chalCategory, pairs, chosenGift, chalDurationSeconds, chalEntryMode) { ok ->
                                         chalSubmitting = false
                                         if (ok) {
                                             chalTitle = ""
