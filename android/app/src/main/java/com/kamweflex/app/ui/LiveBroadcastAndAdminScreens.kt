@@ -518,7 +518,7 @@ fun LiveTvScreen(
                 }
             }
             val displayLikes = room.totalLikes.toLong() + (localPendingLikes[room.id] ?: 0L)
-            val sessionGiftCoins = roomComments.filter { it.recipientUid == currentUid && currentUid.isNotBlank() }.sumOf { it.giftCoins.coerceAtLeast(0.0) }
+            val sessionGiftCoins = roomComments.filter { it.recipientUid == currentUid && currentUid.isNotBlank() }.sumOf { it.recipientNetCoins.coerceAtLeast(0.0) }
             // The host is not an audience viewer. Firestore's room.viewerCount currently
             // includes the host session, so subtract one and also exclude the host UID from
             // the live audience list before showing the counter.
