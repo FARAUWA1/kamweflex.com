@@ -3673,9 +3673,9 @@ class KamweflexRepository(
             "broadcastId" to broadcast.id,
             "displayName" to targetName.ifBlank { "Stage Guest" }.take(120),
             "role" to safeRole,
-            // The Worker requires an existing requested/invited guest record before
-            // it can atomically charge the entry fee and promote the guest to on_stage.
-            "status" to "invited",
+            // Ordinary stage admission is free. Battle entry fees are handled
+            // only by the separate LIVE BATTLE join flow.
+            "status" to if (putDirectlyOnStage) "on_stage" else "invited",
             "seatIndex" to seatIndex,
             "cameraEnabled" to true,
             "micMuted" to false,
@@ -3687,32 +3687,8 @@ class KamweflexRepository(
         )
         if (targetAvatarUrl.isNotBlank()) payload["avatarUrl"] = targetAvatarUrl.take(500)
 
-        // A viewer selected directly from the Watching Now list may not have a
-        // /guests/{uid} document yet. Create a temporary invited record so the
-        // trusted Worker can verify it, then roll it back if payment is rejected.
-        if (putDirectlyOnStage && existingStatus !in listOf("requested", "invited")) {
-            try {
-                guestRef.set(payload).await()
-            } catch (t: Throwable) {
-                return Result.failure(t)
-            }
-        }
-
-        // A paid stage approval is authorized and charged atomically by the trusted Worker.
-        // Never write "on_stage" from the Android client before that payment succeeds.
-        if (putDirectlyOnStage) {
-            val payment = apiClient.approveLiveStageRequest(broadcast.id, targetUid, seatIndex)
-            if (!payment.ok) {
-                runCatching {
-                    if (previousGuestSnapshot?.exists() == true && previousGuestData != null) {
-                        guestRef.set(previousGuestData).await()
-                    } else {
-                        guestRef.delete().await()
-                    }
-                }
-                return Result.failure(IllegalStateException(payment.error))
-            }
-        }
+        // Stage access outside LIVE BATTLE is free. The host may add a
+        // viewer directly from Watching Now without any wallet or payment call.
         val previousGuests = _activeBroadcastGuests.value
         val optimisticGuest = LiveStageGuest(
             uid = targetUid,
@@ -3730,11 +3706,8 @@ class KamweflexRepository(
         _activeBroadcastGuests.value = (previousGuests.filterNot { it.uid == targetUid } + optimisticGuest)
             .sortedWith(compareBy<LiveStageGuest> { it.seatIndex }.thenBy { it.joinedAtMs })
         return try {
-            if (!putDirectlyOnStage) {
-                db.collection("liveBroadcasts").document(broadcast.id)
-                    .collection("guests").document(targetUid)
-                    .set(payload).await()
-            }
+            // Persist both free direct stage admission and ordinary invitations.
+            guestRef.set(payload).await()
             Result.success(seatIndex)
         } catch (t: Throwable) {
             _activeBroadcastGuests.value = previousGuests
