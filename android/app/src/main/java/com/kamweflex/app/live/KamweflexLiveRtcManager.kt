@@ -613,6 +613,36 @@ class KamweflexLiveRtcManager(
         }
     }
 
+    /** Stop local capture and microphone immediately when the app leaves the foreground.
+     * Desired camera/mic settings are retained so onAppForegrounded can restore them.
+     */
+    fun onAppBackgrounded() {
+        executor.execute {
+            if (!activeIsPublisher) return@execute
+            if (lkModeActive) {
+                val room = lkActiveRoom ?: return@execute
+                val epoch = sessionEpoch
+                lkMediaSyncJob?.cancel()
+                lkMediaSyncJob = lkScope.launch {
+                    lkMediaMutex.withLock {
+                        if (sessionEpoch != epoch || lkActiveRoom !== room) return@withLock
+                        runCatching { room.localParticipant.setCameraEnabled(false) }
+                            .onFailure { KamweflexLogger.warn("LiveKit background camera pause notice", it) }
+                        runCatching { room.localParticipant.setMicrophoneEnabled(false) }
+                            .onFailure { KamweflexLogger.warn("LiveKit background microphone pause notice", it) }
+                        lkAppliedCameraEnabled = false
+                        _liveKitLocalVideoTrack.value = null
+                    }
+                }
+                return@execute
+            }
+            runCatching { localVideoTrackObj?.setEnabled(false) }
+            runCatching { localAudioTrackObj?.setEnabled(false) }
+            releasePublisherCapturerOnly()
+            _localVideoTrack.value = null
+        }
+    }
+
     /** Reacquire camera resources when Android returns the app to the foreground. */
     fun onAppForegrounded() {
         executor.execute {
