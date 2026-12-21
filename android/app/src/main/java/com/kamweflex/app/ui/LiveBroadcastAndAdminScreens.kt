@@ -943,7 +943,7 @@ fun LiveTvScreen(
                                     .background(Color(0xAA171717))
                                     .padding(horizontal = if (isSmallWidth) 5.dp else 7.dp, vertical = 5.dp)
                             ) {
-                                Icon(Icons.Default.MonetizationOn, null, tint = Color(0xFFFFD54A), modifier = Modifier.size(13.dp))
+                                Text("KM", color = Color(0xFFFFD54A), fontWeight = FontWeight.Black, fontSize = 9.sp)
                                 Spacer(Modifier.width(2.dp))
                                 Text(
                                     text = formatCompactCount(room.totalGiftsCoins.toLong()),
