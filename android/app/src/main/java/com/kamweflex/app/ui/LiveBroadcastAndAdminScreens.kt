@@ -307,7 +307,7 @@ fun LiveTvScreen(
     // Native Portrait Wide-Camera & TikTok Stage Look State
     var wideFramingEnabled by remember { mutableStateOf(false) }
     var selfieMirrorEnabled by remember { mutableStateOf(true) }
-    var liveStageZoomScale by remember { mutableFloatStateOf(1.3f) }
+    var liveStageZoomScale by remember { mutableFloatStateOf(1.0f) }
     var liveStageFilter by remember { mutableStateOf("Natural") }
     var stageGiftGoalCoins by remember(selectedBroadcastId) { mutableIntStateOf(500) }
 
@@ -934,6 +934,26 @@ fun LiveTvScreen(
                                 modifier = Modifier.clickable { showViewersSheet = true }
                             )
 
+                            // Live gift income stays visible in the header and follows the
+                            // Firestore-backed broadcast total in real time.
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Color(0xAA171717))
+                                    .padding(horizontal = if (isSmallWidth) 5.dp else 7.dp, vertical = 5.dp)
+                            ) {
+                                Icon(Icons.Default.MonetizationOn, null, tint = Color(0xFFFFD54A), modifier = Modifier.size(13.dp))
+                                Spacer(Modifier.width(2.dp))
+                                Text(
+                                    text = formatCompactCount(room.totalGiftsCoins.toLong()),
+                                    color = Color(0xFFFFE082),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = if (isSmallWidth) 9.sp else 10.sp,
+                                    maxLines = 1
+                                )
+                            }
+
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
@@ -954,6 +974,17 @@ fun LiveTvScreen(
                                 )
                             }
 
+                            if (isOnStageLocal) {
+                                IconButton(
+                                    onClick = { showCameraToolsModal = true },
+                                    modifier = Modifier
+                                        .size(if (isSmallWidth) 28.dp else 32.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xA6000000))
+                                ) {
+                                    Icon(Icons.Default.Tune, contentDescription = "Camera settings", tint = Color.White, modifier = Modifier.size(17.dp))
+                                }
+                            }
                             IconButton(
                                 onClick = {
                                     userExitedStage = true
