@@ -2574,9 +2574,9 @@ fun LiveTvScreen(
                         }
 
                         if (isHostOrAdmin) {
-                            Text("Invite Viewers On Stage", color = palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                            Text("Add People to Stage", color = palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
                             if (availableWatchers.isEmpty()) {
-                                Text("Audience members watching this room appear here for one-tap stage invites.", color = palette.textMuted, fontSize = 11.sp)
+                                Text("Audience members watching this room appear here. Add anyone directly to the stage.", color = palette.textMuted, fontSize = 11.sp)
                             } else {
                                 availableWatchers.forEach { v ->
                                     Row(
