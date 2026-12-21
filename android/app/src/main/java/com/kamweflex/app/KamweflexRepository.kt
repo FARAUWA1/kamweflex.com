@@ -207,15 +207,16 @@ class KamweflexRepository(
     }
 
     private fun rebuildRecentLiveBroadcasts() {
+        // Recent Lives is a private creator history, never a public replay/resume list.
+        // Global ended-session cache remains available for sync, but is not exposed to viewers.
+        val myUid = auth.currentUser?.uid.orEmpty()
+        if (myUid.isBlank()) {
+            _recentLiveBroadcasts.value = emptyList()
+            return
+        }
         val activeIds = _liveBroadcasts.value.map { it.id }.toSet()
-        val merged = LinkedHashMap<String, LiveBroadcastSession>()
-        globalEndedBroadcastsCache.values.forEach { b ->
-            if (b.id !in activeIds && b.status == "ended") merged[b.id] = b
-        }
-        ownEndedBroadcastsCache.values.forEach { b ->
-            if (b.id !in activeIds && b.status == "ended") merged[b.id] = b
-        }
-        _recentLiveBroadcasts.value = merged.values
+        _recentLiveBroadcasts.value = ownEndedBroadcastsCache.values
+            .filter { it.artistId == myUid && it.id !in activeIds && it.status == "ended" }
             .sortedByDescending { maxOf(it.endedAtMs, it.lastHeartbeatMs, it.startedAtMs) }
             .take(50)
     }
@@ -3795,8 +3796,8 @@ class KamweflexRepository(
     ): Result<LiveMusicChallenge> {
         val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
         val prof = _currentProfile.value ?: return Result.failure(IllegalStateException("Profile loading."))
-        if (contestants.size !in 2..4) {
-            return Result.failure(IllegalArgumentException("Select 2 to 4 on-board stage contestants."))
+        if (contestants.size !in 2..10) {
+            return Result.failure(IllegalArgumentException("Select 2 to 10 audience members who have accepted a stage invitation."))
         }
         if (prof.kmCoins < gift.priceCoins) {
             return Result.failure(IllegalArgumentException("You need ${gift.priceCoins.toInt()} KM Coins to back ${gift.name}."))
@@ -4026,7 +4027,7 @@ class KamweflexRepository(
                         raisedHands = voteMap[uid] ?: 0
                     )
                 }
-                // Only the top two distinct prize positions qualify. Every contestant
+                // Only the top three distinct prize positions qualify. Every contestant
                 // tied at a qualifying position shares that position's allocation equally.
                 val payoutShares = calculateLiveBattlePrizeShares(ranked, prize)
                     .associateTo(linkedMapOf()) { share ->
