@@ -1605,7 +1605,11 @@ fun LiveTvScreen(
                     AnimatedVisibility(
                         visible = visibleGiftCelebration != null && !isTypingComment,
                         enter = fadeIn(tween(180)),
-                        exit = fadeOut(tween(320))
+                        exit = fadeOut(tween(320)),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .zIndex(12f)
+                            .padding(top = topIconSize + 18.dp)
                     ) {
                         val celebration = visibleGiftCelebration
                         if (celebration != null) {
