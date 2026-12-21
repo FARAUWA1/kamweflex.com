@@ -659,6 +659,10 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         _guestUseFrontCamera.value = !_guestUseFrontCamera.value
     }
 
+    fun setLiveVoiceEffects(reverbMix: Float, delayMix: Float, delayTimeMs: Int = 220) {
+        liveRtcManager.setVoiceEffects(reverbMix, delayMix, delayTimeMs)
+    }
+
     fun onAppBackgrounded() {
         liveRtcManager.onAppBackgrounded()
     }
