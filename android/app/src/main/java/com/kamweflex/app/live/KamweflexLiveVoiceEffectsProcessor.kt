@@ -148,11 +148,11 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
         return ring[i0] + (ring[i1] - ring[i0]) * fraction
     }
 
-    private fun pitchShiftSample(band: Int, input: Float, ratio: Float): Float {
+    private fun pitchShiftSample(band: Int, input: Float, ratio: Float, sampleCounter: Long): Float {
         val ring = shiftRings[band]
         var write = shiftWrites[band]
         ring[write] = input
-        val phase = (shiftSampleCounter % grainSize).toInt()
+        val phase = (sampleCounter % grainSize).toInt()
         val phase2 = (phase + grainHop) % grainSize
         val offset1 = (phase - grainHop) * (ratio - 1f)
         val offset2 = (phase2 - grainHop) * (ratio - 1f)
@@ -202,7 +202,7 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
             for (frame in 0 until framesPerBand) {
                 val offset = bandStart + frame * 4
                 val input = data.getFloat(offset).takeIf { it.isFinite() } ?: 0f
-                val tuned = if (autoTuneEnabled) pitchShiftSample(band, input, ratio) else input
+                val tuned = if (autoTuneEnabled) pitchShiftSample(band, input, ratio, shiftSampleCounter + frame) else input
                 val delayed = line[(write - delaySamples + delayCapacity) % delayCapacity]
                 val room = (
                     line[(write - tap1 + delayCapacity) % delayCapacity] +
