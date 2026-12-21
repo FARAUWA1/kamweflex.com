@@ -3666,7 +3666,6 @@ class KamweflexRepository(
             .collection("guests").document(targetUid)
         val previousGuestSnapshot = if (putDirectlyOnStage) guestRef.get().await() else null
         val previousGuestData = previousGuestSnapshot?.data
-        val existingStatus = previousGuestData?.get("status") as? String
 
         val payload = mutableMapOf<String, Any>(
             "uid" to targetUid,
