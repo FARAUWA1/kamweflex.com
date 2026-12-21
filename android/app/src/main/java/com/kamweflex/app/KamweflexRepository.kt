@@ -5703,6 +5703,7 @@ class KamweflexRepository(
             totalLikes = safeLong(doc, "totalLikes", 0L).toInt(),
             followersCount = safeLong(doc, "followersCount", 0L),
             totalGiftsCoins = safeDouble(doc, "totalGiftsCoins", 0.0),
+            creatorEarnedCoins = safeDouble(doc, "creatorEarnedCoins", 0.0),
             thumbnailUrl = resolveKamweflexUrl(doc.getString("artistAvatarUrl")),
             startedAtMs = startedMs,
             endedAtMs = endedMs,
