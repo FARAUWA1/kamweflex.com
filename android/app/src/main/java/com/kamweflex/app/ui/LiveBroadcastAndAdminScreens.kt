@@ -1033,12 +1033,11 @@ fun LiveTvScreen(
                     }
 
                     // 3. FLOATING WEEKLY RANKING CARD (Upper-right, below discovery row)
-                    if (!hasStageBoxes) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.Top
-                        ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Top
+                    ) {
                             // Subtle host/guest media toolbar on the left ONLY when host or on-stage guest
                             if (isOnStageLocal) {
                                 val camOn = if (isHost) room.mode != "audio" else (myGuest?.cameraEnabled == true)
@@ -1688,7 +1687,6 @@ fun LiveTvScreen(
                                 )
                             }
                         }
-                    }
 
                     // 4. FLEXIBLE MAIN INTERACTION ZONE (Floating Lower-Left Comments + Right Interaction Rail)
                     Row(
@@ -1869,7 +1867,6 @@ fun LiveTvScreen(
                                 .verticalScroll(rightRailScrollState)
                         ) {
                             // A. Streamer Profile Avatar + White Ring + Overlapping Pink Plus
-                            if (!isTypingComment) {
                                 Box(
                                     modifier = Modifier
                                         .size(width = railMainAvatarSize + 4.dp, height = railMainAvatarSize + 10.dp),
@@ -1916,7 +1913,6 @@ fun LiveTvScreen(
                                         }
                                     }
                                 }
-                            }
 
                             // B. Like Heart + Count (pulses when user taps screen or button)
                             var heartFlashing by remember { mutableStateOf(false) }
@@ -2815,7 +2811,7 @@ fun LiveTvScreen(
                                             onClick = { vm.likeLiveContestant(activeRoom.id, currentChallenge.id, cUid) },
                                             modifier = Modifier.size(30.dp)
                                         ) {
-                                            Icon(Icons.Default.Favorite, "Cheer", tint = Color(0xFFFE2C55), modifier = Modifier.size(16.dp))
+                                            Icon(Icons.Default.Favorite, "Cheer", tint = palette.primaryAccent, modifier = Modifier.size(16.dp))
                                         }
                                         OutlinedButton(
                                             enabled = !raiseHandPending && !hasRaisedHand && !challengeTimerDone,
