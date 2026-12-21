@@ -1211,13 +1211,25 @@ fun LiveTvScreen(
                     // MULTI-HOST CO-HOST STAGE BOXES (preserved cleanly when guests are on stage)
                     if (hasStageBoxes) {
                         val totalParticipants = 1 + onStageGuests.size
-                        val columnsCount = if (totalParticipants <= 6) 2 else 3
+                        // Expand the grid as the stage fills so up to ten guests plus the host fit.
+                        val columnsCount = when {
+                            totalParticipants <= 4 -> 2
+                            totalParticipants <= 6 -> 3
+                            else -> 4
+                        }
                         val stageItems = remember(room, onStageGuests) { listOf<LiveStageGuest?>(null) + onStageGuests }
                         val stageRows = remember(stageItems, columnsCount) { stageItems.chunked(columnsCount) }
                         // Square participant tiles retain their width-based size while commenting.
-                        val stageAvatarSize = if (isVeryShortHeight) 32.dp else if (isCompactHeight || isSmallWidth) 40.dp else 50.dp
-                        val stageBadgeSize = if (isSmallWidth || isTypingComment) 18.dp else 22.dp
-                        val stageBadgeIcon = if (isSmallWidth || isTypingComment) 10.dp else 12.dp
+                        val stageAvatarSize = when {
+                            totalParticipants >= 9 -> 24.dp
+                            totalParticipants >= 7 -> 28.dp
+                            totalParticipants >= 5 -> 34.dp
+                            isVeryShortHeight -> 32.dp
+                            isCompactHeight || isSmallWidth -> 40.dp
+                            else -> 50.dp
+                        }
+                        val stageBadgeSize = if (totalParticipants >= 7 || isSmallWidth || isTypingComment) 16.dp else 22.dp
+                        val stageBadgeIcon = if (totalParticipants >= 7 || isSmallWidth || isTypingComment) 9.dp else 12.dp
 
                         Box(modifier = Modifier.fillMaxWidth()) {
                             Column(
@@ -1438,7 +1450,11 @@ fun LiveTvScreen(
                                 val winnerIndex = activeChallenge.contestantUids.indices.maxByOrNull { idx -> activeChallenge.contestantVotes[activeChallenge.contestantUids[idx]] ?: 0 }
                                 val winnerUid = winnerIndex?.let { activeChallenge.contestantUids.getOrNull(it) }.orEmpty()
                                 val winnerName = winnerIndex?.let { activeChallenge.contestantNames.getOrNull(it) }.orEmpty()
-                                if (activeChallenge.contestantUids.isNotEmpty()) {
+                                if (activeChallenge.contestantUids.isEmpty()) {
+                                    // Empty battles still end on schedule, without a nonexistent winner.
+                                    battleAutoAwarded = true
+                                    vm.cancelLiveChallenge(room.id, activeChallenge.id)
+                                } else {
                                     battleAutoAwarded = true
                                     vm.awardChallengeWinner(room, activeChallenge, winnerUid, winnerName) { settled ->
                                         if (!settled) {
@@ -2646,8 +2662,9 @@ fun LiveTvScreen(
                     }
                 }
             }
-            val selectedContestantsReady = selectedContestantUids.size in 2..10 &&
-                selectedContestantUids.all { uid -> guests.any { it.uid == uid && it.status == "on_stage" } }
+            val selectedContestantsReady = selectedContestantUids.size in 0..10 &&
+                (selectedContestantUids.isEmpty() ||
+                    selectedContestantUids.all { uid -> guests.any { it.uid == uid && it.status == "on_stage" } })
             val prizeGift = giftCatalog.firstOrNull { it.id == selectedPrizeGiftId } ?: giftCatalog.firstOrNull()
 
             Dialog(onDismissRequest = { if (!chalSubmitting) showChallengeModal = false }) {
@@ -2779,11 +2796,17 @@ fun LiveTvScreen(
                                     }
                                 }
                             }
-                            Text("Select 2 to 10 audience members (${selectedContestantUids.size}/10)", color = palette.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            if (candidatePeople.size < 2) {
+                            Text("Optional participants · up to 10 (${selectedContestantUids.size}/10)", color = palette.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            if (candidatePeople.isEmpty()) {
                                 Text(
-                                    text = "Audience members watching your live appear here. Select 2 to 10 people, invite them to stage, and wait for them to accept before starting the battle.",
-                                    color = Color(0xFFFFB020),
+                                    text = "You can start this battle now with zero participants. Viewers can request to join after it starts.",
+                                    color = palette.secondaryAccent,
+                                    fontSize = 11.sp
+                                )
+                            } else if (candidatePeople.size < 2) {
+                                Text(
+                                    text = "You can start now with zero or one participant, or add more audience members when they appear.",
+                                    color = palette.secondaryAccent,
                                     fontSize = 11.sp
                                 )
                             } else {
@@ -2948,7 +2971,7 @@ fun LiveTvScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = if (chalSubmitting) "Launching..." else "Start Battle (${selectedContestantUids.size} Contestants)",
+                                    text = if (chalSubmitting) "Launching..." else if (selectedContestantUids.isEmpty()) "Start Battle Without Participants" else "Start Battle (${selectedContestantUids.size} Participants)",
                                     fontWeight = FontWeight.ExtraBold
                                 )
                             }
@@ -4672,9 +4695,12 @@ fun AdminCenterScreen(
         allTracks.sortedBy { if (it.status == "pending") 0 else 1 }
     }
 
+    // Keep the Live TV title and category tabs fixed while only the feed scrolls.
+    // Apply the phone's status-bar/cutout inset so the fixed header stays below the notch.
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .statusBarsPadding()
             .background(palette.background)
             .padding(horizontal = 14.dp)
     ) {
