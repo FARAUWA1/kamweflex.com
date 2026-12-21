@@ -437,6 +437,19 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidLiveSessionEarning(d) {
+      return d.keys().hasAll(['id', 'broadcastId', 'recipientUid', 'recipientName', 'earnedCoins', 'giftCount', 'settled', 'lastGiftId', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['id', 'broadcastId', 'recipientUid', 'recipientName', 'earnedCoins', 'giftCount', 'settled', 'lastGiftId', 'createdAt', 'updatedAt']) &&
+        isNonEmptyId(d.id) && isNonEmptyId(d.broadcastId) && isNonEmptyId(d.recipientUid) &&
+        d.id == d.recipientUid &&
+        d.recipientName is string && d.recipientName.size() <= 120 &&
+        d.earnedCoins is number && d.earnedCoins >= 0 && d.earnedCoins <= 100000000 &&
+        d.giftCount is number && d.giftCount >= 0 && d.giftCount <= 1000000 &&
+        d.settled is bool &&
+        isNonEmptyId(d.lastGiftId) &&
+        d.createdAt is timestamp && d.updatedAt is timestamp;
+    }
+
     function isValidLiveBroadcastComment(data) {
       return data.keys().hasAll(['id', 'broadcastId', 'senderId', 'senderName', 'kind', 'body', 'createdAtMs', 'createdAt']) &&
         data.keys().hasOnly([
@@ -2852,6 +2865,47 @@ service cloud.firestore {
           existing().senderId == request.auth.uid ||
           isBroadcastArtist(broadcastId)
         );
+      }
+
+      // Per-recipient live-session earnings are escrowed until trusted settlement after end.
+      match /earnings/{recipientUid} {
+        allow get: if isSignedIn() && isValidId(recipientUid) &&
+          (isOwner(recipientUid) || isBroadcastArtist(broadcastId) || isAdmin());
+        allow list: if isSignedIn() && (isBroadcastArtist(broadcastId) || isAdmin());
+
+        allow create: if isAuthenticatedAccount() && isValidId(recipientUid) &&
+          isValidLiveSessionEarning(incoming()) &&
+          incoming().id == recipientUid &&
+          incoming().broadcastId == broadcastId &&
+          incoming().recipientUid == recipientUid &&
+          incoming().settled == false &&
+          incoming().giftCount == 1 &&
+          incoming().createdAt == request.time &&
+          hasServerUpdatedAt() &&
+          canTapLiveBroadcast(broadcastId) &&
+          existsAfter(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)/comments/$(incoming().lastGiftId)) &&
+          getAfter(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)/comments/$(incoming().lastGiftId)).data.senderId == request.auth.uid &&
+          getAfter(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)/comments/$(incoming().lastGiftId)).data.recipientUid == recipientUid &&
+          getAfter(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)/comments/$(incoming().lastGiftId)).data.recipientNetCoins == incoming().earnedCoins;
+
+        allow update: if isAuthenticatedAccount() && isValidId(recipientUid) &&
+          isValidLiveSessionEarning(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().broadcastId == existing().broadcastId &&
+          incoming().recipientUid == existing().recipientUid &&
+          existing().settled == false &&
+          incoming().settled == false &&
+          incoming().createdAt == existing().createdAt &&
+          hasServerUpdatedAt() &&
+          canTapLiveBroadcast(broadcastId) &&
+          incoming().giftCount == existing().giftCount + 1 &&
+          existsAfter(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)/comments/$(incoming().lastGiftId)) &&
+          getAfter(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)/comments/$(incoming().lastGiftId)).data.senderId == request.auth.uid &&
+          getAfter(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)/comments/$(incoming().lastGiftId)).data.recipientUid == recipientUid &&
+          incoming().earnedCoins == existing().earnedCoins + getAfter(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)/comments/$(incoming().lastGiftId)).data.recipientNetCoins &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['recipientName', 'earnedCoins', 'giftCount', 'lastGiftId', 'updatedAt']);
+
+        allow delete: if false;
       }
 
       // Subcollection: Real-Time Active Audience Viewer Presence
