@@ -150,6 +150,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalFocusManager
@@ -563,11 +564,13 @@ fun LiveTvScreen(
                     .onSizeChanged { stageSizePx = it }
             ) {
                 val isSmallWidth = maxWidth < 360.dp
-                // Keep stage geometry independent of the IME/comment composer.
-                val isCompactHeight = maxHeight < 680.dp
-                val isVeryShortHeight = maxHeight < 560.dp
+                // Use the device's stable window height, not the IME-reduced BoxWithConstraints height.
+                // This keeps control sizes identical before, during, and after comment entry.
+                val deviceHeight = LocalConfiguration.current.screenHeightDp.dp
+                val isCompactHeight = deviceHeight < 680.dp
+                val isVeryShortHeight = deviceHeight < 560.dp
                 val hPad = if (isSmallWidth) 6.dp else 10.dp
-                val vGap = if (isVeryShortHeight || isTypingComment) 4.dp else 6.dp
+                val vGap = if (isVeryShortHeight) 4.dp else 6.dp
                 val avatarSize = when {
                     isVeryShortHeight || isSmallWidth -> 26.dp
                     isCompactHeight -> 29.dp
@@ -579,25 +582,23 @@ fun LiveTvScreen(
                     else -> 30.dp
                 }
                 val railWidth = when {
-                    isTypingComment && isSmallWidth -> 36.dp
-                    isTypingComment -> 38.dp
                     isSmallWidth -> 40.dp
                     isCompactHeight -> 44.dp
                     else -> 50.dp
                 }
                 val railButtonSize = when {
-                    isTypingComment || isVeryShortHeight -> 28.dp
+                    isVeryShortHeight -> 28.dp
                     isSmallWidth || isCompactHeight -> 32.dp
                     else -> 36.dp
                 }
                 val railIconSize = when {
-                    isTypingComment || isVeryShortHeight -> 14.dp
+                    isVeryShortHeight -> 14.dp
                     isSmallWidth || isCompactHeight -> 16.dp
                     else -> 18.dp
                 }
-                val railSpacing = if (isTypingComment || isVeryShortHeight || isSmallWidth) 4.dp else 5.dp
+                val railSpacing = if (isVeryShortHeight || isSmallWidth) 4.dp else 5.dp
                 val railLabelFont = if (isSmallWidth || isCompactHeight) 8.sp else 9.sp
-                val showRailLabels = !isTypingComment && !isVeryShortHeight
+                val showRailLabels = !isVeryShortHeight
                 val bodyFont = if (isSmallWidth) 10.sp else 11.sp
                 val smallFont = if (isSmallWidth) 9.sp else 10.sp
                 val tinyFont = if (isSmallWidth) 8.sp else 9.sp
@@ -766,7 +767,7 @@ fun LiveTvScreen(
                 val headerAvatarSize = if (isSmallWidth) 34.dp else 40.dp
                 val railMainAvatarSize = if (isSmallWidth) 40.dp else 46.dp
                 val railIconDim = when {
-                    isTypingComment || isVeryShortHeight -> 24.dp
+                    isVeryShortHeight -> 24.dp
                     isSmallWidth -> 28.dp
                     else -> 32.dp
                 }
@@ -1305,8 +1306,8 @@ fun LiveTvScreen(
                         val stageRows = remember(stageItems, columnsCount) { stageItems.chunked(columnsCount) }
                         // Square participant tiles retain their width-based size while commenting.
                         val stageAvatarSize = if (isVeryShortHeight) 32.dp else if (isCompactHeight || isSmallWidth) 40.dp else 50.dp
-                        val stageBadgeSize = if (isSmallWidth || isTypingComment) 18.dp else 22.dp
-                        val stageBadgeIcon = if (isSmallWidth || isTypingComment) 10.dp else 12.dp
+                        val stageBadgeSize = if (isSmallWidth) 18.dp else 22.dp
+                        val stageBadgeIcon = if (isSmallWidth) 10.dp else 12.dp
 
                         Box(modifier = Modifier.fillMaxWidth()) {
                             Column(
@@ -1781,7 +1782,7 @@ fun LiveTvScreen(
                         // RIGHT-SIDE VERTICAL INTERACTION RAIL (Exact Order: Profile+Plus -> Heart -> Comment -> Share -> Gift)
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(if (isTypingComment || isVeryShortHeight) 8.dp else 13.dp, Alignment.Bottom),
+                            verticalArrangement = Arrangement.spacedBy(if (isVeryShortHeight) 8.dp else 13.dp, Alignment.Bottom),
                             modifier = Modifier
                                 .width(railColWidth)
                                 .fillMaxHeight()
