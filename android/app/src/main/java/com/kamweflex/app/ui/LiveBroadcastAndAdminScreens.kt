@@ -1476,8 +1476,16 @@ fun LiveTvScreen(
                                                         }
                                                     }
                                                     if (activeChallenge != null && guest.uid in activeChallenge.contestantUids) {
-                                                        Box(modifier = Modifier.align(Alignment.TopEnd).padding(5.dp).size(stageBadgeSize + 7.dp).clip(CircleShape).background(Color(0xDDFFFFFF)).clickable { vm.likeLiveContestant(room.id, activeChallenge.id, guest.uid) }, contentAlignment = Alignment.Center) {
-                                                            Icon(Icons.Default.ThumbUp, contentDescription = "Support ${guest.displayName}", tint = Color(0xFF16A34A), modifier = Modifier.size(stageBadgeIcon + 3.dp))
+                                                        Column(
+                                                            modifier = Modifier.align(Alignment.TopEnd).padding(5.dp)
+                                                                .size(stageBadgeSize + 10.dp).clip(CircleShape)
+                                                                .background(Color(0xDDFFFFFF))
+                                                                .clickable { vm.likeLiveContestant(room.id, activeChallenge.id, guest.uid) },
+                                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                                            verticalArrangement = Arrangement.Center
+                                                        ) {
+                                                            Icon(Icons.Default.ThumbUp, contentDescription = "Support ${guest.displayName}", tint = Color(0xFF16A34A), modifier = Modifier.size(stageBadgeIcon + 2.dp))
+                                                            Text(formatCompactCount((activeChallenge.contestantLikes[guest.uid] ?: 0).toLong()), color = Color(0xFF166534), fontSize = 7.sp, fontWeight = FontWeight.Black, maxLines = 1)
                                                         }
                                                     }
                                                     Row(
