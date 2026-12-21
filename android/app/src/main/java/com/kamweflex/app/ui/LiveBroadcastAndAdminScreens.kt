@@ -325,12 +325,20 @@ fun LiveTvScreen(
     var voiceAutoTuneRetune by remember { mutableFloatStateOf(0.72f) }
     var voiceAutoTuneRoot by remember { mutableIntStateOf(0) }
     var voiceAutoTuneMajor by remember { mutableStateOf(true) }
+    var voiceMicTestActive by remember { mutableStateOf(false) }
     val applyVoiceEffects = {
         vm.setLiveVoiceEffects(
             voiceReverbMix, voiceDelayMix, voiceDelayMs,
             voiceAutoTuneEnabled, voiceAutoTuneStrength,
             voiceAutoTuneRoot, voiceAutoTuneMajor, voiceAutoTuneRetune
         )
+        if (voiceMicTestActive) {
+            vm.updateVoiceMicTest(
+                voiceReverbMix, voiceDelayMix, voiceDelayMs,
+                voiceAutoTuneEnabled, voiceAutoTuneStrength,
+                voiceAutoTuneRoot, voiceAutoTuneMajor, voiceAutoTuneRetune
+            )
+        }
     }
     var showReportModal by remember(selectedBroadcastId) { mutableStateOf(false) }
     var showGoLiveModal by remember { mutableStateOf(false) }
@@ -4468,7 +4476,7 @@ fun LiveTvScreen(
     }
 
     if (showGoLiveModal) {
-        Dialog(onDismissRequest = { showGoLiveModal = false; goLiveSubmitting = false }) {
+        Dialog(onDismissRequest = { vm.stopVoiceMicTest(); voiceMicTestActive = false; showGoLiveModal = false; goLiveSubmitting = false }) {
             Surface(
                 color = palette.surface,
                 shape = RoundedCornerShape(16.dp),
@@ -4496,6 +4504,51 @@ fun LiveTvScreen(
 
                     Text("Set up your live room", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     Text("Your camera and microphone will be requested when you confirm Go Live. No camera preview runs during setup.", color = palette.textMuted, fontSize = 11.sp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                            .background(palette.surfaceElevated).padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Test your AutoTune voice", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text(
+                                if (voiceMicTestActive) "Mic test is private. Sing now and hear your corrected voice. Audio follows your connected headset or phone output."
+                                else "Sing into your microphone and hear the selected Voice Effects before going live.",
+                                color = palette.textMuted, fontSize = 10.sp
+                            )
+                        }
+                        if (voiceMicTestActive) {
+                            Button(
+                                onClick = { vm.stopVoiceMicTest(); voiceMicTestActive = false },
+                                colors = ButtonDefaults.buttonColors(containerColor = palette.danger, contentColor = Color.White),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
+                            ) { Text("Stop", fontWeight = FontWeight.Bold, fontSize = 11.sp) }
+                        } else {
+                            Button(
+                                onClick = {
+                                    if (!mediaPermissions.hasAudio) {
+                                        mediaPermissions.requestPermissions()
+                                    } else {
+                                        voiceMicTestActive = vm.startVoiceMicTest(
+                                            voiceReverbMix, voiceDelayMix, voiceDelayMs,
+                                            voiceAutoTuneEnabled, voiceAutoTuneStrength,
+                                            voiceAutoTuneRoot, voiceAutoTuneMajor, voiceAutoTuneRetune
+                                        )
+                                        if (!voiceMicTestActive) {
+                                            vm.pushToast("Could not start microphone test. Check microphone permission and audio output.", ToastTone.WARNING)
+                                        }
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
+                            ) { Text("Start test", fontWeight = FontWeight.Bold, fontSize = 11.sp) }
+                        }
+                    }
+                    Text(
+                        "Use headphones for the clearest test. The test stops automatically when you start broadcasting or leave setup.",
+                        color = palette.textMuted, fontSize = 10.sp
+                    )
                     OutlinedTextField(
                         value = goLiveTitle,
                         onValueChange = { goLiveTitle = it },
@@ -4668,6 +4721,8 @@ fun LiveTvScreen(
                                     mediaPermissions.requestPermissions()
                                     return@Button
                                 }
+                                vm.stopVoiceMicTest()
+                                voiceMicTestActive = false
                                 goLiveSubmitting = true
                                 userExitedStage = false
                                 // Start the native broadcast immediately; do not add an artificial UI delay.
