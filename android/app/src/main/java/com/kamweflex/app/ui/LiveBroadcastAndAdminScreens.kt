@@ -1731,10 +1731,9 @@ fun LiveTvScreen(
                                 .padding(bottom = 2.dp)
                         ) {
                             // A. Streamer Profile Avatar + White Ring + Overlapping Pink Plus
-                            {
-                                Box(
-                                    modifier = Modifier
-                                        .size(width = railMainAvatarSize + 4.dp, height = railMainAvatarSize + 10.dp),
+                            Box(
+                                modifier = Modifier
+                                    .size(width = railMainAvatarSize + 4.dp, height = railMainAvatarSize + 10.dp),
                                     contentAlignment = Alignment.TopCenter
                                 ) {
                                     Box(
@@ -1778,7 +1777,6 @@ fun LiveTvScreen(
                                         }
                                     }
                                 }
-                            }
 
                             // B. Host/guest media controls stay in a compact vertical stack above viewer actions.
                             if (isOnStageLocal) {
