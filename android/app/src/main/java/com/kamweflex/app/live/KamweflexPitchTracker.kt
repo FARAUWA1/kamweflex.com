@@ -58,8 +58,13 @@ internal class KamweflexPitchTracker(
         var running = 0.0
         for (tau in 1..limit) {
             running += difference[tau]
-            difference[tau] = if (running <= 1e-12) 1f
-                else (difference[tau] * tau / running).coerceIn(0f, 2f)
+            difference[tau] = if (running <= 1e-12) {
+                1f
+            } else {
+                (difference[tau].toDouble() * tau.toDouble() / running)
+                    .toFloat()
+                    .coerceIn(0f, 2f)
+            }
         }
 
         var selectedTau = -1
