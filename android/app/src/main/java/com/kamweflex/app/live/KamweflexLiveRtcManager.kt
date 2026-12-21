@@ -774,6 +774,7 @@ class KamweflexLiveRtcManager(
             .createAudioDeviceModule()
 
         // P2P fallback must process the captured microphone before WebRTC encodes it.
+        // This keeps the fallback behavior aligned with the LiveKit capture chain.
         // This adapter feeds the same DSP instance used by the LiveKit capture processor.
         val externalAudioProcessing = ExternalAudioProcessingFactory().apply {
             setCapturePostProcessing(object : ExternalAudioProcessingFactory.AudioProcessing {
