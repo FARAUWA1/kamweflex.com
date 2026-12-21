@@ -13,6 +13,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.UserProfileChangeRequest
 import com.google.firebase.messaging.FirebaseMessaging
 import com.kamweflex.app.live.KamweflexLiveRtcManager
+import com.kamweflex.app.live.KamweflexVoiceMicTest
 import com.kamweflex.app.live.KamweflexLivePreviewController
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -47,6 +48,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     val repository = KamweflexRepository(application, realtimeSync, apiClient)
     val paymentEngine = KamweflexPaymentEngine(apiClient, repository)
     val appUpdater = KamweflexAppUpdater(application)
+    private val voiceMicTest = KamweflexVoiceMicTest(application)
     val liveRtcManager = KamweflexLiveRtcManager(
         application,
         KamweflexFirebase.db,
@@ -401,6 +403,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     override fun onCleared() {
+        stopVoiceMicTest()
         KamweflexFirebase.auth.removeAuthStateListener(fcmAuthStateListener)
         livePreviewController.stop()
         liveRtcManager.leaveSession()
@@ -659,11 +662,46 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         _guestUseFrontCamera.value = !_guestUseFrontCamera.value
     }
 
-    fun setLiveVoiceEffects(reverbMix: Float, delayMix: Float, delayTimeMs: Int = 220) {
-        liveRtcManager.setVoiceEffects(reverbMix, delayMix, delayTimeMs)
+    fun setLiveVoiceEffects(
+        reverbMix: Float,
+        delayMix: Float,
+        delayTimeMs: Int = 220,
+        autoTuneEnabled: Boolean = false,
+        autoTuneStrength: Float = 0.85f,
+        autoTuneRoot: Int = 0,
+        autoTuneMajor: Boolean = true,
+        retuneSpeed: Float = 0.72f
+    ) {
+        liveRtcManager.setVoiceEffects(
+            reverbMix, delayMix, delayTimeMs, autoTuneEnabled,
+            autoTuneStrength, autoTuneRoot, autoTuneMajor, retuneSpeed
+        )
     }
 
+    fun startVoiceMicTest(
+        reverbMix: Float, delayMix: Float, delayTimeMs: Int,
+        autoTuneEnabled: Boolean, autoTuneStrength: Float,
+        autoTuneRoot: Int, autoTuneMajor: Boolean, retuneSpeed: Float
+    ): Boolean = voiceMicTest.start(
+        reverbMix, delayMix, delayTimeMs, autoTuneEnabled,
+        autoTuneStrength, autoTuneRoot, autoTuneMajor, retuneSpeed
+    )
+
+    fun updateVoiceMicTest(
+        reverbMix: Float, delayMix: Float, delayTimeMs: Int,
+        autoTuneEnabled: Boolean, autoTuneStrength: Float,
+        autoTuneRoot: Int, autoTuneMajor: Boolean, retuneSpeed: Float
+    ) {
+        voiceMicTest.update(
+            reverbMix, delayMix, delayTimeMs, autoTuneEnabled,
+            autoTuneStrength, autoTuneRoot, autoTuneMajor, retuneSpeed
+        )
+    }
+
+    fun stopVoiceMicTest() = voiceMicTest.stop()
+
     fun onAppBackgrounded() {
+        stopVoiceMicTest()
         liveRtcManager.onAppBackgrounded()
     }
 
@@ -725,6 +763,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         inviteeUids: List<String> = emptyList(),
         onDone: (Boolean, String?) -> Unit
     ) {
+        stopVoiceMicTest()
         viewModelScope.launch {
             try {
                 val res = repository.startNativeLiveBroadcast(title, category, description, mode, cameraFacing, isPrivate, inviteeUids)

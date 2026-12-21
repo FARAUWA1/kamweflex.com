@@ -98,6 +98,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Divider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -319,6 +320,26 @@ fun LiveTvScreen(
     var voiceDelayMix by remember { mutableFloatStateOf(0.0f) }
     var voiceDelayMs by remember { mutableIntStateOf(220) }
     var voicePreset by remember { mutableStateOf("Subtle") }
+    var voiceAutoTuneEnabled by remember { mutableStateOf(false) }
+    var voiceAutoTuneStrength by remember { mutableFloatStateOf(0.85f) }
+    var voiceAutoTuneRetune by remember { mutableFloatStateOf(0.72f) }
+    var voiceAutoTuneRoot by remember { mutableIntStateOf(0) }
+    var voiceAutoTuneMajor by remember { mutableStateOf(true) }
+    var voiceMicTestActive by remember { mutableStateOf(false) }
+    val applyVoiceEffects = {
+        vm.setLiveVoiceEffects(
+            voiceReverbMix, voiceDelayMix, voiceDelayMs,
+            voiceAutoTuneEnabled, voiceAutoTuneStrength,
+            voiceAutoTuneRoot, voiceAutoTuneMajor, voiceAutoTuneRetune
+        )
+        if (voiceMicTestActive) {
+            vm.updateVoiceMicTest(
+                voiceReverbMix, voiceDelayMix, voiceDelayMs,
+                voiceAutoTuneEnabled, voiceAutoTuneStrength,
+                voiceAutoTuneRoot, voiceAutoTuneMajor, voiceAutoTuneRetune
+            )
+        }
+    }
     var showReportModal by remember(selectedBroadcastId) { mutableStateOf(false) }
     var showGoLiveModal by remember { mutableStateOf(false) }
     var showEndLiveConfirmDialog by remember(selectedBroadcastId) { mutableStateOf(false) }
@@ -2327,7 +2348,7 @@ fun LiveTvScreen(
                                             voiceReverbMix = reverb
                                             voiceDelayMix = delay
                                             voiceDelayMs = delayTime
-                                            vm.setLiveVoiceEffects(voiceReverbMix, voiceDelayMix, voiceDelayMs)
+                                            applyVoiceEffects()
                                         }.padding(horizontal = 10.dp, vertical = 7.dp)
                                 ) { Text(name, color = if (selected) Color.Black else palette.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
                             }
@@ -2335,12 +2356,12 @@ fun LiveTvScreen(
                         Text("Reverb · ${(voiceReverbMix * 100).toInt()}%", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                         Slider(value = voiceReverbMix, onValueChange = {
                             voiceReverbMix = it
-                            vm.setLiveVoiceEffects(voiceReverbMix, voiceDelayMix, voiceDelayMs)
+                            applyVoiceEffects()
                         }, valueRange = 0f..0.22f)
                         Text("Delay · ${(voiceDelayMix * 100).toInt()}%", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                         Slider(value = voiceDelayMix, onValueChange = {
                             voiceDelayMix = it
-                            vm.setLiveVoiceEffects(voiceReverbMix, voiceDelayMix, voiceDelayMs)
+                            applyVoiceEffects()
                         }, valueRange = 0f..0.30f)
                         Text("Delay time · ${voiceDelayMs} ms", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2349,19 +2370,84 @@ fun LiveTvScreen(
                                 Box(modifier = Modifier.clip(RoundedCornerShape(50)).background(if (selected) palette.primaryAccent else palette.surfaceElevated)
                                     .clickable {
                                         voiceDelayMs = ms
-                                        vm.setLiveVoiceEffects(voiceReverbMix, voiceDelayMix, voiceDelayMs)
+                                        applyVoiceEffects()
                                     }.padding(horizontal = 10.dp, vertical = 6.dp)) {
                                     Text("${ms}ms", color = if (selected) Color.Black else palette.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
-                        Text("AutoTune / pitch correction is not enabled yet; this studio does not pretend to tune pitch. Reverb and delay are live capture effects.", color = palette.textMuted, fontSize = 10.sp)
+                        Divider(color = palette.border.copy(alpha = 0.7f))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("AutoTune · Live pitch correction", color = palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                                Text(
+                                    if (voiceAutoTuneEnabled) "Pitch correction is active on your live microphone." else "Turn on to correct off-key singing in your live microphone.",
+                                    color = palette.textMuted, fontSize = 10.sp
+                                )
+                            }
+                            Switch(
+                                checked = voiceAutoTuneEnabled,
+                                onCheckedChange = { enabled ->
+                                    voiceAutoTuneEnabled = enabled
+                                    applyVoiceEffects()
+                                }
+                            )
+                        }
+                        Text("Correction strength · " + (voiceAutoTuneStrength * 100).toInt() + "%", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Slider(
+                            value = voiceAutoTuneStrength,
+                            onValueChange = { voiceAutoTuneStrength = it; applyVoiceEffects() },
+                            valueRange = 0.1f..1f,
+                            enabled = voiceAutoTuneEnabled
+                        )
+                        Text("Retune speed · " + (voiceAutoTuneRetune * 100).toInt() + "%", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Slider(
+                            value = voiceAutoTuneRetune,
+                            onValueChange = { voiceAutoTuneRetune = it; applyVoiceEffects() },
+                            valueRange = 0.05f..1f,
+                            enabled = voiceAutoTuneEnabled
+                        )
+                        Text("Musical key", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            listOf("C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B").forEachIndexed { index, note ->
+                                val selected = voiceAutoTuneRoot == index
+                                Box(
+                                    modifier = Modifier.clip(RoundedCornerShape(50))
+                                        .background(if (selected) palette.primaryAccent else palette.surfaceElevated)
+                                        .clickable { voiceAutoTuneRoot = index; applyVoiceEffects() }
+                                        .padding(horizontal = 9.dp, vertical = 7.dp)
+                                ) {
+                                    Text(note, color = if (selected) Color.Black else palette.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            listOf(true to "Major", false to "Minor").forEach { (major, label) ->
+                                val selected = voiceAutoTuneMajor == major
+                                Box(
+                                    modifier = Modifier.clip(RoundedCornerShape(50))
+                                        .background(if (selected) palette.primaryAccent else palette.surfaceElevated)
+                                        .clickable { voiceAutoTuneMajor = major; applyVoiceEffects() }
+                                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                                ) {
+                                    Text(label, color = if (selected) Color.Black else palette.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                        Text(
+                            "AutoTune uses a rolling vocal-pitch estimate and scale-aware correction. A short processing buffer is used to keep the correction stable.",
+                            color = palette.textMuted, fontSize = 10.sp
+                        )
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                             TextButton(onClick = {
                                 voiceReverbMix = 0.07f
                                 voiceDelayMix = 0f
                                 voiceDelayMs = 220
-                                vm.setLiveVoiceEffects(voiceReverbMix, voiceDelayMix, voiceDelayMs)
+                                applyVoiceEffects()
                             }) { Text("Reset", color = palette.secondaryAccent) }
                             TextButton(onClick = { showVoiceStudioModal = false }) { Text("Done", color = palette.primaryAccent, fontWeight = FontWeight.Bold) }
                         }
@@ -4390,7 +4476,7 @@ fun LiveTvScreen(
     }
 
     if (showGoLiveModal) {
-        Dialog(onDismissRequest = { showGoLiveModal = false; goLiveSubmitting = false }) {
+        Dialog(onDismissRequest = { vm.stopVoiceMicTest(); voiceMicTestActive = false; showGoLiveModal = false; goLiveSubmitting = false }) {
             Surface(
                 color = palette.surface,
                 shape = RoundedCornerShape(16.dp),
@@ -4418,6 +4504,51 @@ fun LiveTvScreen(
 
                     Text("Set up your live room", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     Text("Your camera and microphone will be requested when you confirm Go Live. No camera preview runs during setup.", color = palette.textMuted, fontSize = 11.sp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                            .background(palette.surfaceElevated).padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Test your AutoTune voice", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text(
+                                if (voiceMicTestActive) "Mic test is private. Sing now and hear your corrected voice. Audio follows your connected headset or phone output."
+                                else "Sing into your microphone and hear the selected Voice Effects before going live.",
+                                color = palette.textMuted, fontSize = 10.sp
+                            )
+                        }
+                        if (voiceMicTestActive) {
+                            Button(
+                                onClick = { vm.stopVoiceMicTest(); voiceMicTestActive = false },
+                                colors = ButtonDefaults.buttonColors(containerColor = palette.danger, contentColor = Color.White),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
+                            ) { Text("Stop", fontWeight = FontWeight.Bold, fontSize = 11.sp) }
+                        } else {
+                            Button(
+                                onClick = {
+                                    if (!mediaPermissions.hasAudio) {
+                                        mediaPermissions.requestPermissions()
+                                    } else {
+                                        voiceMicTestActive = vm.startVoiceMicTest(
+                                            voiceReverbMix, voiceDelayMix, voiceDelayMs,
+                                            voiceAutoTuneEnabled, voiceAutoTuneStrength,
+                                            voiceAutoTuneRoot, voiceAutoTuneMajor, voiceAutoTuneRetune
+                                        )
+                                        if (!voiceMicTestActive) {
+                                            vm.pushToast("Could not start microphone test. Check microphone permission and audio output.", ToastTone.WARNING)
+                                        }
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
+                            ) { Text("Start test", fontWeight = FontWeight.Bold, fontSize = 11.sp) }
+                        }
+                    }
+                    Text(
+                        "Use headphones for the clearest test. The test stops automatically when you start broadcasting or leave setup.",
+                        color = palette.textMuted, fontSize = 10.sp
+                    )
                     OutlinedTextField(
                         value = goLiveTitle,
                         onValueChange = { goLiveTitle = it },
@@ -4590,6 +4721,8 @@ fun LiveTvScreen(
                                     mediaPermissions.requestPermissions()
                                     return@Button
                                 }
+                                vm.stopVoiceMicTest()
+                                voiceMicTestActive = false
                                 goLiveSubmitting = true
                                 userExitedStage = false
                                 // Start the native broadcast immediately; do not add an artificial UI delay.
