@@ -617,9 +617,27 @@ class KamweflexLiveRtcManager(
         }
     }
 
-    /** Update the live microphone's capture-side ambience without rebuilding the room. */
-    fun setVoiceEffects(reverbMix: Float, delayMix: Float, delayTimeMs: Int = 220) {
-        voiceEffectsProcessor.updateSettings(reverbMix, delayMix, delayTimeMs)
+    /** Update ambience and real-time pitch correction without rebuilding the live room. */
+    fun setVoiceEffects(
+        reverbMix: Float,
+        delayMix: Float,
+        delayTimeMs: Int = 220,
+        autoTuneEnabled: Boolean = false,
+        autoTuneStrength: Float = 0.85f,
+        autoTuneRoot: Int = 0,
+        autoTuneMajor: Boolean = true,
+        retuneSpeed: Float = 0.72f
+    ) {
+        voiceEffectsProcessor.updateSettings(
+            reverb = reverbMix,
+            delay = delayMix,
+            delayMs = delayTimeMs,
+            tuneEnabled = autoTuneEnabled,
+            tuneStrength = autoTuneStrength,
+            rootNote = autoTuneRoot,
+            majorScale = autoTuneMajor,
+            retune = retuneSpeed
+        )
         executor.execute {
             lkActiveRoom?.let { room ->
                 runCatching {
