@@ -4330,6 +4330,8 @@ fun LiveTvScreen(
     }
 }
 
+}
+
 @Composable
 private fun LiveRailActionButton(
     icon: ImageVector,
