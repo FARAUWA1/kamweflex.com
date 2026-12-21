@@ -46,7 +46,8 @@ service cloud.firestore {
     function isAuthenticatedAccount() {
       return isSignedIn() && (
         request.auth.token.email_verified == true ||
-        request.auth.token.firebase.sign_in_provider in ['password', 'google.com']
+        request.auth.token.firebase.sign_in_provider in ['password', 'google.com', 'phone'] ||
+        ('phone_number' in request.auth.token && request.auth.token.phone_number is string && request.auth.token.phone_number.size() > 0)
       );
     }
 
@@ -2722,38 +2723,52 @@ service cloud.firestore {
   resource.data.get('visibility', '') == 'public' &&
   resource.data.get('status', '') in ['live', 'ended'];
 
-      allow create, update: if isAuthenticatedAccount() && isValidId(broadcastId) && isValidLiveBroadcast(incoming()) &&
+      allow create: if isAuthenticatedAccount() && isValidId(broadcastId) &&
+        isValidLiveBroadcast(incoming()) && hasServerUpdatedAt() &&
+        resource == null && incoming().id == broadcastId &&
+        incoming().createdAt == request.time && (
+          isAdmin() || (
+            incoming().artistId == request.auth.uid &&
+            exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['artist', 'admin']
+          )
+        );
+
+      // Existing broadcast documents were fully validated at creation. Keep
+      // updates bounded to known fields and preserve immutable identity fields,
+      // avoiding the expensive full-document validator on every live-room write.
+      allow update: if isAuthenticatedAccount() && isValidId(broadcastId) &&
+        resource != null && incoming().id == existing().id &&
+        incoming().artistId == existing().artistId && hasUnchangedCreatedAt() &&
         hasServerUpdatedAt() && (
-          (
-            resource == null &&
-            incoming().id == broadcastId &&
-            incoming().createdAt == request.time && (
-              isAdmin() || (
-                incoming().artistId == request.auth.uid &&
-                exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-                get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
-                get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['artist', 'admin']
-              )
-            )
-          ) || (
-            resource != null &&
-            incoming().id == existing().id &&
-            incoming().artistId == existing().artistId &&
-            hasUnchangedCreatedAt() && (
-              isAdmin() ||
-              existing().artistId == request.auth.uid || (
-                exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-                get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
-                existingOrZero(incoming(), 'totalGiftsCoins') >= existingOrZero(existing(), 'totalGiftsCoins') &&
-                existingOrZero(incoming(), 'creatorEarnedCoins') >= existingOrZero(existing(), 'creatorEarnedCoins') &&
-                existingOrZero(incoming(), 'platformCommissionCoins') >= existingOrZero(existing(), 'platformCommissionCoins') &&
-                existingOrZero(incoming(), 'totalLikes') >= existingOrZero(existing(), 'totalLikes') &&
-                incoming().diff(existing()).affectedKeys().hasOnly([
-                  'viewerCount', 'peakViewerCount', 'totalGiftsCoins', 'platformCommissionCoins',
-                  'creatorEarnedCoins', 'giftsCount', 'totalLikes', 'lastGiftAtMs', 'updatedAt'
-                ])
-              )
-            )
+          (isAdmin() || existing().artistId == request.auth.uid) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'artistName', 'artistAvatarUrl', 'broadcasterClientId', 'title', 'category', 'description',
+              'status', 'viewerCount', 'peakViewerCount', 'totalGiftsCoins', 'platformCommissionCoins',
+              'creatorEarnedCoins', 'giftsCount', 'totalLikes', 'followersCount', 'lastGiftAtMs',
+              'pinnedCommentId', 'pinnedCommentText', 'pinnedCommentAuthor', 'mutedUserIds', 'blockedUserIds',
+              'startedAtMs', 'endedAtMs', 'lastHeartbeatMs', 'hasVideo', 'hasAudio', 'endedReason',
+              'durationSec', 'commentsCount', 'challengesCount', 'guestsCount', 'songRequestsCount',
+              'cameraFacing', 'nowPlayingTrackId', 'nowPlayingTrackTitle', 'nowPlayingArtistName',
+              'nowPlayingCoverUrl', 'nowPlayingStartedAtMs', 'nowPlayingPositionMs', 'nowPlayingPaused',
+              'activeChallengeId', 'maxStageGuests', 'visibility', 'updatedAt'
+            ]) &&
+            incoming().viewerCount is number && incoming().viewerCount >= 0 &&
+            incoming().status in ['live', 'ended'] &&
+            incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 140 &&
+            incoming().lastHeartbeatMs is number && incoming().lastHeartbeatMs > 0
+          || (
+            exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'viewerCount', 'peakViewerCount', 'totalGiftsCoins', 'platformCommissionCoins',
+              'creatorEarnedCoins', 'giftsCount', 'totalLikes', 'lastGiftAtMs', 'updatedAt'
+            ]) &&
+            existingOrZero(incoming(), 'totalGiftsCoins') >= existingOrZero(existing(), 'totalGiftsCoins') &&
+            existingOrZero(incoming(), 'creatorEarnedCoins') >= existingOrZero(existing(), 'creatorEarnedCoins') &&
+            existingOrZero(incoming(), 'platformCommissionCoins') >= existingOrZero(existing(), 'platformCommissionCoins') &&
+            existingOrZero(incoming(), 'totalLikes') >= existingOrZero(existing(), 'totalLikes')
           )
         );
 
@@ -2802,7 +2817,15 @@ service cloud.firestore {
       // Subcollection: One live tap record per authenticated viewer
       match /tapEvents/{tapId} {
         allow read: if canReadBroadcastParent(broadcastId);
-        allow create, update: if isOwner(tapId) && canTapLiveBroadcast(broadcastId);
+        allow create, update: if isAuthenticatedAccount() && isOwner(tapId) &&
+          canTapLiveBroadcast(broadcastId) &&
+          incoming().keys().hasAll(['displayName', 'createdAtMs', 'tapCount']) &&
+          incoming().keys().hasOnly(['displayName', 'createdAtMs', 'tapCount']) &&
+          incoming().displayName is string && incoming().displayName.size() >= 1 &&
+          incoming().displayName.size() <= 120 &&
+          incoming().createdAtMs is number && incoming().createdAtMs > 0 &&
+          incoming().tapCount is number && incoming().tapCount >= 1 &&
+          (resource == null || incoming().tapCount >= existing().tapCount);
       }
 
       // Subcollection: Live Broadcast Comments & Pinned Chat Feed
@@ -2921,32 +2944,42 @@ service cloud.firestore {
       match /challenges/{challengeId} {
         allow get, list: if canReadBroadcastParent(broadcastId);
 
-        allow create, update: if isAuthenticatedAccount() && isValidLiveMusicChallenge(incoming()) &&
-          hasServerUpdatedAt() && (
+        allow create: if isAuthenticatedAccount() && isValidLiveMusicChallenge(incoming()) &&
+          hasServerUpdatedAt() && resource == null &&
+          incoming().id == challengeId && incoming().broadcastId == broadcastId &&
+          incoming().creatorId == request.auth.uid && incoming().status == 'active' &&
+          incoming().createdAt == request.time &&
+          (isBroadcastArtist(broadcastId) || isAdmin());
+
+        // Challenge creation validates the complete schema. Subsequent updates
+        // use narrow field-level rules so audience votes do not exhaust the
+        // Firestore rules expression budget.
+        allow update: if isAuthenticatedAccount() &&
+          resource != null &&
+          incoming().id == existing().id &&
+          incoming().broadcastId == existing().broadcastId &&
+          incoming().creatorId == existing().creatorId &&
+          hasUnchangedCreatedAt() && hasServerUpdatedAt() && (
             (
-              resource == null &&
-              incoming().id == challengeId && incoming().broadcastId == broadcastId &&
-              incoming().creatorId == request.auth.uid && incoming().status == 'active' &&
-              incoming().createdAt == request.time &&
-              (isBroadcastArtist(broadcastId) || isAdmin())
+              (isBroadcastArtist(broadcastId) || isAdmin()) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'title', 'category', 'status', 'giftId', 'giftName', 'giftEmoji', 'prizeCoins',
+                'contestantUids', 'contestantNames', 'contestantVotes', 'contestantLikes',
+                'voterSelections', 'winnerUid', 'winnerName', 'winnerUids', 'winnerShares',
+                'payoutTotalCoins', 'durationSeconds', 'endsAtMs', 'completedAtMs', 'updatedAt'
+              ]) &&
+              incoming().status in ['active', 'completed', 'cancelled']
             ) || (
-              resource != null &&
-              incoming().id == existing().id && incoming().broadcastId == existing().broadcastId &&
-              incoming().creatorId == existing().creatorId && hasUnchangedCreatedAt() && (
-                isBroadcastArtist(broadcastId) ||
-                isAdmin() ||
+              existing().status == 'active' &&
+              canTapLiveBroadcast(broadcastId) &&
+              (
                 (
-                  existing().status == 'active' &&
-                  canTapLiveBroadcast(broadcastId) &&
-                  (
-                    (
-                      incoming().diff(existing()).affectedKeys().hasOnly(['contestantVotes', 'voterSelections', 'updatedAt']) &&
-                      isValidChallengeVote(incoming(), existing())
-                    ) || (
-                      incoming().diff(existing()).affectedKeys().hasOnly(['contestantLikes', 'updatedAt']) &&
-                      incoming().contestantLikes.diff(existing().get('contestantLikes', {})).affectedKeys().hasOnly(existing().contestantUids)
-                    )
-                  )
+                  incoming().diff(existing()).affectedKeys().hasOnly(['contestantVotes', 'voterSelections', 'updatedAt']) &&
+                  isValidChallengeVote(incoming(), existing())
+                ) || (
+                  incoming().diff(existing()).affectedKeys().hasOnly(['contestantLikes', 'updatedAt']) &&
+                  incoming().contestantLikes is map &&
+                  incoming().contestantLikes.diff(existing().get('contestantLikes', {})).affectedKeys().hasOnly(existing().contestantUids)
                 )
               )
             )

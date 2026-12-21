@@ -10,6 +10,7 @@ on:
       - fix/live-room-taps-public-stats-comments
       - feat/kamweflex-live-room-integrated-release
       - integration/live-room-pro-upgrade
+      - fix/live-room-cloud-sync-battle-lifecycle
     paths:
       - 'android/**'
       - '.github/workflows/android-live-room-validation.yml'

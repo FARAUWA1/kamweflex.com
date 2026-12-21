@@ -4655,22 +4655,28 @@ class KamweflexRepository(
         return try {
             val profile = _currentProfile.value
             val broadcastRef = db.collection("liveBroadcasts").document(broadcastId)
-            broadcastRef.update(
+            val batch = db.batch()
+            batch.update(
+                broadcastRef,
                 mapOf(
                     "totalLikes" to FieldValue.increment(incrementBy),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            )
             if (notifyHost) {
-                broadcastRef.collection("tapEvents").document(user.uid).set(
+                batch.set(
+                    broadcastRef.collection("tapEvents").document(user.uid),
                     mapOf(
                         "displayName" to (profile?.effectiveName?.takeIf { it.isNotBlank() } ?: user.displayName ?: "Listener").take(120),
                         "createdAtMs" to System.currentTimeMillis(),
                         "tapCount" to FieldValue.increment(incrementBy)
                     ),
                     SetOptions.merge()
-                ).await()
+                )
             }
+            // Commit the public like count and host tap notification together so
+            // neither can silently succeed without the other.
+            batch.commit().await()
             true
         } catch (_: Throwable) {
             false

@@ -659,6 +659,12 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         _guestUseFrontCamera.value = !_guestUseFrontCamera.value
     }
 
+    fun onAppBackgrounded() {
+        // Flush pending engagement before suspending local media; keep the live session connected.
+        flushPendingHeartTaps()
+        liveRtcManager.onAppBackgrounded()
+    }
+
     fun onAppForegrounded() {
         // Re-check permission state and explicitly ask the RTC manager to reacquire capture.
         notifyLiveMediaPermissionsChanged()

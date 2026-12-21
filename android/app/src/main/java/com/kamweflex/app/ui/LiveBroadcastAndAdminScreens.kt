@@ -119,6 +119,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -147,8 +150,10 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -252,8 +257,21 @@ fun LiveTvScreen(
     val allPublicProfiles by vm.allUsers.collectAsState()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, vm) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> vm.onAppBackgrounded()
+                Lifecycle.Event.ON_RESUME -> vm.onAppForegrounded()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val density = LocalDensity.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     val clipboardManager = LocalClipboardManager.current
     val currentUid = currentProfile?.uid.orEmpty()
     val activeTapNames by vm.activeBroadcastTapNames.collectAsState()
@@ -307,7 +325,7 @@ fun LiveTvScreen(
     // Native Portrait Wide-Camera & TikTok Stage Look State
     var wideFramingEnabled by remember { mutableStateOf(false) }
     var selfieMirrorEnabled by remember { mutableStateOf(true) }
-    var liveStageZoomScale by remember { mutableFloatStateOf(1.3f) }
+    var liveStageZoomScale by remember { mutableFloatStateOf(1.0f) }
     var liveStageFilter by remember { mutableStateOf("Natural") }
     var stageGiftGoalCoins by remember(selectedBroadcastId) { mutableIntStateOf(500) }
 
@@ -455,7 +473,7 @@ fun LiveTvScreen(
             val rightRailScrollState = rememberScrollState()
             var commentInputFocused by remember(room.id) { mutableStateOf(false) }
             val isImeVisible = WindowInsets.ime.getBottom(density) > 0
-            val isTypingComment = commentInputFocused || isImeVisible
+            val isTypingComment = isImeVisible
             val roomComments = remember(comments, room.id, activeRoom.id) {
                 if (room.id == activeRoom.id) {
                     comments.filter { it.broadcastId.isBlank() || it.broadcastId == room.id }
@@ -468,6 +486,19 @@ fun LiveTvScreen(
                 }
             }
             val isHost = currentUid.isNotBlank() && currentUid == room.artistId
+            var knownAudienceUids by remember(room.id) { mutableStateOf<Set<String>?>(null) }
+            LaunchedEffect(room.id, viewers, isHost) {
+                if (!isHost) return@LaunchedEffect
+                val audience = viewers.filter { it.uid != room.artistId && it.uid.isNotBlank() }
+                val currentUids = audience.map { it.uid }.toSet()
+                val previousUids = knownAudienceUids
+                if (previousUids != null) {
+                    audience.filter { it.uid !in previousUids }.forEach { joined ->
+                        vm.pushToast("${joined.displayName} joined your live.", ToastTone.INFO)
+                    }
+                }
+                knownAudienceUids = currentUids
+            }
             val isHostOrAdmin = isHost || (currentProfile?.isPrivilegedAdmin == true)
             val isFollowed = followedIds.contains(room.artistId)
             val roomGuests = if (room.id == activeRoom.id) guests else emptyList()
@@ -533,11 +564,13 @@ fun LiveTvScreen(
                     .onSizeChanged { stageSizePx = it }
             ) {
                 val isSmallWidth = maxWidth < 360.dp
-                // Keep stage geometry independent of the IME/comment composer.
-                val isCompactHeight = maxHeight < 680.dp
-                val isVeryShortHeight = maxHeight < 560.dp
+                // Use the device's stable window height, not the IME-reduced BoxWithConstraints height.
+                // This keeps control sizes identical before, during, and after comment entry.
+                val deviceHeight = LocalConfiguration.current.screenHeightDp.dp
+                val isCompactHeight = deviceHeight < 680.dp
+                val isVeryShortHeight = deviceHeight < 560.dp
                 val hPad = if (isSmallWidth) 6.dp else 10.dp
-                val vGap = if (isVeryShortHeight || isTypingComment) 4.dp else 6.dp
+                val vGap = if (isVeryShortHeight) 4.dp else 6.dp
                 val avatarSize = when {
                     isVeryShortHeight || isSmallWidth -> 26.dp
                     isCompactHeight -> 29.dp
@@ -549,25 +582,23 @@ fun LiveTvScreen(
                     else -> 30.dp
                 }
                 val railWidth = when {
-                    isTypingComment && isSmallWidth -> 36.dp
-                    isTypingComment -> 38.dp
                     isSmallWidth -> 40.dp
                     isCompactHeight -> 44.dp
                     else -> 50.dp
                 }
                 val railButtonSize = when {
-                    isTypingComment || isVeryShortHeight -> 28.dp
+                    isVeryShortHeight -> 28.dp
                     isSmallWidth || isCompactHeight -> 32.dp
                     else -> 36.dp
                 }
                 val railIconSize = when {
-                    isTypingComment || isVeryShortHeight -> 14.dp
+                    isVeryShortHeight -> 14.dp
                     isSmallWidth || isCompactHeight -> 16.dp
                     else -> 18.dp
                 }
-                val railSpacing = if (isTypingComment || isVeryShortHeight || isSmallWidth) 4.dp else 5.dp
+                val railSpacing = if (isVeryShortHeight || isSmallWidth) 4.dp else 5.dp
                 val railLabelFont = if (isSmallWidth || isCompactHeight) 8.sp else 9.sp
-                val showRailLabels = !isTypingComment && !isVeryShortHeight
+                val showRailLabels = !isVeryShortHeight
                 val bodyFont = if (isSmallWidth) 10.sp else 11.sp
                 val smallFont = if (isSmallWidth) 9.sp else 10.sp
                 val tinyFont = if (isSmallWidth) 8.sp else 9.sp
@@ -611,9 +642,11 @@ fun LiveTvScreen(
                         .clipToBounds()
                         // Heart taps belong to the video surface only. Comment rows,
                         // composer, profile and action controls keep their own gestures.
-                        .pointerInput(room.id) {
-                            detectTapGestures { tapOffset ->
-                                triggerHeartBurst(room, tapOffset)
+                        .pointerInput(room.id, isTypingComment) {
+                            if (!isTypingComment) {
+                                detectTapGestures { tapOffset ->
+                                    triggerHeartBurst(room, tapOffset)
+                                }
                             }
                         }
 
@@ -734,7 +767,7 @@ fun LiveTvScreen(
                 val headerAvatarSize = if (isSmallWidth) 34.dp else 40.dp
                 val railMainAvatarSize = if (isSmallWidth) 40.dp else 46.dp
                 val railIconDim = when {
-                    isTypingComment || isVeryShortHeight -> 24.dp
+                    isVeryShortHeight -> 24.dp
                     isSmallWidth -> 28.dp
                     else -> 32.dp
                 }
@@ -934,6 +967,26 @@ fun LiveTvScreen(
                                 modifier = Modifier.clickable { showViewersSheet = true }
                             )
 
+                            // Live gift income stays visible in the header and follows the
+                            // Firestore-backed broadcast total in real time.
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Color(0xAA171717))
+                                    .padding(horizontal = if (isSmallWidth) 5.dp else 7.dp, vertical = 5.dp)
+                            ) {
+                                Text("KM", color = Color(0xFFFFD54A), fontWeight = FontWeight.Black, fontSize = 9.sp)
+                                Spacer(Modifier.width(2.dp))
+                                Text(
+                                    text = formatCompactCount(room.totalGiftsCoins.toLong()),
+                                    color = Color(0xFFFFE082),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = if (isSmallWidth) 9.sp else 10.sp,
+                                    maxLines = 1
+                                )
+                            }
+
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
@@ -954,6 +1007,17 @@ fun LiveTvScreen(
                                 )
                             }
 
+                            if (isOnStageLocal) {
+                                IconButton(
+                                    onClick = { showCameraToolsModal = true },
+                                    modifier = Modifier
+                                        .size(if (isSmallWidth) 28.dp else 32.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xA6000000))
+                                ) {
+                                    Icon(Icons.Default.Tune, contentDescription = "Camera settings", tint = Color.White, modifier = Modifier.size(17.dp))
+                                }
+                            }
                             IconButton(
                                 onClick = {
                                     userExitedStage = true
@@ -1080,44 +1144,6 @@ fun LiveTvScreen(
                                         buttonSize = 30.dp,
                                         iconSize = 15.dp
                                     ) { showStageBoardSheet = true }
-                                    val stageCameraOn = if (isHost) room.mode != "audio" else myGuest?.cameraEnabled == true
-                                    val stageMicOn = if (isHost) room.hasAudio else myGuest?.micMuted == false
-                                    StageQuickControlIconButton(
-                                        icon = if (stageMicOn) Icons.Default.Mic else Icons.Default.MicOff,
-                                        label = if (stageMicOn) "Mute microphone" else "Unmute microphone",
-                                        active = stageMicOn,
-                                        activeColor = palette.primaryAccent,
-                                        buttonSize = 30.dp,
-                                        iconSize = 15.dp
-                                    ) {
-                                        if (!mediaPermissions.hasAudio) mediaPermissions.requestPermissions()
-                                        else if (isHost) vm.toggleHostMicMute(room)
-                                        else vm.toggleGuestCamOrMic(room.id, currentUid, micMuted = stageMicOn)
-                                    }
-                                    StageQuickControlIconButton(
-                                        icon = if (stageCameraOn) Icons.Default.Videocam else Icons.Default.VideocamOff,
-                                        label = if (stageCameraOn) "Turn video off" else "Turn video on",
-                                        active = stageCameraOn,
-                                        activeColor = palette.primaryAccent,
-                                        buttonSize = 30.dp,
-                                        iconSize = 15.dp
-                                    ) {
-                                        if (!mediaPermissions.hasCamera) mediaPermissions.requestPermissions()
-                                        else if (isHost) vm.toggleHostVideoCamera(room)
-                                        else vm.toggleGuestCamOrMic(room.id, currentUid, cameraEnabled = !stageCameraOn)
-                                    }
-                                    StageQuickControlIconButton(
-                                        icon = Icons.Default.Cameraswitch,
-                                        label = "Switch camera",
-                                        active = stageCameraOn,
-                                        activeColor = Color.White,
-                                        buttonSize = 30.dp,
-                                        iconSize = 15.dp
-                                    ) {
-                                        if (!mediaPermissions.hasCamera) mediaPermissions.requestPermissions()
-                                        else if (isHost) vm.toggleHostCameraFacing(room)
-                                        else vm.toggleGuestCameraFacing()
-                                    }
                                     if (isHostOrAdmin) {
                                         StageQuickControlPill(
                                             icon = Icons.Default.StopCircle,
@@ -1280,8 +1306,8 @@ fun LiveTvScreen(
                         val stageRows = remember(stageItems, columnsCount) { stageItems.chunked(columnsCount) }
                         // Square participant tiles retain their width-based size while commenting.
                         val stageAvatarSize = if (isVeryShortHeight) 32.dp else if (isCompactHeight || isSmallWidth) 40.dp else 50.dp
-                        val stageBadgeSize = if (isSmallWidth || isTypingComment) 18.dp else 22.dp
-                        val stageBadgeIcon = if (isSmallWidth || isTypingComment) 10.dp else 12.dp
+                        val stageBadgeSize = if (isSmallWidth) 18.dp else 22.dp
+                        val stageBadgeIcon = if (isSmallWidth) 10.dp else 12.dp
 
                         Box(modifier = Modifier.fillMaxWidth()) {
                             Column(
@@ -1756,7 +1782,7 @@ fun LiveTvScreen(
                         // RIGHT-SIDE VERTICAL INTERACTION RAIL (Exact Order: Profile+Plus -> Heart -> Comment -> Share -> Gift)
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(if (isTypingComment || isVeryShortHeight) 8.dp else 13.dp, Alignment.Bottom),
+                            verticalArrangement = Arrangement.spacedBy(if (isVeryShortHeight) 8.dp else 13.dp, Alignment.Bottom),
                             modifier = Modifier
                                 .width(railColWidth)
                                 .fillMaxHeight()
@@ -2049,6 +2075,9 @@ fun LiveTvScreen(
                         }
                         commentDraft = ""
                         showEmojiPicker = false
+                        commentInputFocused = false
+                        keyboardController?.hide()
+                        focusManager.clearFocus(force = true)
                         scope.launch {
                             val res = vm.repository.sendLiveComment(room, txt)
                             if (res.isFailure) {

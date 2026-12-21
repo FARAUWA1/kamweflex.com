@@ -611,3 +611,196 @@ test("private Live invitation and recipient notification can be created atomical
     { status: "revoked", updatedAt: serverTimestamp() }
   ));
 });
+
+
+function liveRuleFixture() {
+  const now = new Date();
+  return {
+    id: "live_rules_room",
+    roomId: "live_rules_room",
+    artistId: "host_rules",
+    artistName: "Host",
+    title: "Rules Test Live",
+    status: "live",
+    visibility: "public",
+    viewerCount: 1,
+    peakViewerCount: 1,
+    totalLikes: 0,
+    totalGiftsCoins: 0,
+    startedAtMs: now.getTime(),
+    lastHeartbeatMs: now.getTime(),
+    blockedUserIds: [],
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+test("live host can sync the Music Deck while audience cannot replace the host track", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "liveBroadcasts/live_rules_room"), liveRuleFixture());
+  });
+
+  const host = testEnv.authenticatedContext("host_rules", {
+    email: "host@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  });
+  const viewer = testEnv.authenticatedContext("viewer_rules", {
+    email: "viewer@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  });
+  const hostRoom = doc(host.firestore(), "liveBroadcasts/live_rules_room");
+  const viewerRoom = doc(viewer.firestore(), "liveBroadcasts/live_rules_room");
+
+  await assertSucceeds(updateDoc(hostRoom, {
+    nowPlayingTrackId: "track_rules_1",
+    nowPlayingTrackTitle: "Rules Test Track",
+    nowPlayingArtistName: "Host",
+    nowPlayingCoverUrl: "",
+    nowPlayingStartedAtMs: Date.now(),
+    nowPlayingPositionMs: 0,
+    nowPlayingPaused: false,
+    updatedAt: serverTimestamp(),
+  }));
+  await assertFails(updateDoc(viewerRoom, {
+    nowPlayingTrackId: "track_rules_2",
+    updatedAt: serverTimestamp(),
+  }));
+});
+
+test("authenticated live audience can raise one battle hand and atomically publish likes with host tap events", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "liveBroadcasts/live_rules_room"), liveRuleFixture());
+    await setDoc(doc(db, "users/viewer_rules"), {
+      uid: "viewer_rules",
+      displayName: "Viewer",
+      role: "listener",
+      status: "active",
+    });
+    await setDoc(doc(db, "liveBroadcasts/live_rules_room/challenges/challenge_rules_1"), {
+      id: "challenge_rules_1",
+      broadcastId: "live_rules_room",
+      creatorId: "host_rules",
+      creatorName: "Host",
+      title: "Rules Test Battle",
+      category: "Freestyle",
+      status: "active",
+      giftId: "gift_rules_1",
+      giftName: "Test Gift",
+      giftEmoji: "⭐",
+      prizeCoins: 10,
+      contestantUids: ["contestant_1", "contestant_2"],
+      contestantNames: ["Contestant One", "Contestant Two"],
+      contestantVotes: { contestant_1: 0, contestant_2: 0 },
+      voterSelections: {},
+      createdAtMs: Date.now(),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+  });
+
+  const viewer = testEnv.authenticatedContext("viewer_rules", {
+    email: "viewer@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  });
+  const db = viewer.firestore();
+  const challengeRef = doc(db, "liveBroadcasts/live_rules_room/challenges/challenge_rules_1");
+  await assertSucceeds(updateDoc(challengeRef, {
+    contestantVotes: { contestant_1: 1, contestant_2: 0 },
+    voterSelections: { viewer_rules: "contestant_1" },
+    updatedAt: serverTimestamp(),
+  }));
+  await assertFails(updateDoc(challengeRef, {
+    contestantVotes: { contestant_1: 2, contestant_2: 0 },
+    voterSelections: { viewer_rules: "contestant_1", viewer_rules_2: "contestant_1" },
+    updatedAt: serverTimestamp(),
+  }));
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, "liveBroadcasts/live_rules_room"), {
+    totalLikes: 1,
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, "liveBroadcasts/live_rules_room/tapEvents/viewer_rules"), {
+    displayName: "Viewer",
+    createdAtMs: Date.now(),
+    tapCount: 1,
+  }, { merge: true });
+  await assertSucceeds(batch.commit());
+});
+
+test("phone-authenticated live audience can raise a battle hand and sync likes", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "liveBroadcasts/live_rules_room"), liveRuleFixture());
+    await setDoc(doc(db, "users/phone_viewer_rules"), {
+      uid: "phone_viewer_rules",
+      displayName: "Phone Viewer",
+      role: "listener",
+      status: "active",
+    });
+    await setDoc(doc(db, "liveBroadcasts/live_rules_room/challenges/challenge_phone_1"), {
+      id: "challenge_phone_1",
+      broadcastId: "live_rules_room",
+      creatorId: "host_rules",
+      creatorName: "Host",
+      title: "Phone Rules Test Battle",
+      category: "Freestyle",
+      status: "active",
+      giftId: "gift_phone_1",
+      giftName: "Test Gift",
+      giftEmoji: "⭐",
+      prizeCoins: 10,
+      contestantUids: ["contestant_1", "contestant_2"],
+      contestantNames: ["Contestant One", "Contestant Two"],
+      contestantVotes: { contestant_1: 0, contestant_2: 0 },
+      voterSelections: {},
+      createdAtMs: Date.now(),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+  });
+
+  const phoneViewer = testEnv.authenticatedContext("phone_viewer_rules", {
+    firebase: { sign_in_provider: "phone" },
+    phone_number: "+2348000000000",
+  });
+  const db = phoneViewer.firestore();
+  await assertSucceeds(updateDoc(
+    doc(db, "liveBroadcasts/live_rules_room/challenges/challenge_phone_1"),
+    {
+      contestantVotes: { contestant_1: 0, contestant_2: 1 },
+      voterSelections: { phone_viewer_rules: "contestant_2" },
+      updatedAt: serverTimestamp(),
+    }
+  ));
+  const batch = writeBatch(db);
+  batch.update(doc(db, "liveBroadcasts/live_rules_room"), {
+    totalLikes: 1,
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, "liveBroadcasts/live_rules_room/tapEvents/phone_viewer_rules"), {
+    displayName: "Phone Viewer",
+    createdAtMs: Date.now(),
+    tapCount: 1,
+  }, { merge: true });
+  await assertSucceeds(batch.commit());
+
+  const phoneHost = testEnv.authenticatedContext("host_rules", {
+    firebase: { sign_in_provider: "phone" },
+    phone_number: "+2348000000001",
+  });
+  await assertSucceeds(updateDoc(doc(phoneHost.firestore(), "liveBroadcasts/live_rules_room"), {
+    nowPlayingTrackId: "phone_host_track",
+    nowPlayingTrackTitle: "Phone Host Deck Track",
+    nowPlayingArtistName: "Host",
+    nowPlayingCoverUrl: "",
+    nowPlayingStartedAtMs: Date.now(),
+    nowPlayingPositionMs: 0,
+    nowPlayingPaused: false,
+    updatedAt: serverTimestamp(),
+  }));
+});
