@@ -4034,6 +4034,7 @@ class KamweflexRepository(
                 )
             )
         } catch (t: Throwable) {
+            android.util.Log.e("KamweflexLiveBattle", "Battle creation Firestore batch failed for broadcast ${broadcast.id}", t)
             Result.failure(t)
         }
     }
