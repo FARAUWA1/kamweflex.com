@@ -1085,7 +1085,7 @@ fun LiveTvScreen(
                                         buttonSize = 30.dp,
                                         iconSize = 15.dp
                                     ) { showStageBoardSheet = true }
-undefined                                    if (isHostOrAdmin) {
+                                    if (isHostOrAdmin) {
                                         StageQuickControlPill(
                                             icon = Icons.Default.StopCircle,
                                             label = "End",
