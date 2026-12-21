@@ -3675,7 +3675,7 @@ class KamweflexRepository(
             "role" to safeRole,
             // The Worker requires an existing requested/invited guest record before
             // it can atomically charge the entry fee and promote the guest to on_stage.
-            "status" to if (putDirectlyOnStage) "invited" else "invited",
+            "status" to "invited",
             "seatIndex" to seatIndex,
             "cameraEnabled" to true,
             "micMuted" to false,
