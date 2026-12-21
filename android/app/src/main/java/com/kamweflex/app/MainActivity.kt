@@ -104,15 +104,8 @@ class MainActivity : ComponentActivity() {
         handleIntentNavigation(intent)
     }
 
-    override fun onPause() {
-        // Privacy: pause the live publisher's camera and microphone when the app is backgrounded.
-        viewModel.onAppBackgrounded()
-        super.onPause()
-    }
-
     override fun onResume() {
         super.onResume()
-        viewModel.onAppForegrounded()
         val pendingRef = viewModel.pendingPaystackRef.value
         if (!pendingRef.isNullOrBlank()) {
             viewModel.verifyPendingPaystackDeposit(pendingRef)
