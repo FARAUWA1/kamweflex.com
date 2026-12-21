@@ -4020,8 +4020,7 @@ export const LiveBroadcastView: React.FC = () => {
               {/* Right-Side Vertical Interaction Rail (Exact Native Order) */}
               <div className="flex flex-col items-center gap-3 shrink-0 pb-0.5 w-[52px] sm:w-[58px] max-h-full overflow-y-auto no-scrollbar">
                 {/* A. Host Avatar with White Ring + Pink + (hidden when typing) */}
-                {!commentComposerFocused && (
-                  <button
+                <button
                     type="button"
                     onClick={() => setShowStageBoardSheet(true)}
                     aria-label="Co-Host Stage Board"
@@ -4037,7 +4036,6 @@ export const LiveBroadcastView: React.FC = () => {
                       <Plus className="w-3.5 h-3.5 stroke-[3]" />
                     </span>
                   </button>
-                )}
 
                 {/* B. White Heart + Count (pulses pink on tap) */}
                 <button
@@ -5278,8 +5276,7 @@ export const LiveBroadcastView: React.FC = () => {
                       {/* Right-Side Vertical Interaction Rail (Exact Native Order) */}
                       <div className="flex flex-col items-center gap-3 shrink-0 pb-0.5 w-[52px] sm:w-[58px] max-h-full overflow-y-auto no-scrollbar">
                         {/* A. Streamer Avatar with White Ring + Pink + Follow Shortcut (hidden when typing) */}
-                        {!commentComposerFocused && (
-                          <button
+                        <button
                             type="button"
                             onClick={() => {
                               if (currentProfile?.uid === stream.artistId || isFollowingThis) {
@@ -5311,7 +5308,6 @@ export const LiveBroadcastView: React.FC = () => {
                               </span>
                             )}
                           </button>
-                        )}
 
                         {/* B. White Heart Icon + Compact Bold Like Count (pulses pink on tap) */}
                         <button
@@ -5465,24 +5461,6 @@ export const LiveBroadcastView: React.FC = () => {
                             </button>
                           )}
                         </div>
-
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (!firebaseUser) {
-                              setShowAuthModal(true);
-                              return;
-                            }
-                            handleOpenGiftDrawerFor({
-                              uid: stream.artistId,
-                              name: stream.artistName,
-                            });
-                          }}
-                          className="flex flex-col items-center justify-center gap-0.5 shrink-0 cursor-pointer min-w-[36px]"
-                        >
-                          <RefGiftBoxSvg className="w-6 h-6" />
-                          <span className="text-[10px] font-semibold text-white leading-none">Gift</span>
-                        </button>
 
                         <button
                           type="button"
