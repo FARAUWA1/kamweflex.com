@@ -235,17 +235,6 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         }
         repository.start()
         realtimeSync.start()
-        // Observe process foreground state without changing the locked MainActivity.
-        // Pause publisher capture on background; restore it when any app activity returns.
-        viewModelScope.launch {
-            val app = getApplication<KamweflexApp>()
-            app.foregroundState.collectLatest { foreground ->
-                delay(350L)
-                if (app.isAppInForeground == foreground) {
-                    if (foreground) onAppForegrounded() else onAppBackgrounded()
-                }
-            }
-        }
         viewModelScope.launch(Dispatchers.IO) {
             approvedAudioTracks.collectLatest { list ->
                 if (list.isEmpty()) return@collectLatest
