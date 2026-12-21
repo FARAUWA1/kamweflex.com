@@ -3239,12 +3239,12 @@ export const LiveBroadcastView: React.FC = () => {
           {/* Host Top Header */}
           <div className="relative z-20 bg-gradient-to-b from-black/85 via-black/45 to-transparent px-3.5 pt-3.5 pb-6 space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0 bg-black/50 backdrop-blur-md border border-white/15 rounded-full p-1 pr-3">
+              <div className="flex items-center gap-2 min-w-0 bg-black/50 backdrop-blur-md border border-white/15 rounded-none p-1 pr-3">
                 <ResilientImage
                   src={activeLiveBroadcast.artistAvatarUrl}
                   kind="avatar"
                   alt={activeLiveBroadcast.artistName}
-                  className="w-9 h-9 rounded-full object-cover border border-[#1DB954] shrink-0"
+                  className="w-9 h-9 rounded-none object-cover border border-[#1DB954] shrink-0"
                 />
                 <div className="min-w-0">
                   <div className="text-xs font-extrabold text-white truncate">
@@ -3260,7 +3260,7 @@ export const LiveBroadcastView: React.FC = () => {
                 type="button"
                 onClick={() => void handleExitLivePage()}
                 aria-label="End Live Broadcast"
-                className="min-h-[44px] px-3.5 py-2 rounded-full bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-lg cursor-pointer shrink-0"
+                className="min-h-[44px] px-3.5 py-2 rounded-none bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-lg cursor-pointer shrink-0"
               >
                 <LogOut className="w-4 h-4" />
                 <span>End Live</span>
@@ -3269,21 +3269,21 @@ export const LiveBroadcastView: React.FC = () => {
 
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-600 text-white text-[10px] font-extrabold font-mono-num">
-                  <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-none bg-rose-600 text-white text-[10px] font-extrabold font-mono-num">
+                  <span className="w-1.5 h-1.5 rounded-none bg-white animate-pulse" />
                   <span>LIVE {formatDurationClock(broadcastDurationSec)}</span>
                 </span>
                 <button
                   type="button"
                   onClick={() => setShowViewersSheet(true)}
-                  className="min-h-[34px] px-2.5 py-1 rounded-full bg-black/60 border border-white/15 text-white text-[11px] font-mono-num font-bold inline-flex items-center gap-1 cursor-pointer"
+                  className="min-h-[34px] px-2.5 py-1 rounded-none bg-black/60 border border-white/15 text-white text-[11px] font-mono-num font-bold inline-flex items-center gap-1 cursor-pointer"
                 >
                   <Eye className="w-3.5 h-3.5 text-cyan-300" />
                   <span>{broadcastViewers.length.toLocaleString()}</span>
                 </button>
               </div>
               <div
-                className={`px-2.5 py-1 rounded-full bg-black/55 border text-[10px] font-mono-num font-bold uppercase ${
+                className={`px-2.5 py-1 rounded-none bg-black/55 border text-[10px] font-mono-num font-bold uppercase ${
                   broadcastConnectionStatus === 'reconnecting'
                     ? 'border-amber-400/60 text-amber-300 animate-pulse'
                     : broadcastConnectionStatus === 'failed'
@@ -3300,7 +3300,7 @@ export const LiveBroadcastView: React.FC = () => {
             </div>
 
             {broadcastConnectionStatus === 'reconnecting' && (
-              <div className="px-3 py-1.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-[11px] font-bold text-amber-200 text-center">
+              <div className="px-3 py-1.5 rounded-none bg-amber-500/20 border border-amber-400/40 text-[11px] font-bold text-amber-200 text-center">
                 Network hiccup detected — holding your Live Broadcast active while reconnecting...
               </div>
             )}
@@ -3310,7 +3310,7 @@ export const LiveBroadcastView: React.FC = () => {
                 type="button"
                 onClick={() => setShowMusicDeckSheet(true)}
                 data-live-interactive="true"
-                className="w-full px-3 py-1.5 rounded-full bg-black/65 border border-[#1DB954]/45 text-[11px] font-extrabold text-white flex items-center justify-between gap-2 cursor-pointer"
+                className="w-full px-3 py-1.5 rounded-none bg-black/65 border border-[#1DB954]/45 text-[11px] font-extrabold text-white flex items-center justify-between gap-2 cursor-pointer"
               >
                 <span className="inline-flex items-center gap-1.5 min-w-0">
                   <Music2 className="w-3.5 h-3.5 text-[#1DB954] shrink-0" />
@@ -3333,11 +3333,11 @@ export const LiveBroadcastView: React.FC = () => {
                 onClick={() => setShowStageBoardSheet(true)}
                 aria-label="Co-Host Stage Board"
                 title="Co-Host Stage Boxes"
-                className="relative w-11 h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center cursor-pointer"
+                className="relative w-11 h-11 rounded-none bg-black/60 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center cursor-pointer"
               >
                 <UserPlus className="w-4 h-4 text-[#1DB954]" />
                 {(onStageGuests.length > 0 || requestedStageGuests.length > 0) && (
-                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-[10px] font-black text-white flex items-center justify-center">
+                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-none bg-rose-600 text-[10px] font-black text-white flex items-center justify-center">
                     {onStageGuests.length + requestedStageGuests.length}
                   </span>
                 )}
@@ -3347,11 +3347,11 @@ export const LiveBroadcastView: React.FC = () => {
                 onClick={() => setShowMusicDeckSheet(true)}
                 aria-label="Music Backing & Requests"
                 title="Music Deck & Requests"
-                className="relative w-11 h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center cursor-pointer"
+                className="relative w-11 h-11 rounded-none bg-black/60 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center cursor-pointer"
               >
                 <Disc3 className="w-4 h-4 text-cyan-300" />
                 {liveSongRequests.filter((r) => r.status === 'pending').length > 0 && (
-                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#FFD000] text-[10px] font-black text-black flex items-center justify-center">
+                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-none bg-[#FFD000] text-[10px] font-black text-black flex items-center justify-center">
                     {liveSongRequests.filter((r) => r.status === 'pending').length}
                   </span>
                 )}
@@ -3361,24 +3361,15 @@ export const LiveBroadcastView: React.FC = () => {
                 onClick={() => setShowChallengeSheet(true)}
                 aria-label="Live Music Challenges"
                 title="Music Battles & Challenges"
-                className="w-11 h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-[#FFD000] flex items-center justify-center cursor-pointer"
+                className="w-11 h-11 rounded-none bg-black/60 hover:bg-black/80 border border-white/20 text-[#FFD000] flex items-center justify-center cursor-pointer"
               >
                 <Swords className="w-4 h-4" />
               </button>
               <button
                 type="button"
-                onClick={() => setShowCameraToolsSheet(true)}
-                aria-label="Camera Zoom & Stage Filters"
-                title="Camera Framing & Filters"
-                className="w-11 h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center cursor-pointer"
-              >
-                <Sliders className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
                 onClick={() => void flipLiveBroadcastCamera()}
                 aria-label="Flip Camera"
-                className="kfx-live-control w-11 h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center cursor-pointer"
+                className="kfx-live-control w-11 h-11 rounded-none bg-black/60 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center cursor-pointer"
               >
                 <SwitchCamera className="w-5 h-5" />
               </button>
@@ -3386,7 +3377,7 @@ export const LiveBroadcastView: React.FC = () => {
                 type="button"
                 onClick={toggleBroadcastMic}
                 aria-label={broadcastMicMuted ? 'Unmute Microphone' : 'Mute Microphone'}
-                className={`w-11 h-11 rounded-full border flex items-center justify-center cursor-pointer ${
+                className={`w-11 h-11 rounded-none border flex items-center justify-center cursor-pointer ${
                   broadcastMicMuted
                     ? 'bg-rose-600 border-rose-400 text-white'
                     : 'bg-black/60 hover:bg-black/80 border-white/20 text-white'
@@ -3398,7 +3389,7 @@ export const LiveBroadcastView: React.FC = () => {
                 type="button"
                 onClick={toggleBroadcastCamera}
                 aria-label={broadcastCameraOff ? 'Turn Camera On' : 'Turn Camera Off'}
-                className={`w-11 h-11 rounded-full border flex items-center justify-center cursor-pointer ${
+                className={`w-11 h-11 rounded-none border flex items-center justify-center cursor-pointer ${
                   broadcastCameraOff
                     ? 'bg-amber-500 border-amber-300 text-black'
                     : 'bg-black/60 hover:bg-black/80 border-white/20 text-white'
@@ -3410,7 +3401,7 @@ export const LiveBroadcastView: React.FC = () => {
                 type="button"
                 onClick={() => setShowViewersSheet(true)}
                 aria-label="Viewers & Moderation"
-                className="kfx-live-control w-11 h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center cursor-pointer"
+                className="kfx-live-control w-11 h-11 rounded-none bg-black/60 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center cursor-pointer"
               >
                 <Users className="w-5 h-5" />
               </button>
@@ -3418,7 +3409,7 @@ export const LiveBroadcastView: React.FC = () => {
                 type="button"
                 onClick={() => void handleShareBroadcast(activeLiveBroadcast)}
                 aria-label="Share Broadcast"
-                className="kfx-live-control w-11 h-11 rounded-full bg-black/60 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center cursor-pointer"
+                className="kfx-live-control w-11 h-11 rounded-none bg-black/60 hover:bg-black/80 border border-white/20 text-white flex items-center justify-center cursor-pointer"
               >
                 <Share2 className="w-4 h-4" />
               </button>
