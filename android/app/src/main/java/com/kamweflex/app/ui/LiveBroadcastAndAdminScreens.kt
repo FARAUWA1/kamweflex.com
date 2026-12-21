@@ -292,6 +292,7 @@ fun LiveTvScreen(
     val liveKitLocalVideoTrack by vm.liveKitLocalVideoTrack.collectAsState()
     val liveKitRemoteVideoTracks by vm.liveKitRemoteVideoTracks.collectAsState()
     val liveKitModeActive by vm.liveKitModeActive.collectAsState()
+    val voicePitchState by vm.voicePitchState.collectAsState()
     val rtcPeerConnectionState by vm.rtcPeerConnectionState.collectAsState()
     val guestUseFrontCamera by vm.guestUseFrontCamera.collectAsState()
     val mediaPermissions = rememberLiveMediaPermissions { _, _ ->
@@ -2377,6 +2378,90 @@ fun LiveTvScreen(
                             }
                         }
                         Divider(color = palette.border.copy(alpha = 0.7f))
+                        // Live tuner display: detected note and selected-scale correction target.
+                        Column(
+                            modifier = Modifier.fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(palette.surfaceElevated)
+                                .border(1.dp, palette.border.copy(alpha = 0.8f), RoundedCornerShape(14.dp))
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("REAL-TIME PITCH", color = palette.secondaryAccent, fontWeight = FontWeight.ExtraBold, fontSize = 10.sp)
+                                Text(
+                                    if (voicePitchState.isDetecting) "● TRACKING" else "○ WAITING FOR VOICE",
+                                    color = if (voicePitchState.isDetecting) palette.primaryAccent else palette.textMuted,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 9.sp
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("DETECTED NOTE", color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        voicePitchState.detectedNote,
+                                        color = if (voicePitchState.isDetecting) palette.primaryAccent else palette.textPrimary,
+                                        fontSize = 38.sp,
+                                        fontWeight = FontWeight.Black
+                                    )
+                                    Text(
+                                        voicePitchState.frequencyHz?.let { "${"%.1f".format(it)} Hz" } ?: "Sing into the mic",
+                                        color = palette.textMuted,
+                                        fontSize = 10.sp
+                                    )
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text("CORRECTION TARGET", color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        if (voicePitchState.isDetecting) voicePitchState.targetNote else "—",
+                                        color = palette.secondaryAccent,
+                                        fontSize = 25.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                    Text(
+                                        if (voicePitchState.isDetecting) "${voicePitchState.centsOff} cents" else "No pitch yet",
+                                        color = palette.textMuted,
+                                        fontSize = 10.sp
+                                    )
+                                }
+                            }
+                            BoxWithConstraints(
+                                modifier = Modifier.fillMaxWidth().height(24.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(palette.background.copy(alpha = 0.8f))
+                            ) {
+                                Box(
+                                    modifier = Modifier.align(Alignment.Center).fillMaxWidth(0.5f)
+                                        .height(3.dp).background(palette.border)
+                                )
+                                Box(
+                                    modifier = Modifier.align(Alignment.Center).width(2.dp)
+                                        .height(18.dp).background(palette.textMuted)
+                                )
+                                val markerPosition = (voicePitchState.centsOff.coerceIn(-50, 50) + 50) / 100f
+                                Box(
+                                    modifier = Modifier.align(Alignment.CenterStart)
+                                        .offset(x = maxWidth * markerPosition - 4.dp)
+                                        .size(width = 8.dp, height = 18.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(if (voicePitchState.isDetecting) palette.primaryAccent else palette.textMuted)
+                                )
+                            }
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("♭ FLAT", color = palette.textMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                                Text("IN TUNE", color = palette.primaryAccent, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                                Text("SHARP ♯", color = palette.textMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
