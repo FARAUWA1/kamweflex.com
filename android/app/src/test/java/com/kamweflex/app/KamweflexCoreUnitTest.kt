@@ -1,5 +1,6 @@
 package com.kamweflex.app
 
+import com.kamweflex.app.ui.shouldMirrorCameraPreview
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -680,25 +681,45 @@ class KamweflexCoreUnitTest {
     }
 
     @Test
-    fun liveBattlePrizeSplit_awardsOnlyTopTwoProportionally() {
+    fun cameraPreviewMirror_cancelsDefaultFrontMirrorWithoutMirroringRearCamera() {
+        assertTrue(shouldMirrorCameraPreview(useFrontCamera = true, mirrorPreview = false))
+        assertFalse(shouldMirrorCameraPreview(useFrontCamera = false, mirrorPreview = false))
+        assertFalse(shouldMirrorCameraPreview(useFrontCamera = true, mirrorPreview = true))
+        assertTrue(shouldMirrorCameraPreview(useFrontCamera = false, mirrorPreview = true))
+    }
+
+    @Test
+    fun liveStagePlaybackPosition_tracksSharedElapsedTimeAndPausePosition() {
+        assertEquals(12_500L, calculateLiveStagePlaybackPositionMs(87_500L, false, 0L, nowMs = 100_000L))
+        assertEquals(4_250L, calculateLiveStagePlaybackPositionMs(87_500L, true, 4_250L, nowMs = 100_000L))
+        assertEquals(0L, calculateLiveStagePlaybackPositionMs(0L, false, 9_000L, nowMs = 100_000L))
+        assertEquals(0L, calculateLiveStagePlaybackPositionMs(0L, true, -10L, nowMs = 100_000L))
+    }
+
+    @Test
+    fun liveBattlePrizeSplit_awardsTopThreeProportionally() {
         val shares = calculateLiveBattlePrizeShares(
             listOf(
-                LiveBattleContestantVotes("a", "A", 10),
-                LiveBattleContestantVotes("b", "B", 15),
-                LiveBattleContestantVotes("c", "C", 5)
+                LiveBattleContestantVotes("a", "A", 15),
+                LiveBattleContestantVotes("b", "B", 10),
+                LiveBattleContestantVotes("c", "C", 5),
+                LiveBattleContestantVotes("d", "D", 2)
             ),
             100.0
         )
-        assertEquals(2, shares.size)
-        assertEquals("b", shares[0].contestantUid)
-        assertEquals(60.0, shares[0].amountCoins, 0.000001)
-        assertEquals("a", shares[1].contestantUid)
-        assertEquals(40.0, shares[1].amountCoins, 0.000001)
+        assertEquals(3, shares.size)
+        assertEquals("a", shares[0].contestantUid)
+        assertEquals(50.0, shares[0].amountCoins, 0.000001)
+        assertEquals("b", shares[1].contestantUid)
+        assertEquals(100.0 / 3.0, shares[1].amountCoins, 0.000001)
+        assertEquals("c", shares[2].contestantUid)
+        assertEquals(100.0 / 6.0, shares[2].amountCoins, 0.000001)
+        assertFalse(shares.any { it.contestantUid == "d" })
         assertEquals(100.0, shares.sumOf { it.amountCoins }, 0.000001)
     }
 
     @Test
-    fun liveBattlePrizeSplit_threeWayTieStillPaysOnlyFirstTwo() {
+    fun liveBattlePrizeSplit_threeWayFirstPlaceTieSharesFirstPositionEqually() {
         val shares = calculateLiveBattlePrizeShares(
             listOf(
                 LiveBattleContestantVotes("a", "A", 10),
@@ -707,10 +728,29 @@ class KamweflexCoreUnitTest {
             ),
             90.0
         )
-        assertEquals(2, shares.size)
-        assertEquals(listOf("a", "b"), shares.map { it.contestantUid })
-        assertEquals(45.0, shares[0].amountCoins, 0.000001)
-        assertEquals(45.0, shares[1].amountCoins, 0.000001)
+        assertEquals(3, shares.size)
+        assertEquals(listOf("a", "b", "c"), shares.map { it.contestantUid })
+        shares.forEach { assertEquals(30.0, it.amountCoins, 0.000001) }
+        assertEquals(90.0, shares.sumOf { it.amountCoins }, 0.000001)
+    }
+
+    @Test
+    fun liveBattlePrizeSplit_tiedSecondPlaceSharesItsPositionAllocationEquallyWithThirdPlace() {
+        val shares = calculateLiveBattlePrizeShares(
+            listOf(
+                LiveBattleContestantVotes("a", "A", 15),
+                LiveBattleContestantVotes("b", "B", 10),
+                LiveBattleContestantVotes("c", "C", 10),
+                LiveBattleContestantVotes("d", "D", 5)
+            ),
+            100.0
+        )
+        assertEquals(4, shares.size)
+        assertEquals(50.0, shares.first { it.contestantUid == "a" }.amountCoins, 0.000001)
+        assertEquals(100.0 / 6.0, shares.first { it.contestantUid == "b" }.amountCoins, 0.000001)
+        assertEquals(100.0 / 6.0, shares.first { it.contestantUid == "c" }.amountCoins, 0.000001)
+        assertEquals(100.0 / 6.0, shares.first { it.contestantUid == "d" }.amountCoins, 0.000001)
+        assertEquals(100.0, shares.sumOf { it.amountCoins }, 0.000001)
     }
 
     @Test

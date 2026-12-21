@@ -4,6 +4,7 @@ on:
   pull_request:
     branches:
       - main
+      - fix/wp19-rear-camera-color-selection
       - fix/live-room-taps-public-stats-comments
     paths:
       - 'firestore.rules'

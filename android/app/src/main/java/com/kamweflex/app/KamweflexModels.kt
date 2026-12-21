@@ -292,6 +292,17 @@ data class StreamChargeState(
 const val LIVE_BROADCAST_HEARTBEAT_STALE_MS: Long = 95_000L
 const val LIVE_VIEWER_STALE_MS: Long = 65_000L
 
+fun calculateLiveStagePlaybackPositionMs(
+    startedAtMs: Long,
+    paused: Boolean,
+    pausedPositionMs: Long,
+    nowMs: Long = System.currentTimeMillis()
+): Long {
+    if (paused) return pausedPositionMs.coerceAtLeast(0L).coerceAtMost(21_600_000L)
+    if (startedAtMs <= 0L) return 0L
+    return (nowMs - startedAtMs).coerceAtLeast(0L).coerceAtMost(21_600_000L)
+}
+
 data class LiveBroadcastSession(
     val id: String = "",
     val roomId: String = "",
@@ -329,6 +340,7 @@ data class LiveBroadcastSession(
     val nowPlayingArtistName: String = "",
     val nowPlayingCoverUrl: String = "",
     val nowPlayingStartedAtMs: Long = 0L,
+    val nowPlayingPositionMs: Long = 0L,
     val nowPlayingPaused: Boolean = false,
     val activeChallengeId: String = "",
     val maxStageGuests: Int = 1000,
@@ -397,7 +409,9 @@ data class LiveMusicChallenge(
     val createdAtMs: Long = 0L,
     val completedAtMs: Long = 0L,
     val durationSeconds: Int = 180,
-    val endsAtMs: Long = 0L
+    val endsAtMs: Long = 0L,
+    val entryMode: String = "free",
+    val entryFeeCoins: Double = 2.0
 )
 
 data class LiveSongRequest(

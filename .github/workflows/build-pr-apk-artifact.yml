@@ -7,6 +7,7 @@ on:
       - fix/live-room-chat-minimize-timer-camera
       - fix/live-room-taps-public-stats-comments
       - feat/kamweflex-live-room-integrated-release
+      - integration/live-room-pro-upgrade
     paths:
       - "android/**"
       - "src/context/PlatformContext.tsx"

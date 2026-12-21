@@ -272,10 +272,11 @@ service cloud.firestore {
         isNonEmptyId(data.userId) &&
         data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 140 &&
         data.type in [
-          'deposit', 'withdrawal', 'royalty', 'tip', 'admin_gift', 'sync_entry', 'standard_upload', 'premium_upload', 'stream_charge', 'download_charge', 'media_repair', 'ai_lyrics_sync', 'ai_lyrics_refund'
+          'deposit', 'withdrawal', 'royalty', 'tip', 'admin_gift', 'sync_entry', 'standard_upload', 'premium_upload', 'stream_charge', 'download_charge', 'media_repair', 'ai_lyrics_sync', 'ai_lyrics_refund', 'live_stage_entry'
         ] &&
         data.amountCoins is number && data.amountCoins > 0 && data.amountCoins <= 100000000 &&
-        data.amountNaira is number && data.amountNaira > 0 && data.amountNaira <= 1000000000 &&
+        data.amountNaira is number && data.amountNaira >= 0 && data.amountNaira <= 1000000000 &&
+        (data.type == 'live_stage_entry' || data.amountNaira > 0) &&
         (!('currencyCode' in data) || (data.currencyCode is string && data.currencyCode.size() >= 3 && data.currencyCode.size() <= 8)) &&
         (!('amountLocal' in data) || (data.amountLocal is number && data.amountLocal >= 0 && data.amountLocal <= 10000000000)) &&
         (!('exchangeRateToNgn' in data) || (data.exchangeRateToNgn is number && data.exchangeRateToNgn > 0 && data.exchangeRateToNgn <= 1000000)) &&
@@ -392,7 +393,7 @@ service cloud.firestore {
           'startedAtMs', 'endedAtMs', 'lastHeartbeatMs', 'hasVideo', 'hasAudio', 'endedReason',
           'durationSec', 'commentsCount', 'challengesCount', 'guestsCount', 'songRequestsCount',
           'cameraFacing', 'nowPlayingTrackId', 'nowPlayingTrackTitle', 'nowPlayingArtistName',
-          'nowPlayingCoverUrl', 'nowPlayingStartedAtMs', 'nowPlayingPaused', 'activeChallengeId', 'maxStageGuests',
+          'nowPlayingCoverUrl', 'nowPlayingStartedAtMs', 'nowPlayingPositionMs', 'nowPlayingPaused', 'activeChallengeId', 'maxStageGuests',
           'visibility', 'createdAt', 'updatedAt'
         ]) &&
         isNonEmptyId(data.id) &&
@@ -421,6 +422,7 @@ service cloud.firestore {
         (!('nowPlayingArtistName' in data) || data.nowPlayingArtistName is string) &&
         (!('nowPlayingCoverUrl' in data) || (data.nowPlayingCoverUrl is string && data.nowPlayingCoverUrl.size() <= 5000)) &&
         (!('nowPlayingStartedAtMs' in data) || (data.nowPlayingStartedAtMs is number && data.nowPlayingStartedAtMs >= 0)) &&
+        (!('nowPlayingPositionMs' in data) || (data.nowPlayingPositionMs is number && data.nowPlayingPositionMs >= 0 && data.nowPlayingPositionMs <= 21600000)) &&
         (!('nowPlayingPaused' in data) || data.nowPlayingPaused is bool) &&
         (!('activeChallengeId' in data) || data.activeChallengeId is string) &&
         (!('maxStageGuests' in data) || (data.maxStageGuests is number && data.maxStageGuests >= 1 && data.maxStageGuests <= 1000)) &&
@@ -503,19 +505,33 @@ service cloud.firestore {
 
     function isValidLiveMusicChallenge(d) {
       return d.keys().hasAll(['id', 'broadcastId', 'creatorId', 'creatorName', 'title', 'category', 'status', 'giftId', 'giftName', 'giftEmoji', 'prizeCoins', 'contestantUids', 'contestantNames', 'createdAtMs', 'createdAt', 'updatedAt']) &&
-        d.keys().hasOnly(['id', 'broadcastId', 'creatorId', 'creatorName', 'title', 'category', 'status', 'giftId', 'giftName', 'giftEmoji', 'prizeCoins', 'contestantUids', 'contestantNames', 'contestantVotes', 'voterSelections', 'winnerUid', 'winnerName', 'createdAtMs', 'completedAtMs', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly([
+          'id', 'broadcastId', 'creatorId', 'creatorName', 'title', 'category', 'status',
+          'giftId', 'giftName', 'giftEmoji', 'prizeCoins', 'contestantUids', 'contestantNames',
+          'contestantVotes', 'contestantLikes', 'voterSelections',
+          'winnerUid', 'winnerName', 'winnerUids', 'winnerShares', 'payoutTotalCoins',
+          'durationSeconds', 'endsAtMs', 'entryMode', 'entryFeeCoins', 'createdAtMs', 'completedAtMs', 'createdAt', 'updatedAt'
+        ]) &&
         isNonEmptyId(d.id) && isNonEmptyId(d.broadcastId) && isNonEmptyId(d.creatorId) &&
-        d.creatorName is string && d.creatorName.size() <= 120 &&
+        d.creatorName is string && d.creatorName.size() >= 1 && d.creatorName.size() <= 120 &&
         d.title is string && d.title.size() >= 1 && d.title.size() <= 120 &&
         d.category in ['Freestyle', 'Vocal Duel', 'Beat Battle', 'Acoustic Cover', 'Lyric Clash'] &&
         d.status in ['active', 'completed', 'cancelled'] &&
-        isNonEmptyId(d.giftId) && d.giftName is string && d.giftName.size() <= 80 &&
+        isNonEmptyId(d.giftId) && d.giftName is string && d.giftName.size() >= 1 && d.giftName.size() <= 80 &&
         d.giftEmoji is string && d.giftEmoji.size() <= 24 &&
         d.prizeCoins is number && d.prizeCoins >= 1 && d.prizeCoins <= 1000000 &&
-        d.contestantUids is list && d.contestantUids.size() >= 2 && d.contestantUids.size() <= 3 &&
-        d.contestantNames is list && d.contestantNames.size() >= 2 && d.contestantNames.size() <= 3 &&
-        (!('contestantVotes' in d) || (d.contestantVotes is map && d.contestantVotes.keys().size() <= 3)) &&
+        d.contestantUids is list && d.contestantUids.size() >= 2 && d.contestantUids.size() <= 10 &&
+        d.contestantNames is list && d.contestantNames.size() == d.contestantUids.size() &&
+        (!('contestantVotes' in d) || (d.contestantVotes is map && d.contestantVotes.size() <= 10 && d.contestantVotes.keys().hasOnly(d.contestantUids))) &&
+        (!('contestantLikes' in d) || (d.contestantLikes is map && d.contestantLikes.size() <= 10 && d.contestantLikes.keys().hasOnly(d.contestantUids))) &&
         (!('voterSelections' in d) || (d.voterSelections is map && d.voterSelections.keys().size() <= 10000)) &&
+        (!('durationSeconds' in d) || (d.durationSeconds is number && d.durationSeconds >= 30 && d.durationSeconds <= 3600)) &&
+        (!('endsAtMs' in d) || (d.endsAtMs is number && d.endsAtMs >= d.createdAtMs)) &&
+        (!('entryMode' in d) || d.entryMode in ['free', 'paid']) &&
+        (!('entryFeeCoins' in d) || (d.entryFeeCoins is number && d.entryFeeCoins >= 1 && d.entryFeeCoins <= 1000)) &&
+        (!('winnerUids' in d) || (d.winnerUids is list && d.winnerUids.size() <= 10)) &&
+        (!('winnerShares' in d) || (d.winnerShares is map && d.winnerShares.size() <= 10)) &&
+        (!('payoutTotalCoins' in d) || (d.payoutTotalCoins is number && d.payoutTotalCoins >= 0 && d.payoutTotalCoins <= d.prizeCoins)) &&
         d.createdAtMs is number && d.createdAtMs > 0 && d.createdAt is timestamp && d.updatedAt is timestamp;
     }
 
@@ -2914,18 +2930,25 @@ service cloud.firestore {
               incoming().id == challengeId && incoming().broadcastId == broadcastId &&
               incoming().creatorId == request.auth.uid && incoming().status == 'active' &&
               incoming().createdAt == request.time &&
-              (isBroadcastArtist(broadcastId) || isSuperAdminEmail())
+              (isBroadcastArtist(broadcastId) || isAdmin())
             ) || (
               resource != null &&
               incoming().id == existing().id && incoming().broadcastId == existing().broadcastId &&
               incoming().creatorId == existing().creatorId && hasUnchangedCreatedAt() && (
                 isBroadcastArtist(broadcastId) ||
-                isSuperAdminEmail() ||
+                isAdmin() ||
                 (
                   existing().status == 'active' &&
                   canTapLiveBroadcast(broadcastId) &&
-                  incoming().diff(existing()).affectedKeys().hasOnly(['contestantVotes', 'voterSelections', 'updatedAt']) &&
-                  isValidChallengeVote(incoming(), existing())
+                  (
+                    (
+                      incoming().diff(existing()).affectedKeys().hasOnly(['contestantVotes', 'voterSelections', 'updatedAt']) &&
+                      isValidChallengeVote(incoming(), existing())
+                    ) || (
+                      incoming().diff(existing()).affectedKeys().hasOnly(['contestantLikes', 'updatedAt']) &&
+                      incoming().contestantLikes.diff(existing().get('contestantLikes', {})).affectedKeys().hasOnly(existing().contestantUids)
+                    )
+                  )
                 )
               )
             )
@@ -2933,7 +2956,7 @@ service cloud.firestore {
 
         allow delete: if isAuthenticatedAccount() && (
           isBroadcastArtist(broadcastId) ||
-          isSuperAdminEmail()
+          isAdmin()
         );
       }
 

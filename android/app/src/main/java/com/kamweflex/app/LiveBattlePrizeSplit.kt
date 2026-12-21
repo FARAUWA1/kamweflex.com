@@ -10,7 +10,7 @@ internal data class LiveBattleContestantVotes(
 )
 
 /**
- * The KM Coin amount awarded to one of the two highest-ranked contestants.
+ * The KM Coin amount awarded to one of the three highest-ranked prize positions.
  */
 internal data class LiveBattlePrizeShare(
     val contestantUid: String,
@@ -19,12 +19,12 @@ internal data class LiveBattlePrizeShare(
 )
 
 /**
- * Splits a battle prize between at most the two contestants with the highest
- * raised-hand totals. Shares are proportional to those two totals only.
+ * Only the first three distinct prize positions qualify. Contestants tied at a
+ * qualifying position split that position's allocation equally. The position
+ * allocations are proportional to the raised-hand totals for those positions.
  *
- * Ties are stable: the earlier contestant in the original battle list ranks first.
- * This guarantees that a tie involving three or more contestants still pays no
- * more than two contestants, as required by the KamweFlex battle rule.
+ * Example: 15, 10, 10, 5 hands gives 60% to the first-place contestant and
+ * 20% to each of the two tied second-place contestants.
  */
 internal fun calculateLiveBattlePrizeShares(
     contestants: List<LiveBattleContestantVotes>,
@@ -32,32 +32,38 @@ internal fun calculateLiveBattlePrizeShares(
 ): List<LiveBattlePrizeShare> {
     if (!prizeCoins.isFinite() || prizeCoins <= 0.0) return emptyList()
 
-    val topTwo = contestants
-        .mapIndexed { index, contestant -> index to contestant }
-        .sortedWith(
-            compareByDescending<Pair<Int, LiveBattleContestantVotes>> { it.second.raisedHands.coerceAtLeast(0) }
-                .thenBy { it.first }
-        )
-        .take(2)
-        .map { it.second }
+    val positive = contestants.filter {
+        it.uid.isNotBlank() && it.raisedHands > 0
+    }
+    if (positive.isEmpty()) return emptyList()
 
-    val totalHands = topTwo.sumOf { it.raisedHands.coerceAtLeast(0).toLong() }
-    if (totalHands <= 0L) return emptyList()
+    val qualifyingPositions = positive
+        .groupBy { it.raisedHands }
+        .entries
+        .sortedByDescending { it.key }
+        .take(3)
+
+    val positionWeightTotal = qualifyingPositions.sumOf { it.key.toLong() }
+    if (positionWeightTotal <= 0L) return emptyList()
 
     var allocated = 0.0
-    return topTwo.mapIndexedNotNull { index, contestant ->
-        val hands = contestant.raisedHands.coerceAtLeast(0)
-        if (hands <= 0) return@mapIndexedNotNull null
-        val amount = if (index == topTwo.lastIndex) {
+    val shares = mutableListOf<LiveBattlePrizeShare>()
+    qualifyingPositions.forEachIndexed { positionIndex, position ->
+        val positionAllocation = if (positionIndex == qualifyingPositions.lastIndex) {
             (prizeCoins - allocated).coerceAtLeast(0.0)
         } else {
-            prizeCoins * hands.toDouble() / totalHands.toDouble()
+            prizeCoins * position.key.toDouble() / positionWeightTotal.toDouble()
         }
-        allocated += amount
-        LiveBattlePrizeShare(
-            contestantUid = contestant.uid,
-            contestantName = contestant.name.ifBlank { "Contestant" },
-            amountCoins = amount
-        )
+        allocated += positionAllocation
+        val tiedContestants = position.value
+        val eachShare = positionAllocation / tiedContestants.size.toDouble()
+        tiedContestants.forEach { contestant ->
+            shares += LiveBattlePrizeShare(
+                contestantUid = contestant.uid,
+                contestantName = contestant.name.ifBlank { "Contestant" },
+                amountCoins = eachShare
+            )
+        }
     }
+    return shares
 }

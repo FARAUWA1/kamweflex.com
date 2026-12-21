@@ -93,6 +93,9 @@ import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.sqrt
 
+fun shouldMirrorCameraPreview(useFrontCamera: Boolean, mirrorPreview: Boolean): Boolean =
+    useFrontCamera != mirrorPreview
+
 data class LiveMediaPermissionState(
     val hasCamera: Boolean,
     val hasAudio: Boolean,
@@ -444,75 +447,42 @@ private fun selectWidestCameraXId(context: Context, preferFront: Boolean): Strin
         } else {
             CameraCharacteristics.LENS_FACING_BACK
         }
-        val ids = camMgr.cameraIdList.filter { id ->
-            runCatching {
-                camMgr.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == desiredFacing
-            }.getOrDefault(false)
-        }
-        if (!preferFront) {
-            // Select the highest-resolution confirmed Bayer/RGB rear sensor. This
-            // favours the primary normal-light camera over auxiliary IR/mono modules.
-            fun pixelCount(id: String): Long = runCatching {
-                val size = camMgr.getCameraCharacteristics(id)
-                    .get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
-                if (size == null) 0L else size.width.toLong() * size.height.toLong()
-            }.getOrDefault(0L)
 
-            val ranked = ids.mapNotNull { id ->
-                runCatching {
-                    val arrangement = camMgr.getCameraCharacteristics(id)
-                        .get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT)
-                    val rank = when (arrangement) {
-                        CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_RGGB,
-                        CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_GRBG,
-                        CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_GBRG,
-                        CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_BGGR -> 2
-                        CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_MONO -> 0
-                        else -> 1
-                    }
-                    Triple(id, rank, pixelCount(id))
-                }.getOrNull()
-            }
-            val confirmedRgb = ranked.filter { it.second == 2 }
-                .maxWithOrNull(compareBy<Triple<String, Int, Long>> { it.third }
-                    .thenByDescending { it.first.toIntOrNull() ?: Int.MAX_VALUE })?.first
-            val metadataUnknown = ranked.filter { it.second == 1 }
-                .maxByOrNull { it.third }?.first
-            val largestRear = ranked.maxByOrNull { it.third }?.first
-            // Never deliberately select a sensor explicitly identified as monochrome.
-            // If the HAL exposes no Bayer/unknown rear sensor, let CameraX choose its
-            // logical default rear camera instead of binding an auxiliary IR module.
-            return@runCatching confirmedRgb ?: metadataUnknown ?: ids.firstOrNull { id ->
-                ranked.none { it.first == id && it.second == 0 }
-            }
-        }
-        if (ids.size <= 1) return@runCatching ids.firstOrNull()
-        var bestId = ids.first()
-        var bestFov = -1.0
-        for (id in ids) {
-            val chars = camMgr.getCameraCharacteristics(id)
-            val sensorSize = chars.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
-            val focal = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.minOrNull()?.takeIf { it > 0f }
-            if (sensorSize != null && focal != null) {
-                val diag = hypot(sensorSize.width.toDouble(), sensorSize.height.toDouble())
-                val rawFov = 2.0 * atan2(diag, 2.0 * focal.toDouble())
-                val minZoom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)?.lower?.toDouble()?.coerceIn(0.4, 1.0) ?: 1.0
-                } else {
-                    1.0
+        data class Candidate(val id: String, val colorFilter: Int?, val logical: Boolean)
+        val candidates = camMgr.cameraIdList.mapNotNull { id ->
+            runCatching {
+                val chars = camMgr.getCameraCharacteristics(id)
+                if (chars.get(CameraCharacteristics.LENS_FACING) != desiredFacing) {
+                    return@mapNotNull null
                 }
-                val eff = rawFov / minZoom
-                if (eff > bestFov) {
-                    bestFov = eff
-                    bestId = id
-                }
-            }
+                val capabilities = chars.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
+                Candidate(
+                    id = id,
+                    colorFilter = chars.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT),
+                    logical = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                        capabilities?.contains(
+                            CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA
+                        ) == true
+                )
+            }.getOrNull()
         }
-        bestId
+        if (candidates.isEmpty()) return@runCatching null
+        if (preferFront) return@runCatching candidates.first().id
+
+        fun Candidate.isExplicitlyMonochrome(): Boolean {
+            return colorFilter == CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_MONO ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                    colorFilter == CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_NIR)
+        }
+
+        val logicalPrimary = candidates.firstOrNull {
+            it.logical && !it.isExplicitlyMonochrome()
+        }
+        (logicalPrimary ?: candidates.firstOrNull { !it.isExplicitlyMonochrome() })?.id
     }.getOrNull()
 }
 
-@OptIn(ExperimentalCamera2Interop::class)
+    @OptIn(ExperimentalCamera2Interop::class)
 @Composable
 fun KamweflexPortraitCameraPreview(
     useFrontCamera: Boolean,
@@ -692,7 +662,7 @@ fun KamweflexPortraitCameraPreview(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    scaleX = if (mirrorPreview) -1f else 1f
+                    scaleX = if (shouldMirrorCameraPreview(useFrontCamera, mirrorPreview)) -1f else 1f
                 }
         )
         if (cameraError != null && !compactTile) {

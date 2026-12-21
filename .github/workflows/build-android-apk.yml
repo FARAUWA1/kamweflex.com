@@ -18,6 +18,7 @@ on:
       - "scripts/verify-android-launcher-icon.mjs"
       - "scripts/verify-visual-music-player-lock.mjs"
       - "scripts/verify-native-app-view-lock.mjs"
+      - "scripts/verify-live-camera-selection-lock.mjs"
       - "src/context/PlatformContext.tsx"
       - "src/firebase.ts"
       - "src/server/createApp.ts"
@@ -62,6 +63,9 @@ jobs:
       - name: Verify locked native Android app view & GitHub connection integrity
         run: node scripts/verify-native-app-view-lock.mjs
 
+      - name: Verify locked live camera selection integrity
+        run: node scripts/verify-live-camera-selection-lock.mjs
+
       - name: Cache fallback Android release keystore
         uses: actions/cache@v4
         with:
@@ -75,7 +79,7 @@ jobs:
           gradle :app:testDebugUnitTest -PKAMWEFLEX_API_BASE_URL=https://kamweflex-backend.kamweflex.workers.dev -PKAMWEFLEX_MEDIA_BASE_URL=https://kamweflex-bf4ae.web.app --no-daemon
 
       - name: Build signed release APK (main branch release only)
-        if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+        if: (github.event_name == 'pull_request') || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'))
         working-directory: android
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -219,7 +223,7 @@ jobs:
           done
 
       - name: Upload APK build artifact
-        if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+        if: (github.event_name == 'pull_request') || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'))
         uses: actions/upload-artifact@v4
         with:
           name: kamweflex-android-native-apk

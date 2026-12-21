@@ -6,6 +6,7 @@ on:
       - cloudflare-native-backend
       - feat/live-room-public-private-admin-resilience
       - feat/kamweflex-live-room-integrated-release
+      - integration/live-room-pro-upgrade
   pull_request:
     branches:
       - main
