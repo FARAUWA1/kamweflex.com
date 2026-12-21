@@ -611,3 +611,163 @@ test("private Live invitation and recipient notification can be created atomical
     { status: "revoked", updatedAt: serverTimestamp() }
   ));
 });
+
+
+test("active phone-auth audience can raise one hand for every category offered in LIVE Battle", async () => {
+  const categories = ["Freestyle", "Vocal", "Duel", "Beat Battle", "Acoustic Cover", "Lyrics Clash"];
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "users/live_voter_phone"), {
+      uid: "live_voter_phone",
+      role: "listener",
+      status: "active",
+    });
+    await setDoc(doc(db, "users/live_host_phone"), {
+      uid: "live_host_phone",
+      role: "artist",
+      status: "active",
+    });
+    for (let index = 0; index < categories.length; index += 1) {
+      const broadcastId = `live_battle_vote_${index}`;
+      const challengeId = `challenge_vote_${index}`;
+      await setDoc(doc(db, `liveBroadcasts/${broadcastId}`), {
+        id: broadcastId,
+        artistId: "live_host_phone",
+        status: "live",
+        visibility: "public",
+        blockedUserIds: [],
+      });
+      await setDoc(doc(db, `liveBroadcasts/${broadcastId}/challenges/${challengeId}`), {
+        id: challengeId,
+        broadcastId,
+        creatorId: "live_host_phone",
+        creatorName: "Host",
+        title: "Test Battle",
+        category: categories[index],
+        status: "active",
+        giftId: "gift_test",
+        giftName: "Test Gift",
+        giftEmoji: "🎁",
+        prizeCoins: 10,
+        contestantUids: ["contestant_a", "contestant_b"],
+        contestantNames: ["Contestant A", "Contestant B"],
+        contestantVotes: { contestant_a: 0, contestant_b: 0 },
+        contestantLikes: {},
+        voterSelections: {},
+        createdAtMs: Date.now(),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+    }
+  });
+
+  const viewerDb = testEnv.authenticatedContext("live_voter_phone", {
+    firebase: { sign_in_provider: "phone" },
+  }).firestore();
+
+  for (let index = 0; index < categories.length; index += 1) {
+    const challengeRef = doc(
+      viewerDb,
+      `liveBroadcasts/live_battle_vote_${index}/challenges/challenge_vote_${index}`
+    );
+    await assertSucceeds(updateDoc(challengeRef, {
+      contestantVotes: { contestant_a: 1, contestant_b: 0 },
+      voterSelections: { live_voter_phone: "contestant_a" },
+      updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(challengeRef, {
+      contestantVotes: { contestant_a: 2, contestant_b: 0 },
+      voterSelections: { live_voter_phone: "contestant_a" },
+      updatedAt: serverTimestamp(),
+    }));
+  }
+});
+
+test("active phone-auth host can spin live music on their own room without gaining broader room-write access", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "users/live_deck_host"), {
+      uid: "live_deck_host",
+      role: "artist",
+      status: "active",
+    });
+    await setDoc(doc(db, "users/live_deck_viewer"), {
+      uid: "live_deck_viewer",
+      role: "listener",
+      status: "active",
+    });
+    // A legacy live room with only its stable identity fields must still support
+    // the narrowly scoped Music Deck update.
+    await setDoc(doc(db, "liveBroadcasts/live_deck_legacy"), {
+      id: "live_deck_legacy",
+      artistId: "live_deck_host",
+      status: "live",
+      visibility: "public",
+    });
+  });
+
+  const hostDb = testEnv.authenticatedContext("live_deck_host", {
+    firebase: { sign_in_provider: "phone" },
+  }).firestore();
+  const roomRef = doc(hostDb, "liveBroadcasts/live_deck_legacy");
+  await assertSucceeds(updateDoc(roomRef, {
+    nowPlayingTrackId: "track_test",
+    nowPlayingTrackTitle: "Test Track",
+    nowPlayingArtistName: "Test Artist",
+    nowPlayingCoverUrl: "",
+    nowPlayingStartedAtMs: Date.now(),
+    nowPlayingPositionMs: 0,
+    nowPlayingPaused: false,
+    updatedAt: serverTimestamp(),
+  }));
+  await assertFails(updateDoc(roomRef, {
+    title: "Unauthorized title change",
+    updatedAt: serverTimestamp(),
+  }));
+
+  const viewerDb = testEnv.authenticatedContext("live_deck_viewer", {
+    firebase: { sign_in_provider: "phone" },
+  }).firestore();
+  await assertFails(updateDoc(doc(viewerDb, "liveBroadcasts/live_deck_legacy"), {
+    nowPlayingPaused: true,
+    updatedAt: serverTimestamp(),
+  }));
+});
+
+test("live likes update the broadcast total and persist an account-keyed tap record for active phone-auth viewers", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "users/live_liker_phone"), {
+      uid: "live_liker_phone",
+      role: "listener",
+      status: "active",
+    });
+    await setDoc(doc(db, "liveBroadcasts/live_likes_phone"), {
+      id: "live_likes_phone",
+      artistId: "live_likes_host",
+      status: "live",
+      visibility: "public",
+      totalLikes: 0,
+      blockedUserIds: [],
+    });
+  });
+
+  const viewerDb = testEnv.authenticatedContext("live_liker_phone", {
+    firebase: { sign_in_provider: "phone" },
+  }).firestore();
+  await assertSucceeds(updateDoc(doc(viewerDb, "liveBroadcasts/live_likes_phone"), {
+    totalLikes: 3,
+    updatedAt: serverTimestamp(),
+  }));
+  await assertSucceeds(setDoc(doc(
+    viewerDb,
+    "liveBroadcasts/live_likes_phone/tapEvents/live_liker_phone"
+  ), {
+    uid: "live_liker_phone",
+    broadcastId: "live_likes_phone",
+    displayName: "Live Liker",
+    createdAtMs: Date.now(),
+    tapCount: 3,
+    updatedAt: serverTimestamp(),
+  }, { merge: true }));
+});
