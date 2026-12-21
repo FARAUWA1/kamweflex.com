@@ -3380,27 +3380,6 @@ export const LiveBroadcastView: React.FC = () => {
                   </select>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-extrabold text-zinc-700 dark:text-zinc-200 mb-1.5">
-                    Camera Orientation
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const nextFacing = studioFacingMode === 'user' ? 'environment' : 'user';
-                      setStudioFacingMode(nextFacing);
-                      if (previewStream) {
-                        void requestCameraMicPreview({ videoId: '', facing: nextFacing });
-                      }
-                    }}
-                    className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-zinc-100 dark:bg-[#242424] border border-zinc-200 dark:border-[#282828] text-xs font-extrabold inline-flex items-center justify-between cursor-pointer"
-                  >
-                    <span>
-                      {studioFacingMode === 'user' ? 'Front Selfie Camera' : 'Rear Camera'}
-                    </span>
-                    <SwitchCamera className="w-4 h-4 text-[#1DB954]" />
-                  </button>
-                </div>
               </div>
               <div>
                 <label className="block text-xs font-extrabold text-zinc-700 dark:text-zinc-200 mb-1.5">
