@@ -1357,7 +1357,12 @@ export const LiveBroadcastView: React.FC = () => {
     setSendingComment(true);
     try {
       const ok = await sendBroadcastComment(commentInput);
-      if (ok) setCommentInput('');
+      if (ok) {
+        setCommentInput('');
+        hostCommentInputRef.current?.blur();
+        viewerCommentInputRef.current?.blur();
+        setCommentComposerFocused(false);
+      }
     } finally {
       setSendingComment(false);
     }
@@ -3330,146 +3335,18 @@ export const LiveBroadcastView: React.FC = () => {
               </button>
               <div>
                 <h2 className="font-display text-lg sm:text-xl font-extrabold text-zinc-900 dark:text-white">
-                  Pre-Live Portrait Studio
+                  Start Live Broadcast
                 </h2>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                  Test your 9:16 framing and microphone before going live on Kamweflex.
+                  Set your live title and category. Camera and microphone turn on only when you start the broadcast.
                 </p>
               </div>
             </div>
           </div>
 
           <form onSubmit={handleStartLiveSubmit} className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* Match the native camera app's wide 3:4 portrait preview so the full head, shoulders and chest stay visible. */}
-            <div className="lg:col-span-5 flex flex-col items-center space-y-3">
-              <div className="w-full max-w-[360px] aspect-[3/4] rounded-3xl overflow-hidden bg-black border-2 border-[#282828] relative flex items-center justify-center shadow-2xl">
-                {previewStream && previewStream.getVideoTracks().length > 0 ? (
-                  <video
-                    ref={previewVideoRef}
-                    autoPlay
-                    muted
-                    playsInline
-                    className={`w-full h-full ${
-                      wideFramingMode === 'wide' ? 'object-contain' : 'object-cover'
-                    } ${studioFacingMode === 'user' && mirrorLocalVideo ? '-scale-x-100' : ''} ${activeStageFilterClass}`}
-                  />
-                ) : (
-                  <div className="p-5 text-center space-y-3 text-zinc-300">
-                    <div className="w-14 h-14 rounded-2xl bg-rose-500/15 border border-rose-500/35 text-rose-400 mx-auto flex items-center justify-center">
-                      <Camera className="w-7 h-7" />
-                    </div>
-                    <div className="text-sm font-extrabold text-white">Camera Preview Off</div>
-                    <p className="text-xs text-zinc-400 leading-relaxed">
-                      Your camera and microphone stay off until you explicitly tap the preview button below.
-                    </p>
-                    <button
-                      type="button"
-                      disabled={previewLoading}
-                      onClick={() => void requestCameraMicPreview()}
-                      className="min-h-[44px] px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
-                    >
-                      <Camera className="w-4 h-4" />
-                      <span>
-                        {previewLoading ? 'Requesting Access...' : 'Start Camera & Mic Preview'}
-                      </span>
-                    </button>
-                  </div>
-                )}
-
-                {previewStream && (
-                  <div className="absolute bottom-3 inset-x-3 flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setWideFramingMode((prev) => (prev === 'wide' ? 'fill' : 'wide'))
-                      }
-                      title={
-                        wideFramingMode === 'wide'
-                          ? 'Wide Portrait Fit active (Head & Shoulders visible)'
-                          : 'Fill Portrait Screen'
-                      }
-                      className="min-h-[40px] px-3 py-1.5 rounded-full bg-black/75 hover:bg-black border border-white/20 text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      {wideFramingMode === 'wide' ? (
-                        <Maximize2 className="w-3.5 h-3.5 text-[#1DB954]" />
-                      ) : (
-                        <Minimize2 className="w-3.5 h-3.5 text-[#FFD000]" />
-                      )}
-                      <span>{wideFramingMode === 'wide' ? 'Full 3:4' : 'Auto Fill'}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const nextFacing = studioFacingMode === 'user' ? 'environment' : 'user';
-                        setStudioFacingMode(nextFacing);
-                        void requestCameraMicPreview({ videoId: '', facing: nextFacing });
-                      }}
-                      title="Flip Front / Rear Camera"
-                      className="min-h-[44px] min-w-[44px] rounded-full bg-black/75 hover:bg-black border border-white/20 text-white flex items-center justify-center cursor-pointer"
-                    >
-                      <SwitchCamera className="w-5 h-5" />
-                    </button>
-                  </div>
-                )}
-              </div>
-
-                {previewStream && (
-                  <div className="w-full max-w-[360px] rounded-2xl bg-zinc-950/90 border border-[#282828] p-3 space-y-2.5 text-xs">
-                    {cameraZoomCaps.supported && (
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between text-[11px] font-bold text-zinc-300">
-                          <span>Wide Angle FOV Zoom</span>
-                          <span className="font-mono-num text-[#1DB954]">
-                            {cameraZoomRatio.toFixed(1)}x
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={cameraZoomCaps.min}
-                          max={cameraZoomCaps.max}
-                          step={cameraZoomCaps.step}
-                          value={cameraZoomRatio}
-                          onChange={(e) => void handleAdjustCameraZoom(Number(e.target.value))}
-                          className="w-full accent-[#1DB954] cursor-pointer"
-                        />
-                      </div>
-                    )}
-                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                      {STAGE_VIDEO_FILTERS.map((preset) => (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          onClick={() => setStageFilterId(preset.id)}
-                          className={`min-h-[32px] px-2.5 py-1 rounded-full text-[11px] font-extrabold whitespace-nowrap cursor-pointer ${
-                            stageFilterId === preset.id
-                              ? 'bg-[#1DB954] text-black'
-                              : 'bg-zinc-900 text-zinc-300 border border-zinc-800'
-                          }`}
-                        >
-                          {preset.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {previewPermissionError && (
-                  <div className="w-full max-w-[320px] p-3 rounded-2xl bg-rose-500/10 border border-rose-500/40 text-xs text-rose-600 dark:text-rose-200 flex items-center justify-between gap-2">
-                    <span>{previewPermissionError}</span>
-                    <button
-                      type="button"
-                      onClick={() => void requestCameraMicPreview()}
-                      className="min-h-[36px] px-3 py-1 rounded-lg bg-rose-600 text-white font-extrabold shrink-0 cursor-pointer"
-                    >
-                      Retry
-                    </button>
-                  </div>
-                )}
-            </div>
-
             {/* Stream Details & Hardware Selectors */}
-            <div className="lg:col-span-7 space-y-4">
+            <div className="lg:col-span-12 space-y-4">
               <div>
                 <label className="block text-xs font-extrabold text-zinc-700 dark:text-zinc-200 mb-1.5">
                   Broadcast Title *
@@ -3537,56 +3414,6 @@ export const LiveBroadcastView: React.FC = () => {
                   placeholder="Tell viewers what you are performing or discussing..."
                   className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-sm text-zinc-900 dark:text-white resize-none"
                 />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-bold text-zinc-500 mb-1">
-                    Camera Device
-                  </label>
-                  <select
-                    value={selectedVideoDeviceId}
-                    onChange={(e) => {
-                      setSelectedVideoDeviceId(e.target.value);
-                      void requestCameraMicPreview({ videoId: e.target.value });
-                    }}
-                    className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-900 dark:text-white"
-                  >
-                    {videoDevices.length === 0 ? (
-                      <option value="">Default Camera</option>
-                    ) : (
-                      videoDevices.map((d, idx) => (
-                        <option key={d.deviceId || idx} value={d.deviceId}>
-                          {d.label || `Camera ${idx + 1}`}
-                        </option>
-                      ))
-                    )}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold text-zinc-500 mb-1">
-                    Microphone Device
-                  </label>
-                  <select
-                    value={selectedAudioDeviceId}
-                    onChange={(e) => {
-                      setSelectedAudioDeviceId(e.target.value);
-                      void requestCameraMicPreview({ audioId: e.target.value });
-                    }}
-                    className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-900 dark:text-white"
-                  >
-                    {audioDevices.length === 0 ? (
-                      <option value="">Default Microphone</option>
-                    ) : (
-                      audioDevices.map((d, idx) => (
-                        <option key={d.deviceId || idx} value={d.deviceId}>
-                          {d.label || `Microphone ${idx + 1}`}
-                        </option>
-                      ))
-                    )}
-                  </select>
-                </div>
               </div>
 
               <div className="pt-2 flex flex-wrap items-center justify-end gap-3">
@@ -3823,8 +3650,8 @@ export const LiveBroadcastView: React.FC = () => {
               </div>
             </div>
 
-            {/* Row 2: Daily Ranking | LIVE Match | Explore > */}
-            <div className="flex items-center justify-between gap-1">
+            {/* Row 2: Daily Ranking | LIVE Match */}
+            <div className="flex items-center justify-start gap-1">
               <div className="flex items-center gap-1.5 min-w-0 overflow-x-auto no-scrollbar">
                 <button
                   type="button"
@@ -3833,7 +3660,7 @@ export const LiveBroadcastView: React.FC = () => {
                     setRankingTab('daily');
                     setShowRankingSheet(true);
                   }}
-                  className="h-[25px] px-2 rounded-none bg-black/45 hover:bg-black/65 backdrop-blur-xs text-white text-[10px] sm:text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                  className="h-[25px] px-0 rounded-none bg-transparent text-white text-[10px] sm:text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <RefFlameSvg className="w-3.5 h-3.5" />
                   <span>Daily Ranking</span>
@@ -3842,27 +3669,16 @@ export const LiveBroadcastView: React.FC = () => {
                   type="button"
                   data-live-interactive="true"
                   onClick={() => setShowChallengeSheet(true)}
-                  className="h-[25px] px-2 rounded-none bg-black/45 hover:bg-black/65 backdrop-blur-xs text-white text-[10px] sm:text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                  className="h-[25px] px-0 rounded-none bg-transparent text-white text-[10px] sm:text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <RefPlanetSvg className="w-3.5 h-3.5" />
                   <span>LIVE Match</span>
                 </button>
               </div>
-
-              <button
-                type="button"
-                data-live-interactive="true"
-                onClick={() => setShowExploreSheet(true)}
-                className="h-[25px] pl-2 pr-1 rounded-none bg-black/45 hover:bg-black/65 backdrop-blur-xs text-white text-[10px] sm:text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <span className="w-3 h-3 rounded-none bg-gradient-to-tr from-[#FF4D9E] to-[#C026D3] shrink-0" />
-                <span>Explore</span>
-                <ChevronRight className="w-3.5 h-3.5 text-white -ml-0.5" />
-              </button>
             </div>
 
             {/* Row 3: Compact Host Controls (Left) + Edge-Docked Kamweflex LIVE Weekly Ranking Card (Right) */}
-            <div className="flex items-start justify-between gap-1.5">
+            <div className="flex items-start justify-between gap-1.5 shrink-0 min-h-[30px]">
               <div
                 data-live-interactive="true"
                 className="flex items-center gap-1 max-w-[65%] overflow-x-auto no-scrollbar"
@@ -3937,7 +3753,7 @@ export const LiveBroadcastView: React.FC = () => {
                 </button>
               </div>
 
-              {!commentComposerFocused && onStageGuests.length === 0 && (
+              {onStageGuests.length === 0 && (
                 <button
                   type="button"
                   data-live-interactive="true"
@@ -4139,7 +3955,7 @@ export const LiveBroadcastView: React.FC = () => {
                 >
                   <RefCommentDotsSvg className="w-7 h-7 drop-shadow-[0_1px_4px_rgba(0,0,0,0.7)]" />
                   <span className="text-[11px] font-bold text-white font-mono-num [text-shadow:0_1px_4px_rgba(0,0,0,0.85)]">
-                    {formatCompactCount(broadcastComments.length)}
+                    {formatCompactCount(broadcastComments.filter((comment) => comment.senderId !== activeLiveBroadcast.artistId && comment.kind === 'chat').length)}
                   </span>
                 </button>
 
@@ -4238,20 +4054,11 @@ export const LiveBroadcastView: React.FC = () => {
 
               <button
                 type="button"
-                onClick={() => setShowGiftDrawer(true)}
-                className="flex flex-col items-center justify-center gap-0.5 shrink-0 cursor-pointer min-w-[36px]"
-              >
-                <RefGiftBoxSvg className="w-6 h-6" />
-                <span className="text-[10px] font-semibold text-white leading-none">Gift</span>
-              </button>
-
-              <button
-                type="button"
                 onClick={() => openWalletToDeposit()}
                 className="flex flex-col items-center justify-center gap-0.5 shrink-0 cursor-pointer min-w-[44px]"
               >
                 <RefRechargeCoinSvg className="w-6 h-6" />
-                <span className="text-[10px] font-semibold text-white leading-none">Recharge</span>
+                <span className="text-[10px] font-semibold text-white leading-none">Top Up</span>
               </button>
             </form>
           </div>
@@ -5057,8 +4864,8 @@ export const LiveBroadcastView: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Row 2: Daily Ranking | LIVE Match | Explore > */}
-                    <div className="flex items-center justify-between gap-1">
+                    {/* Row 2: Daily Ranking | LIVE Match */}
+                    <div className="flex items-center justify-start gap-1">
                       <div className="flex items-center gap-1.5 min-w-0 overflow-x-auto no-scrollbar">
                         <button
                           type="button"
@@ -5067,7 +4874,7 @@ export const LiveBroadcastView: React.FC = () => {
                             setRankingTab('daily');
                             setShowRankingSheet(true);
                           }}
-                          className="h-[25px] px-2 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-xs text-white text-[10px] sm:text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                          className="h-[25px] px-0 rounded-none bg-transparent text-white text-[10px] sm:text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                         >
                           <RefFlameSvg className="w-3.5 h-3.5" />
                           <span>Daily Ranking</span>
@@ -5076,27 +4883,16 @@ export const LiveBroadcastView: React.FC = () => {
                           type="button"
                           data-live-interactive="true"
                           onClick={() => setShowChallengeSheet(true)}
-                          className="h-[25px] px-2 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-xs text-white text-[10px] sm:text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                          className="h-[25px] px-0 rounded-none bg-transparent text-white text-[10px] sm:text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                         >
                           <RefPlanetSvg className="w-3.5 h-3.5" />
                           <span>LIVE Match</span>
                         </button>
                       </div>
-
-                      <button
-                        type="button"
-                        data-live-interactive="true"
-                        onClick={() => setShowExploreSheet(true)}
-                        className="h-[25px] pl-2 pr-1 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-xs text-white text-[10px] sm:text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        <span className="w-3 h-3 rounded-full bg-gradient-to-tr from-[#FF4D9E] to-[#C026D3] shrink-0" />
-                        <span>Explore</span>
-                        <ChevronRight className="w-3.5 h-3.5 text-white -ml-0.5" />
-                      </button>
                     </div>
 
                     {/* Row 3: On-stage guest/host compact toolbar (left, only when on stage) + Floating Weekly Ranking card (right) */}
-                    <div className="flex items-start justify-between gap-2 pt-0.5">
+                    <div className="flex items-start justify-between gap-2 pt-0.5 shrink-0 min-h-[30px]">
                       {isActiveSlide && (currentUserOnStage || isHostOrAdminOnStage) ? (
                         <div
                           data-live-interactive="true"
@@ -5160,7 +4956,7 @@ export const LiveBroadcastView: React.FC = () => {
                         <div />
                       )}
 
-                      {!commentComposerFocused && onStageGuests.length === 0 && (
+                      {onStageGuests.length === 0 && (
                         <button
                           type="button"
                           data-live-interactive="true"
@@ -5434,7 +5230,7 @@ export const LiveBroadcastView: React.FC = () => {
                         >
                           <RefCommentDotsSvg className="w-7 h-7 drop-shadow-[0_1px_4px_rgba(0,0,0,0.7)]" />
                           <span className="text-[11px] font-bold text-white font-mono-num [text-shadow:0_1px_4px_rgba(0,0,0,0.85)]">
-                            {formatCompactCount(isConnectedToThis ? broadcastComments.length : 0)}
+                            {formatCompactCount(isConnectedToThis ? broadcastComments.filter((comment) => comment.senderId !== stream.artistId && comment.kind === 'chat').length : 0)}
                           </span>
                         </button>
 
@@ -5579,7 +5375,7 @@ export const LiveBroadcastView: React.FC = () => {
                           className="flex flex-col items-center justify-center gap-0.5 shrink-0 cursor-pointer min-w-[44px]"
                         >
                           <RefRechargeCoinSvg className="w-6 h-6" />
-                          <span className="text-[10px] font-semibold text-white leading-none">Recharge</span>
+                          <span className="text-[10px] font-semibold text-white leading-none">Top Up</span>
                         </button>
                       </form>
                     )}
