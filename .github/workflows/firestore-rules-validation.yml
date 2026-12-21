@@ -6,6 +6,7 @@ on:
       - main
       - fix/wp19-rear-camera-color-selection
       - fix/live-room-taps-public-stats-comments
+      - fix/live-stage-admission-header-layout
     paths:
       - 'firestore.rules'
       - 'firebase.json'
