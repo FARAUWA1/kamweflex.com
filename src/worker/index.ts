@@ -813,6 +813,140 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
       ...(path === "/api/ping" ? { presence: { activeListeners: 0, syncParticipants: 0 } } : {}),
     });
   }
+  if (request.method === "POST" && path === "/api/live/settle-session-earnings") {
+    const caller = await firebaseCaller(request, env);
+    if (!caller) return json({ ok: false, code: "UNAUTHORIZED", error: "Authentication required." }, 401);
+    const body = await request.json().catch(() => ({})) as Record<string, any>;
+    const broadcastId = String(body.broadcastId || "").trim();
+    if (!/^[a-zA-Z0-9_-]{3,128}$/.test(broadcastId)) {
+      return json({ ok: false, code: "INVALID_BROADCAST_ID", error: "Valid broadcastId is required." }, 400);
+    }
+    try {
+      const { token } = await getGoogleAccessToken(env);
+      const base = firestoreBase(env);
+      const roomPath = `${base}/liveBroadcasts/${encodeURIComponent(broadcastId)}`;
+      const roomDoc = await firestoreRequest(roomPath, token);
+      const room = readFirestoreDocFields(roomDoc.fields);
+      if (String(room.artistId || "") !== caller.uid) {
+        return json({ ok: false, code: "HOST_ONLY", error: "Only the live host can settle this session." }, 403);
+      }
+      if (String(room.status || "") !== "ended") {
+        return json({ ok: false, code: "ROOM_NOT_ENDED", error: "Session earnings can only be settled after the live room has ended." }, 409);
+      }
+
+      const earningsList = await firestoreRequest(`${roomPath}/earnings?pageSize=100`, token);
+      const earnings = Array.isArray(earningsList.documents) ? earningsList.documents : [];
+      let settled = 0;
+      let alreadySettled = 0;
+      let skipped = 0;
+      for (const earningDoc of earnings) {
+        const earning = readFirestoreDocFields(earningDoc.fields);
+        const recipientUid = String(earning.recipientUid || "").trim();
+        const earningId = extractFirestoreDocId(earningDoc.name);
+        const amount = Number(earning.earnedCoins || 0);
+        if (!recipientUid || recipientUid !== earningId || !Number.isFinite(amount) || amount <= 0) {
+          skipped += 1;
+          continue;
+        }
+        if (earning.settled === true) {
+          alreadySettled += 1;
+          continue;
+        }
+
+        const userPath = `${base}/users/${encodeURIComponent(recipientUid)}`;
+        const txId = (`live_settle_${broadcastId}_${recipientUid}`).slice(0, 100);
+        const txPath = `${base}/transactions/${encodeURIComponent(txId)}`;
+        const [userDoc, existingTx] = await Promise.all([
+          firestoreRequest(userPath, token),
+          firestoreRequest(txPath, token).catch((error: any) => error?.status === 404 ? null : Promise.reject(error))
+        ]);
+        const now = new Date().toISOString();
+        if (existingTx) {
+          // A prior atomic settlement already created the ledger. Repair only the
+          // escrow marker; never credit the wallet twice.
+          await firestoreRequest(`${roomPath}/earnings/${encodeURIComponent(recipientUid)}?updateMask.fieldPaths=settled&updateMask.fieldPaths=settledAt&updateMask.fieldPaths=updatedAt&currentDocument.updateTime=${encodeURIComponent(String(earningDoc.updateTime || ""))}`, token, {
+            method: "PATCH",
+            body: JSON.stringify({ fields: {
+              settled: { booleanValue: true },
+              settledAt: { timestampValue: now },
+              updatedAt: { timestampValue: now }
+            } })
+          });
+          alreadySettled += 1;
+          continue;
+        }
+        const userFields = readFirestoreDocFields(userDoc.fields);
+        if (String(userFields.status || "") !== "active") {
+          skipped += 1;
+          continue;
+        }
+        const currentBalance = Number(userFields.kmCoins || 0);
+        if (!Number.isFinite(currentBalance) || currentBalance < 0) {
+          skipped += 1;
+          continue;
+        }
+        const nextBalance = Number((currentBalance + amount).toFixed(2));
+        const userName = String(earning.recipientName || userFields.stageName || userFields.displayName || "KamweFlex Creator").slice(0, 120);
+        const transactionFields = firestoreFields({
+          id: txId,
+          userId: recipientUid,
+          userName,
+          type: "live_gift_settlement",
+          amountCoins: amount,
+          amountNaira: 0,
+          status: "completed",
+          reference: `LIVE-SETTLEMENT-${broadcastId}-${recipientUid}`,
+          recipientId: recipientUid,
+          broadcastId,
+          giftCount: Number(earning.giftCount || 0),
+          createdAt: now,
+          updatedAt: now
+        });
+        const commitUrl = base + ":commit";
+        await firestoreRequest(commitUrl, token, {
+          method: "POST",
+          body: JSON.stringify({
+            writes: [
+              {
+                update: {
+                  name: userDoc.name,
+                  fields: firestoreFields({ kmCoins: nextBalance, lastWalletTxId: txId, updatedAt: now })
+                },
+                updateMask: { fieldPaths: ["kmCoins", "lastWalletTxId", "updatedAt"] },
+                currentDocument: { updateTime: userDoc.updateTime }
+              },
+              {
+                update: {
+                  name: earningDoc.name,
+                  fields: {
+                    settled: { booleanValue: true },
+                    settledAt: { timestampValue: now },
+                    updatedAt: { timestampValue: now }
+                  }
+                },
+                updateMask: { fieldPaths: ["settled", "settledAt", "updatedAt"] },
+                currentDocument: { updateTime: earningDoc.updateTime }
+              },
+              {
+                update: { name: txPath, fields: transactionFields },
+                currentDocument: { exists: false }
+              }
+            ]
+          })
+        });
+        settled += 1;
+      }
+      return json({ ok: true, broadcastId, settled, alreadySettled, skipped });
+    } catch (error: any) {
+      return json({
+        ok: false,
+        code: "LIVE_EARNINGS_SETTLEMENT_FAILED",
+        error: "The live ended, but some session earnings could not yet be credited. Please retry settlement.",
+        detail: String(error?.body?.error?.message || error?.message || "Unknown Firestore error").slice(0, 300)
+      }, 503);
+    }
+  }
+
   if (request.method === "POST" && path === "/api/live-battle/notify-start") {
     const caller = await firebaseCaller(request, env);
     if (!caller) return json({ ok: false, code: "UNAUTHORIZED", error: "Authentication required." }, 401);
