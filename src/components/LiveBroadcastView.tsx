@@ -472,6 +472,7 @@ export const LiveBroadcastView: React.FC = () => {
   const [commentInput, setCommentInput] = useState('');
   const [commentComposerFocused, setCommentComposerFocused] = useState(false);
   const [sendingComment, setSendingComment] = useState(false);
+  const [optimisticShareCount, setOptimisticShareCount] = useState(0);
   const [showViewersSheet, setShowViewersSheet] = useState(false);
   const [showStageBoardSheet, setShowStageBoardSheet] = useState(false);
   const [showMusicDeckSheet, setShowMusicDeckSheet] = useState(false);
@@ -1370,6 +1371,7 @@ export const LiveBroadcastView: React.FC = () => {
   };
 
   const handleShareBroadcast = async (b: LiveBroadcastSession) => {
+    setOptimisticShareCount((count) => count + 1);
     const shareUrl = `${window.location.origin}/?page=live_broadcast&broadcast=${encodeURIComponent(b.id)}`;
     if (navigator.share) {
       try {
@@ -4083,6 +4085,9 @@ export const LiveBroadcastView: React.FC = () => {
                   <span className="text-[11px] font-bold text-white [text-shadow:0_1px_4px_rgba(0,0,0,0.85)]">
                     Share
                   </span>
+                  <span className="text-[10px] font-bold text-white/90 font-mono-num">
+                    {optimisticShareCount.toLocaleString()}
+                  </span>
                 </button>
 
                 {/* E. Pink Gift Box + Gift */}
@@ -5358,6 +5363,9 @@ export const LiveBroadcastView: React.FC = () => {
                           <span className="text-[11px] font-bold text-white [text-shadow:0_1px_4px_rgba(0,0,0,0.85)]">
                             Share
                           </span>
+                  <span className="text-[10px] font-bold text-white/90 font-mono-num">
+                    {optimisticShareCount.toLocaleString()}
+                  </span>
                         </button>
 
                         {/* E. Prominent Pink Gift Box + Gift */}
