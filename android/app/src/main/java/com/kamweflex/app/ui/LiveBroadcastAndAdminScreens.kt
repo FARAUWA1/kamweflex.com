@@ -1121,14 +1121,6 @@ fun LiveTvScreen(
                                         buttonSize = 30.dp,
                                         iconSize = 15.dp
                                     ) { showMusicDeckModal = true }
-                                    StageQuickControlIconButton(
-                                        icon = Icons.Default.Tune,
-                                        label = "Camera looks",
-                                        active = showCameraToolsModal,
-                                        activeColor = palette.secondaryAccent,
-                                        buttonSize = 30.dp,
-                                        iconSize = 15.dp
-                                    ) { showCameraToolsModal = true }
                                     if (isHostOrAdmin) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
@@ -1168,37 +1160,14 @@ fun LiveTvScreen(
                             } else {
                                 Spacer(Modifier.weight(1f))
                             }
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(topStart = 10.dp, bottomStart = 10.dp, topEnd = 0.dp, bottomEnd = 0.dp))
-                                    .background(refCharcoal)
-                                    .clickable {
-                                        rankingModalTab = "Weekly"
-                                        showRankingModal = true
-                                    }
-                                    .padding(horizontal = if (isSmallWidth) 8.dp else 10.dp, vertical = 6.dp)
+                            TextButton(
+                                onClick = {
+                                    rankingModalTab = "Weekly"
+                                    showRankingModal = true
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                             ) {
-                                Column {
-                                    Text(
-                                        text = "Kamweflex LIVE",
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = if (isSmallWidth) 10.sp else 11.sp,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                    Text(
-                                        text = "Weekly Ranking",
-                                        color = Color(0xFFD4D4D8),
-                                        fontSize = if (isSmallWidth) 9.sp else 10.sp,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                                RefTrophyIcon(modifier = Modifier.size(if (isSmallWidth) 20.dp else 24.dp))
+                                Text("Rank", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     } else if (isOnStageLocal && !isTypingComment) {
@@ -1256,14 +1225,6 @@ fun LiveTvScreen(
                                 buttonSize = 28.dp,
                                 iconSize = 14.dp
                             ) { showMusicDeckModal = true }
-                            StageQuickControlIconButton(
-                                icon = Icons.Default.Tune,
-                                label = "Camera looks",
-                                active = showCameraToolsModal,
-                                activeColor = palette.secondaryAccent,
-                                buttonSize = 28.dp,
-                                iconSize = 14.dp
-                            ) { showCameraToolsModal = true }
                             StageQuickControlPill(
                                 icon = Icons.Default.Group,
                                 label = "Board ${onStageGuests.size}",
@@ -1438,7 +1399,7 @@ fun LiveTvScreen(
                                                         .border(1.dp, palette.primaryAccent.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
                                                         .clickable {
                                                             if (!isHost) openGiftSheetFor(room.artistId, room.artistName)
-                                                            else showCameraToolsModal = true
+                                                            else Unit
                                                         }
                                                 ) {
                                                     if (hasActiveLiveKitHostSurface) {
@@ -3263,17 +3224,6 @@ fun LiveTvScreen(
                             Icon(Icons.Default.Group, null, tint = palette.textPrimary, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(8.dp))
                             Text("View Audience (${viewers.size})", color = palette.textPrimary)
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                showMoreActionsModal = false
-                                showCameraToolsModal = true
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Default.Tune, null, tint = palette.primaryAccent, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Camera Framing & Wide Lens", color = palette.textPrimary)
                         }
                         OutlinedButton(
                             onClick = {
