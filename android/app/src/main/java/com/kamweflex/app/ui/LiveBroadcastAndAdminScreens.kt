@@ -313,6 +313,8 @@ fun LiveTvScreen(
     var showMoreActionsModal by remember(selectedBroadcastId) { mutableStateOf(false) }
     var showCameraToolsModal by remember(selectedBroadcastId) { mutableStateOf(false) }
     var showVoiceStudioModal by remember(selectedBroadcastId) { mutableStateOf(false) }
+    var showHostMessageDialog by remember(selectedBroadcastId) { mutableStateOf(false) }
+    var hostMessageDraft by remember(selectedBroadcastId) { mutableStateOf("") }
     var voiceReverbMix by remember { mutableFloatStateOf(0.07f) }
     var voiceDelayMix by remember { mutableFloatStateOf(0.0f) }
     var voiceDelayMs by remember { mutableIntStateOf(220) }
@@ -1902,8 +1904,8 @@ fun LiveTvScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier.clickable {
                                     showEmojiPicker = false
-                                    runCatching { commentInputFocusRequester.requestFocus() }
-                                    keyboardController?.show()
+                                    hostMessageDraft = ""
+                                    showHostMessageDialog = true
                                 }
                             ) {
                                 RefCommentDotsIcon(modifier = Modifier.size(railIconDim))
@@ -2211,6 +2213,54 @@ fun LiveTvScreen(
                     heartBursts.forEach { burst ->
                         androidx.compose.runtime.key(burst.id) {
                             FloatingHeartAnimatedBadge(burst)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (showHostMessageDialog && activeRoom != null) {
+            Dialog(onDismissRequest = { showHostMessageDialog = false }) {
+                Surface(
+                    color = palette.surface,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth().border(1.dp, palette.border, RoundedCornerShape(16.dp))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("MESSAGE THE HOST PRIVATELY", color = palette.primaryAccent, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                        Text("Only the live host can see this message. It will not appear in the public comments.", color = palette.textMuted, fontSize = 11.sp)
+                        BasicTextField(
+                            value = hostMessageDraft,
+                            onValueChange = { hostMessageDraft = it.take(1500) },
+                            textStyle = TextStyle(color = palette.textPrimary, fontSize = 14.sp),
+                            cursorBrush = SolidColor(palette.primaryAccent),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 100.dp).clip(RoundedCornerShape(10.dp))
+                                .background(palette.surfaceElevated).padding(12.dp),
+                            decorationBox = { inner ->
+                                Box {
+                                    if (hostMessageDraft.isBlank()) Text("Write a private message...", color = palette.textMuted, fontSize = 13.sp)
+                                    inner()
+                                }
+                            }
+                        )
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = { showHostMessageDialog = false }) { Text("Cancel", color = palette.textMuted) }
+                            Button(
+                                enabled = hostMessageDraft.isNotBlank(),
+                                onClick = {
+                                    val message = hostMessageDraft.trim()
+                                    vm.sendLivePrivateMessageToHost(activeRoom, message) { sent ->
+                                        if (sent) {
+                                            hostMessageDraft = ""
+                                            showHostMessageDialog = false
+                                        }
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black)
+                            ) { Text("Send privately", fontWeight = FontWeight.ExtraBold) }
                         }
                     }
                 }
