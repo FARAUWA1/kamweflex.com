@@ -3632,8 +3632,8 @@ class KamweflexRepository(
             "role" to safeRole,
             "status" to "requested",
             "seatIndex" to 0,
-            "cameraEnabled" to true,
-            "micMuted" to false,
+            "cameraEnabled" to false,
+            "micMuted" to true,
             "cheersCount" to 0L,
             "joinedAtMs" to nowMs,
             "updatedAt" to FieldValue.serverTimestamp()
@@ -3687,8 +3687,8 @@ class KamweflexRepository(
             "role" to safeRole,
             "status" to if (putDirectlyOnStage) "on_stage" else "invited",
             "seatIndex" to seatIndex,
-            "cameraEnabled" to true,
-            "micMuted" to false,
+            "cameraEnabled" to !putDirectlyOnStage,
+            "micMuted" to putDirectlyOnStage,
             "cheersCount" to (existingGuest?.cheersCount ?: 0L),
             "joinedAtMs" to (existingGuest?.joinedAtMs?.takeIf { it > 0L } ?: nowMs),
             "updatedAt" to FieldValue.serverTimestamp()
@@ -3703,8 +3703,8 @@ class KamweflexRepository(
             role = safeRole,
             status = if (putDirectlyOnStage) "on_stage" else "invited",
             seatIndex = seatIndex,
-            cameraEnabled = true,
-            micMuted = false,
+            cameraEnabled = !putDirectlyOnStage,
+            micMuted = putDirectlyOnStage,
             cheersCount = existingGuest?.cheersCount ?: 0L,
             joinedAtMs = existingGuest?.joinedAtMs?.takeIf { it > 0L } ?: nowMs
         )
