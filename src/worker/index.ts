@@ -1884,6 +1884,23 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
       const guest = readFirestoreDocFields(guestDoc.fields);
       const guestUser = readFirestoreDocFields(guestUserDoc.fields);
       const hostUser = readFirestoreDocFields(hostUserDoc.fields);
+      // The paid approval endpoint is valid only when the live host explicitly
+      // selected Paid to Join for the currently active battle. No active battle
+      // or a Free setting must never result in a wallet deduction.
+      const activeChallengeId = String(broadcast.activeChallengeId || "").trim();
+      if (!activeChallengeId) {
+        return json({ ok: false, code: "STAGE_ENTRY_FREE", error: "This live stage is free to join. No wallet charge is allowed." }, 409);
+      }
+      const activeChallengeDoc = await firestoreRequest(
+        base + "/liveBroadcasts/" + encodeURIComponent(broadcastId) + "/challenges/" + encodeURIComponent(activeChallengeId),
+        fsToken
+      ).catch(() => null);
+      const activeChallenge = activeChallengeDoc?.fields
+        ? readFirestoreDocFields(activeChallengeDoc.fields)
+        : null;
+      if (!activeChallenge || String(activeChallenge.status || "") !== "active" || String(activeChallenge.entryMode || "free") !== "paid") {
+        return json({ ok: false, code: "STAGE_ENTRY_FREE", error: "The host has selected Free to Join. No wallet charge is allowed." }, 409);
+      }
       if (String(broadcast.artistId || "") !== caller.uid) {
         return json({ ok: false, code: "HOST_ONLY", error: "Only the live host can approve a stage request." }, 403);
       }
