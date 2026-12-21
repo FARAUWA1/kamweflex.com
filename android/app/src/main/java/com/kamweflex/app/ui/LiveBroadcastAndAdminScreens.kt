@@ -611,9 +611,11 @@ fun LiveTvScreen(
                         .clipToBounds()
                         // Heart taps belong to the video surface only. Comment rows,
                         // composer, profile and action controls keep their own gestures.
-                        .pointerInput(room.id) {
-                            detectTapGestures { tapOffset ->
-                                triggerHeartBurst(room, tapOffset)
+                        .pointerInput(room.id, isTypingComment) {
+                            if (!isTypingComment) {
+                                detectTapGestures { tapOffset ->
+                                    triggerHeartBurst(room, tapOffset)
+                                }
                             }
                         }
 
