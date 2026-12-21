@@ -148,6 +148,7 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
@@ -253,6 +254,7 @@ fun LiveTvScreen(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val density = LocalDensity.current
+    val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val clipboardManager = LocalClipboardManager.current
     val currentUid = currentProfile?.uid.orEmpty()
@@ -305,9 +307,9 @@ fun LiveTvScreen(
     val heartBursts = remember { mutableStateListOf<FloatingHeartBurst>() }
 
     // Native Portrait Wide-Camera & TikTok Stage Look State
-    var wideFramingEnabled by remember { mutableStateOf(false) }
+    var wideFramingEnabled by remember { mutableStateOf(true) }
     var selfieMirrorEnabled by remember { mutableStateOf(true) }
-    var liveStageZoomScale by remember { mutableFloatStateOf(1.3f) }
+    var liveStageZoomScale by remember { mutableFloatStateOf(1.0f) }
     var liveStageFilter by remember { mutableStateOf("Natural") }
     var stageGiftGoalCoins by remember(selectedBroadcastId) { mutableIntStateOf(500) }
 
@@ -609,6 +611,10 @@ fun LiveTvScreen(
                     val videoFramingModifier = Modifier
                         .fillMaxSize()
                         .clipToBounds()
+                        .graphicsLayer {
+                            scaleX = liveStageZoomScale
+                            scaleY = liveStageZoomScale
+                        }
                         // Heart taps belong to the video surface only. Comment rows,
                         // composer, profile and action controls keep their own gestures.
                         .pointerInput(room.id) {
@@ -1062,7 +1068,7 @@ fun LiveTvScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.Top
                         ) {
-                            // Subtle host/guest media toolbar on the left ONLY when host or on-stage guest
+                            // Keep one copy of each media control in the right interaction rail.
                             if (isOnStageLocal) {
                                 Row(
                                     modifier = Modifier
@@ -1080,45 +1086,7 @@ fun LiveTvScreen(
                                         buttonSize = 30.dp,
                                         iconSize = 15.dp
                                     ) { showStageBoardSheet = true }
-                                    val stageCameraOn = if (isHost) room.mode != "audio" else myGuest?.cameraEnabled == true
-                                    val stageMicOn = if (isHost) room.hasAudio else myGuest?.micMuted == false
-                                    StageQuickControlIconButton(
-                                        icon = if (stageMicOn) Icons.Default.Mic else Icons.Default.MicOff,
-                                        label = if (stageMicOn) "Mute microphone" else "Unmute microphone",
-                                        active = stageMicOn,
-                                        activeColor = palette.primaryAccent,
-                                        buttonSize = 30.dp,
-                                        iconSize = 15.dp
-                                    ) {
-                                        if (!mediaPermissions.hasAudio) mediaPermissions.requestPermissions()
-                                        else if (isHost) vm.toggleHostMicMute(room)
-                                        else vm.toggleGuestCamOrMic(room.id, currentUid, micMuted = stageMicOn)
-                                    }
-                                    StageQuickControlIconButton(
-                                        icon = if (stageCameraOn) Icons.Default.Videocam else Icons.Default.VideocamOff,
-                                        label = if (stageCameraOn) "Turn video off" else "Turn video on",
-                                        active = stageCameraOn,
-                                        activeColor = palette.primaryAccent,
-                                        buttonSize = 30.dp,
-                                        iconSize = 15.dp
-                                    ) {
-                                        if (!mediaPermissions.hasCamera) mediaPermissions.requestPermissions()
-                                        else if (isHost) vm.toggleHostVideoCamera(room)
-                                        else vm.toggleGuestCamOrMic(room.id, currentUid, cameraEnabled = !stageCameraOn)
-                                    }
-                                    StageQuickControlIconButton(
-                                        icon = Icons.Default.Cameraswitch,
-                                        label = "Switch camera",
-                                        active = stageCameraOn,
-                                        activeColor = Color.White,
-                                        buttonSize = 30.dp,
-                                        iconSize = 15.dp
-                                    ) {
-                                        if (!mediaPermissions.hasCamera) mediaPermissions.requestPermissions()
-                                        else if (isHost) vm.toggleHostCameraFacing(room)
-                                        else vm.toggleGuestCameraFacing()
-                                    }
-                                    if (isHostOrAdmin) {
+undefined                                    if (isHostOrAdmin) {
                                         StageQuickControlPill(
                                             icon = Icons.Default.StopCircle,
                                             label = "End",
@@ -1157,7 +1125,7 @@ fun LiveTvScreen(
                                 RefTrophyIcon(modifier = Modifier.size(if (isSmallWidth) 24.dp else 28.dp))
                             }
                         }
-                    } else if (isOnStageLocal && !isTypingComment) {
+                    } else if (isOnStageLocal) {
                         // Compact host/guest controls bar when multi-host stage boxes are active
                         Row(
                             modifier = Modifier
@@ -1196,7 +1164,7 @@ fun LiveTvScreen(
                     }
 
                     // Music Stage Backing Deck Pill (only when a track is actively loaded)
-                    if (room.nowPlayingTrackTitle.isNotBlank() && !isTypingComment) {
+                    if (room.nowPlayingTrackTitle.isNotBlank()) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
@@ -1252,7 +1220,7 @@ fun LiveTvScreen(
                     }
 
                     // Host Heart-Tap Indicator
-                    if (isActiveHost && activeTapNames.isNotEmpty() && !isTypingComment) {
+                    if (isActiveHost && activeTapNames.isNotEmpty()) {
                         val tapNotice = when {
                             activeTapNames.size > 2 -> "Multiple people are tapping"
                             activeTapNames.size == 2 -> "${activeTapNames[0]} and ${activeTapNames[1]} are tapping"
@@ -1764,7 +1732,7 @@ fun LiveTvScreen(
                                 .padding(bottom = 2.dp)
                         ) {
                             // A. Streamer Profile Avatar + White Ring + Overlapping Pink Plus
-                            if (!isTypingComment) {
+                            {
                                 Box(
                                     modifier = Modifier
                                         .size(width = railMainAvatarSize + 4.dp, height = railMainAvatarSize + 10.dp),
@@ -1814,7 +1782,7 @@ fun LiveTvScreen(
                             }
 
                             // B. Host/guest media controls stay in a compact vertical stack above viewer actions.
-                            if (isOnStageLocal && !isTypingComment) {
+                            if (isOnStageLocal) {
                                 val camOn = if (isHost) room.mode != "audio" else (myGuest?.cameraEnabled == true)
                                 val micOn = if (isHost) room.hasAudio else (myGuest?.micMuted == false)
                                 StageQuickControlIconButton(
@@ -2049,6 +2017,9 @@ fun LiveTvScreen(
                         }
                         commentDraft = ""
                         showEmojiPicker = false
+                        commentInputFocused = false
+                        focusManager.clearFocus(force = true)
+                        keyboardController?.hide()
                         scope.launch {
                             val res = vm.repository.sendLiveComment(room, txt)
                             if (res.isFailure) {
