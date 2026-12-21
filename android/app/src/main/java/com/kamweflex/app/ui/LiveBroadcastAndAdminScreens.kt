@@ -162,6 +162,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -289,8 +290,7 @@ fun LiveTvScreen(
     var showChallengeModal by remember(selectedBroadcastId) { mutableStateOf(false) }
     var showMusicDeckModal by remember(selectedBroadcastId) { mutableStateOf(false) }
     var showMoreActionsModal by remember(selectedBroadcastId) { mutableStateOf(false) }
-    var showCameraToolsModal by remember(selectedBroadcastId) { mutableStateOf(false) }
-    var showReportModal by remember(selectedBroadcastId) { mutableStateOf(false) }
+        var showReportModal by remember(selectedBroadcastId) { mutableStateOf(false) }
     var showGoLiveModal by remember { mutableStateOf(false) }
     var showEndLiveConfirmDialog by remember(selectedBroadcastId) { mutableStateOf(false) }
     var showRankingModal by remember(selectedBroadcastId) { mutableStateOf(false) }
@@ -308,14 +308,12 @@ fun LiveTvScreen(
     val heartBursts = remember { mutableStateListOf<FloatingHeartBurst>() }
 
     // Native Portrait Universal Edge-to-Edge Camera & Stage Look State
-    var wideFramingEnabled by remember { mutableStateOf(false) }
+    var wideFramingEnabled by remember { mutableStateOf(true) }
     var selfieMirrorEnabled by remember { mutableStateOf(true) }
     var liveStageZoomScale by remember { mutableFloatStateOf(1.0f) }
-    var liveStageFilter by remember { mutableStateOf("Natural") }
+    var liveStageFilter by remember { mutableStateOf("Studio Crisp") }
     var stageGiftGoalCoins by remember(selectedBroadcastId) { mutableIntStateOf(500) }
-    var preLiveWideFit by remember { mutableStateOf(false) }
-    var preLiveZoomMultiplier by remember { mutableFloatStateOf(0.5f) }
-
+    
     // Go Live form state
     var goLiveTitle by remember { mutableStateOf("") }
     var goLiveCategory by remember { mutableStateOf("Music Showcase") }
@@ -334,6 +332,8 @@ fun LiveTvScreen(
     var chalTitle by remember { mutableStateOf("") }
     var chalCategory by remember { mutableStateOf("Freestyle") }
     var chalDurationSeconds by remember { mutableIntStateOf(180) }
+    var chalCustomDurationMinutes by remember { mutableStateOf("") }
+    var chalPrizeCoinsInput by remember(giftCatalog) { mutableStateOf(giftCatalog.firstOrNull()?.priceCoins?.toInt()?.toString().orEmpty()) }
     val selectedContestantUids = remember(selectedBroadcastId) { mutableStateListOf<String>() }
     var selectedPrizeGiftId by remember(giftCatalog) {
         mutableStateOf(giftCatalog.firstOrNull()?.id.orEmpty())
@@ -474,6 +474,20 @@ fun LiveTvScreen(
                 if (room.id != activeRoom.id) null
                 else challenges.firstOrNull { it.id == room.activeChallengeId && it.status == "active" }
                     ?: challenges.firstOrNull { it.status == "active" }
+            }
+            // The host settles a finished battle automatically from the final Firestore hand totals.
+            // The repository performs the settlement and KM Coin transfers atomically and idempotently.
+            LaunchedEffect(room.id, activeChallenge?.id, activeChallenge?.endsAtMs, isHostOrAdmin) {
+                val challenge = activeChallenge ?: return@LaunchedEffect
+                if (!isHostOrAdmin || challenge.endsAtMs <= 0L) return@LaunchedEffect
+                val remainingMs = (challenge.endsAtMs - System.currentTimeMillis()).coerceAtLeast(0L)
+                if (remainingMs > 0L) delay(remainingMs)
+                vm.awardChallengeWinner(
+                    room,
+                    challenge,
+                    challenge.contestantUids.firstOrNull().orEmpty(),
+                    challenge.contestantNames.firstOrNull().orEmpty()
+                )
             }
             val latestGiftOrWin = remember(roomComments, room.id) {
                 if (room.id == activeRoom.id) roomComments.lastOrNull { it.type == "gift" } else null
@@ -2683,6 +2697,11 @@ fun LiveTvScreen(
                 }
             }
             val prizeGift = giftCatalog.firstOrNull { it.id == selectedPrizeGiftId } ?: giftCatalog.firstOrNull()
+            val enteredPrizeCoins = chalPrizeCoinsInput.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
+            val battlePrizeCoins = enteredPrizeCoins ?: prizeGift?.priceCoins ?: 0.0
+            val customBattleMinutes = chalCustomDurationMinutes.toIntOrNull()?.takeIf { it in 1..60 }
+            val battleDurationSeconds = customBattleMinutes?.times(60) ?: chalDurationSeconds
+            val battlePrizeGift = prizeGift?.copy(priceCoins = battlePrizeCoins)
 
             Dialog(onDismissRequest = { if (!chalSubmitting) showChallengeModal = false }) {
                 Surface(
@@ -2711,6 +2730,9 @@ fun LiveTvScreen(
                         }
 
                         if (currentChallenge != null) {
+                            var optimisticHandVotes by remember(currentChallenge.id) { mutableStateOf(emptyMap<String, Int>()) }
+                            var raiseHandPending by remember(currentChallenge.id) { mutableStateOf(false) }
+                            var hasRaisedHand by remember(currentChallenge.id) { mutableStateOf(false) }
                             var modalNowMs by remember(currentChallenge.id) { mutableStateOf(System.currentTimeMillis()) }
                             LaunchedEffect(currentChallenge.id, currentChallenge.endsAtMs) {
                                 while (currentChallenge.endsAtMs > 0L && System.currentTimeMillis() < currentChallenge.endsAtMs) {
@@ -2749,7 +2771,7 @@ fun LiveTvScreen(
                                 )
                                 currentChallenge.contestantUids.forEachIndexed { idx, cUid ->
                                     val cName = currentChallenge.contestantNames.getOrNull(idx) ?: "Challenger"
-                                    val votes = currentChallenge.contestantVotes[cUid] ?: 0
+                                    val votes = (currentChallenge.contestantVotes[cUid] ?: 0) + (optimisticHandVotes[cUid] ?: 0)
                                     val likes = currentChallenge.contestantLikes[cUid] ?: 0
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -2770,27 +2792,32 @@ fun LiveTvScreen(
                                             Icon(Icons.Default.Favorite, "Cheer", tint = Color(0xFFFE2C55), modifier = Modifier.size(16.dp))
                                         }
                                         OutlinedButton(
-                                            onClick = { vm.voteInLiveChallenge(activeRoom.id, currentChallenge.id, cUid) },
+                                            enabled = !raiseHandPending && !hasRaisedHand && !challengeTimerDone,
+                                            onClick = {
+                                                if (raiseHandPending || hasRaisedHand) return@OutlinedButton
+                                                optimisticHandVotes = optimisticHandVotes + (cUid to ((optimisticHandVotes[cUid] ?: 0) + 1))
+                                                raiseHandPending = true
+                                                vm.voteInLiveChallenge(activeRoom.id, currentChallenge.id, cUid) { ok ->
+                                                    raiseHandPending = false
+                                                    if (ok) {
+                                                        hasRaisedHand = true
+                                                    } else {
+                                                        val rollback = optimisticHandVotes.toMutableMap()
+                                                        val remaining = ((rollback[cUid] ?: 1) - 1).coerceAtLeast(0)
+                                                        if (remaining == 0) rollback.remove(cUid) else rollback[cUid] = remaining
+                                                        optimisticHandVotes = rollback
+                                                    }
+                                                }
+                                            },
                                             contentPadding = PaddingValues(horizontal = 8.dp),
                                             modifier = Modifier.height(30.dp)
                                         ) {
-                                            Text("Raise Hand", color = palette.primaryAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                        }
-                                        if (isHostOrAdmin) {
-                                            Spacer(Modifier.width(4.dp))
-                                            Button(
-                                                enabled = challengeTimerDone,
-                                                onClick = {
-                                                    vm.awardChallengeWinner(activeRoom, currentChallenge, cUid, cName) { ok ->
-                                                        if (ok) showChallengeModal = false
-                                                    }
-                                                },
-                                                colors = ButtonDefaults.buttonColors(containerColor = palette.secondaryAccent, contentColor = Color.Black),
-                                                contentPadding = PaddingValues(horizontal = 8.dp),
-                                                modifier = Modifier.height(30.dp)
-                                            ) {
-                                                Text(if (challengeTimerDone) "🏆 Crown" else "Live", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
-                                            }
+                                            Text(
+                                                if (hasRaisedHand) "Hand Raised" else if (raiseHandPending) "Counting..." else "Raise Hand",
+                                                color = palette.primaryAccent,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
                                         }
                                     }
                                 }
@@ -2885,7 +2912,23 @@ fun LiveTvScreen(
                                     }
                                 }
                             }
+                            OutlinedTextField(
+                                value = chalCustomDurationMinutes,
+                                onValueChange = { value -> chalCustomDurationMinutes = value.filter(Char::isDigit).take(2) },
+                                label = { Text("Or enter battle duration in minutes (1–60)") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.fillMaxWidth()
+                            )
                             Text("Winner Gift Prize (Balance ${(currentProfile?.kmCoins ?: 0.0).toInt()} KM)", color = palette.secondaryAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            OutlinedTextField(
+                                value = chalPrizeCoinsInput,
+                                onValueChange = { value -> chalPrizeCoinsInput = value.filter { it.isDigit() || it == '.' }.take(12) },
+                                label = { Text("Set battle prize in KM Coins") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier.fillMaxWidth()
+                            )
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 items(giftCatalog, key = { it.id }) { g ->
                                     val chosen = prizeGift?.id == g.id
@@ -2895,7 +2938,7 @@ fun LiveTvScreen(
                                             .width(82.dp)
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(if (chosen) palette.secondaryAccent else palette.surfaceElevated)
-                                            .clickable { selectedPrizeGiftId = g.id }
+                                            .clickable { selectedPrizeGiftId = g.id; chalPrizeCoinsInput = g.priceCoins.toInt().toString() }
                                             .padding(6.dp)
                                     ) {
                                         Text(g.iconEmoji, fontSize = 20.sp)
@@ -2905,9 +2948,9 @@ fun LiveTvScreen(
                                 }
                             }
 
-                            if (prizeGift != null && (currentProfile?.kmCoins ?: 0.0) < prizeGift.priceCoins) {
+                            if (prizeGift != null && battlePrizeCoins > (currentProfile?.kmCoins ?: 0.0)) {
                                 Text(
-                                    text = "Top up KM Coins to back ${prizeGift.name} (${prizeGift.priceCoins.toInt()} KM required).",
+                                    text = "Top up KM Coins to back this battle (${battlePrizeCoins.toInt()} KM required).",
                                     color = palette.danger,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold
@@ -2915,10 +2958,10 @@ fun LiveTvScreen(
                             }
 
                             Button(
-                                enabled = !chalSubmitting && selectedContestantUids.size in 2..4 && prizeGift != null &&
-                                    (currentProfile?.kmCoins ?: 0.0) >= (prizeGift.priceCoins),
+                                enabled = !chalSubmitting && selectedContestantUids.size in 2..4 && battlePrizeGift != null && battlePrizeCoins > 0.0 &&
+                                    (currentProfile?.kmCoins ?: 0.0) >= battlePrizeCoins,
                                 onClick = {
-                                    val chosenGift = prizeGift ?: return@Button
+                                    val chosenGift = battlePrizeGift ?: return@Button
                                     val pairs = selectedContestantUids.mapNotNull { uid ->
                                         val cleanLabel = candidatePeople.firstOrNull { it.first == uid }?.second
                                             ?.replace(" (On Stage)", "")
@@ -2926,7 +2969,7 @@ fun LiveTvScreen(
                                         cleanLabel?.let { uid to it }
                                     }
                                     chalSubmitting = true
-                                    vm.createLiveMusicChallenge(activeRoom, chalTitle, chalCategory, pairs, chosenGift, chalDurationSeconds) { ok ->
+                                    vm.createLiveMusicChallenge(activeRoom, chalTitle, chalCategory, pairs, chosenGift, battleDurationSeconds) { ok ->
                                         chalSubmitting = false
                                         if (ok) {
                                             chalTitle = ""
@@ -3174,122 +3217,6 @@ fun LiveTvScreen(
                             Icon(Icons.Default.Flag, null, tint = palette.danger, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(8.dp))
                             Text("Report Live Broadcast", color = palette.danger)
-                        }
-                    }
-                }
-            }
-        }
-
-        if (showCameraToolsModal) {
-            val activeIsHost = currentUid.isNotBlank() && currentUid == activeRoom.artistId
-            Dialog(onDismissRequest = { showCameraToolsModal = false }) {
-                Surface(
-                    color = palette.surface,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, palette.border, RoundedCornerShape(16.dp))
-                ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Wide Camera & Stage Look", color = palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
-                            IconButton(onClick = { showCameraToolsModal = false }, modifier = Modifier.size(28.dp)) {
-                                Icon(Icons.Default.Close, contentDescription = "Close", tint = palette.textMuted)
-                            }
-                        }
-
-                        Text("Portrait Sensor Framing (All Phones)", color = palette.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            listOf(false to "Auto Fill (Full Screen)", true to "Full 3:4 Sensor").forEach { (isWide, label) ->
-                                val active = wideFramingEnabled == isWide
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(50))
-                                        .background(if (active) palette.primaryAccent else palette.surfaceElevated)
-                                        .clickable { wideFramingEnabled = isWide }
-                                        .padding(vertical = 8.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(label, color = if (active) Color.Black else palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1)
-                                }
-                            }
-                        }
-
-                        if (guests.none { it.status == "on_stage" }) {
-                            Text("Stage Zoom (No Black Borders)", color = palette.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                                listOf(1.0f to "1.0x Auto", 1.1f to "1.1x", 1.25f to "1.25x", 1.4f to "1.4x").forEach { (scaleVal, lbl) ->
-                                    val selected = kotlin.math.abs(liveStageZoomScale - scaleVal) < 0.04f
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(RoundedCornerShape(50))
-                                            .background(if (selected) palette.secondaryAccent else palette.surfaceElevated)
-                                            .clickable { liveStageZoomScale = scaleVal }
-                                            .padding(vertical = 7.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(lbl, color = if (selected) Color.Black else palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 10.sp)
-                                    }
-                                }
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(palette.surfaceElevated)
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Flip, null, tint = palette.primaryAccent, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Mirror Front Selfie", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            }
-                            Switch(checked = selfieMirrorEnabled, onCheckedChange = { selfieMirrorEnabled = it })
-                        }
-
-                        if (activeIsHost || myGuestRecord?.status == "on_stage") {
-                            OutlinedButton(
-                                onClick = {
-                                    if (activeIsHost) vm.toggleHostCameraFacing(activeRoom)
-                                    else vm.toggleGuestCameraFacing()
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Icon(Icons.Default.Cameraswitch, null, tint = palette.primaryAccent, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Switch Front / Back Camera", color = palette.textPrimary, fontWeight = FontWeight.Bold)
-                            }
-                        }
-
-                        Text("Stage Color Look", color = palette.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            listOf("Natural", "Warm Stage", "Studio Crisp", "Golden Hour").forEach { look ->
-                                val active = liveStageFilter == look
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .background(if (active) palette.primaryAccent else palette.surfaceElevated)
-                                        .clickable { liveStageFilter = look }
-                                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                                ) {
-                                    Text(look, color = if (active) Color.Black else palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                                }
-                            }
                         }
                     }
                 }
