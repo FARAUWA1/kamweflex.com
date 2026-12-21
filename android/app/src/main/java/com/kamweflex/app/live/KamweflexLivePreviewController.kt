@@ -7,6 +7,7 @@ import io.livekit.android.events.RoomEvent
 import io.livekit.android.events.collect
 import io.livekit.android.room.Room as LiveKitRoom
 import io.livekit.android.room.track.VideoTrack as LiveKitVideoTrack
+import io.livekit.android.room.track.Track as LiveKitTrack
 import com.kamweflex.app.LiveKitTokenResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -101,7 +102,26 @@ class KamweflexLivePreviewController(
                 }
 
                 val connected = runCatching { room.connect(token.url, token.token) }.isSuccess
-                if (!connected) releaseLocked()
+                if (!connected) {
+                    releaseLocked()
+                } else {
+                    // A fast publisher can already have a subscribed camera track by
+                    // the time connect() returns. Read the current participant state as
+                    // well as listening for TrackSubscribed so the feed does not wait
+                    // for an event that may already have been delivered.
+                    val artistParticipant = room.remoteParticipants.values.firstOrNull {
+                        it.identity?.value?.trim() == artist
+                    }
+                    val existingTrack = artistParticipant?.let { participant ->
+                        (participant.getTrackPublication(LiveKitTrack.Source.CAMERA)?.track as? LiveKitVideoTrack)
+                            ?: participant.videoTrackPublications.firstOrNull { (publication, track) ->
+                                !publication.muted && track is LiveKitVideoTrack
+                            }?.second as? LiveKitVideoTrack
+                    }
+                    if (existingTrack != null && activeRoom === room) {
+                        _preview.value = LiveKitBroadcastPreview(id, artistUid, room, existingTrack)
+                    }
+                }
             }
         }
     }

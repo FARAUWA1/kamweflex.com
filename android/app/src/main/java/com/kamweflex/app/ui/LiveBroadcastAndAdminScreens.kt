@@ -305,7 +305,7 @@ fun LiveTvScreen(
     val heartBursts = remember { mutableStateListOf<FloatingHeartBurst>() }
 
     // Native Portrait Wide-Camera & TikTok Stage Look State
-    var wideFramingEnabled by remember { mutableStateOf(false) }
+    var wideFramingEnabled by remember { mutableStateOf(true) }
     var selfieMirrorEnabled by remember { mutableStateOf(true) }
     var liveStageZoomScale by remember { mutableFloatStateOf(1.3f) }
     var liveStageFilter by remember { mutableStateOf("Natural") }
@@ -399,7 +399,12 @@ fun LiveTvScreen(
             activeRoom.nowPlayingPaused,
             stageAudioSyncEnabled
         ) {
-            vm.syncStageTrackForParticipant(activeRoom, stageAudioSyncEnabled)
+            // Reconcile against the shared broadcast timeline periodically so small
+            // network/device playback drift does not accumulate during a long live.
+            while (true) {
+                vm.syncStageTrackForParticipant(activeRoom, stageAudioSyncEnabled)
+                delay(4_000L)
+            }
         }
 
         val pagerRooms = remember(visibleBroadcasts, activeRoom.id) {
@@ -713,7 +718,7 @@ fun LiveTvScreen(
                         val stageStatusLabel = if (room.mode == "audio") {
                             "Audio Stage"
                         } else {
-                            "Live Video · Connecting camera"
+                            "Live Video · Live now"
                         }
                         Text(
                             text = "${room.category.ifBlank { room.genre }} · $stageStatusLabel · Tap anywhere ❤️",
@@ -1080,44 +1085,6 @@ fun LiveTvScreen(
                                         buttonSize = 30.dp,
                                         iconSize = 15.dp
                                     ) { showStageBoardSheet = true }
-                                    val stageCameraOn = if (isHost) room.mode != "audio" else myGuest?.cameraEnabled == true
-                                    val stageMicOn = if (isHost) room.hasAudio else myGuest?.micMuted == false
-                                    StageQuickControlIconButton(
-                                        icon = if (stageMicOn) Icons.Default.Mic else Icons.Default.MicOff,
-                                        label = if (stageMicOn) "Mute microphone" else "Unmute microphone",
-                                        active = stageMicOn,
-                                        activeColor = palette.primaryAccent,
-                                        buttonSize = 30.dp,
-                                        iconSize = 15.dp
-                                    ) {
-                                        if (!mediaPermissions.hasAudio) mediaPermissions.requestPermissions()
-                                        else if (isHost) vm.toggleHostMicMute(room)
-                                        else vm.toggleGuestCamOrMic(room.id, currentUid, micMuted = stageMicOn)
-                                    }
-                                    StageQuickControlIconButton(
-                                        icon = if (stageCameraOn) Icons.Default.Videocam else Icons.Default.VideocamOff,
-                                        label = if (stageCameraOn) "Turn video off" else "Turn video on",
-                                        active = stageCameraOn,
-                                        activeColor = palette.primaryAccent,
-                                        buttonSize = 30.dp,
-                                        iconSize = 15.dp
-                                    ) {
-                                        if (!mediaPermissions.hasCamera) mediaPermissions.requestPermissions()
-                                        else if (isHost) vm.toggleHostVideoCamera(room)
-                                        else vm.toggleGuestCamOrMic(room.id, currentUid, cameraEnabled = !stageCameraOn)
-                                    }
-                                    StageQuickControlIconButton(
-                                        icon = Icons.Default.Cameraswitch,
-                                        label = "Switch camera",
-                                        active = stageCameraOn,
-                                        activeColor = Color.White,
-                                        buttonSize = 30.dp,
-                                        iconSize = 15.dp
-                                    ) {
-                                        if (!mediaPermissions.hasCamera) mediaPermissions.requestPermissions()
-                                        else if (isHost) vm.toggleHostCameraFacing(room)
-                                        else vm.toggleGuestCameraFacing()
-                                    }
                                     if (isHostOrAdmin) {
                                         StageQuickControlPill(
                                             icon = Icons.Default.StopCircle,
@@ -1157,7 +1124,7 @@ fun LiveTvScreen(
                                 RefTrophyIcon(modifier = Modifier.size(if (isSmallWidth) 24.dp else 28.dp))
                             }
                         }
-                    } else if (isOnStageLocal && !isTypingComment) {
+                    } else if (isOnStageLocal) {
                         // Compact host/guest controls bar when multi-host stage boxes are active
                         Row(
                             modifier = Modifier
@@ -1814,7 +1781,7 @@ fun LiveTvScreen(
                             }
 
                             // B. Host/guest media controls stay in a compact vertical stack above viewer actions.
-                            if (isOnStageLocal && !isTypingComment) {
+                            if (isOnStageLocal) {
                                 val camOn = if (isHost) room.mode != "audio" else (myGuest?.cameraEnabled == true)
                                 val micOn = if (isHost) room.hasAudio else (myGuest?.micMuted == false)
                                 StageQuickControlIconButton(
@@ -2636,23 +2603,23 @@ fun LiveTvScreen(
                 (currentUid == activeRoom.artistId || currentProfile?.isPrivilegedAdmin == true)
             val currentChallenge = challenges.firstOrNull { it.id == activeRoom.activeChallengeId && it.status == "active" }
                 ?: challenges.firstOrNull { it.status == "active" }
-            val hostRank = remember(activeRoom.artistId, allPublicProfiles, currentProfile) {
-                allPublicProfiles.firstOrNull { it.uid == activeRoom.artistId }?.rank
-                    ?: currentProfile?.takeIf { it.uid == activeRoom.artistId }?.rank
-                    ?: ""
-            }
-            val candidatePeople = remember(activeRoom, guests, allPublicProfiles, hostRank) {
+            val candidatePeople = remember(activeRoom, guests, viewers) {
                 buildList<Pair<String, String>> {
                     if (activeRoom.artistId.isNotBlank()) {
-                        add(activeRoom.artistId to "${activeRoom.artistName} (Host · ${hostRank.ifBlank { "Rank unknown" }})")
+                        add(activeRoom.artistId to "${activeRoom.artistName} (Host)")
                     }
                     guests.filter { it.status == "on_stage" }.forEach { guest ->
-                        val guestRank = allPublicProfiles.firstOrNull { it.uid == guest.uid }?.rank.orEmpty()
-                        if (hostRank.isNotBlank() && guestRank.equals(hostRank, ignoreCase = true)) {
-                            add(guest.uid to "${guest.displayName} (Matched · $guestRank)")
-                        }
+                        add(guest.uid to "${guest.displayName} (On Stage)")
                     }
-                }
+                    val knownGuestUids = guests.map { it.uid }.toSet()
+                    viewers.filter { viewer ->
+                        viewer.uid.isNotBlank() &&
+                            viewer.uid != activeRoom.artistId &&
+                            viewer.uid !in knownGuestUids
+                    }.forEach { viewer ->
+                        add(viewer.uid to "${viewer.displayName} (Audience · invite to stage first)")
+                    }
+                }.distinctBy { it.first }
             }
             val prizeGift = giftCatalog.firstOrNull { it.id == selectedPrizeGiftId } ?: giftCatalog.firstOrNull()
 
@@ -2788,7 +2755,7 @@ fun LiveTvScreen(
                             Text("Pick 2 to 4 Contestants (${selectedContestantUids.size}/4)", color = palette.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             if (candidatePeople.size < 2) {
                                 Text(
-                                    text = if (hostRank.isBlank()) "The host rank is not available yet. Refresh the profile before creating a rank-matched battle." else "Invite on-stage guests in the same $hostRank rank as the host to create a fair LIVE Match.",
+                                    text = "Invite audience members onto the stage from Stage Board first. Only on-stage participants can be selected for a LIVE Match.",
                                     color = Color(0xFFFFB020),
                                     fontSize = 11.sp
                                 )
@@ -2801,11 +2768,12 @@ fun LiveTvScreen(
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(if (chosen) palette.primaryAccent.copy(alpha = 0.2f) else palette.surfaceElevated)
-                                            .clickable {
+                                            .clickable(enabled = uid == activeRoom.artistId || guests.any { it.uid == uid && it.status == "on_stage" }) {
                                                 if (chosen) selectedContestantUids.remove(uid)
                                                 else if (selectedContestantUids.size < 4) selectedContestantUids.add(uid)
                                             }
-                                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                                            .alpha(if (uid == activeRoom.artistId || guests.any { it.uid == uid && it.status == "on_stage" }) 1f else 0.55f)
+                                             .padding(horizontal = 10.dp, vertical = 7.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.CheckCircle,
