@@ -731,3 +731,55 @@ test("authenticated live audience can raise one battle hand and atomically publi
   }, { merge: true });
   await assertSucceeds(batch.commit());
 });
+
+test("phone-authenticated live audience can raise a battle hand and sync likes", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "liveBroadcasts/live_rules_room"), liveRuleFixture());
+    await setDoc(doc(db, "liveBroadcasts/live_rules_room/challenges/challenge_phone_1"), {
+      id: "challenge_phone_1",
+      broadcastId: "live_rules_room",
+      creatorId: "host_rules",
+      creatorName: "Host",
+      title: "Phone Rules Test Battle",
+      category: "Freestyle",
+      status: "active",
+      giftId: "gift_phone_1",
+      giftName: "Test Gift",
+      giftEmoji: "⭐",
+      prizeCoins: 10,
+      contestantUids: ["contestant_1", "contestant_2"],
+      contestantNames: ["Contestant One", "Contestant Two"],
+      contestantVotes: { contestant_1: 0, contestant_2: 0 },
+      voterSelections: {},
+      createdAtMs: Date.now(),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+  });
+
+  const phoneViewer = testEnv.authenticatedContext("phone_viewer_rules", {
+    firebase: { sign_in_provider: "phone" },
+    phone_number: "+2348000000000",
+  });
+  const db = phoneViewer.firestore();
+  await assertSucceeds(updateDoc(
+    doc(db, "liveBroadcasts/live_rules_room/challenges/challenge_phone_1"),
+    {
+      contestantVotes: { contestant_1: 0, contestant_2: 1 },
+      voterSelections: { phone_viewer_rules: "contestant_2" },
+      updatedAt: serverTimestamp(),
+    }
+  ));
+  const batch = writeBatch(db);
+  batch.update(doc(db, "liveBroadcasts/live_rules_room"), {
+    totalLikes: 1,
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, "liveBroadcasts/live_rules_room/tapEvents/phone_viewer_rules"), {
+    displayName: "Phone Viewer",
+    createdAtMs: Date.now(),
+    tapCount: 1,
+  }, { merge: true });
+  await assertSucceeds(batch.commit());
+});
