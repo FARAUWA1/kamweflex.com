@@ -13,6 +13,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.UserProfileChangeRequest
 import com.google.firebase.messaging.FirebaseMessaging
 import com.kamweflex.app.live.KamweflexLiveRtcManager
+import com.kamweflex.app.live.KamweflexLivePreviewController
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -56,6 +57,20 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
             apiClient.fetchLiveKitToken(broadcastId, profName)
         }
     )
+    private val livePreviewController = KamweflexLivePreviewController(application) { broadcastId ->
+        val participantName = repository.currentProfile.value?.let { p ->
+            p.stageName.ifBlank { p.displayName }
+        }.orEmpty().ifBlank { "Live Preview" }
+        apiClient.fetchLiveKitToken(broadcastId, participantName)
+    }
+    val liveKitBroadcastPreview = livePreviewController.preview
+    fun showLiveBroadcastPreview(broadcastId: String, artistUid: String) {
+        livePreviewController.show(broadcastId, artistUid)
+    }
+    fun stopLiveBroadcastPreview() {
+        livePreviewController.stop()
+    }
+
     val rtcEglContext = liveRtcManager.eglContext
     val rtcLocalVideoTrack = liveRtcManager.localVideoTrack
     val rtcRemoteVideoTracks = liveRtcManager.remoteVideoTracks
@@ -195,6 +210,8 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     private var pendingHeartBroadcastId: String? = null
     private var pendingHeartCount: Long = 0L
     private var pendingHeartNotifyHost = false
+    private val _localPendingLikes = MutableStateFlow<Map<String, Long>>(emptyMap())
+    val localPendingLikes: StateFlow<Map<String, Long>> = _localPendingLikes.asStateFlow()
     private var updateDownloadJob: Job? = null
     private var awaitingInstallPermissionApk: Pair<AppUpdateInfo, File>? = null
     private var lastPrefetchedCoverSignature: String = ""
@@ -271,7 +288,9 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
                 _rtcMediaSyncTick
             ) { values ->
                 @Suppress("UNCHECKED_CAST")
-                val broadcastId = values[0] as String?
+                // A minimized or backgrounded live remains joined. Keep its RTC
+                // publisher/subscriber session alive until the explicit Exit action.
+                val broadcastId = (values[0] as String?) ?: liveJoinedBroadcastId
                 @Suppress("UNCHECKED_CAST")
                 val broadcasts = values[1] as List<LiveBroadcastSession>
                 val user = values[2] as com.google.firebase.auth.FirebaseUser?
@@ -383,6 +402,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
 
     override fun onCleared() {
         KamweflexFirebase.auth.removeAuthStateListener(fcmAuthStateListener)
+        livePreviewController.stop()
         liveRtcManager.leaveSession()
         repository.stop()
         realtimeSync.stop()
@@ -435,9 +455,8 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
             _soundstageViewAllOpen.value = false
         }
         _activePage.value = page
-        if (page != KamweflexPage.LIVE_TV) {
-            leaveLiveBroadcastRoom()
-        }
+        // Navigating to Profile, Music, Home, or another page must not end a live
+        // broadcast. Only the explicit Live Room Exit action may stop the session.
         pushRealtimePresence(currentProfile.value, page, playerSnapshot.value.currentTrack)
     }
 
@@ -471,7 +490,19 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
             return true
         }
         if (_activePage.value == KamweflexPage.LIVE_TV && !_selectedBroadcastId.value.isNullOrBlank()) {
-            leaveLiveBroadcastRoom()
+            // System Back navigates away without disconnecting the live room.
+            // The visible Exit and Minimize controls remain the only room actions
+            // that can end or hide the live session.
+            if (navHistory.isNotEmpty()) {
+                val prev = navHistory.removeLast()
+                _selectedArtistTarget.value = prev.artistTarget
+                _selectedAlbumName.value = prev.albumName
+                _activePage.value = prev.page
+                pushRealtimePresence(currentProfile.value, prev.page, playerSnapshot.value.currentTrack)
+            } else {
+                _activePage.value = KamweflexPage.HOME
+                pushRealtimePresence(currentProfile.value, KamweflexPage.HOME, playerSnapshot.value.currentTrack)
+            }
             return true
         }
         if (_activePage.value == KamweflexPage.ALBUMS && !_selectedAlbumName.value.isNullOrBlank()) {
@@ -483,9 +514,6 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
             _selectedArtistTarget.value = prev.artistTarget
             _selectedAlbumName.value = prev.albumName
             _activePage.value = prev.page
-            if (prev.page != KamweflexPage.LIVE_TV) {
-                leaveLiveBroadcastRoom()
-            }
             pushRealtimePresence(currentProfile.value, prev.page, playerSnapshot.value.currentTrack)
             return true
         }
@@ -533,6 +561,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun joinLiveBroadcast(broadcastId: String) {
+        livePreviewController.stop()
         val prevId = liveJoinedBroadcastId
         if (!prevId.isNullOrBlank() && prevId != broadcastId) {
             val previousRoom = liveBroadcasts.value.firstOrNull { it.id == prevId }
@@ -564,7 +593,8 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
                 val room = liveBroadcasts.value.firstOrNull { it.id == broadcastId }
                 val isHost = room?.artistId == currentUser.value?.uid
                 if (isHost) {
-                    repository.sendLiveHeartbeat(broadcastId, activeBroadcastViewers.value.size + 1)
+                    val audienceSize = activeBroadcastViewers.value.count { it.uid != currentUser.value?.uid }
+                    repository.sendLiveHeartbeat(broadcastId, audienceSize + 1)
                 } else {
                     repository.joinLiveViewer(broadcastId, liveJoinedAtMs)
                 }
@@ -800,7 +830,16 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         pendingHeartNotifyHost = false
         if (!bid.isNullOrBlank() && count > 0L) {
             viewModelScope.launch {
-                repository.sendLiveHeartTap(bid, count, notifyHost)
+                try {
+                    repository.sendLiveHeartTap(bid, count, notifyHost)
+                } finally {
+                    // Firestore applies latency-compensated increment immediately to totalLikes,
+                    // so decrement our local optimistic delta once the write settles or fails.
+                    val current = _localPendingLikes.value.toMutableMap()
+                    val remaining = ((current[bid] ?: 0L) - count).coerceAtLeast(0L)
+                    if (remaining == 0L) current.remove(bid) else current[bid] = remaining
+                    _localPendingLikes.value = current
+                }
             }
         }
     }
@@ -810,6 +849,9 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         if (pendingHeartBroadcastId != null && pendingHeartBroadcastId != broadcastId) {
             flushPendingHeartTaps()
         }
+        val current = _localPendingLikes.value.toMutableMap()
+        current[broadcastId] = (current[broadcastId] ?: 0L) + 1L
+        _localPendingLikes.value = current
         pendingHeartBroadcastId = broadcastId
         pendingHeartCount += 1L
         pendingHeartNotifyHost = pendingHeartNotifyHost || notifyHost
@@ -845,6 +887,8 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
             val res = repository.updateLiveMediaControls(broadcast.id, hasAudio = nextHasAudio)
             if (res.isSuccess) {
                 pushToast(if (nextHasAudio) "Stage microphone unmuted." else "Stage microphone muted.", ToastTone.INFO)
+            } else {
+                pushToast(KamweflexFirebase.sanitizeErrorMessage(res.exceptionOrNull()?.message, "Could not update microphone."), ToastTone.WARNING)
             }
         }
     }
@@ -855,6 +899,8 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
             val res = repository.updateLiveMediaControls(broadcast.id, hasVideo = nextHasVideo)
             if (res.isSuccess) {
                 pushToast(if (nextHasVideo) "Stage camera turned ON." else "Switched to Audio Stage.", ToastTone.INFO)
+            } else {
+                pushToast(KamweflexFirebase.sanitizeErrorMessage(res.exceptionOrNull()?.message, "Could not toggle camera."), ToastTone.WARNING)
             }
         }
     }
@@ -891,20 +937,24 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun toggleLiveStageTrackPause(broadcast: LiveBroadcastSession) {
         val nextPaused = !broadcast.nowPlayingPaused
+        val snapshot = playerSnapshot.value
+        val position = if (snapshot.currentTrack?.id == broadcast.nowPlayingTrackId) snapshot.positionMs
+            else if (broadcast.nowPlayingPaused) broadcast.nowPlayingPositionMs
+            else (System.currentTimeMillis() - broadcast.nowPlayingStartedAtMs).coerceAtLeast(0L)
         viewModelScope.launch {
-            val res = repository.toggleLiveStageTrackPause(broadcast.id, nextPaused)
+            val res = repository.toggleLiveStageTrackPause(broadcast.id, nextPaused, position)
             if (res.isSuccess) {
-                if (nextPaused) {
-                    KamweflexPlaybackBus.pausePlayback()
-                } else {
+                if (nextPaused) KamweflexPlaybackBus.pausePlayback()
+                else {
                     val cur = playerSnapshot.value.currentTrack
                     if (cur?.id == broadcast.nowPlayingTrackId) {
+                        KamweflexPlaybackBus.seekToMs(position)
                         KamweflexPlaybackBus.resumePlayback()
                     } else {
                         approvedAudioTracks.value.firstOrNull { it.id == broadcast.nowPlayingTrackId }?.let { tr ->
                             stageBackingTrackId = tr.id
                             _playerExpanded.value = false
-                            KamweflexPlaybackBus.playTrack(tr, approvedAudioTracks.value)
+                            KamweflexPlaybackBus.playTrack(tr, approvedAudioTracks.value, position)
                         }
                     }
                 }
@@ -922,22 +972,41 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
             }
             return
         }
+        val sharedPosition = calculateLiveStagePlaybackPositionMs(
+            startedAtMs = broadcast.nowPlayingStartedAtMs,
+            paused = broadcast.nowPlayingPaused,
+            pausedPositionMs = broadcast.nowPlayingPositionMs
+        )
+        val snapshot = playerSnapshot.value
+        val isSameTrack = snapshot.currentTrack?.id == tid
+        val driftMs = if (isSameTrack) kotlin.math.abs(snapshot.positionMs - sharedPosition) else Long.MAX_VALUE
         if (broadcast.nowPlayingPaused) {
-            if (stageBackingTrackId == tid) {
+            if (isSameTrack) {
+                if (driftMs > 1200L) KamweflexPlaybackBus.seekToMs(sharedPosition)
                 KamweflexPlaybackBus.pausePlayback()
+            } else {
+                val matched = approvedAudioTracks.value.firstOrNull { it.id == tid }
+                    ?: allTracks.value.firstOrNull { it.id == tid && !it.isVideo }
+                if (matched != null) {
+                    stageBackingTrackId = matched.id
+                    _playerExpanded.value = false
+                    KamweflexPlaybackBus.playTrack(matched, approvedAudioTracks.value, sharedPosition)
+                    KamweflexPlaybackBus.pausePlayback()
+                }
             }
             return
         }
-        val cur = playerSnapshot.value.currentTrack
-        val isPlayingSame = cur?.id == tid && playerSnapshot.value.isPlaying
-        if (!isPlayingSame) {
+        if (!isSameTrack) {
             val matched = approvedAudioTracks.value.firstOrNull { it.id == tid }
                 ?: allTracks.value.firstOrNull { it.id == tid && !it.isVideo }
             if (matched != null) {
                 stageBackingTrackId = matched.id
                 _playerExpanded.value = false
-                KamweflexPlaybackBus.playTrack(matched, approvedAudioTracks.value)
+                KamweflexPlaybackBus.playTrack(matched, approvedAudioTracks.value, sharedPosition)
             }
+        } else if (!snapshot.isPlaying || driftMs > 1800L) {
+            KamweflexPlaybackBus.seekToMs(sharedPosition)
+            KamweflexPlaybackBus.resumePlayback()
         }
     }
 
@@ -1016,12 +1085,21 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         micMuted: Boolean? = null
     ) {
         viewModelScope.launch {
-            repository.updateGuestMediaOrStatus(
+            val res = repository.updateGuestMediaOrStatus(
                 broadcastId = broadcastId,
                 guestUid = guestUid,
                 cameraEnabled = cameraEnabled,
                 micMuted = micMuted
             )
+            if (res.isFailure) {
+                pushToast(
+                    KamweflexFirebase.sanitizeErrorMessage(
+                        res.exceptionOrNull()?.message,
+                        "Could not update stage media control."
+                    ),
+                    ToastTone.WARNING
+                )
+            }
         }
     }
 
@@ -1123,9 +1201,15 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
             openAuthModal(true)
             return
         }
+        val wasFollowing = followedArtistIds.value.contains(artistId)
         viewModelScope.launch {
             val success = repository.toggleFollowArtist(artistId, artistName)
-            pushToast(if (success) "Follow status updated." else "Could not update follow.", ToastTone.INFO)
+            if (success) {
+                val label = artistName.ifBlank { "creator" }
+                pushToast(if (wasFollowing) "Unfollowed $label." else "Following $label!", ToastTone.SUCCESS)
+            } else {
+                pushToast("Could not update follow.", ToastTone.WARNING)
+            }
         }
     }
 

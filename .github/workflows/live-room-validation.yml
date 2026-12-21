@@ -30,6 +30,7 @@ on:
       - main
       - feat/live-room-public-private-admin-resilience
       - feat/kamweflex-live-room-integrated-release
+      - integration/live-room-pro-upgrade
     paths:
       - 'src/components/LiveBroadcastView.tsx'
       - 'src/components/AdminLiveRoomManagementPanel.tsx'
