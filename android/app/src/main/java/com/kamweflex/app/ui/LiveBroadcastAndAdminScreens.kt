@@ -107,6 +107,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -905,6 +906,23 @@ fun LiveTvScreen(
                                         fontSize = if (isSmallWidth) 9.sp else 10.sp,
                                         maxLines = 1,
                                         softWrap = false
+                                    )
+                                }
+                            }
+
+                            if (room.mode != "audio" && (isHostOrAdmin || isOnStageLocal)) {
+                                IconButton(
+                                    onClick = { showCameraToolsModal = true },
+                                    modifier = Modifier
+                                        .size(if (isSmallWidth) 30.dp else 34.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xA6000000))
+                                ) {
+                                    Icon(
+                                        Icons.Default.Settings,
+                                        contentDescription = "Camera settings",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
                             }
