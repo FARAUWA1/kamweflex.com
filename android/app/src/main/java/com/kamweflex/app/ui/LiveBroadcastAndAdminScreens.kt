@@ -876,7 +876,7 @@ fun LiveTvScreen(
                                     style = TextStyle(shadow = refTextShadow)
                                 )
                                 if (sessionGiftCoins > 0.0) Text(
-                                    text = "Earned this live: ${formatCompactCount(sessionGiftCoins.toLong())} KM",
+                                    text = "Session earnings: ${formatCompactCount(sessionGiftCoins.toLong())} KM · Pending",
                                     color = Color(0xFF55E58A), fontSize = if (isSmallWidth) 8.sp else 9.sp,
                                     fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false,
                                     style = TextStyle(shadow = refTextShadow)
