@@ -503,6 +503,12 @@ fun LiveTvScreen(
             val latestGiftOrWin = remember(roomComments, room.id) {
                 if (room.id == activeRoom.id) roomComments.lastOrNull { it.type == "gift" } else null
             }
+            var sessionGiftCoins by remember(room.id, currentUid) { mutableDoubleStateOf(0.0) }
+            LaunchedEffect(room.id, currentUid, latestGiftOrWin?.id) {
+                sessionGiftCoins = if (currentUid.isNotBlank()) {
+                    vm.repository.fetchLiveSessionEarnedCoins(room.id, currentUid)
+                } else 0.0
+            }
             var visibleGiftCelebration by remember(room.id) { mutableStateOf<LiveBroadcastComment?>(null) }
             var giftCelebrationCompact by remember(room.id) { mutableStateOf(false) }
             LaunchedEffect(room.id, latestGiftOrWin?.id) {
@@ -518,7 +524,6 @@ fun LiveTvScreen(
                 }
             }
             val displayLikes = room.totalLikes.toLong() + (localPendingLikes[room.id] ?: 0L)
-            val sessionGiftCoins = roomComments.filter { it.recipientUid == currentUid && currentUid.isNotBlank() }.sumOf { it.recipientNetCoins.coerceAtLeast(0.0) }
             // The host is not an audience viewer. Firestore's room.viewerCount currently
             // includes the host session, so subtract one and also exclude the host UID from
             // the live audience list before showing the counter.
