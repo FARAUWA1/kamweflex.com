@@ -520,7 +520,7 @@ service cloud.firestore {
         isNonEmptyId(d.giftId) && d.giftName is string && d.giftName.size() >= 1 && d.giftName.size() <= 80 &&
         d.giftEmoji is string && d.giftEmoji.size() <= 24 &&
         d.prizeCoins is number && d.prizeCoins >= 1 && d.prizeCoins <= 1000000 &&
-        d.contestantUids is list && d.contestantUids.size() >= 2 && d.contestantUids.size() <= 10 &&
+        d.contestantUids is list && d.contestantUids.size() <= 10 &&
         d.contestantNames is list && d.contestantNames.size() == d.contestantUids.size() &&
         (!('contestantVotes' in d) || (d.contestantVotes is map && d.contestantVotes.size() <= 10 && d.contestantVotes.keys().hasOnly(d.contestantUids))) &&
         (!('contestantLikes' in d) || (d.contestantLikes is map && d.contestantLikes.size() <= 10 && d.contestantLikes.keys().hasOnly(d.contestantUids))) &&
