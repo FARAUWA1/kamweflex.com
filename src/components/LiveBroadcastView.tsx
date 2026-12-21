@@ -3865,14 +3865,6 @@ export const LiveBroadcastView: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setShowCameraToolsSheet(true)}
-                  aria-label="Camera Zoom & Stage Filters"
-                  className="w-7 h-7 rounded-full bg-white/10 text-white flex items-center justify-center shrink-0 cursor-pointer"
-                >
-                  <Sliders className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
                   onClick={() => setShowStageBoardSheet(true)}
                   aria-label="Co-Host Stage Board"
                   className="relative w-7 h-7 rounded-full bg-white/10 text-white flex items-center justify-center shrink-0 cursor-pointer"
@@ -5105,14 +5097,6 @@ export const LiveBroadcastView: React.FC = () => {
                             className="w-7 h-7 rounded-full bg-white/10 text-white flex items-center justify-center shrink-0 cursor-pointer"
                           >
                             <SwitchCamera className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setShowCameraToolsSheet(true)}
-                            aria-label="Camera Zoom & Stage Filters"
-                            className="w-7 h-7 rounded-full bg-white/10 text-white flex items-center justify-center shrink-0 cursor-pointer"
-                          >
-                            <Sliders className="w-3.5 h-3.5" />
                           </button>
                           <button
                             type="button"
