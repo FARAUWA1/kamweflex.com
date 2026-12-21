@@ -736,6 +736,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
                         onDone(false, msg)
                         return@launch
                     }
+                    runCatching { repository.refreshLiveBroadcastFollowerCount(session.id) }
                     joinLiveBroadcast(session.id)
                     pushToast("Live broadcast started!", ToastTone.SUCCESS)
                     onDone(true, null)
