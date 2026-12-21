@@ -603,10 +603,9 @@ fun LiveTvScreen(
                 val hasStageBoxes = onStageGuests.isNotEmpty() && room.id == activeRoom.id
 
                 if (!hasStageBoxes) {
-                    // Solo host camera is an edge-to-edge square, centered in the stage.
-                    // The live video occupies the complete stage bounds on every device.
-                    // Keep the source aspect ratio and let the renderer center-crop (cover)
-                    // rather than forcing a square tile or applying a hard-coded zoom.
+                    // Solo host camera stays centered while preserving the camera's full aspect ratio.
+                    // The selected framing mode controls fit-versus-fill; the zoom selector scales
+                    // only the video surface and never changes camera selection or stream capture.
                     // Profile, comments, gifts and action controls remain separate overlays.
                     val videoFramingModifier = Modifier
                         .fillMaxSize()
@@ -2184,14 +2183,14 @@ undefined                                    if (isHostOrAdmin) {
             Dialog(onDismissRequest = { showGiftDrawer = false }) {
                 Surface(
                     color = palette.surface,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(4.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+                        .border(1.dp, palette.border, RoundedCornerShape(4.dp))
                 ) {
                     Column(
                         modifier = Modifier
-                            .padding(14.dp)
+                            .padding(10.dp)
                             .verticalScroll(rememberScrollState())
                     ) {
                         Row(
@@ -2414,14 +2413,14 @@ undefined                                    if (isHostOrAdmin) {
             Dialog(onDismissRequest = { showStageBoardSheet = false }) {
                 Surface(
                     color = palette.surface,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(4.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+                        .border(1.dp, palette.border, RoundedCornerShape(4.dp))
                 ) {
                     Column(
                         modifier = Modifier
-                            .padding(14.dp)
+                            .padding(10.dp)
                             .heightIn(max = 500.dp)
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -2630,14 +2629,14 @@ undefined                                    if (isHostOrAdmin) {
             Dialog(onDismissRequest = { if (!chalSubmitting) showChallengeModal = false }) {
                 Surface(
                     color = palette.surface,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(4.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+                        .border(1.dp, palette.border, RoundedCornerShape(4.dp))
                 ) {
                     Column(
                         modifier = Modifier
-                            .padding(14.dp)
+                            .padding(10.dp)
                             .heightIn(max = 520.dp)
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -2898,14 +2897,14 @@ undefined                                    if (isHostOrAdmin) {
             Dialog(onDismissRequest = { showMusicDeckModal = false }) {
                 Surface(
                     color = palette.surface,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(4.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+                        .border(1.dp, palette.border, RoundedCornerShape(4.dp))
                 ) {
                     Column(
                         modifier = Modifier
-                            .padding(14.dp)
+                            .padding(10.dp)
                             .heightIn(max = 520.dp)
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -3241,10 +3240,10 @@ undefined                                    if (isHostOrAdmin) {
             Dialog(onDismissRequest = { showViewersSheet = false }) {
                 Surface(
                     color = palette.surface,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(4.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+                        .border(1.dp, palette.border, RoundedCornerShape(4.dp))
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Row(
