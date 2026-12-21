@@ -88,6 +88,7 @@ class KamweflexLiveRtcManager(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val lkScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lkMediaMutex = Mutex()
+    private val voiceEffectsProcessor = KamweflexLiveVoiceEffectsProcessor()
 
     private var eglBase: EglBase? = null
     private var factory: PeerConnectionFactory? = null
@@ -352,6 +353,9 @@ class KamweflexLiveRtcManager(
                         )
                     )
                 )
+                // Attach capture-side DSP before publishing the microphone.
+                room.audioProcessingController.capturePostProcessor = voiceEffectsProcessor
+                room.audioProcessorIsEnabled = true
                 createdRoom = room
                 lkActiveRoom = room
                 _liveKitRoom.value = room
@@ -610,6 +614,20 @@ class KamweflexLiveRtcManager(
         if (room != null) {
             runCatching { room.disconnect() }
             runCatching { room.release() }
+        }
+    }
+
+    /** Update the live microphone's capture-side ambience without rebuilding the room. */
+    fun setVoiceEffects(reverbMix: Float, delayMix: Float, delayTimeMs: Int = 220) {
+        voiceEffectsProcessor.updateSettings(reverbMix, delayMix, delayTimeMs)
+        executor.execute {
+            lkActiveRoom?.let { room ->
+                runCatching {
+                    room.audioProcessingController.capturePostProcessor = voiceEffectsProcessor
+                    room.audioProcessingController.bypassCapturePostProcessing = false
+                    room.audioProcessorIsEnabled = true
+                }.onFailure { KamweflexLogger.warn("Live voice effects update notice", it) }
+            }
         }
     }
 
