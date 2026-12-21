@@ -88,6 +88,7 @@ class KamweflexLiveRtcManager(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val lkScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lkMediaMutex = Mutex()
+    private val voiceEffectsProcessor = KamweflexLiveVoiceEffectsProcessor()
 
     private var eglBase: EglBase? = null
     private var factory: PeerConnectionFactory? = null
@@ -352,6 +353,9 @@ class KamweflexLiveRtcManager(
                         )
                     )
                 )
+                // Attach capture-side DSP before publishing the microphone.
+                room.audioProcessingController.capturePostProcessor = voiceEffectsProcessor
+                room.audioProcessorIsEnabled = true
                 createdRoom = room
                 lkActiveRoom = room
                 _liveKitRoom.value = room
@@ -610,6 +614,56 @@ class KamweflexLiveRtcManager(
         if (room != null) {
             runCatching { room.disconnect() }
             runCatching { room.release() }
+        }
+    }
+
+    /** Update the live microphone's capture-side ambience without rebuilding the room. */
+    fun setVoiceEffects(reverbMix: Float, delayMix: Float, delayTimeMs: Int = 220) {
+        voiceEffectsProcessor.updateSettings(reverbMix, delayMix, delayTimeMs)
+        executor.execute {
+            lkActiveRoom?.let { room ->
+                runCatching {
+                    room.audioProcessingController.capturePostProcessor = voiceEffectsProcessor
+                    room.audioProcessingController.bypassCapturePostProcessing = false
+                    room.audioProcessorIsEnabled = true
+                }.onFailure { KamweflexLogger.warn("Live voice effects update notice", it) }
+            }
+        }
+    }
+
+    /** Stop publishing host/guest media while the app is backgrounded, without leaving the live room. */
+    fun onAppBackgrounded() {
+        executor.execute {
+            if (!activeIsPublisher) return@execute
+            val epoch = sessionEpoch
+            if (lkModeActive) {
+                val room = lkActiveRoom ?: return@execute
+                lkMediaSyncJob?.cancel()
+                lkMediaSyncJob = lkScope.launch {
+                    lkMediaMutex.withLock {
+                        if (sessionEpoch != epoch || lkActiveRoom !== room) return@withLock
+                        runCatching { room.localParticipant.setMicrophoneEnabled(false) }
+                            .onFailure { KamweflexLogger.warn("LiveKit background microphone pause notice", it) }
+                        runCatching { room.localParticipant.setCameraEnabled(false) }
+                            .onFailure { KamweflexLogger.warn("LiveKit background camera pause notice", it) }
+                        lkAppliedCameraEnabled = false
+                        _liveKitLocalVideoTrack.value = null
+                    }
+                }
+                return@execute
+            }
+
+            // Disable both outgoing tracks immediately, then stop camera capture to release
+            // the device camera while preserving the peer connection and live-room session.
+            runCatching { localAudioTrackObj?.setEnabled(false) }
+                .onFailure { KamweflexLogger.warn("WebRTC background microphone pause notice", it) }
+            runCatching { localVideoTrackObj?.setEnabled(false) }
+                .onFailure { KamweflexLogger.warn("WebRTC background video pause notice", it) }
+            if (capturerRunning) {
+                runCatching { cameraCapturer?.stopCapture() }
+                    .onFailure { KamweflexLogger.warn("WebRTC background camera stop notice", it) }
+                capturerRunning = false
+            }
         }
     }
 

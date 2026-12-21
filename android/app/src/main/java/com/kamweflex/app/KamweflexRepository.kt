@@ -6,11 +6,11 @@ import android.provider.OpenableColumns
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
+import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.Source
-import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.storage.StorageMetadata
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -2036,11 +2036,57 @@ class KamweflexRepository(
                         "createdAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
+                // Fire a single admin milestone alert when a creator reaches 10,000
+                // active followers. The deterministic alert ID prevents duplicates.
+                runCatching { createFollowerMilestoneAlertIfReached(artistId, cleanTargetName) }
             }
             true
         } catch (_: Throwable) {
             false
         }
+    }
+
+    private suspend fun createFollowerMilestoneAlertIfReached(artistId: String, artistName: String) {
+        if (artistId.isBlank()) return
+        val followers = db.collection("userFollows")
+            .whereEqualTo("followingId", artistId)
+            .get()
+            .await()
+            .documents
+            .count { it.getString("status") == "active" }
+        if (followers < 10_000) return
+
+        val activeAdminAclUids = runCatching {
+            db.collection("users").whereEqualTo("status", "active").limit(500).get().await().documents.mapNotNull { adminDoc ->
+                val role = adminDoc.getString("role").orEmpty()
+                val scopes = adminDoc.get("assignedAdminScopes") as? List<*>
+                val adminUid = adminDoc.getString("uid") ?: adminDoc.id
+                if ((role == "admin" || !scopes.isNullOrEmpty()) && adminUid.matches(Regex("^[A-Za-z0-9_-]{1,128}$"))) adminUid else null
+            }
+        }.getOrDefault(emptyList()).distinct().take(20)
+        val alertId = "follower_10k_$artistId"
+        val alertRef = db.collection("notifications").document(alertId)
+        val existing = alertRef.get().await()
+        if (existing.exists()) return
+
+        val actor = auth.currentUser ?: return
+        val cleanName = artistName.trim().ifBlank { "Kamweflex Creator" }.take(120)
+        alertRef.set(
+            mapOf(
+                "id" to alertId,
+                "authorId" to actor.uid,
+                "type" to "account",
+                "title" to "Creator reached 10K followers",
+                "body" to "$cleanName has reached 10,000 active followers on Kamweflex. Admin review is required for the milestone coin gift.",
+                "trackBadge" to "10K FOLLOWERS",
+                "uploaderName" to cleanName,
+                "targetTab" to "users",
+                "timeLabel" to "Milestone",
+                "read" to false,
+                "adminAclUids" to activeAdminAclUids,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
     }
 
     suspend fun saveProfileAndBankDetails(
@@ -2535,6 +2581,7 @@ class KamweflexRepository(
                         giftName = d.getString("giftName") ?: "",
                         giftIcon = d.getString("giftEmoji") ?: "",
                         giftCoins = d.getDouble("giftCoins") ?: 0.0,
+                         recipientNetCoins = d.getDouble("recipientNetCoins") ?: d.getDouble("giftCoins") ?: 0.0,
                         recipientUid = d.getString("recipientUid") ?: "",
                         recipientName = d.getString("recipientName") ?: "",
                         pinned = d.getBoolean("isPinned") ?: false,
@@ -3000,6 +3047,12 @@ class KamweflexRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            // Settle escrowed recipient earnings only after Firestore confirms the
+            // broadcast is ended. The Worker uses an atomic, idempotent wallet ledger.
+            val settlementOk = runCatching { apiClient.settleLiveSessionEarnings(broadcastId) }.getOrDefault(false)
+            if (!settlementOk) {
+                android.util.Log.w("KamweflexLive", "Session ended; secure gift settlement is pending a Worker retry.")
+            }
             _liveBroadcasts.value = _liveBroadcasts.value.filterNot { it.id == broadcastId }
             if (existingRoom != null) {
                 val endedCopy = existingRoom.copy(
@@ -3060,6 +3113,7 @@ class KamweflexRepository(
                     giftName = d.getString("giftName") ?: "",
                     giftIcon = d.getString("giftEmoji") ?: "",
                     giftCoins = d.getDouble("giftCoins") ?: 0.0,
+                         recipientNetCoins = d.getDouble("recipientNetCoins") ?: d.getDouble("giftCoins") ?: 0.0,
                     recipientUid = d.getString("recipientUid") ?: "",
                     recipientName = d.getString("recipientName") ?: "",
                     pinned = d.getBoolean("isPinned") ?: false,
@@ -3322,6 +3376,46 @@ class KamweflexRepository(
         }
     }
 
+    suspend fun sendLivePrivateMessageToHost(broadcast: LiveBroadcastSession, text: String): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in to message the host."))
+        if (broadcast.id.isBlank() || broadcast.artistId.isBlank() || broadcast.artistId == user.uid) {
+            return Result.failure(IllegalStateException("A host message is not available for this account."))
+        }
+        val cleanBody = text.trim().take(1500)
+        if (cleanBody.isBlank()) return Result.failure(IllegalArgumentException("Enter a private message."))
+        val profile = ensureAndGetProfile(user)
+            ?: return Result.failure(IllegalStateException("Your account profile is still loading."))
+        val messageId = "live_dm_${broadcast.id}_${System.currentTimeMillis()}_${user.uid.take(6)}"
+        return try {
+            db.collection("messages").document(messageId).set(
+                mapOf(
+                    "id" to messageId,
+                    "artistId" to broadcast.artistId,
+                    "artistName" to broadcast.artistName.ifBlank { "Live Host" }.take(120),
+                    "senderId" to user.uid,
+                    "senderName" to profile.effectiveName.ifBlank { user.displayName ?: "Kamweflex Listener" }.take(120),
+                    "senderRole" to (profile.role.takeIf { it in listOf("artist", "admin", "listener") } ?: "listener"),
+                    "body" to cleanBody,
+                    "read" to false,
+                    "broadcastId" to broadcast.id,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun fetchLiveSessionEarnedCoins(broadcastId: String, recipientUid: String): Double {
+        if (broadcastId.isBlank() || recipientUid.isBlank()) return 0.0
+        return runCatching {
+            db.collection("liveBroadcasts").document(broadcastId)
+                .collection("earnings").document(recipientUid)
+                .get().await().getDouble("earnedCoins") ?: 0.0
+        }.getOrDefault(0.0)
+    }
+
     suspend fun sendLiveGift(
         broadcast: LiveBroadcastSession,
         gift: GiftCatalogItem,
@@ -3369,6 +3463,7 @@ class KamweflexRepository(
             "giftName" to gift.name,
             "giftEmoji" to gift.iconEmoji,
             "giftCoins" to gift.priceCoins,
+            "recipientNetCoins" to netRecipientCoins,
             "recipientUid" to recipientUid,
             "recipientName" to recipientName.take(120),
             "createdAtMs" to nowMs,
@@ -3383,10 +3478,12 @@ class KamweflexRepository(
             val broadcastRef = db.collection("liveBroadcasts").document(broadcast.id)
             val transactionRef = db.collection("transactions").document(txId)
             val commentRef = broadcastRef.collection("comments").document(cId)
+            val earningRef = broadcastRef.collection("earnings").document(recipientUid)
             db.runTransaction { tx ->
                 val senderSnap = tx.get(senderRef)
                 val recipientSnap = tx.get(recipientRef)
                 val broadcastSnap = tx.get(broadcastRef)
+                val earningSnap = tx.get(earningRef)
                 if (!senderSnap.exists()) throw IllegalStateException("Your wallet account could not be found.")
                 if (!recipientSnap.exists()) throw IllegalStateException("Gift recipient account could not be found.")
                 if (!broadcastSnap.exists() || broadcastSnap.getString("status") != "live") {
@@ -3406,8 +3503,9 @@ class KamweflexRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
+                // Gift earnings are held against this live session. The secure Worker
+                // settlement step credits the recipient wallet only after the room ends.
                 val recipientUpdates = mutableMapOf<String, Any>(
-                    "kmCoins" to FieldValue.increment(netRecipientCoins),
                     "totalGiftCoinsReceived" to FieldValue.increment(gift.priceCoins),
                     "totalGiftsReceivedCount" to FieldValue.increment(1L),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -3416,6 +3514,25 @@ class KamweflexRepository(
                     recipientUpdates["creatorGiftEarningsCoins"] = FieldValue.increment(netRecipientCoins)
                 }
                 tx.update(recipientRef, recipientUpdates)
+                val previousEarned = earningSnap.getDouble("earnedCoins") ?: earningSnap.getLong("earnedCoins")?.toDouble() ?: 0.0
+                val previousGiftCount = earningSnap.getLong("giftCount") ?: 0L
+                val earningPayload = mutableMapOf<String, Any>(
+                    "id" to recipientUid,
+                    "broadcastId" to broadcast.id,
+                    "recipientUid" to recipientUid,
+                    "recipientName" to recipientName.take(120),
+                    "earnedCoins" to (previousEarned + netRecipientCoins),
+                    "giftCount" to (previousGiftCount + 1L),
+                    "settled" to false,
+                    "lastGiftId" to cId,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (earningSnap.exists()) {
+                    earningPayload["createdAt"] = earningSnap.get("createdAt") ?: FieldValue.serverTimestamp()
+                } else {
+                    earningPayload["createdAt"] = FieldValue.serverTimestamp()
+                }
+                tx.set(earningRef, earningPayload)
                 val broadcastUpdates = mutableMapOf<String, Any>(
                     "totalGiftsCoins" to FieldValue.increment(gift.priceCoins),
                     "giftsCount" to FieldValue.increment(1L),
@@ -3436,7 +3553,7 @@ class KamweflexRepository(
                         "type" to "tip",
                         "amountCoins" to gift.priceCoins,
                         "amountNaira" to (gift.priceCoins * econ.nairaPerCoin),
-                        "status" to "completed",
+                        "status" to "pending_live_settlement",
                         "reference" to "GIFT-${gift.id}-${broadcast.id}",
                         "recipientId" to recipientUid,
                         "giftId" to gift.id,
@@ -3916,6 +4033,7 @@ class KamweflexRepository(
                 )
             )
         } catch (t: Throwable) {
+            android.util.Log.e("KamweflexLiveBattle", "Battle creation Firestore batch failed for broadcast ${broadcast.id}", t)
             Result.failure(t)
         }
     }

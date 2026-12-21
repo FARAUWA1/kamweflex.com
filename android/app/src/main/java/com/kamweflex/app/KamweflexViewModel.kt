@@ -659,6 +659,14 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         _guestUseFrontCamera.value = !_guestUseFrontCamera.value
     }
 
+    fun setLiveVoiceEffects(reverbMix: Float, delayMix: Float, delayTimeMs: Int = 220) {
+        liveRtcManager.setVoiceEffects(reverbMix, delayMix, delayTimeMs)
+    }
+
+    fun onAppBackgrounded() {
+        liveRtcManager.onAppBackgrounded()
+    }
+
     fun onAppForegrounded() {
         // Re-check permission state and explicitly ask the RTC manager to reacquire capture.
         notifyLiveMediaPermissionsChanged()
@@ -728,6 +736,7 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
                         onDone(false, msg)
                         return@launch
                     }
+                    runCatching { repository.refreshLiveBroadcastFollowerCount(session.id) }
                     joinLiveBroadcast(session.id)
                     pushToast("Live broadcast started!", ToastTone.SUCCESS)
                     onDone(true, null)
@@ -1144,6 +1153,24 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
                 onDone(true)
             } else {
                 pushToast(KamweflexFirebase.sanitizeErrorMessage(res.exceptionOrNull()?.message), ToastTone.WARNING)
+                onDone(false)
+            }
+        }
+    }
+
+    fun sendLivePrivateMessageToHost(broadcast: LiveBroadcastSession, text: String, onDone: (Boolean) -> Unit) {
+        if (currentUser.value == null) {
+            openAuthModal(true)
+            onDone(false)
+            return
+        }
+        viewModelScope.launch {
+            val result = repository.sendLivePrivateMessageToHost(broadcast, text)
+            if (result.isSuccess) {
+                pushToast("Private message sent to the host.", ToastTone.SUCCESS)
+                onDone(true)
+            } else {
+                pushToast(KamweflexFirebase.sanitizeErrorMessage(result.exceptionOrNull()?.message), ToastTone.ERROR)
                 onDone(false)
             }
         }

@@ -26,6 +26,30 @@ const firebaseStatus = await fetch(base + "/api/firebase/status");
 const firebaseStatusBody = await firebaseStatus.json();
 assert(firebaseStatus.status === 200 && firebaseStatusBody.hasServiceAccount === false, "Firebase service-account diagnostic must not claim a local secret exists.");
 
+const unauthenticatedLiveSettlement = await fetch(base + "/api/live/settle-session-earnings", {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ broadcastId: "test_broadcast" }),
+});
+const unauthenticatedLiveSettlementBody = await unauthenticatedLiveSettlement.json();
+assert(
+  unauthenticatedLiveSettlement.status === 401 &&
+    unauthenticatedLiveSettlementBody.code === "UNAUTHORIZED",
+  "Live session earnings settlement must reject unauthenticated callers."
+);
+
+const unauthenticatedBattleNotification = await fetch(base + "/api/live-battle/notify-start", {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ broadcastId: "test_broadcast", challengeId: "test_challenge" }),
+});
+const unauthenticatedBattleNotificationBody = await unauthenticatedBattleNotification.json();
+assert(
+  unauthenticatedBattleNotification.status === 401 &&
+    unauthenticatedBattleNotificationBody.code === "UNAUTHORIZED",
+  "Live battle push announcements must reject unauthenticated callers."
+);
+
 const unauthenticatedStageApproval = await fetch(base + "/api/live/stage/approve", {
   method: "POST",
   headers: { "content-type": "application/json" },

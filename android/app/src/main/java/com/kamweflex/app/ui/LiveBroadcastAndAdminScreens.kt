@@ -88,6 +88,7 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
@@ -103,10 +104,14 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -258,6 +263,25 @@ fun LiveTvScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     val clipboardManager = LocalClipboardManager.current
     val currentUid = currentProfile?.uid.orEmpty()
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Keep the live room connected, but stop publishing camera and microphone
+    // whenever Android backgrounds the app. Resume the user's selected media
+    // when Kamweflex returns to the foreground.
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> vm.onAppBackgrounded()
+                Lifecycle.Event.ON_RESUME -> vm.onAppForegrounded()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            vm.onAppForegrounded()
+        }
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val activeTapNames by vm.activeBroadcastTapNames.collectAsState()
     val localPendingLikes by vm.localPendingLikes.collectAsState()
     val rtcEglContext by vm.rtcEglContext.collectAsState()
@@ -288,6 +312,13 @@ fun LiveTvScreen(
     var showMusicDeckModal by remember(selectedBroadcastId) { mutableStateOf(false) }
     var showMoreActionsModal by remember(selectedBroadcastId) { mutableStateOf(false) }
     var showCameraToolsModal by remember(selectedBroadcastId) { mutableStateOf(false) }
+    var showVoiceStudioModal by remember(selectedBroadcastId) { mutableStateOf(false) }
+    var showHostMessageDialog by remember(selectedBroadcastId) { mutableStateOf(false) }
+    var hostMessageDraft by remember(selectedBroadcastId) { mutableStateOf("") }
+    var voiceReverbMix by remember { mutableFloatStateOf(0.07f) }
+    var voiceDelayMix by remember { mutableFloatStateOf(0.0f) }
+    var voiceDelayMs by remember { mutableIntStateOf(220) }
+    var voicePreset by remember { mutableStateOf("Subtle") }
     var showReportModal by remember(selectedBroadcastId) { mutableStateOf(false) }
     var showGoLiveModal by remember { mutableStateOf(false) }
     var showEndLiveConfirmDialog by remember(selectedBroadcastId) { mutableStateOf(false) }
@@ -454,6 +485,14 @@ fun LiveTvScreen(
             }
             val isHost = currentUid.isNotBlank() && currentUid == room.artistId
             val isHostOrAdmin = isHost || (currentProfile?.isPrivilegedAdmin == true)
+            LaunchedEffect(room.id, isHost, activeRoom.id) {
+                if (isHost && room.id == activeRoom.id) {
+                    while (true) {
+                        vm.repository.refreshLiveBroadcastFollowerCount(room.id)
+                        delay(30_000L)
+                    }
+                }
+            }
             val isFollowed = followedIds.contains(room.artistId)
             val roomGuests = if (room.id == activeRoom.id) guests else emptyList()
             val onStageGuests = remember(roomGuests) {
@@ -472,6 +511,12 @@ fun LiveTvScreen(
             }
             val latestGiftOrWin = remember(roomComments, room.id) {
                 if (room.id == activeRoom.id) roomComments.lastOrNull { it.type == "gift" } else null
+            }
+            var sessionGiftCoins by remember(room.id, currentUid) { mutableStateOf(0.0) }
+            LaunchedEffect(room.id, currentUid, latestGiftOrWin?.id) {
+                sessionGiftCoins = if (currentUid.isNotBlank()) {
+                    vm.repository.fetchLiveSessionEarnedCoins(room.id, currentUid)
+                } else 0.0
             }
             var visibleGiftCelebration by remember(room.id) { mutableStateOf<LiveBroadcastComment?>(null) }
             var giftCelebrationCompact by remember(room.id) { mutableStateOf(false) }
@@ -839,6 +884,12 @@ fun LiveTvScreen(
                                     overflow = TextOverflow.Ellipsis,
                                     style = TextStyle(shadow = refTextShadow)
                                 )
+                                if (sessionGiftCoins > 0.0) Text(
+                                    text = "Session earnings: ${formatCompactCount(sessionGiftCoins.toLong())} KM · Pending",
+                                    color = Color(0xFF55E58A), fontSize = if (isSmallWidth) 8.sp else 9.sp,
+                                    fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false,
+                                    style = TextStyle(shadow = refTextShadow)
+                                )
                             }
                             if (!isHost) {
                                 Spacer(Modifier.width(if (isSmallWidth) 5.dp else 7.dp))
@@ -940,6 +991,19 @@ fun LiveTvScreen(
                                     maxLines = 1,
                                     softWrap = false
                                 )
+                            }
+
+                            if (isOnStageLocal) {
+                                IconButton(onClick = { showVoiceStudioModal = true }, modifier = Modifier.size(if (isSmallWidth) 28.dp else 32.dp)) {
+                                    Icon(Icons.Default.Tune, contentDescription = "Voice Effects Studio", tint = Color.White, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                            if (isHost) {
+                                Box(
+                                    modifier = Modifier.clip(RoundedCornerShape(50)).background(palette.primaryAccent)
+                                        .clickable { showStageBoardSheet = true }
+                                        .padding(horizontal = if (isSmallWidth) 7.dp else 9.dp, vertical = 5.dp)
+                                ) { Text("Stage", color = Color.Black, fontWeight = FontWeight.ExtraBold, fontSize = if (isSmallWidth) 9.sp else 10.sp, maxLines = 1) }
                             }
 
                             IconButton(
@@ -1412,6 +1476,19 @@ fun LiveTvScreen(
                                                             }
                                                         }
                                                     }
+                                                    if (activeChallenge != null && guest.uid in activeChallenge.contestantUids) {
+                                                        Column(
+                                                            modifier = Modifier.align(Alignment.TopEnd).padding(5.dp)
+                                                                .size(stageBadgeSize + 10.dp).clip(CircleShape)
+                                                                .background(Color(0xDDFFFFFF))
+                                                                .clickable { vm.likeLiveContestant(room.id, activeChallenge.id, guest.uid) },
+                                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                                            verticalArrangement = Arrangement.Center
+                                                        ) {
+                                                            Icon(Icons.Default.ThumbUp, contentDescription = "Support ${guest.displayName}", tint = Color(0xFF16A34A), modifier = Modifier.size(stageBadgeIcon + 2.dp))
+                                                            Text(formatCompactCount((activeChallenge.contestantLikes[guest.uid] ?: 0).toLong()), color = Color(0xFF166534), fontSize = 7.sp, fontWeight = FontWeight.Black, maxLines = 1)
+                                                        }
+                                                    }
                                                     Row(
                                                         modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0xB8000000)).padding(horizontal = 6.dp, vertical = 3.dp),
                                                         verticalAlignment = Alignment.CenterVertically,
@@ -1537,7 +1614,11 @@ fun LiveTvScreen(
                     AnimatedVisibility(
                         visible = visibleGiftCelebration != null && !isTypingComment,
                         enter = fadeIn(tween(180)),
-                        exit = fadeOut(tween(320))
+                        exit = fadeOut(tween(320)),
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .zIndex(12f)
+                            .padding(top = topIconSize + 18.dp)
                     ) {
                         val celebration = visibleGiftCelebration
                         if (celebration != null) {
@@ -1713,6 +1794,7 @@ fun LiveTvScreen(
                                 .width(railColWidth)
                                 .fillMaxHeight()
                                 .verticalScroll(rightRailScrollState)
+                                .zIndex(5f)
                                 .padding(bottom = 2.dp)
                         ) {
                             // A. Streamer Profile Avatar + White Ring + Overlapping Pink Plus
@@ -1828,12 +1910,10 @@ fun LiveTvScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier.clickable { triggerHeartBurst(room, null) }
                             ) {
-                                Icon(
-                                    Icons.Default.Favorite,
-                                    contentDescription = "Like",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(railIconDim)
-                                )
+                                Box(modifier = Modifier.size(railIconDim + 4.dp), contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Default.Favorite, contentDescription = "Tap to like", tint = Color.White, modifier = Modifier.size(railIconDim))
+                                    Text("Tap", color = Color.White, fontSize = 6.sp, fontWeight = FontWeight.Black, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 3.dp))
+                                }
                                 Text(
                                     text = formatCompactCount(displayLikes),
                                     color = Color.White,
@@ -1850,8 +1930,8 @@ fun LiveTvScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier.clickable {
                                     showEmojiPicker = false
-                                    runCatching { commentInputFocusRequester.requestFocus() }
-                                    keyboardController?.show()
+                                    hostMessageDraft = ""
+                                    showHostMessageDialog = true
                                 }
                             ) {
                                 RefCommentDotsIcon(modifier = Modifier.size(railIconDim))
@@ -2159,6 +2239,131 @@ fun LiveTvScreen(
                     heartBursts.forEach { burst ->
                         androidx.compose.runtime.key(burst.id) {
                             FloatingHeartAnimatedBadge(burst)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (showHostMessageDialog && activeRoom != null) {
+            Dialog(onDismissRequest = { showHostMessageDialog = false }) {
+                Surface(
+                    color = palette.surface,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth().border(1.dp, palette.border, RoundedCornerShape(16.dp))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("MESSAGE THE HOST PRIVATELY", color = palette.primaryAccent, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                        Text("Only the live host can see this message. It will not appear in the public comments.", color = palette.textMuted, fontSize = 11.sp)
+                        BasicTextField(
+                            value = hostMessageDraft,
+                            onValueChange = { hostMessageDraft = it.take(1500) },
+                            textStyle = TextStyle(color = palette.textPrimary, fontSize = 14.sp),
+                            cursorBrush = SolidColor(palette.primaryAccent),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 100.dp).clip(RoundedCornerShape(10.dp))
+                                .background(palette.surfaceElevated).padding(12.dp),
+                            decorationBox = { inner ->
+                                Box {
+                                    if (hostMessageDraft.isBlank()) Text("Write a private message...", color = palette.textMuted, fontSize = 13.sp)
+                                    inner()
+                                }
+                            }
+                        )
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = { showHostMessageDialog = false }) { Text("Cancel", color = palette.textMuted) }
+                            Button(
+                                enabled = hostMessageDraft.isNotBlank(),
+                                onClick = {
+                                    val message = hostMessageDraft.trim()
+                                    vm.sendLivePrivateMessageToHost(activeRoom, message) { sent ->
+                                        if (sent) {
+                                            hostMessageDraft = ""
+                                            showHostMessageDialog = false
+                                        }
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black)
+                            ) { Text("Send privately", fontWeight = FontWeight.ExtraBold) }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (showVoiceStudioModal && activeRoom != null) {
+            Dialog(onDismissRequest = { showVoiceStudioModal = false }) {
+                Surface(
+                    color = palette.surface,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth().border(1.dp, palette.border, RoundedCornerShape(16.dp))
+                ) {
+                    Column(modifier = Modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("VOICE EFFECTS STUDIO", color = palette.primaryAccent, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                            IconButton(onClick = { showVoiceStudioModal = false }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "Close", tint = palette.textMuted)
+                            }
+                        }
+                        Text("Subtle live microphone ambience. Changes apply to the LiveKit microphone capture.", color = palette.textMuted, fontSize = 11.sp)
+                        Text("Presets", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(
+                                Triple("Clean", 0.02f, 0.0f) to 220,
+                                Triple("Subtle", 0.07f, 0.0f) to 220,
+                                Triple("Studio", 0.09f, 0.06f) to 160,
+                                Triple("Hall", 0.16f, 0.12f) to 320,
+                                Triple("Echo", 0.04f, 0.24f) to 420
+                            ).forEach { (preset, delayTime) ->
+                                val (name, reverb, delay) = preset
+                                val selected = voicePreset == name
+                                Box(
+                                    modifier = Modifier.clip(RoundedCornerShape(50))
+                                        .background(if (selected) palette.primaryAccent else palette.surfaceElevated)
+                                        .clickable {
+                                            voicePreset = name
+                                            voiceReverbMix = reverb
+                                            voiceDelayMix = delay
+                                            voiceDelayMs = delayTime
+                                            vm.setLiveVoiceEffects(voiceReverbMix, voiceDelayMix, voiceDelayMs)
+                                        }.padding(horizontal = 10.dp, vertical = 7.dp)
+                                ) { Text(name, color = if (selected) Color.Black else palette.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                            }
+                        }
+                        Text("Reverb · ${(voiceReverbMix * 100).toInt()}%", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Slider(value = voiceReverbMix, onValueChange = {
+                            voiceReverbMix = it
+                            vm.setLiveVoiceEffects(voiceReverbMix, voiceDelayMix, voiceDelayMs)
+                        }, valueRange = 0f..0.22f)
+                        Text("Delay · ${(voiceDelayMix * 100).toInt()}%", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Slider(value = voiceDelayMix, onValueChange = {
+                            voiceDelayMix = it
+                            vm.setLiveVoiceEffects(voiceReverbMix, voiceDelayMix, voiceDelayMs)
+                        }, valueRange = 0f..0.30f)
+                        Text("Delay time · ${voiceDelayMs} ms", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(120, 220, 320, 420).forEach { ms ->
+                                val selected = voiceDelayMs == ms
+                                Box(modifier = Modifier.clip(RoundedCornerShape(50)).background(if (selected) palette.primaryAccent else palette.surfaceElevated)
+                                    .clickable {
+                                        voiceDelayMs = ms
+                                        vm.setLiveVoiceEffects(voiceReverbMix, voiceDelayMix, voiceDelayMs)
+                                    }.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                                    Text("${ms}ms", color = if (selected) Color.Black else palette.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                        Text("AutoTune / pitch correction is not enabled yet; this studio does not pretend to tune pitch. Reverb and delay are live capture effects.", color = palette.textMuted, fontSize = 10.sp)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = {
+                                voiceReverbMix = 0.07f
+                                voiceDelayMix = 0f
+                                voiceDelayMs = 220
+                                vm.setLiveVoiceEffects(voiceReverbMix, voiceDelayMix, voiceDelayMs)
+                            }) { Text("Reset", color = palette.secondaryAccent) }
+                            TextButton(onClick = { showVoiceStudioModal = false }) { Text("Done", color = palette.primaryAccent, fontWeight = FontWeight.Bold) }
                         }
                     }
                 }

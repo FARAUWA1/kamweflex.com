@@ -169,6 +169,14 @@ class KamweflexApiClient(
         return resp.optBoolean("ok", false)
     }
 
+    suspend fun settleLiveSessionEarnings(broadcastId: String): Boolean {
+        val resp = authorizedJsonPost(
+            "/api/live/settle-session-earnings",
+            JSONObject().apply { put("broadcastId", broadcastId) }
+        ) ?: return false
+        return resp.optBoolean("ok", false)
+    }
+
     suspend fun reportPlaybackProgress(
         trackId: String,
         deltaPlayedSec: Double,

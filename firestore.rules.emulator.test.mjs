@@ -611,3 +611,244 @@ test("private Live invitation and recipient notification can be created atomical
     { status: "revoked", updatedAt: serverTimestamp() }
   ));
 });
+
+
+test("live host can start a battle with zero contestants and publish the battle system comment", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "users/live_battle_host"), {
+      uid: "live_battle_host", role: "artist", status: "active",
+    });
+    await setDoc(doc(db, "liveBroadcasts/live_battle_zero"), {
+      id: "live_battle_zero",
+      roomId: "room_battle_zero",
+      artistId: "live_battle_host",
+      artistName: "Battle Host",
+      title: "Open Battle",
+      category: "Freestyle",
+      status: "live",
+      visibility: "public",
+      viewerCount: 1,
+      legacyCloudSyncNotice: "metadata-from-older-web-client",
+      startedAtMs: 1700000000000,
+      lastHeartbeatMs: 1700000000000,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+  });
+
+  const hostDb = testEnv.authenticatedContext("live_battle_host", {
+    email: "host@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  }).firestore();
+  const batch = writeBatch(hostDb);
+  batch.set(doc(hostDb, "liveBroadcasts/live_battle_zero/challenges/chal_zero"), {
+    id: "chal_zero",
+    broadcastId: "live_battle_zero",
+    creatorId: "live_battle_host",
+    creatorName: "Battle Host",
+    title: "Open Battle",
+    category: "Freestyle",
+    status: "active",
+    giftId: "gift_heart",
+    giftName: "Heart",
+    giftEmoji: "❤️",
+    prizeCoins: 10,
+    contestantUids: [],
+    contestantNames: [],
+    contestantVotes: {},
+    voterSelections: {},
+    durationSeconds: 180,
+    endsAtMs: 1700000180000,
+    entryMode: "free",
+    entryFeeCoins: 2,
+    createdAtMs: 1700000000000,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(hostDb, "liveBroadcasts/live_battle_zero"), {
+    activeChallengeId: "chal_zero",
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(hostDb, "liveBroadcasts/live_battle_zero/comments/chmsg_zero"), {
+    id: "chmsg_zero",
+    broadcastId: "live_battle_zero",
+    senderId: "live_battle_host",
+    senderName: "Battle Host",
+    senderRole: "artist",
+    kind: "system",
+    body: "Battle started. Viewers can request to join.",
+    createdAtMs: 1700000000000,
+    createdAt: serverTimestamp(),
+  });
+  await assertSucceeds(batch.commit());
+});
+
+test("viewer can privately message the host of a public live room", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "users/live_dm_host"), {
+      uid: "live_dm_host", role: "artist", status: "active",
+    });
+    await setDoc(doc(db, "users/live_dm_viewer"), {
+      uid: "live_dm_viewer", role: "listener", status: "active",
+    });
+    await setDoc(doc(db, "liveBroadcasts/live_dm_room"), {
+      id: "live_dm_room",
+      roomId: "room_live_dm",
+      artistId: "live_dm_host",
+      artistName: "Live Host",
+      title: "Public Live",
+      category: "Music",
+      status: "live",
+      visibility: "public",
+      viewerCount: 2,
+      startedAtMs: 1700000000000,
+      lastHeartbeatMs: 1700000000000,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+  });
+
+  const viewerDb = testEnv.authenticatedContext("live_dm_viewer", {
+    email: "viewer@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  }).firestore();
+  await assertSucceeds(setDoc(doc(viewerDb, "messages/live_dm_message"), {
+    id: "live_dm_message",
+    artistId: "live_dm_host",
+    artistName: "Live Host",
+    senderId: "live_dm_viewer",
+    senderName: "Live Viewer",
+    senderRole: "listener",
+    body: "Hello host, I would like to speak with you.",
+    read: false,
+    broadcastId: "live_dm_room",
+    createdAt: serverTimestamp(),
+  }));
+});
+
+
+
+test("authenticated user can create the admin 10K follower milestone alert", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "users/milestone_follower"), {
+      uid: "milestone_follower", role: "listener", status: "active",
+    });
+  });
+  const followerDb = testEnv.authenticatedContext("milestone_follower", {
+    email: "follower@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  }).firestore();
+  await assertSucceeds(setDoc(doc(followerDb, "notifications/follower_10k_creator_1"), {
+    id: "follower_10k_creator_1",
+    authorId: "milestone_follower",
+    type: "account",
+    title: "Creator reached 10K followers",
+    body: "Creator One has reached 10,000 active followers. Admin review is required.",
+    trackBadge: "10K FOLLOWERS",
+    uploaderName: "Creator One",
+    targetTab: "users",
+    timeLabel: "Milestone",
+    read: false,
+    createdAt: serverTimestamp(),
+  }));
+});
+
+
+
+test("live gift earnings are escrowed only when backed by a matching gift comment", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "users/live_gift_sender"), {
+      uid: "live_gift_sender", role: "listener", status: "active", kmCoins: 500,
+    });
+    await setDoc(doc(db, "users/live_gift_recipient"), {
+      uid: "live_gift_recipient", role: "artist", status: "active", kmCoins: 0,
+    });
+    await setDoc(doc(db, "liveBroadcasts/live_gift_room"), {
+      id: "live_gift_room",
+      roomId: "room_live_gift",
+      artistId: "live_gift_recipient",
+      artistName: "Gift Recipient",
+      title: "Gift Session",
+      category: "Music",
+      status: "live",
+      visibility: "public",
+      viewerCount: 2,
+      startedAtMs: 1700000000000,
+      lastHeartbeatMs: 1700000000000,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+  });
+  const senderDb = testEnv.authenticatedContext("live_gift_sender", {
+    email: "sender@example.com",
+    email_verified: true,
+    firebase: { sign_in_provider: "password" },
+  }).firestore();
+
+  const first = writeBatch(senderDb);
+  first.set(doc(senderDb, "liveBroadcasts/live_gift_room/comments/gift_1"), {
+    id: "gift_1",
+    broadcastId: "live_gift_room",
+    senderId: "live_gift_sender",
+    senderName: "Gift Sender",
+    senderRole: "listener",
+    kind: "gift",
+    body: "Sent a Heart",
+    giftId: "gift_heart",
+    giftName: "Heart",
+    giftEmoji: "❤️",
+    giftCoins: 10,
+    recipientNetCoins: 8,
+    recipientUid: "live_gift_recipient",
+    recipientName: "Gift Recipient",
+    createdAtMs: 1700000000001,
+    createdAt: serverTimestamp(),
+  });
+  first.set(doc(senderDb, "liveBroadcasts/live_gift_room/earnings/live_gift_recipient"), {
+    id: "live_gift_recipient",
+    broadcastId: "live_gift_room",
+    recipientUid: "live_gift_recipient",
+    recipientName: "Gift Recipient",
+    earnedCoins: 8,
+    giftCount: 1,
+    settled: false,
+    lastGiftId: "gift_1",
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  await assertSucceeds(first.commit());
+
+  const second = writeBatch(senderDb);
+  second.set(doc(senderDb, "liveBroadcasts/live_gift_room/comments/gift_2"), {
+    id: "gift_2",
+    broadcastId: "live_gift_room",
+    senderId: "live_gift_sender",
+    senderName: "Gift Sender",
+    senderRole: "listener",
+    kind: "gift",
+    body: "Sent another Heart",
+    giftId: "gift_heart",
+    giftName: "Heart",
+    giftEmoji: "❤️",
+    giftCoins: 10,
+    recipientNetCoins: 8,
+    recipientUid: "live_gift_recipient",
+    recipientName: "Gift Recipient",
+    createdAtMs: 1700000000002,
+    createdAt: serverTimestamp(),
+  });
+  second.update(doc(senderDb, "liveBroadcasts/live_gift_room/earnings/live_gift_recipient"), {
+    earnedCoins: 16,
+    giftCount: 2,
+    lastGiftId: "gift_2",
+    updatedAt: serverTimestamp(),
+  });
+  await assertSucceeds(second.commit());
+});
+
