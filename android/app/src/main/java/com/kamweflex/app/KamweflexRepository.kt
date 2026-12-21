@@ -3047,6 +3047,12 @@ class KamweflexRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            // Settle escrowed recipient earnings only after Firestore confirms the
+            // broadcast is ended. The Worker uses an atomic, idempotent wallet ledger.
+            val settlementOk = runCatching { apiClient.settleLiveSessionEarnings(broadcastId) }.getOrDefault(false)
+            if (!settlementOk) {
+                android.util.Log.w("KamweflexLive", "Session ended; secure gift settlement is pending a Worker retry.")
+            }
             _liveBroadcasts.value = _liveBroadcasts.value.filterNot { it.id == broadcastId }
             if (existingRoom != null) {
                 val endedCopy = existingRoom.copy(
