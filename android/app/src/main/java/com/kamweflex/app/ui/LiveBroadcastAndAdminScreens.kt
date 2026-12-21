@@ -3623,8 +3623,7 @@ fun LiveTvScreen(
                 }
             }
         }
-        return
-    }
+    } else {
 
     val filteredRooms = remember(visibleBroadcasts, recentBroadcasts, categoryTab, followedIds) {
         when (categoryTab) {
@@ -4328,8 +4327,7 @@ fun LiveTvScreen(
             }
         }
     }
-}
-
+    }
 }
 
 @Composable
