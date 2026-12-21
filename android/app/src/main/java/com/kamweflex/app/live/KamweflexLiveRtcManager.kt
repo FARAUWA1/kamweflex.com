@@ -103,6 +103,8 @@ class KamweflexLiveRtcManager(
     private var activeIsPublisher: Boolean = false
     private var activeCameraEnabled: Boolean = false
     private var activeMicEnabled: Boolean = false
+    // Keep the RTC session connected, but never publish local media while backgrounded.
+    private var appInForeground: Boolean = true
     private var activeUseFrontCamera: Boolean = true
     private var activeBroadcasterUids: Set<String> = emptySet()
     private var activeViewerUids: Set<String> = emptySet()
@@ -529,7 +531,7 @@ class KamweflexLiveRtcManager(
     private fun scheduleLiveKitMediaSync() {
         val room = lkActiveRoom ?: return
         val epoch = sessionEpoch
-        val wantPublish = activeIsPublisher && lkCanPublish
+        val wantPublish = activeIsPublisher && lkCanPublish && appInForeground
         val wantCam = wantPublish && activeCameraEnabled && hasCameraPermission()
         val wantMic = wantPublish && activeMicEnabled && hasAudioPermission()
         val wantFront = activeUseFrontCamera
@@ -592,9 +594,43 @@ class KamweflexLiveRtcManager(
         }
     }
 
+    /** Pause local camera and microphone publication while the app is backgrounded. */
+    fun onAppBackgrounded() {
+        executor.execute {
+            appInForeground = false
+            if (!activeIsPublisher) return@execute
+
+            if (lkModeActive) {
+                val room = lkActiveRoom ?: return@execute
+                val epoch = sessionEpoch
+                lkMediaSyncJob?.cancel()
+                lkMediaSyncJob = lkScope.launch {
+                    lkMediaMutex.withLock {
+                        if (sessionEpoch != epoch || lkActiveRoom !== room) return@withLock
+                        runCatching { room.localParticipant.setCameraEnabled(false) }
+                            .onFailure { KamweflexLogger.warn("LiveKit background camera pause notice", it) }
+                        lkAppliedCameraEnabled = false
+                        _liveKitLocalVideoTrack.value = null
+                        runCatching { room.localParticipant.setMicrophoneEnabled(false) }
+                            .onFailure { KamweflexLogger.warn("LiveKit background microphone pause notice", it) }
+                    }
+                }
+            } else {
+                // This disables both tracks and releases the camera capturer.
+                // The desired user camera/mic settings remain intact for resume.
+                updateLocalPublisherMedia(
+                    wantCamera = false,
+                    wantMic = false,
+                    wantFront = activeUseFrontCamera
+                )
+            }
+        }
+    }
+
     /** Reacquire camera resources when Android returns the app to the foreground. */
     fun onAppForegrounded() {
         executor.execute {
+            appInForeground = true
             val broadcastId = activeBroadcastId ?: return@execute
             val uid = activeUserId ?: return@execute
             if (!activeIsPublisher) return@execute
@@ -739,10 +775,10 @@ class KamweflexLiveRtcManager(
         wantFront: Boolean
     ) {
         val micPerm = hasAudioPermission()
-        localAudioTrackObj?.setEnabled(wantMic && micPerm)
+        localAudioTrackObj?.setEnabled(wantMic && appInForeground && micPerm)
 
         val camPerm = hasCameraPermission()
-        val shouldCapture = wantCamera && camPerm
+        val shouldCapture = wantCamera && appInForeground && camPerm
         localVideoTrackObj?.setEnabled(shouldCapture)
 
         if (shouldCapture) {
