@@ -318,6 +318,7 @@ fun LiveTvScreen(
     var voiceReverbMix by remember { mutableFloatStateOf(0.07f) }
     var voiceDelayMix by remember { mutableFloatStateOf(0.0f) }
     var voiceDelayMs by remember { mutableIntStateOf(220) }
+    var voicePreset by remember { mutableStateOf("Subtle") }
     var showReportModal by remember(selectedBroadcastId) { mutableStateOf(false) }
     var showGoLiveModal by remember { mutableStateOf(false) }
     var showEndLiveConfirmDialog by remember(selectedBroadcastId) { mutableStateOf(false) }
@@ -2307,6 +2308,30 @@ fun LiveTvScreen(
                             }
                         }
                         Text("Subtle live microphone ambience. Changes apply to the LiveKit microphone capture.", color = palette.textMuted, fontSize = 11.sp)
+                        Text("Presets", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(
+                                Triple("Clean", 0.02f, 0.0f) to 220,
+                                Triple("Subtle", 0.07f, 0.0f) to 220,
+                                Triple("Studio", 0.09f, 0.06f) to 160,
+                                Triple("Hall", 0.16f, 0.12f) to 320,
+                                Triple("Echo", 0.04f, 0.24f) to 420
+                            ).forEach { (preset, delayTime) ->
+                                val (name, reverb, delay) = preset
+                                val selected = voicePreset == name
+                                Box(
+                                    modifier = Modifier.clip(RoundedCornerShape(50))
+                                        .background(if (selected) palette.primaryAccent else palette.surfaceElevated)
+                                        .clickable {
+                                            voicePreset = name
+                                            voiceReverbMix = reverb
+                                            voiceDelayMix = delay
+                                            voiceDelayMs = delayTime
+                                            vm.setLiveVoiceEffects(voiceReverbMix, voiceDelayMix, voiceDelayMs)
+                                        }.padding(horizontal = 10.dp, vertical = 7.dp)
+                                ) { Text(name, color = if (selected) Color.Black else palette.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                            }
+                        }
                         Text("Reverb · ${(voiceReverbMix * 100).toInt()}%", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                         Slider(value = voiceReverbMix, onValueChange = {
                             voiceReverbMix = it
