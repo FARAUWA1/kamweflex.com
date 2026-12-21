@@ -613,6 +613,42 @@ class KamweflexLiveRtcManager(
         }
     }
 
+    /** Stop publishing host/guest media while the app is backgrounded, without leaving the live room. */
+    fun onAppBackgrounded() {
+        executor.execute {
+            if (!activeIsPublisher) return@execute
+            val epoch = sessionEpoch
+            if (lkModeActive) {
+                val room = lkActiveRoom ?: return@execute
+                lkMediaSyncJob?.cancel()
+                lkMediaSyncJob = lkScope.launch {
+                    lkMediaMutex.withLock {
+                        if (sessionEpoch != epoch || lkActiveRoom !== room) return@withLock
+                        runCatching { room.localParticipant.setMicrophoneEnabled(false) }
+                            .onFailure { KamweflexLogger.warn("LiveKit background microphone pause notice", it) }
+                        runCatching { room.localParticipant.setCameraEnabled(false) }
+                            .onFailure { KamweflexLogger.warn("LiveKit background camera pause notice", it) }
+                        lkAppliedCameraEnabled = false
+                        _liveKitLocalVideoTrack.value = null
+                    }
+                }
+                return@execute
+            }
+
+            // Disable both outgoing tracks immediately, then stop camera capture to release
+            // the device camera while preserving the peer connection and live-room session.
+            runCatching { localAudioTrackObj?.setEnabled(false) }
+                .onFailure { KamweflexLogger.warn("WebRTC background microphone pause notice", it) }
+            runCatching { localVideoTrackObj?.setEnabled(false) }
+                .onFailure { KamweflexLogger.warn("WebRTC background video pause notice", it) }
+            if (capturerRunning) {
+                runCatching { cameraCapturer?.stopCapture() }
+                    .onFailure { KamweflexLogger.warn("WebRTC background camera stop notice", it) }
+                capturerRunning = false
+            }
+        }
+    }
+
     /** Reacquire camera resources when Android returns the app to the foreground. */
     fun onAppForegrounded() {
         executor.execute {
