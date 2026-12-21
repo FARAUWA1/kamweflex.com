@@ -96,8 +96,9 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
 
     override fun getName(): String = "Kamweflex Live Voice Studio"
 
-    override fun isEnabled(): Boolean =
-        reverbMix > 0.001f || delayMix > 0.001f || autoTuneEnabled
+    // Keep the processor active so the real-time pitch/key display updates even when
+    // correction and ambience are temporarily switched off.
+    override fun isEnabled(): Boolean = true
 
     override fun initializeAudioProcessing(sampleRateHz: Int, numChannels: Int) {
         this.sampleRateHz = sampleRateHz.coerceIn(8_000, 96_000)
@@ -222,7 +223,7 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
 
         for (frame in 0 until framesPerBand) {
             val firstBandInput = data.getFloat(start + frame * 4).takeIf { it.isFinite() } ?: 0f
-            if (autoTuneEnabled) updatePitchTarget(firstBandInput)
+            updatePitchTarget(firstBandInput)
         }
         val ratio = if (autoTuneEnabled) {
             2.0.pow((currentShiftSemitones / 12f).toDouble()).toFloat().coerceIn(0.7071f, 1.4142f)
