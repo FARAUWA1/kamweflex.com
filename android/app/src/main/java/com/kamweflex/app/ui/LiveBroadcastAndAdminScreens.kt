@@ -1962,7 +1962,7 @@ fun LiveTvScreen(
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.GroupAdd, null, tint = if (requestPending) Color.White else Color.Black, modifier = Modifier.size(17.dp))
+                            Icon(Icons.Default.PersonAdd, null, tint = if (requestPending) Color.White else Color.Black, modifier = Modifier.size(17.dp))
                             Spacer(Modifier.width(7.dp))
                             Text(
                                 text = when {
@@ -2562,7 +2562,7 @@ fun LiveTvScreen(
                                         colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
                                         modifier = Modifier.height(30.dp)
                                     ) {
-                                        Text("Put On Stage", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                                        Text(if (activeBattleForStage?.entryMode == "paid") "Approve · 2 KM" else "Put On Stage", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
                                     }
                                 }
                             }
