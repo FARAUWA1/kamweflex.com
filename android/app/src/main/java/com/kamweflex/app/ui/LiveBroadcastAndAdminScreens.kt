@@ -104,6 +104,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -311,6 +312,10 @@ fun LiveTvScreen(
     var showMusicDeckModal by remember(selectedBroadcastId) { mutableStateOf(false) }
     var showMoreActionsModal by remember(selectedBroadcastId) { mutableStateOf(false) }
     var showCameraToolsModal by remember(selectedBroadcastId) { mutableStateOf(false) }
+    var showVoiceStudioModal by remember(selectedBroadcastId) { mutableStateOf(false) }
+    var voiceReverbMix by remember { mutableFloatStateOf(0.07f) }
+    var voiceDelayMix by remember { mutableFloatStateOf(0.0f) }
+    var voiceDelayMs by remember { mutableIntStateOf(220) }
     var showReportModal by remember(selectedBroadcastId) { mutableStateOf(false) }
     var showGoLiveModal by remember { mutableStateOf(false) }
     var showEndLiveConfirmDialog by remember(selectedBroadcastId) { mutableStateOf(false) }
@@ -972,6 +977,11 @@ fun LiveTvScreen(
                                 )
                             }
 
+                            if (isOnStageLocal) {
+                                IconButton(onClick = { showVoiceStudioModal = true }, modifier = Modifier.size(if (isSmallWidth) 28.dp else 32.dp)) {
+                                    Icon(Icons.Default.Tune, contentDescription = "Voice Effects Studio", tint = Color.White, modifier = Modifier.size(18.dp))
+                                }
+                            }
                             if (isHost) {
                                 Box(
                                     modifier = Modifier.clip(RoundedCornerShape(50)).background(palette.primaryAccent)
@@ -2201,6 +2211,59 @@ fun LiveTvScreen(
                     heartBursts.forEach { burst ->
                         androidx.compose.runtime.key(burst.id) {
                             FloatingHeartAnimatedBadge(burst)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (showVoiceStudioModal && activeRoom != null) {
+            Dialog(onDismissRequest = { showVoiceStudioModal = false }) {
+                Surface(
+                    color = palette.surface,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth().border(1.dp, palette.border, RoundedCornerShape(16.dp))
+                ) {
+                    Column(modifier = Modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("VOICE EFFECTS STUDIO", color = palette.primaryAccent, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                            IconButton(onClick = { showVoiceStudioModal = false }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "Close", tint = palette.textMuted)
+                            }
+                        }
+                        Text("Subtle live microphone ambience. Changes apply to the LiveKit microphone capture.", color = palette.textMuted, fontSize = 11.sp)
+                        Text("Reverb · ${(voiceReverbMix * 100).toInt()}%", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Slider(value = voiceReverbMix, onValueChange = {
+                            voiceReverbMix = it
+                            vm.setLiveVoiceEffects(voiceReverbMix, voiceDelayMix, voiceDelayMs)
+                        }, valueRange = 0f..0.22f)
+                        Text("Delay · ${(voiceDelayMix * 100).toInt()}%", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Slider(value = voiceDelayMix, onValueChange = {
+                            voiceDelayMix = it
+                            vm.setLiveVoiceEffects(voiceReverbMix, voiceDelayMix, voiceDelayMs)
+                        }, valueRange = 0f..0.30f)
+                        Text("Delay time · ${voiceDelayMs} ms", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(120, 220, 320, 420).forEach { ms ->
+                                val selected = voiceDelayMs == ms
+                                Box(modifier = Modifier.clip(RoundedCornerShape(50)).background(if (selected) palette.primaryAccent else palette.surfaceElevated)
+                                    .clickable {
+                                        voiceDelayMs = ms
+                                        vm.setLiveVoiceEffects(voiceReverbMix, voiceDelayMix, voiceDelayMs)
+                                    }.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                                    Text("${ms}ms", color = if (selected) Color.Black else palette.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                        Text("AutoTune / pitch correction is not enabled yet; this studio does not pretend to tune pitch. Reverb and delay are live capture effects.", color = palette.textMuted, fontSize = 10.sp)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = {
+                                voiceReverbMix = 0.07f
+                                voiceDelayMix = 0f
+                                voiceDelayMs = 220
+                                vm.setLiveVoiceEffects(voiceReverbMix, voiceDelayMix, voiceDelayMs)
+                            }) { Text("Reset", color = palette.secondaryAccent) }
+                            TextButton(onClick = { showVoiceStudioModal = false }) { Text("Done", color = palette.primaryAccent, fontWeight = FontWeight.Bold) }
                         }
                     }
                 }
