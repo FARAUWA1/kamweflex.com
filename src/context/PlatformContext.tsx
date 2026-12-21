@@ -14698,14 +14698,9 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             throw new Error('The battle sponsor no longer has enough KM Coins to pay this prize.');
           }
 
-          const recipientRefs = new Map(
-            Array.from(payoutShares.keys()).map((uid) => [uid, doc(db, 'users', uid)] as const)
-          );
-          const recipientSnaps = new Map<string, Awaited<ReturnType<typeof tx.get>>>();
-          for (const [uid, ref] of recipientRefs) {
-            recipientSnaps.set(uid, await tx.get(ref));
-          }
-          if (Array.from(recipientSnaps.values()).some((snap) => !snap.exists())) {
+          const recipientRefs = Array.from(payoutShares.keys()).map((uid) => doc(db, 'users', uid));
+          const recipientSnaps = await Promise.all(recipientRefs.map((ref) => tx.get(ref)));
+          if (recipientSnaps.some((snap) => !snap.exists())) {
             throw new Error('A winning contestant account could not be found. No prize was paid.');
           }
 
@@ -14717,7 +14712,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
           walletDeltas.forEach((delta, uid) => {
             const share = payoutShares.get(uid);
-            const updates: Record<string, unknown> = {
+            const updates: Record<string, any> = {
               kmCoins: increment(delta),
               updatedAt: serverTimestamp(),
             };
@@ -14768,7 +14763,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             updatedAt: serverTimestamp(),
           });
 
-          const broadcastUpdates: Record<string, unknown> = {
+          const broadcastUpdates: Record<string, any> = {
             activeChallengeId: '',
             updatedAt: serverTimestamp(),
           };
@@ -14789,7 +14784,7 @@ export const PlatformProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               broadcastId: bcast.id,
               senderId: sponsorUid,
               senderName: sponsorName.slice(0, 120),
-              senderRole: currentProfile.role === 'admin' ? 'admin' : 'artist',
+              senderRole: isAdmin ? 'admin' : 'artist',
               kind: 'gift',
               body: `🏆 Battle finished! Highest raised hands: ${summary}`,
               giftId: String(data.giftId || ''),
