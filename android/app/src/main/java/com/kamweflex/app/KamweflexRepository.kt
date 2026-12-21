@@ -2056,6 +2056,14 @@ class KamweflexRepository(
             .count { it.getString("status") == "active" }
         if (followers < 10_000) return
 
+        val activeAdminAclUids = runCatching {
+            db.collection("users").whereEqualTo("status", "active").limit(500).get().await().documents.mapNotNull { adminDoc ->
+                val role = adminDoc.getString("role").orEmpty()
+                val scopes = adminDoc.get("assignedAdminScopes") as? List<*>
+                val adminUid = adminDoc.getString("uid") ?: adminDoc.id
+                if ((role == "admin" || !scopes.isNullOrEmpty()) && adminUid.matches(Regex("^[A-Za-z0-9_-]{1,128}$"))) adminUid else null
+            }
+        }.getOrDefault(emptyList()).distinct().take(20)
         val alertId = "follower_10k_$artistId"
         val alertRef = db.collection("notifications").document(alertId)
         val existing = alertRef.get().await()
@@ -2075,6 +2083,7 @@ class KamweflexRepository(
                 "targetTab" to "users",
                 "timeLabel" to "Milestone",
                 "read" to false,
+                "adminAclUids" to activeAdminAclUids,
                 "createdAt" to FieldValue.serverTimestamp()
             )
         ).await()
