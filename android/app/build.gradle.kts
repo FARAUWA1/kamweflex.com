@@ -332,7 +332,7 @@ dependencies {
     implementation("io.livekit:livekit-android:2.23.5")
 
     // SoundTouch real-time pitch shifter (pinned source commit; LGPL component).
-    implementation("com.github.neboyang.VoiceChanger:voicechanger:6d327e94e6b553a99b3a8d908b710d8f87456045")
+    implementation("com.github.neboyang:voicechanger:6d327e94e6b553a99b3a8d908b710d8f87456045")
 
     // Shared Production Firebase (Auth, Named Firestore DB, Storage, FCM)
     implementation(platform("com.google.firebase:firebase-bom:33.5.1"))
