@@ -155,14 +155,15 @@ class KamweflexVoiceMicTest(
             val previousSpeakerphone = manager?.isSpeakerphoneOn ?: false
             var communicationDeviceSelected = false
             var bluetoothScoStarted = false
+            var headsetRouteSelected = false
+            var preferredPlaybackDeviceSelected = false
             var echoCanceler: AcousticEchoCanceler? = null
             var startupReported = false
 
             try {
                 manager?.mode = AudioManager.MODE_IN_COMMUNICATION
 
-                // Prefer a real headset microphone/output pair. Bluetooth headset
-                // access is guarded because Android 12+ requires BLUETOOTH_CONNECT.
+                // Prefer a real Bluetooth or wired communication headset when Android exposes one.
                 if (manager != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     val communicationDevices = runCatching {
                         manager.availableCommunicationDevices
@@ -181,6 +182,7 @@ class KamweflexVoiceMicTest(
                         communicationDeviceSelected = runCatching {
                             manager.setCommunicationDevice(headset)
                         }.getOrDefault(false)
+                        headsetRouteSelected = communicationDeviceSelected
                     }
                 } else if (manager != null) {
                     @Suppress("DEPRECATION")
@@ -190,6 +192,7 @@ class KamweflexVoiceMicTest(
                             manager.isBluetoothScoOn = true
                             true
                         }.getOrDefault(false)
+                        headsetRouteSelected = bluetoothScoStarted
                     }
                 }
 
@@ -208,8 +211,13 @@ class KamweflexVoiceMicTest(
                             it.type == AudioDeviceInfo.TYPE_USB_HEADSET
                     }
                     if (bluetoothOutput != null) {
-                        runCatching { activeOutput.setPreferredDevice(bluetoothOutput) }
-                    } else if (wiredOutput == null && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                        preferredPlaybackDeviceSelected = runCatching {
+                            activeOutput.setPreferredDevice(bluetoothOutput)
+                        }.getOrDefault(false)
+                        headsetRouteSelected = preferredPlaybackDeviceSelected
+                    } else if (wiredOutput != null) {
+                        headsetRouteSelected = true
+                    } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
                         @Suppress("DEPRECATION")
                         runCatching { manager?.isSpeakerphoneOn = true }
                     } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -223,6 +231,10 @@ class KamweflexVoiceMicTest(
                                 manager?.setCommunicationDevice(speaker) == true
                             }.getOrDefault(false)
                         }
+                        if (!communicationDeviceSelected) {
+                            @Suppress("DEPRECATION")
+                            runCatching { manager?.isSpeakerphoneOn = true }
+                        }
                     }
                 }
 
@@ -231,7 +243,9 @@ class KamweflexVoiceMicTest(
                     throw IllegalStateException("Android did not start microphone capture")
                 }
 
-                if (AcousticEchoCanceler.isAvailable()) {
+                // Echo cancellation is useful on the phone speaker, but can colour
+                // a clean headset signal. Enable it only for speaker monitoring.
+                if (!headsetRouteSelected && AcousticEchoCanceler.isAvailable()) {
                     echoCanceler = runCatching {
                         AcousticEchoCanceler.create(activeInput.audioSessionId)?.apply {
                             enabled = true
@@ -275,6 +289,7 @@ class KamweflexVoiceMicTest(
                 runCatching { activeOutput.pause() }
                 runCatching { activeOutput.flush() }
                 runCatching { activeOutput.stop() }
+                runCatching { activeOutput.setPreferredDevice(null) }
                 runCatching { echoCanceler?.release() }
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && communicationDeviceSelected) {
