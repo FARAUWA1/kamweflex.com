@@ -862,12 +862,6 @@ fun LiveTvScreen(
                 }
                 val railColWidth = if (isSmallWidth) 52.dp else 58.dp
                 val bottomActionColWidth = if (isSmallWidth) 46.dp else 52.dp
-                val topViewersPreview = remember(viewers, onStageGuests, room.artistId) {
-                    val fromViewers = viewers.filter { it.uid != room.artistId }.take(2).map { it.displayName to it.avatarUrl }
-                    if (fromViewers.isNotEmpty()) fromViewers
-                    else onStageGuests.take(2).map { it.displayName to it.avatarUrl }
-                }
-
                 // Subtle top & bottom gradient scrims for crisp readability while keeping the video bright & visible
                 Box(
                     modifier = Modifier
@@ -1013,45 +1007,11 @@ fun LiveTvScreen(
 
                         Spacer(Modifier.width(if (isSmallWidth) 4.dp else 6.dp))
 
-                        // Right cluster: 2 tiny participant avatars | eye viewer pill | large white X close
+                        // Right cluster: live duration and viewer count only. Viewer profile photos stay off the live room.
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(if (isSmallWidth) 3.dp else 5.dp)
                         ) {
-                            if (topViewersPreview.isNotEmpty() && !isSmallWidth) {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy((-4).dp),
-                                    modifier = Modifier.clickable { showViewersSheet = true }
-                                ) {
-                                    topViewersPreview.forEach { (vName, vAvatar) ->
-                                        Box(
-                                            modifier = Modifier
-                                                .size(26.dp)
-                                                .clip(CircleShape)
-                                                .border(1.dp, Color(0x99FFFFFF), CircleShape)
-                                                .background(Color(0xFF27272A)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            if (vAvatar.isNotBlank()) {
-                                                AsyncImage(
-                                                    model = vAvatar,
-                                                    contentDescription = vName,
-                                                    modifier = Modifier.fillMaxSize(),
-                                                    contentScale = ContentScale.Crop
-                                                )
-                                            } else {
-                                                Text(
-                                                    text = vName.take(1).uppercase(),
-                                                    color = Color.White,
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
                             Text(
                                 text = "LIVE ${formatLiveClockLabel(elapsedSec)}",
                                 color = palette.textMuted,
@@ -1082,9 +1042,9 @@ fun LiveTvScreen(
                                 )
                             }
 
-                            if (isOnStageLocal) {
+                            if (isHost || isOnStageLocal) {
                                 IconButton(onClick = { showVoiceStudioModal = true }, modifier = Modifier.size(if (isSmallWidth) 28.dp else 32.dp)) {
-                                    Icon(Icons.Default.Tune, contentDescription = "Voice Effects Studio", tint = Color.White, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Default.Tune, contentDescription = "Open Voice Effects Studio", tint = Color.White, modifier = Modifier.size(18.dp))
                                 }
                             }
                             if (isHost) {
@@ -4433,11 +4393,16 @@ fun LiveTvScreen(
                             )
                         }
                         Button(
-                            enabled = activeRoom == null || voiceMicTestActive,
+                            enabled = true,
                             onClick = {
                                 if (voiceMicTestActive) {
                                     vm.stopVoiceMicTest()
                                     voiceMicTestActive = false
+                                } else if (activeRoom != null) {
+                                    vm.pushToast(
+                                        "Live microphone effects are already active. Adjust the controls and monitor the stream on another phone.",
+                                        ToastTone.INFO
+                                    )
                                 } else {
                                     requestVoiceMicPreview()
                                 }
@@ -4447,7 +4412,15 @@ fun LiveTvScreen(
                                 contentColor = if (voiceMicTestActive) Color.White else Color.Black
                             ),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                        ) { Text(if (voiceMicTestActive) "Stop test" else "Start test", fontWeight = FontWeight.Bold, fontSize = 11.sp) }
+                        ) {
+                            Text(
+                                if (voiceMicTestActive) "Stop test"
+                                else if (activeRoom != null) "Live active"
+                                else "Start test",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp
+                            )
+                        }
                     }
                     Text(
                         if (activeRoom != null) "Your live microphone is already connected to the broadcast effects engine. Use a second phone as the audience monitor instead of opening a second microphone capture."
