@@ -8,6 +8,7 @@ on:
       - fix/android-deposit-cross-device-current
       - fix/live-room-chat-minimize-timer-camera
       - fix/live-room-taps-public-stats-comments
+      - fix/voice-studio-mic-autotune
       - feat/kamweflex-live-room-integrated-release
       - integration/live-room-pro-upgrade
       - kamweflex/build-2-live-room-followup
