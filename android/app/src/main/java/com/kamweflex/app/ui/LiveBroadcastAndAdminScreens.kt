@@ -401,13 +401,15 @@ fun LiveTvScreen(
         vm.setLiveVoiceEffects(
             voiceReverbMix, voiceDelayMix, voiceDelayMs,
             voiceAutoTuneEnabled, voiceAutoTuneStrength,
-            voiceAutoTuneRoot, voiceAutoTuneMajor, voiceAutoTuneRetune
+            voiceAutoTuneRoot, voiceAutoTuneMajor, voiceAutoTuneRetune,
+            voicePitchShiftSemitones
         )
         if (voiceMicTestActive) {
             vm.updateVoiceMicTest(
                 voiceReverbMix, voiceDelayMix, voiceDelayMs,
                 voiceAutoTuneEnabled, voiceAutoTuneStrength,
-                voiceAutoTuneRoot, voiceAutoTuneMajor, voiceAutoTuneRetune
+                voiceAutoTuneRoot, voiceAutoTuneMajor, voiceAutoTuneRetune,
+                voicePitchShiftSemitones
             )
         }
     }
