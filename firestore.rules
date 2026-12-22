@@ -218,6 +218,38 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    // Fast path for the common owner wallet-debit update used by gifts and purchases.
+    // It preserves the existing wallet-spend invariants while avoiding the full
+    // public-profile field-by-field validator for unrelated, unchanged profile fields.
+    function isOwnerWalletSpendUpdate(userId) {
+      let before = existing();
+      let after = incoming();
+      return resource != null &&
+        isOwner(userId) &&
+        before.status == 'active' &&
+        after.uid == before.uid &&
+        (!('createdAt' in before) || after.createdAt == before.createdAt) &&
+        hasServerUpdatedAt() &&
+        after.keys().hasAll(['uid', 'displayName', 'role', 'status', 'artistVerified', 'kmCoins', 'createdAt', 'updatedAt']) &&
+        after.keys().hasOnly([
+          'uid', 'displayName', 'stageName', 'avatarUrl', 'bio', 'country', 'genre',
+          'role', 'status', 'artistVerified', 'artistActivationStatus',
+          'freeUploadAllowed', 'freePremiumUpload', 'freePremiumUploadSlots',
+          'assignedAdminScopes',
+          'kmCoins', 'nonWithdrawableCoins', 'creatorGiftEarningsCoins', 'totalGiftCoinsReceived', 'totalGiftsReceivedCount',
+          'lastDepositTxId', 'lastWalletTxId', 'lastRefundTxId', 'favoritesCount', 'tracksCount', 'rank',
+          'adminAclUids', 'createdAt', 'updatedAt'
+        ]) &&
+        after.role == before.role &&
+        after.status == before.status &&
+        after.artistVerified == before.artistVerified &&
+        after.kmCoins is number && after.kmCoins >= 0 &&
+        asFloat(after.kmCoins) < asFloat(before.kmCoins) &&
+        (!('nonWithdrawableCoins' in after) || asFloat(after.nonWithdrawableCoins) <= asFloat('nonWithdrawableCoins' in before ? before.nonWithdrawableCoins : 0.0) + 0.01) &&
+        (!('lastWalletTxId' in after) || isNonEmptyId(after.lastWalletTxId)) &&
+        after.diff(before).affectedKeys().hasOnly(['kmCoins', 'nonWithdrawableCoins', 'lastWalletTxId', 'tracksCount', 'updatedAt']);
+    }
+
     function isValidUserPrivateInfo(data) {
       return data.keys().hasAll(['uid', 'email', 'updatedAt']) &&
         data.keys().hasOnly(['uid', 'email', 'phone', 'legalName', 'bankName', 'accountNumber', 'accountName', 'updatedAt']) &&
@@ -1112,7 +1144,7 @@ service cloud.firestore {
       allow get: if isValidId(userId) && (resource == null || existing().status == 'active' || isOwner(userId) || isAdmin());
       allow list: if existing().status == 'active' || (isSignedIn() && existing().uid == request.auth.uid) || isSuperAdminEmail() || isInAdminAcl(existing());
 
-      allow create, update: if isAuthenticatedAccount() && isValidId(userId) && isValidUserPublicProfile(incoming()) && (
+      // Fast-path the narrowly scoped owner wallet debit before the full profile validator.\n      // The original comprehensive rule below remains the fallback for every other update.\n      allow update: if isAuthenticatedAccount() && isValidId(userId) && isOwnerWalletSpendUpdate(userId);\n\n      allow create, update: if isAuthenticatedAccount() && isValidId(userId) && isValidUserPublicProfile(incoming()) && (
         (
           resource == null &&
           incoming().uid == userId &&
