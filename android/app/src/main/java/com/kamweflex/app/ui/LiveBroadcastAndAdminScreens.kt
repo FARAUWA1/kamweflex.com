@@ -2178,6 +2178,35 @@ fun LiveTvScreen(
                             }
                         }
                     }
+                    if (isHost && pendingRequests.isNotEmpty()) {
+                        val newestStageRequest = pendingRequests.last()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(palette.primaryAccent.copy(alpha = 0.18f))
+                                .clickable { showStageBoardSheet = true }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Default.PersonAdd, contentDescription = null, tint = palette.primaryAccent, modifier = Modifier.size(17.dp))
+                            Text(
+                                text = if (pendingRequests.size == 1) {
+                                    "${newestStageRequest.displayName} requested to join your stage"
+                                } else {
+                                    "${pendingRequests.size} people requested to join your stage"
+                                },
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text("Review", color = palette.primaryAccent, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
