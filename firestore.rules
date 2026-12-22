@@ -227,7 +227,11 @@ service cloud.firestore {
       return resource != null &&
         isOwner(userId) &&
         before.status == 'active' &&
-        after.uid == before.uid &&
+        isNonEmptyId(after.uid) && after.uid == before.uid &&
+        after.displayName is string && after.displayName.size() >= 1 && after.displayName.size() <= 120 &&
+        after.role in ['listener', 'artist', 'admin'] &&
+        after.status == 'active' && after.artistVerified is bool &&
+        after.createdAt is timestamp &&
         (!('createdAt' in before) || after.createdAt == before.createdAt) &&
         hasServerUpdatedAt() &&
         after.keys().hasAll(['uid', 'displayName', 'role', 'status', 'artistVerified', 'kmCoins', 'createdAt', 'updatedAt']) &&
@@ -243,10 +247,11 @@ service cloud.firestore {
         after.role == before.role &&
         after.status == before.status &&
         after.artistVerified == before.artistVerified &&
-        after.kmCoins is number && after.kmCoins >= 0 &&
+        after.kmCoins is number && after.kmCoins >= 0 && after.kmCoins <= 1000000000 &&
         asFloat(after.kmCoins) < asFloat(before.kmCoins) &&
-        (!('nonWithdrawableCoins' in after) || asFloat(after.nonWithdrawableCoins) <= asFloat('nonWithdrawableCoins' in before ? before.nonWithdrawableCoins : 0.0) + 0.01) &&
+        (!('nonWithdrawableCoins' in after) || (after.nonWithdrawableCoins is number && after.nonWithdrawableCoins >= 0 && after.nonWithdrawableCoins <= 1000000000 && asFloat(after.nonWithdrawableCoins) <= asFloat('nonWithdrawableCoins' in before ? before.nonWithdrawableCoins : 0.0) + 0.01)) &&
         (!('lastWalletTxId' in after) || isNonEmptyId(after.lastWalletTxId)) &&
+        (!('tracksCount' in after) || (after.tracksCount is number && after.tracksCount >= 0)) &&
         after.diff(before).affectedKeys().hasOnly(['kmCoins', 'nonWithdrawableCoins', 'lastWalletTxId', 'tracksCount', 'updatedAt']);
     }
 
