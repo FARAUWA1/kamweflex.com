@@ -315,6 +315,7 @@ fun LiveTvScreen(
     var showMoreActionsModal by remember(selectedBroadcastId) { mutableStateOf(false) }
     var showCameraToolsModal by remember(selectedBroadcastId) { mutableStateOf(false) }
     var showVoiceStudioModal by remember(selectedBroadcastId) { mutableStateOf(false) }
+    var showGoLiveModal by remember { mutableStateOf(false) }
     var showHostMessageDialog by remember(selectedBroadcastId) { mutableStateOf(false) }
     var hostMessageDraft by remember(selectedBroadcastId) { mutableStateOf("") }
     var voiceReverbMix by remember { mutableFloatStateOf(0.07f) }
@@ -350,7 +351,6 @@ fun LiveTvScreen(
         }
     }
     var showReportModal by remember(selectedBroadcastId) { mutableStateOf(false) }
-    var showGoLiveModal by remember { mutableStateOf(false) }
     var showEndLiveConfirmDialog by remember(selectedBroadcastId) { mutableStateOf(false) }
     var showRankingModal by remember(selectedBroadcastId) { mutableStateOf(false) }
     var rankingModalTab by remember { mutableStateOf("Daily") }
