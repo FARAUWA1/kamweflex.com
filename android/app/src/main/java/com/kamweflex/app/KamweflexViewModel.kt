@@ -676,31 +676,37 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         autoTuneStrength: Float = 0.85f,
         autoTuneRoot: Int = 0,
         autoTuneMajor: Boolean = true,
-        retuneSpeed: Float = 0.72f
+        retuneSpeed: Float = 0.72f,
+        pitchShiftSemitones: Float = 0f
     ) {
         liveRtcManager.setVoiceEffects(
             reverbMix, delayMix, delayTimeMs, autoTuneEnabled,
-            autoTuneStrength, autoTuneRoot, autoTuneMajor, retuneSpeed
+            autoTuneStrength, autoTuneRoot, autoTuneMajor, retuneSpeed,
+            pitchShiftSemitones
         )
     }
 
     fun startVoiceMicTest(
         reverbMix: Float, delayMix: Float, delayTimeMs: Int,
         autoTuneEnabled: Boolean, autoTuneStrength: Float,
-        autoTuneRoot: Int, autoTuneMajor: Boolean, retuneSpeed: Float
+        autoTuneRoot: Int, autoTuneMajor: Boolean, retuneSpeed: Float,
+        pitchShiftSemitones: Float = 0f
     ): Boolean = voiceMicTest.start(
         reverbMix, delayMix, delayTimeMs, autoTuneEnabled,
-        autoTuneStrength, autoTuneRoot, autoTuneMajor, retuneSpeed
+        autoTuneStrength, autoTuneRoot, autoTuneMajor, retuneSpeed,
+        pitchShiftSemitones
     )
 
     fun updateVoiceMicTest(
         reverbMix: Float, delayMix: Float, delayTimeMs: Int,
         autoTuneEnabled: Boolean, autoTuneStrength: Float,
-        autoTuneRoot: Int, autoTuneMajor: Boolean, retuneSpeed: Float
+        autoTuneRoot: Int, autoTuneMajor: Boolean, retuneSpeed: Float,
+        pitchShiftSemitones: Float = 0f
     ) {
         voiceMicTest.update(
             reverbMix, delayMix, delayTimeMs, autoTuneEnabled,
-            autoTuneStrength, autoTuneRoot, autoTuneMajor, retuneSpeed
+            autoTuneStrength, autoTuneRoot, autoTuneMajor, retuneSpeed,
+            pitchShiftSemitones
         )
     }
 
