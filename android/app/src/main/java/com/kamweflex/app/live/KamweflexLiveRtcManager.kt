@@ -628,7 +628,8 @@ class KamweflexLiveRtcManager(
         autoTuneStrength: Float = 0.85f,
         autoTuneRoot: Int = 0,
         autoTuneMajor: Boolean = true,
-        retuneSpeed: Float = 0.72f
+        retuneSpeed: Float = 0.72f,
+        pitchShiftSemitones: Float = 0f
     ) {
         voiceEffectsProcessor.updateSettings(
             reverb = reverbMix,
@@ -638,7 +639,8 @@ class KamweflexLiveRtcManager(
             tuneStrength = autoTuneStrength,
             rootNote = autoTuneRoot,
             majorScale = autoTuneMajor,
-            retune = retuneSpeed
+            retune = retuneSpeed,
+            pitchShiftSemitones = pitchShiftSemitones
         )
         executor.execute {
             lkActiveRoom?.let { room ->
