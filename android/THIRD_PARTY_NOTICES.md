@@ -3,7 +3,7 @@
 ## VoiceChanger Android wrapper
 
 - Project: https://github.com/neboyang/VoiceChanger
-- Dependency: `com.github.neboyang:voicechanger:2.1.0`
+- Dependency: `com.github.neboyang.VoiceChanger:voicechanger:6d327e9`
 - Source commit: `6d327e94e6b553a99b3a8d908b710d8f87456045`
 - Wrapper project license: Apache License 2.0 (full text: `app/src/main/assets/licenses/VOICECHANGER-APACHE-2.0.txt`).
 - KamweFlex uses the wrapper's low-level real-time `SoundTouch` PCM pitch-shifting API; it does not use the wrapper's recording UI or file-export features.
