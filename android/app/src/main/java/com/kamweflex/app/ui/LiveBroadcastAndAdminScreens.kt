@@ -2182,6 +2182,28 @@ fun LiveTvScreen(
                             }
                         }
                     }
+                    if (isOnStageLocal && !mediaPermissions.hasAudio) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(palette.secondaryAccent.copy(alpha = 0.18f))
+                                .clickable { mediaPermissions.requestPermissions() }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Default.MicOff, contentDescription = null, tint = palette.secondaryAccent, modifier = Modifier.size(17.dp))
+                            Text(
+                                "Allow microphone to speak with the host and stage guests",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text("Enable", color = palette.secondaryAccent, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                    }
                     if (isHost && pendingRequests.isNotEmpty()) {
                         val newestStageRequest = pendingRequests.last()
                         Row(
