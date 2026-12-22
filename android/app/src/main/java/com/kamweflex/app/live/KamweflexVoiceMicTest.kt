@@ -152,7 +152,7 @@ class KamweflexVoiceMicTest(context: Context, private val processor: KamweflexLi
                 runCatching { output.pause() }
                 runCatching { output.flush() }
                 runCatching { output.stop() }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && communicationDeviceSelected) {
                     runCatching { audioManagerLocal?.clearCommunicationDevice() }
                 } else if (bluetoothScoStarted) {
                     @Suppress("DEPRECATION")
