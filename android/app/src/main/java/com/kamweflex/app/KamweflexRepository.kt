@@ -3546,6 +3546,7 @@ class KamweflexRepository(
                     "totalGiftsCoins" to FieldValue.increment(gift.priceCoins),
                     "giftsCount" to FieldValue.increment(1L),
                     "lastGiftAtMs" to nowMs,
+                    "lastGiftTransactionId" to txId,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 if (giftingRoomHost) {
