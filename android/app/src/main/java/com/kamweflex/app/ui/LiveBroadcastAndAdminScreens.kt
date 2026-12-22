@@ -329,6 +329,7 @@ fun LiveTvScreen(
     var voiceAutoTuneRetune by remember { mutableFloatStateOf(0.72f) }
     var voiceAutoTuneRoot by remember { mutableIntStateOf(0) }
     var voiceAutoTuneMajor by remember { mutableStateOf(true) }
+    var voicePitchShiftSemitones by remember { mutableFloatStateOf(0f) }
     var voiceMicTestActive by remember { mutableStateOf(false) }
     var voiceMicPreviewPermissionPending by remember { mutableStateOf(false) }
     var voiceStudioReturnToGoLive by remember { mutableStateOf(false) }
@@ -347,7 +348,8 @@ fun LiveTvScreen(
         val started = vm.startVoiceMicTest(
             voiceReverbMix, voiceDelayMix, voiceDelayMs,
             voiceAutoTuneEnabled, voiceAutoTuneStrength,
-            voiceAutoTuneRoot, voiceAutoTuneMajor, voiceAutoTuneRetune
+            voiceAutoTuneRoot, voiceAutoTuneMajor, voiceAutoTuneRetune,
+            voicePitchShiftSemitones
         )
         voiceMicTestActive = started
         if (!started) vm.pushToast(
@@ -4503,6 +4505,28 @@ fun LiveTvScreen(
                             }
                         }
                     }
+                    Text("Voice Pitch · ${when (voicePitchShiftSemitones) { 5f -> "Female"; 12f -> "Baby"; -5f -> "Male"; else -> "Natural" }}", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("Natural" to 0f, "Female" to 5f, "Baby" to 12f, "Male" to -5f).forEach { (label, shift) ->
+                            val selected = voicePitchShiftSemitones == shift
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (selected) palette.primaryAccent else palette.surfaceElevated)
+                                    .clickable {
+                                        voicePitchShiftSemitones = shift
+                                        applyVoiceEffects()
+                                    }
+                                    .padding(horizontal = 11.dp, vertical = 7.dp)
+                            ) {
+                                Text(label, color = if (selected) Color.Black else palette.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    Text("Pitch shifting changes vocal register independently of AutoTune. Use headphones to monitor safely.", color = palette.textMuted, fontSize = 10.sp)
                     Divider(color = palette.border.copy(alpha = 0.7f))
                     // Live tuner display: detected note and selected-scale correction target.
                     Column(
