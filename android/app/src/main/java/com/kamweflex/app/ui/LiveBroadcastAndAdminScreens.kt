@@ -4499,6 +4499,7 @@ fun LiveTvScreen(
                             Triple("Clean", 0.02f, 0.0f) to 220,
                             Triple("Subtle", 0.07f, 0.0f) to 220,
                             Triple("Studio", 0.09f, 0.06f) to 160,
+                            Triple("Studio Vocal", 0.11f, 0.10f) to 190,
                             Triple("Hall", 0.16f, 0.12f) to 320,
                             Triple("Echo", 0.04f, 0.24f) to 420
                         ).forEach { (preset, delayTime) ->
@@ -4512,6 +4513,10 @@ fun LiveTvScreen(
                                         voiceReverbMix = reverb
                                         voiceDelayMix = delay
                                         voiceDelayMs = delayTime
+                                        if (name == "Studio Vocal") {
+                                            voiceAutoTuneEnabled = false
+                                            voicePitchShiftSemitones = 0f
+                                        }
                                         applyVoiceEffects()
                                     }.padding(horizontal = 10.dp, vertical = 7.dp)
                             ) { Text(name, color = if (selected) Color.Black else palette.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
