@@ -45,6 +45,8 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
     val pitchState: StateFlow<KamweflexVoicePitchState> = _pitchState.asStateFlow()
     private val _autoTuneEngineReady = MutableStateFlow(false)
     val autoTuneEngineReady: StateFlow<Boolean> = _autoTuneEngineReady.asStateFlow()
+    private val _autoTuneEngineFailed = MutableStateFlow(false)
+    val autoTuneEngineFailed: StateFlow<Boolean> = _autoTuneEngineFailed.asStateFlow()
     private val noteNames = arrayOf("C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B")
 
     private fun noteLabel(midi: Int): String = "${noteNames[midi.mod(12)]}${(midi / 12) - 1}"
@@ -145,6 +147,7 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
         soundTouchQueueCount = IntArray(0)
         soundTouchEnabledOnAudioThread = false
         _autoTuneEngineReady.value = false
+        _autoTuneEngineFailed.value = false
     }
 
     private fun ensureSoundTouchEngines(bands: Int, frames: Int): Boolean {
@@ -159,6 +162,7 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
             if (engine == null) {
                 created.forEach { runCatching { it?.close() } }
                 _autoTuneEngineReady.value = false
+                _autoTuneEngineFailed.value = true
                 return false
             }
             created[band] = engine
@@ -167,6 +171,7 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
         ensureSoundTouchBuffers(bands, frames)
         soundTouchEnabledOnAudioThread = true
         _autoTuneEngineReady.value = true
+        _autoTuneEngineFailed.value = false
         return true
     }
 
