@@ -35,6 +35,7 @@ put("users/race_uid",{status:"active",kmCoins:100,stageName:"Racer"});
 put("users/recipient_uid",{status:"active",kmCoins:0,stageName:"Recipient"});
 put("liveBroadcasts/room_test/guests/recipient_uid",{uid:"recipient_uid",status:"on_stage",displayName:"Recipient"});
 put("liveBroadcasts/room_race/guests/recipient_uid",{uid:"recipient_uid",status:"on_stage",displayName:"Recipient"});
+put("liveBroadcasts/room_blocked/guests/recipient_uid",{uid:"recipient_uid",status:"on_stage",displayName:"Recipient"});
 put("giftCatalog/gift_heart",{name:"Heart",iconEmoji:"❤️",priceCoins:10,enabled:true});
 put("liveBroadcasts/room_test",{status:"live",visibility:"public",artistId:"host_uid",blockedUserIds:[],totalGiftsCoins:0,giftsCount:0});
 put("liveBroadcasts/room_blocked",{status:"live",visibility:"public",artistId:"host_uid",blockedUserIds:["blocked_uid"],totalGiftsCoins:0,giftsCount:0});
