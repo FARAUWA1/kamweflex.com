@@ -1644,7 +1644,7 @@ service cloud.firestore {
         incoming().userName is string && incoming().userName.size() >= 1 && incoming().userName.size() <= 140 &&
         incoming().type == 'tip' && incoming().status == 'completed' &&
         incoming().amountCoins is number && incoming().amountCoins > 0 && incoming().amountCoins <= 100000000 &&
-        incoming().amountNaira is number && incoming().amountNaira >= 0 && incoming().amountNaira <= 1000000000 &&
+        incoming().amountNaira is number && incoming().amountNaira > 0 && incoming().amountNaira <= 1000000000 &&
         incoming().reference is string && incoming().reference.size() >= 1 && incoming().reference.size() <= 160 &&
         isNonEmptyId(incoming().recipientId) && isNonEmptyId(incoming().giftId) &&
         incoming().giftName is string && incoming().giftName.size() <= 120 &&
