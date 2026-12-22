@@ -69,6 +69,7 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
     @Volatile private var sampleRateHz: Int = 48_000
     private var delayLines: Array<FloatArray> = emptyArray()
     private var writePositions: IntArray = IntArray(8)
+    private var delayDampingState: FloatArray = FloatArray(8)
     private var delayCapacity: Int = 1
 
     private val analysisWindowSize = 2048
@@ -123,9 +124,11 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
     override fun initializeAudioProcessing(sampleRateHz: Int, numChannels: Int) {
         resetSoundTouchEngines()
         this.sampleRateHz = sampleRateHz.coerceIn(8_000, 96_000)
-        delayCapacity = max(2, (this.sampleRateHz * 0.65f).toInt())
+        // Two seconds of ring-buffer history supports musical multi-tap repeats.
+        delayCapacity = max(2, (this.sampleRateHz * 2.0f).toInt())
         delayLines = Array(8) { FloatArray(delayCapacity) }
         writePositions = IntArray(8)
+        delayDampingState = FloatArray(8)
         analysisRing.fill(0f)
         analysisWrite = 0
         analysisCount = 0
@@ -351,10 +354,13 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
         val dryWetDelay = delayMix
         val delaySamples = (sampleRateHz * delayTimeMs / 1000).coerceIn(1, delayCapacity - 1)
         val fb = feedback
-        val tap1 = (sampleRateHz * 0.031f).toInt().coerceIn(1, delayCapacity - 1)
-        val tap2 = (sampleRateHz * 0.047f).toInt().coerceIn(1, delayCapacity - 1)
-        val tap3 = (sampleRateHz * 0.061f).toInt().coerceIn(1, delayCapacity - 1)
-        val tap4 = (sampleRateHz * 0.079f).toInt().coerceIn(1, delayCapacity - 1)
+        val delayTap2 = (delaySamples * 2).coerceIn(1, delayCapacity - 1)
+        val delayTap3 = (delaySamples * 3).coerceIn(1, delayCapacity - 1)
+        // Dense staggered early reflections and longer musical repeats.
+        val tap1 = (sampleRateHz * 0.0297f).toInt().coerceIn(1, delayCapacity - 1)
+        val tap2 = (sampleRateHz * 0.0371f).toInt().coerceIn(1, delayCapacity - 1)
+        val tap3 = (sampleRateHz * 0.0437f).toInt().coerceIn(1, delayCapacity - 1)
+        val tap4 = (sampleRateHz * 0.0531f).toInt().coerceIn(1, delayCapacity - 1)
 
         for (band in 0 until bands) {
             val line = delayLines[band]
@@ -376,19 +382,31 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
                 val input = data.getFloat(offset).takeIf { it.isFinite() } ?: 0f
                 val tuned = if (processed != null) processed[frame] else input
                 val delayed = line[(write - delaySamples + delayCapacity) % delayCapacity]
+                val delayed2 = line[(write - delayTap2 + delayCapacity) % delayCapacity]
+                val delayed3 = line[(write - delayTap3 + delayCapacity) % delayCapacity]
                 val room = (
-                    line[(write - tap1 + delayCapacity) % delayCapacity] +
-                    line[(write - tap2 + delayCapacity) % delayCapacity] +
-                    line[(write - tap3 + delayCapacity) % delayCapacity] +
-                    line[(write - tap4 + delayCapacity) % delayCapacity]
-                ) * 0.25f
-                val echo = delayed * dryWetDelay
+                    line[(write - tap1 + delayCapacity) % delayCapacity] * 0.34f +
+                    line[(write - tap2 + delayCapacity) % delayCapacity] * 0.28f +
+                    line[(write - tap3 + delayCapacity) % delayCapacity] * 0.22f +
+                    line[(write - tap4 + delayCapacity) % delayCapacity] * 0.16f
+                )
+                val echo = delayed * dryWetDelay +
+                    delayed2 * dryWetDelay * 0.42f +
+                    delayed3 * dryWetDelay * 0.18f
                 val ambience = room * dryWetReverb
-                val output = (tuned * (1f - dryWetReverb - dryWetDelay * 0.45f) + echo + ambience)
-                    .coerceIn(-1.0f, 1.0f)
-                line[write] = (tuned + delayed * fb + room * (0.10f + dryWetReverb * 0.25f))
-                    .coerceIn(-1.0f, 1.0f)
-                data.putFloat(offset, output)
+                val output = tuned * (1f - dryWetReverb * 0.72f - dryWetDelay * 0.52f) +
+                    echo + ambience
+                // Damped feedback smooths repeat tails; a soft knee reduces crunchy clipping.
+                val feedbackInput = delayed * 0.62f + delayed2 * 0.23f + delayed3 * 0.10f + room * 0.05f
+                val damped = delayDampingState[band] + (feedbackInput - delayDampingState[band]) * 0.32f
+                delayDampingState[band] = damped
+                val writeSample = tuned + damped * fb + room * (0.08f + dryWetReverb * 0.28f)
+                val magnitude = kotlin.math.abs(output)
+                val softLimited = if (magnitude > 0.88f) {
+                    kotlin.math.sign(output) * (0.88f + (magnitude - 0.88f) * 0.28f)
+                } else output
+                data.putFloat(offset, softLimited.coerceIn(-0.97f, 0.97f))
+                line[write] = writeSample.coerceIn(-0.97f, 0.97f)
                 write++
                 if (write >= delayCapacity) write = 0
             }
