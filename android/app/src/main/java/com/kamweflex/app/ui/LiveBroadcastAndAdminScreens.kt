@@ -2907,9 +2907,9 @@ fun LiveTvScreen(
                     }
                 }
             }
-            val selectedContestantsReady = selectedContestantUids.size in 0..10 &&
-                (selectedContestantUids.isEmpty() ||
-                    selectedContestantUids.all { uid -> guests.any { it.uid == uid && it.status == "on_stage" } })
+            val selectedContestantsReady = selectedContestantUids.size in 2..10 &&
+                selectedContestantUids.distinct().size == selectedContestantUids.size &&
+                selectedContestantUids.all { uid -> guests.any { it.uid == uid && it.status == "on_stage" } }
             val prizeGift = giftCatalog.firstOrNull { it.id == selectedPrizeGiftId } ?: giftCatalog.firstOrNull()
 
             Dialog(onDismissRequest = { if (!chalSubmitting) showChallengeModal = false }) {
@@ -3049,16 +3049,10 @@ fun LiveTvScreen(
                                     }
                                 }
                             }
-                            Text("Optional participants · up to 10 (${selectedContestantUids.size}/10)", color = palette.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text("Select 2–10 participants who are on stage (${selectedContestantUids.size}/10)", color = palette.textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             if (candidatePeople.isEmpty()) {
                                 Text(
-                                    text = "You can start this battle now with zero participants. Viewers can request to join after it starts.",
-                                    color = palette.secondaryAccent,
-                                    fontSize = 11.sp
-                                )
-                            } else if (candidatePeople.size < 2) {
-                                Text(
-                                    text = "You can start now with zero or one participant, or add more audience members when they appear.",
+                                    text = "At least two people must join the stage before a battle can start.",
                                     color = palette.secondaryAccent,
                                     fontSize = 11.sp
                                 )
@@ -3224,7 +3218,7 @@ fun LiveTvScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = if (chalSubmitting) "Launching..." else if (selectedContestantUids.isEmpty()) "Start Battle Without Participants" else "Start Battle (${selectedContestantUids.size} Participants)",
+                                    text = if (chalSubmitting) "Launching..." else "Start Battle (${selectedContestantUids.size} Participants)",
                                     fontWeight = FontWeight.ExtraBold
                                 )
                             }
