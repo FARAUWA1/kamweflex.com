@@ -843,16 +843,25 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
       const commentPath = `${roomPath}/comments/${encodeURIComponent(eventId)}`;
       const earningPath = `${roomPath}/earnings/${encodeURIComponent(recipientUid)}`;
       const invitePath = `${roomPath}/invites/${encodeURIComponent(caller.uid)}`;
-      const [senderDoc, recipientDoc, roomDoc, giftDoc, earningDoc, duplicateTx, inviteDoc] = await Promise.all([
+      const guestPath = `${roomPath}/guests/${encodeURIComponent(recipientUid)}`;
+      const [senderDoc, recipientDoc, roomDoc, giftDoc, earningDoc, duplicateTx, inviteDoc, guestDoc] = await Promise.all([
         firestoreRequest(senderPath, token),
         firestoreRequest(recipientPath, token),
         firestoreRequest(roomPath, token),
         firestoreRequest(giftPath, token),
         firestoreRequest(earningPath, token).catch((error: any) => error?.status === 404 ? null : Promise.reject(error)),
         firestoreRequest(txPath, token).catch((error: any) => error?.status === 404 ? null : Promise.reject(error)),
-        firestoreRequest(invitePath, token).catch((error: any) => error?.status === 404 ? null : Promise.reject(error))
+        firestoreRequest(invitePath, token).catch((error: any) => error?.status === 404 ? null : Promise.reject(error)),
+        firestoreRequest(guestPath, token).catch((error: any) => error?.status === 404 ? null : Promise.reject(error))
       ]);
       if (duplicateTx) {
+        const previous = readFirestoreDocFields(duplicateTx.fields);
+        if (previous.userId !== caller.uid ||
+            previous.broadcastId !== broadcastId ||
+            previous.giftId !== giftId ||
+            previous.recipientId !== recipientUid) {
+          return json({ ok: false, code: "IDEMPOTENCY_KEY_REUSED", error: "This gift request ID was already used for a different gift." }, 409);
+        }
         return json({ ok: true, alreadyProcessed: true, transactionId: txId, commentId: eventId });
       }
       const sender = readFirestoreDocFields(senderDoc.fields);
@@ -865,6 +874,12 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
       }
       if (String(room.status || "") !== "live") {
         return json({ ok: false, code: "ROOM_NOT_AVAILABLE", error: "This live room is not available for gifting." }, 409);
+      }
+      if (recipientUid !== String(room.artistId || "")) {
+        const guest = readFirestoreDocFields(guestDoc?.fields);
+        if (String(guest.uid || "") !== recipientUid || String(guest.status || "") !== "on_stage") {
+          return json({ ok: false, code: "RECIPIENT_NOT_ON_STAGE", error: "You can only send a targeted gift to the host or an active stage guest." }, 403);
+        }
       }
       if (Array.isArray(room.blockedUserIds) && room.blockedUserIds.includes(caller.uid)) {
         return json({ ok: false, code: "VIEWER_BLOCKED", error: "You cannot send gifts in this live room." }, 403);
@@ -978,12 +993,16 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
       return json({ ok: true, transactionId: txId, commentId: eventId, amountCoins: amount, recipientNetCoins: netCoins });
     } catch (error: any) {
       const status = Number(error?.status || 0);
+      const firestoreStatus = String(error?.body?.error?.status || "").toUpperCase();
+      const message = String(error?.body?.error?.message || error?.message || "").toLowerCase();
+      const conflict = status === 409 || ["ABORTED", "FAILED_PRECONDITION", "ALREADY_EXISTS"].includes(firestoreStatus) ||
+        message.includes("update time") || message.includes("already exists") || message.includes("precondition");
       return json({
         ok: false,
-        code: status === 409 ? "GIFT_CONFLICT" : "LIVE_GIFT_FAILED",
-        error: status === 409 ? "The gift state changed. Refresh and try again." : "The gift could not be completed. Please try again.",
+        code: conflict ? "GIFT_CONFLICT" : "LIVE_GIFT_FAILED",
+        error: conflict ? "The gift state changed. Refresh and try again." : "The gift could not be completed. Please try again.",
         detail: String(error?.body?.error?.message || error?.message || "Unknown Firestore error").slice(0, 240)
-      }, status === 409 ? 409 : 503);
+      }, conflict ? 409 : 503);
     }
   }
 
