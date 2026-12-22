@@ -303,17 +303,17 @@ service cloud.firestore {
           'status', 'reference', 'recipientId', 'trackId', 'relatedSyncTxId', 'payoutDestination',
           'bankName', 'bankCode', 'accountNumber', 'accountName', 'verifiedAccountName',
           'rejectionReason', 'giftId', 'giftName', 'giftEventId', 'broadcastId',
-          'commissionCoins', 'netRecipientCoins', 'idempotencyKey', 'payoutTransferStatus', 'payoutTransferReference', 'payoutTransferMessage', 'adminAclUids', 'createdAt', 'updatedAt'
+          'commissionCoins', 'netRecipientCoins', 'idempotencyKey', 'payoutTransferStatus', 'payoutTransferReference', 'payoutTransferMessage', 'adminAclUids', 'giftCount', 'grossGiftCoins', 'createdAt', 'updatedAt'
         ]) &&
         isNonEmptyId(data.id) &&
         isNonEmptyId(data.userId) &&
         data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 140 &&
         data.type in [
-          'deposit', 'withdrawal', 'royalty', 'tip', 'admin_gift', 'sync_entry', 'standard_upload', 'premium_upload', 'stream_charge', 'download_charge', 'media_repair', 'ai_lyrics_sync', 'ai_lyrics_refund', 'live_stage_entry'
+          'deposit', 'withdrawal', 'royalty', 'tip', 'admin_gift', 'sync_entry', 'standard_upload', 'premium_upload', 'stream_charge', 'download_charge', 'media_repair', 'ai_lyrics_sync', 'ai_lyrics_refund', 'live_stage_entry', 'live_gift_settlement'
         ] &&
         data.amountCoins is number && data.amountCoins > 0 && data.amountCoins <= 100000000 &&
         data.amountNaira is number && data.amountNaira >= 0 && data.amountNaira <= 1000000000 &&
-        (data.type == 'live_stage_entry' || data.amountNaira > 0) &&
+        (data.type in ['live_stage_entry', 'live_gift_settlement'] || data.amountNaira > 0) &&
         (!('currencyCode' in data) || (data.currencyCode is string && data.currencyCode.size() >= 3 && data.currencyCode.size() <= 8)) &&
         (!('amountLocal' in data) || (data.amountLocal is number && data.amountLocal >= 0 && data.amountLocal <= 10000000000)) &&
         (!('exchangeRateToNgn' in data) || (data.exchangeRateToNgn is number && data.exchangeRateToNgn > 0 && data.exchangeRateToNgn <= 1000000)) &&
@@ -336,6 +336,8 @@ service cloud.firestore {
         (!('broadcastId' in data) || data.broadcastId is string) &&
         (!('commissionCoins' in data) || (data.commissionCoins is number && data.commissionCoins >= 0)) &&
         (!('netRecipientCoins' in data) || (data.netRecipientCoins is number && data.netRecipientCoins >= 0)) &&
+        (!('giftCount' in data) || (data.giftCount is number && data.giftCount >= 0 && data.giftCount <= 1000000)) &&
+        (!('grossGiftCoins' in data) || (data.grossGiftCoins is number && data.grossGiftCoins >= data.amountCoins && data.grossGiftCoins <= 100000000)) &&
         (!('idempotencyKey' in data) || data.idempotencyKey is string) &&
         (!('payoutTransferStatus' in data) || data.payoutTransferStatus is string) &&
         (!('payoutTransferReference' in data) || data.payoutTransferReference is string) &&
@@ -478,7 +480,7 @@ service cloud.firestore {
 
     function isValidLiveSessionEarning(d) {
       return d.keys().hasAll(['id', 'broadcastId', 'recipientUid', 'recipientName', 'earnedCoins', 'giftCount', 'settled', 'lastGiftId', 'createdAt', 'updatedAt']) &&
-        d.keys().hasOnly(['id', 'broadcastId', 'recipientUid', 'recipientName', 'earnedCoins', 'grossGiftCoins', 'giftCount', 'settled', 'lastGiftId', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['id', 'broadcastId', 'recipientUid', 'recipientName', 'earnedCoins', 'grossGiftCoins', 'giftCount', 'settled', 'lastGiftId', 'settledAt', 'createdAt', 'updatedAt']) &&
         isNonEmptyId(d.id) && isNonEmptyId(d.broadcastId) && isNonEmptyId(d.recipientUid) &&
         d.id == d.recipientUid &&
         d.recipientName is string && d.recipientName.size() <= 120 &&
@@ -487,6 +489,7 @@ service cloud.firestore {
         d.giftCount is number && d.giftCount >= 0 && d.giftCount <= 1000000 &&
         d.settled is bool &&
         isNonEmptyId(d.lastGiftId) &&
+        (!('settledAt' in d) || d.settledAt is timestamp) &&
         d.createdAt is timestamp && d.updatedAt is timestamp;
     }
 
