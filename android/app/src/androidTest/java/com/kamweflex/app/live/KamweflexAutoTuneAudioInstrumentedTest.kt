@@ -63,6 +63,48 @@ class KamweflexAutoTuneAudioInstrumentedTest {
     }
 
     @Test
+    fun voicePitchShiftCanRaiseVocalRegisterWithAutoTuneOff() {
+        val sampleRate = 48_000
+        val inputFrequency = 220.0
+        val totalSamples = sampleRate * 2
+        val chunkFrames = 480
+        val processor = KamweflexLiveVoiceEffectsProcessor()
+        processor.initializeAudioProcessing(sampleRate, 1)
+        processor.updateSettings(
+            reverb = 0f,
+            delay = 0f,
+            tuneEnabled = false,
+            pitchShiftSemitones = 12f
+        )
+
+        val output = FloatArray(totalSamples)
+        var sampleOffset = 0
+        while (sampleOffset < totalSamples) {
+            val buffer = ByteBuffer.allocateDirect(chunkFrames * 4)
+                .order(ByteOrder.nativeOrder())
+            for (frame in 0 until chunkFrames) {
+                buffer.putFloat(
+                    (0.30 * sin(2.0 * PI * inputFrequency * (sampleOffset + frame) / sampleRate)).toFloat()
+                )
+            }
+            buffer.flip()
+            processor.processAudio(1, chunkFrames, buffer)
+            buffer.position(0)
+            for (frame in 0 until chunkFrames) output[sampleOffset + frame] = buffer.getFloat()
+            sampleOffset += chunkFrames
+        }
+
+        val measured = KamweflexPitchTracker(sampleRate).estimateFrequency(
+            output.copyOfRange(sampleRate, totalSamples)
+        )
+        assertNotNull("Pitch-shifted PCM must contain a measurable voice pitch", measured)
+        assertTrue(
+            "A +12 semitone voice shift should raise 220 Hz toward 440 Hz; got $measured Hz",
+            abs((measured ?: 0f) - 440f) < 5f
+        )
+    }
+
+    @Test
     fun autotuneOffKeepsTheOriginalMicrophonePitch() {
         val sampleRate = 48_000
         val inputFrequency = 452.0
