@@ -330,6 +330,7 @@ fun LiveTvScreen(
     var voiceAutoTuneRoot by remember { mutableIntStateOf(0) }
     var voiceAutoTuneMajor by remember { mutableStateOf(true) }
     var voiceMicTestActive by remember { mutableStateOf(false) }
+    var voiceMicPreviewPermissionPending by remember { mutableStateOf(false) }
     var voiceStudioReturnToGoLive by remember { mutableStateOf(false) }
     val closeVoiceStudio = {
         if (voiceMicTestActive) {
@@ -356,8 +357,16 @@ fun LiveTvScreen(
     }
     val requestVoiceMicPreview = {
         if (!mediaPermissions.hasAudio) {
+            voiceMicPreviewPermissionPending = true
             mediaPermissions.requestPermissions()
         } else {
+            startVoiceMicPreview()
+        }
+    }
+
+    LaunchedEffect(mediaPermissions.hasAudio, voiceMicPreviewPermissionPending) {
+        if (voiceMicPreviewPermissionPending && mediaPermissions.hasAudio) {
+            voiceMicPreviewPermissionPending = false
             startVoiceMicPreview()
         }
     }
