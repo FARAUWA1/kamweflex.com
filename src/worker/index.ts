@@ -892,7 +892,19 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
           continue;
         }
         const nextBalance = Number((currentBalance + amount).toFixed(2));
+        const grossGiftCoins = Math.max(amount, Number(earning.grossGiftCoins || amount));
+        const giftCount = Math.max(0, Math.floor(Number(earning.giftCount || 0)));
         const userName = String(earning.recipientName || userFields.stageName || userFields.displayName || "KamweFlex Creator").slice(0, 120);
+        const userUpdate: Record<string, any> = {
+          kmCoins: nextBalance,
+          lastWalletTxId: txId,
+          totalGiftCoinsReceived: Number(userFields.totalGiftCoinsReceived || 0) + grossGiftCoins,
+          totalGiftsReceivedCount: Number(userFields.totalGiftsReceivedCount || 0) + giftCount,
+          updatedAt: now
+        };
+        if (recipientUid === String(room.artistId || "")) {
+          userUpdate.creatorGiftEarningsCoins = Number(userFields.creatorGiftEarningsCoins || 0) + amount;
+        }
         const transactionFields = firestoreFields({
           id: txId,
           userId: recipientUid,
@@ -904,7 +916,8 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
           reference: `LIVE-SETTLEMENT-${broadcastId}-${recipientUid}`,
           recipientId: recipientUid,
           broadcastId,
-          giftCount: Number(earning.giftCount || 0),
+          giftCount,
+          grossGiftCoins,
           createdAt: now,
           updatedAt: now
         });
@@ -916,9 +929,9 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
               {
                 update: {
                   name: userDoc.name,
-                  fields: firestoreFields({ kmCoins: nextBalance, lastWalletTxId: txId, updatedAt: now })
+                  fields: firestoreFields(userUpdate)
                 },
-                updateMask: { fieldPaths: ["kmCoins", "lastWalletTxId", "updatedAt"] },
+                updateMask: { fieldPaths: Object.keys(userUpdate) },
                 currentDocument: { updateTime: userDoc.updateTime }
               },
               {
