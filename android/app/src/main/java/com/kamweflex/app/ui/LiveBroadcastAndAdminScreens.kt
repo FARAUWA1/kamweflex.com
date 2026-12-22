@@ -2223,9 +2223,9 @@ fun LiveTvScreen(
                             Icon(Icons.Default.PersonAdd, contentDescription = null, tint = palette.primaryAccent, modifier = Modifier.size(17.dp))
                             Text(
                                 text = if (pendingRequests.size == 1) {
-                                    "${newestStageRequest.displayName} requested to join your stage"
+                                    "${newestStageRequest.displayName} requested to join your ${if (activeChallenge != null) "battle" else "stage"}"
                                 } else {
-                                    "${pendingRequests.size} people requested to join your stage"
+                                    "${pendingRequests.size} people requested to join your ${if (activeChallenge != null) "battle" else "stage"}"
                                 },
                                 color = Color.White,
                                 fontSize = 11.sp,
