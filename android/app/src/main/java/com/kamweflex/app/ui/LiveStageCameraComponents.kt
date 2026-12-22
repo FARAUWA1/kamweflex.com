@@ -151,19 +151,12 @@ fun rememberLiveMediaPermissions(
             hasCamera = hasCamera,
             hasAudio = hasAudio,
             requestPermissions = {
-                val requestedPermissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    arrayOf(
-                        Manifest.permission.CAMERA,
-                        Manifest.permission.RECORD_AUDIO,
-                        Manifest.permission.BLUETOOTH_CONNECT
-                    )
-                } else {
+                launcher.launch(
                     arrayOf(
                         Manifest.permission.CAMERA,
                         Manifest.permission.RECORD_AUDIO
                     )
-                }
-                launcher.launch(requestedPermissions)
+                )
             }
         )
     }
