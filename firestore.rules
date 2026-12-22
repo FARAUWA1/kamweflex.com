@@ -184,7 +184,7 @@ service cloud.firestore {
           'freeUploadAllowed', 'freePremiumUpload', 'freePremiumUploadSlots',
           'assignedAdminScopes',
           'kmCoins', 'nonWithdrawableCoins', 'creatorGiftEarningsCoins', 'totalGiftCoinsReceived', 'totalGiftsReceivedCount',
-          'lastDepositTxId', 'lastWalletTxId', 'lastRefundTxId', 'favoritesCount', 'tracksCount', 'rank',
+          'lastDepositTxId', 'lastWalletTxId', 'lastGiftTxId', 'lastRefundTxId', 'favoritesCount', 'tracksCount', 'rank',
           'adminAclUids', 'createdAt', 'updatedAt'
         ]) &&
         isNonEmptyId(data.uid) &&
@@ -209,6 +209,7 @@ service cloud.firestore {
         (!('totalGiftsReceivedCount' in data) || (data.totalGiftsReceivedCount is number && data.totalGiftsReceivedCount >= 0 && data.totalGiftsReceivedCount <= 100000000)) &&
         (!('lastDepositTxId' in data) || isNonEmptyId(data.lastDepositTxId)) &&
         (!('lastWalletTxId' in data) || isNonEmptyId(data.lastWalletTxId)) &&
+        (!('lastGiftTxId' in data) || isNonEmptyId(data.lastGiftTxId)) &&
         (!('lastRefundTxId' in data) || isNonEmptyId(data.lastRefundTxId)) &&
         (!('favoritesCount' in data) || (data.favoritesCount is number && data.favoritesCount >= 0)) &&
         (!('tracksCount' in data) || (data.tracksCount is number && data.tracksCount >= 0)) &&
@@ -265,7 +266,7 @@ service cloud.firestore {
           'currencyCode', 'amountLocal', 'exchangeRateToNgn', 'exchangeRateCapturedAtMs',
           'status', 'reference', 'recipientId', 'trackId', 'relatedSyncTxId', 'payoutDestination',
           'bankName', 'bankCode', 'accountNumber', 'accountName', 'verifiedAccountName',
-          'rejectionReason', 'giftId', 'giftName', 'broadcastId',
+          'rejectionReason', 'giftId', 'giftName', 'giftEventId', 'broadcastId',
           'commissionCoins', 'netRecipientCoins', 'idempotencyKey', 'payoutTransferStatus', 'payoutTransferReference', 'payoutTransferMessage', 'adminAclUids', 'createdAt', 'updatedAt'
         ]) &&
         isNonEmptyId(data.id) &&
@@ -281,7 +282,8 @@ service cloud.firestore {
         (!('amountLocal' in data) || (data.amountLocal is number && data.amountLocal >= 0 && data.amountLocal <= 10000000000)) &&
         (!('exchangeRateToNgn' in data) || (data.exchangeRateToNgn is number && data.exchangeRateToNgn > 0 && data.exchangeRateToNgn <= 1000000)) &&
         (!('exchangeRateCapturedAtMs' in data) || (data.exchangeRateCapturedAtMs is number && data.exchangeRateCapturedAtMs >= 0)) &&
-        data.status in ['pending', 'completed', 'rejected'] &&
+        data.status in ['pending', 'completed', 'rejected', 'pending_live_settlement'] &&
+        (data.status != 'pending_live_settlement' || data.type == 'tip') &&
         data.reference is string && data.reference.size() >= 1 && data.reference.size() <= 160 &&
         (!('recipientId' in data) || isNonEmptyId(data.recipientId)) &&
         (!('trackId' in data) || isNonEmptyId(data.trackId)) &&
@@ -295,6 +297,7 @@ service cloud.firestore {
         (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 600)) &&
         (!('giftId' in data) || data.giftId is string) &&
         (!('giftName' in data) || data.giftName is string) &&
+        (!('giftEventId' in data) || isNonEmptyId(data.giftEventId)) &&
         (!('broadcastId' in data) || data.broadcastId is string) &&
         (!('commissionCoins' in data) || (data.commissionCoins is number && data.commissionCoins >= 0)) &&
         (!('netRecipientCoins' in data) || (data.netRecipientCoins is number && data.netRecipientCoins >= 0)) &&
@@ -450,12 +453,100 @@ service cloud.firestore {
         d.createdAt is timestamp && d.updatedAt is timestamp;
     }
 
+    function isValidLiveGiftTransaction(data, txId) {
+      let giftRef = /databases/$(database)/documents/giftCatalog/$(data.giftId);
+      let commentRef = /databases/$(database)/documents/liveBroadcasts/$(data.broadcastId)/comments/$(data.giftEventId);
+      return data.type == 'tip' &&
+        data.status == 'pending_live_settlement' &&
+        isNonEmptyId(data.broadcastId) &&
+        isNonEmptyId(data.giftId) &&
+        isNonEmptyId(data.giftEventId) &&
+        isNonEmptyId(data.recipientId) &&
+        exists(giftRef) &&
+        get(giftRef).data.enabled == true &&
+        get(giftRef).data.priceCoins == data.amountCoins &&
+        existsAfter(commentRef) &&
+        getAfter(commentRef).data.id == data.giftEventId &&
+        getAfter(commentRef).data.transactionId == txId &&
+        getAfter(commentRef).data.broadcastId == data.broadcastId &&
+        getAfter(commentRef).data.senderId == data.userId &&
+        getAfter(commentRef).data.kind == 'gift' &&
+        getAfter(commentRef).data.giftId == data.giftId &&
+        getAfter(commentRef).data.giftCoins == data.amountCoins &&
+        getAfter(commentRef).data.recipientUid == data.recipientId &&
+        getAfter(commentRef).data.recipientNetCoins == data.netRecipientCoins &&
+        data.commissionCoins + data.netRecipientCoins == data.amountCoins;
+    }
+
+    function hasMatchingLiveGiftTransaction(broadcastId, commentId, commentData) {
+      let txId = commentData.get('transactionId', '');
+      let txRef = /databases/$(database)/documents/transactions/$(txId);
+      return commentData.kind != 'gift' || (
+        isNonEmptyId(txId) &&
+        existsAfter(txRef) &&
+        getAfter(txRef).data.type == 'tip' &&
+        getAfter(txRef).data.status == 'pending_live_settlement' &&
+        getAfter(txRef).data.userId == commentData.senderId &&
+        getAfter(txRef).data.broadcastId == broadcastId &&
+        getAfter(txRef).data.giftEventId == commentId &&
+        getAfter(txRef).data.giftId == commentData.giftId &&
+        getAfter(txRef).data.amountCoins == commentData.giftCoins &&
+        getAfter(txRef).data.recipientId == commentData.recipientUid &&
+        getAfter(txRef).data.netRecipientCoins == commentData.recipientNetCoins
+      );
+    }
+
+    function isLiveGiftEarningEvent(broadcastId, recipientUid, earningData) {
+      let commentRef = /databases/$(database)/documents/liveBroadcasts/$(broadcastId)/comments/$(earningData.lastGiftId);
+      let comment = getAfter(commentRef).data;
+      let txRef = /databases/$(database)/documents/transactions/$(comment.transactionId);
+      return existsAfter(commentRef) &&
+        comment.kind == 'gift' &&
+        comment.broadcastId == broadcastId &&
+        comment.recipientUid == recipientUid &&
+        existsAfter(txRef) &&
+        getAfter(txRef).data.type == 'tip' &&
+        getAfter(txRef).data.status == 'pending_live_settlement' &&
+        getAfter(txRef).data.broadcastId == broadcastId &&
+        getAfter(txRef).data.giftEventId == earningData.lastGiftId &&
+        getAfter(txRef).data.recipientId == recipientUid &&
+        getAfter(txRef).data.netRecipientCoins == comment.recipientNetCoins &&
+        getAfter(txRef).data.amountCoins == comment.giftCoins &&
+        earningData.earnedCoins >= comment.recipientNetCoins;
+    }
+
+    function isLiveGiftRecipientUpdate(userId) {
+      let txId = incoming().get('lastGiftTxId', '');
+      let txRef = /databases/$(database)/documents/transactions/$(txId);
+      let tx = getAfter(txRef).data;
+      let commentRef = /databases/$(database)/documents/liveBroadcasts/$(tx.broadcastId)/comments/$(tx.giftEventId);
+      let comment = getAfter(commentRef).data;
+      return resource != null &&
+        isNonEmptyId(txId) &&
+        existsAfter(txRef) &&
+        tx.type == 'tip' &&
+        tx.status == 'pending_live_settlement' &&
+        tx.recipientId == userId &&
+        tx.userId != userId &&
+        existsAfter(commentRef) &&
+        comment.transactionId == txId &&
+        comment.recipientUid == userId &&
+        incoming().kmCoins == existing().kmCoins &&
+        incoming().totalGiftCoinsReceived == existingOrZero(existing(), 'totalGiftCoinsReceived') + tx.amountCoins &&
+        incoming().totalGiftsReceivedCount == existingOrZero(existing(), 'totalGiftsReceivedCount') + 1 &&
+        (!('creatorGiftEarningsCoins' in incoming()) ||
+          incoming().creatorGiftEarningsCoins == existingOrZero(existing(), 'creatorGiftEarningsCoins') + comment.recipientNetCoins) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'totalGiftCoinsReceived', 'totalGiftsReceivedCount', 'creatorGiftEarningsCoins', 'lastGiftTxId', 'updatedAt'
+        ]);
+    }
+
     function isValidLiveBroadcastComment(data) {
       return data.keys().hasAll(['id', 'broadcastId', 'senderId', 'senderName', 'kind', 'body', 'createdAtMs', 'createdAt']) &&
         data.keys().hasOnly([
           'id', 'broadcastId', 'senderId', 'senderName', 'senderAvatarUrl', 'senderRole',
           'kind', 'body', 'giftId', 'giftName', 'giftEmoji', 'giftCoins',
-          'recipientUid', 'recipientName', 'recipientNetCoins',
+          'recipientUid', 'recipientName', 'recipientNetCoins', 'transactionId',
           'isPinned', 'hiddenByHost', 'createdAtMs', 'createdAt'
         ]) &&
         isNonEmptyId(data.id) &&
@@ -469,6 +560,7 @@ service cloud.firestore {
         (!('recipientNetCoins' in data) || (data.recipientNetCoins is number && data.recipientNetCoins >= 0 && data.recipientNetCoins <= 1000000)) &&
         (!('recipientUid' in data) || (data.recipientUid is string && data.recipientUid.size() <= 128)) &&
         (!('recipientName' in data) || (data.recipientName is string && data.recipientName.size() <= 120)) &&
+        (!('transactionId' in data) || isNonEmptyId(data.transactionId)) &&
         (!('isPinned' in data) || data.isPinned is bool) &&
         (!('hiddenByHost' in data) || data.hiddenByHost is bool) &&
         data.createdAtMs is number && data.createdAtMs > 0 &&
@@ -534,7 +626,7 @@ service cloud.firestore {
         isNonEmptyId(d.giftId) && d.giftName is string && d.giftName.size() >= 1 && d.giftName.size() <= 80 &&
         d.giftEmoji is string && d.giftEmoji.size() <= 24 &&
         d.prizeCoins is number && d.prizeCoins >= 1 && d.prizeCoins <= 1000000 &&
-        d.contestantUids is list && d.contestantUids.size() <= 10 &&
+        d.contestantUids is list && d.contestantUids.size() >= 2 && d.contestantUids.size() <= 10 &&
         d.contestantNames is list && d.contestantNames.size() == d.contestantUids.size() &&
         (!('contestantVotes' in d) || (d.contestantVotes is map && d.contestantVotes.size() <= 10 && d.contestantVotes.keys().hasOnly(d.contestantUids))) &&
         (!('contestantLikes' in d) || (d.contestantLikes is map && d.contestantLikes.size() <= 10 && d.contestantLikes.keys().hasOnly(d.contestantUids))) &&
@@ -1180,6 +1272,14 @@ service cloud.firestore {
                     'updatedAt'
                   ])
                 ) || (
+                  // Live gift recipient totals are recorded without immediately crediting withdrawable wallet coins.
+                  isLiveGiftRecipientUpdate(userId) &&
+                  hasServerUpdatedAt() &&
+                  incoming().uid == existing().uid &&
+                  incoming().role == existing().role &&
+                  incoming().status == existing().status &&
+                  incoming().artistVerified == existing().artistVerified
+                ) || (
                   // Action 6: Owner auto-refunds failed AI Sync KM Coin charge atomically when failedRequestRefund is enabled (non-replayable 1:1 tx_airf_ binding)
                   isOwner(userId) &&
                   existing().status == 'active' &&
@@ -1550,6 +1650,14 @@ service cloud.firestore {
                   incoming().status == 'completed' &&
                   asFloat(getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.kmCoins) <=
                     asFloat(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.kmCoins) - asFloat(incoming().amountCoins) + 0.01
+                ) ||
+                (
+                  incoming().type == 'tip' &&
+                  incoming().status == 'pending_live_settlement' &&
+                  isValidLiveGiftTransaction(incoming(), txId) &&
+                  getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastWalletTxId == txId &&
+                  asFloat(getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.kmCoins) ==
+                    asFloat(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.kmCoins) - asFloat(incoming().amountCoins)
                 ) ||
                 (
                   incoming().type == 'ai_lyrics_refund' &&
@@ -2850,6 +2958,7 @@ service cloud.firestore {
               incoming().senderId == request.auth.uid &&
               incoming().createdAt == request.time &&
               canTapLiveBroadcast(broadcastId) &&
+              hasMatchingLiveGiftTransaction(broadcastId, commentId, incoming()) &&
               !(request.auth.uid in get(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)).data.get('mutedUserIds', []))
             ) || (
               resource != null &&
@@ -2890,7 +2999,8 @@ service cloud.firestore {
           existsAfter(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)/comments/$(incoming().lastGiftId)) &&
           getAfter(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)/comments/$(incoming().lastGiftId)).data.senderId == request.auth.uid &&
           getAfter(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)/comments/$(incoming().lastGiftId)).data.recipientUid == recipientUid &&
-          getAfter(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)/comments/$(incoming().lastGiftId)).data.recipientNetCoins == incoming().earnedCoins;
+          getAfter(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)/comments/$(incoming().lastGiftId)).data.recipientNetCoins == incoming().earnedCoins &&
+          isLiveGiftEarningEvent(broadcastId, recipientUid, incoming());
 
         allow update: if isAuthenticatedAccount() && isValidId(recipientUid) &&
           isValidLiveSessionEarning(incoming()) &&
@@ -2907,7 +3017,8 @@ service cloud.firestore {
           getAfter(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)/comments/$(incoming().lastGiftId)).data.senderId == request.auth.uid &&
           getAfter(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)/comments/$(incoming().lastGiftId)).data.recipientUid == recipientUid &&
           incoming().earnedCoins == existing().earnedCoins + getAfter(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)/comments/$(incoming().lastGiftId)).data.recipientNetCoins &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['recipientName', 'earnedCoins', 'giftCount', 'lastGiftId', 'updatedAt']);
+          incoming().diff(existing()).affectedKeys().hasOnly(['recipientName', 'earnedCoins', 'giftCount', 'lastGiftId', 'updatedAt']) &&
+          isLiveGiftEarningEvent(broadcastId, recipientUid, incoming());
 
         allow delete: if false;
       }
