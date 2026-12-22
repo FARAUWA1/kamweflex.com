@@ -201,9 +201,13 @@ class KamweflexVoiceMicTest(
                 // Playback-only Bluetooth headphones use the phone microphone.
                 // Keep this attempt ahead of the built-in speaker fallback.
                 if (!communicationDeviceSelected && !bluetoothScoStarted) {
-                    val outputs = runCatching {
-                        manager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS).orEmpty()
-                    }.getOrDefault(emptyList())
+                    val outputs: List<AudioDeviceInfo> = runCatching {
+                        if (manager != null) {
+                            manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()
+                        } else {
+                            emptyList()
+                        }
+                    }.getOrDefault(emptyList<AudioDeviceInfo>())
                     val bluetoothOutput = outputs.firstOrNull {
                         it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
                     }
