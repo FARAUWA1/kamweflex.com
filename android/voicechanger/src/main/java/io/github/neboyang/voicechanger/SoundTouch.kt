@@ -56,12 +56,6 @@ class SoundTouch(sampleRate: Int, private val channels: Int) : AutoCloseable {
         nativeSetRate(checkedHandle(), rate)
     }
 
-    /** 一次性应用 [VoiceEffect] 的全部参数。 */
-    fun applyEffect(effect: VoiceEffect) {
-        setRate(effect.rate)
-        setTempo(effect.tempo)
-        setPitchSemiTones(effect.pitchSemiTones)
-    }
 
     /**
      * 送入待处理的 PCM 采样。
