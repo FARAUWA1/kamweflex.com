@@ -22,6 +22,7 @@ dependencyResolutionManagement {
             url = uri("https://jitpack.io")
             content {
                 includeGroup("com.github.neboyang")
+                includeGroup("com.github.neboyang.VoiceChanger")
                 includeGroup("com.github.davidliu")
             }
         }
