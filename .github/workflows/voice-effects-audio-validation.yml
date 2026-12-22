@@ -22,11 +22,6 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          packages: "platform-tools platforms;android-35 build-tools;35.0.0 system-images;android-34;google_apis;x86_64"
-
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
