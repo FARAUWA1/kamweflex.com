@@ -704,6 +704,8 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun stopVoiceMicTest() = voiceMicTest.stop()
 
+    fun isVoiceMicTestRunning(): Boolean = voiceMicTest.isRunning()
+
     fun onAppBackgrounded() {
         stopVoiceMicTest()
         liveRtcManager.onAppBackgrounded()
