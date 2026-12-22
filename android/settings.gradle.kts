@@ -20,7 +20,10 @@ dependencyResolutionManagement {
         // so a Maven Central rate limit cannot mask this JitPack-only artifact.
         maven {
             url = uri("https://jitpack.io")
-            content { includeGroup("com.github.neboyang") }
+            content {
+                includeGroup("com.github.neboyang.VoiceChanger")
+                includeGroup("com.github.davidliu")
+            }
         }
         mavenCentral()
     }
