@@ -3471,6 +3471,7 @@ class KamweflexRepository(
             "giftEmoji" to gift.iconEmoji,
             "giftCoins" to gift.priceCoins,
             "recipientNetCoins" to netRecipientCoins,
+            "transactionId" to txId,
             "recipientUid" to recipientUid,
             "recipientName" to recipientName.take(120),
             "createdAtMs" to nowMs,
@@ -3515,6 +3516,7 @@ class KamweflexRepository(
                 val recipientUpdates = mutableMapOf<String, Any>(
                     "totalGiftCoinsReceived" to FieldValue.increment(gift.priceCoins),
                     "totalGiftsReceivedCount" to FieldValue.increment(1L),
+                    "lastGiftTxId" to txId,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 if (giftingRoomHost) {
@@ -3565,6 +3567,7 @@ class KamweflexRepository(
                         "recipientId" to recipientUid,
                         "giftId" to gift.id,
                         "giftName" to gift.name,
+                        "giftEventId" to cId,
                         "broadcastId" to broadcast.id,
                         "commissionCoins" to commissionCoins,
                         "netRecipientCoins" to netRecipientCoins,
@@ -3930,8 +3933,12 @@ class KamweflexRepository(
     ): Result<LiveMusicChallenge> {
         val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
         val prof = _currentProfile.value ?: return Result.failure(IllegalStateException("Profile loading."))
-        if (contestants.size !in 0..10) {
-            return Result.failure(IllegalArgumentException("A battle can start with zero participants or up to 10 participants."))
+        if (contestants.size !in 2..10) {
+            return Result.failure(IllegalArgumentException("A battle requires at least two on-stage participants (maximum 10)."))
+        }
+        val onStageUids = _activeBroadcastGuests.value.filter { it.status == "on_stage" }.map { it.uid }.toSet()
+        if (contestants.map { it.first }.toSet().size != contestants.size || contestants.any { it.first.isBlank() || it.first == broadcast.artistId || it.first !in onStageUids }) {
+            return Result.failure(IllegalArgumentException("Select at least two different participants who are already on stage."))
         }
         if (prof.kmCoins < gift.priceCoins) {
             return Result.failure(IllegalArgumentException("You need ${gift.priceCoins.toInt()} KM Coins to back ${gift.name}."))
