@@ -8,7 +8,9 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
+import android.media.AudioDeviceInfo
 import android.media.MediaRecorder
+import android.os.Build
 import android.os.Process
 import androidx.core.content.ContextCompat
 import java.nio.ByteBuffer
@@ -101,8 +103,32 @@ class KamweflexVoiceMicTest(context: Context, private val processor: KamweflexLi
             val oldMode = audioManagerLocal?.mode ?: AudioManager.MODE_NORMAL
             try {
                 audioManagerLocal?.mode = AudioManager.MODE_IN_COMMUNICATION
-                // Android routes to a connected wired/Bluetooth headset when available;
-                // otherwise the normal communication output is the phone speaker/earpiece.
+                var communicationDeviceSelected = false
+                var bluetoothScoStarted = false
+                // Prefer a Bluetooth hands-free route when Android exposes one. On newer
+                // Android versions this routes both the headset output and its microphone.
+                if (audioManagerLocal != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val bluetoothHeadset = audioManagerLocal.availableCommunicationDevices.firstOrNull {
+                        it.type == AudioDeviceInfo.TYPE_BLE_HEADSET || it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+                    }
+                    if (bluetoothHeadset != null) {
+                        communicationDeviceSelected = audioManagerLocal.setCommunicationDevice(bluetoothHeadset)
+                    }
+                } else if (audioManagerLocal != null && audioManagerLocal.isBluetoothScoAvailableOffCall) {
+                    @Suppress("DEPRECATION")
+                    runCatching {
+                        audioManagerLocal.startBluetoothSco()
+                        audioManagerLocal.isBluetoothScoOn = true
+                        bluetoothScoStarted = true
+                    }
+                }
+                // Playback-only Bluetooth headphones (A2DP) can still be selected as
+                // output while the phone microphone remains the input source.
+                if (!communicationDeviceSelected && !bluetoothScoStarted) {
+                    val bluetoothOutput = audioManagerLocal?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                        ?.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }
+                    if (bluetoothOutput != null) runCatching { output.setPreferredDevice(bluetoothOutput) }
+                }
                 input.startRecording()
                 output.play()
                 while (running.get()) {
@@ -126,6 +152,15 @@ class KamweflexVoiceMicTest(context: Context, private val processor: KamweflexLi
                 runCatching { output.pause() }
                 runCatching { output.flush() }
                 runCatching { output.stop() }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    runCatching { audioManagerLocal?.clearCommunicationDevice() }
+                } else if (bluetoothScoStarted) {
+                    @Suppress("DEPRECATION")
+                    runCatching {
+                        audioManagerLocal?.isBluetoothScoOn = false
+                        audioManagerLocal?.stopBluetoothSco()
+                    }
+                }
                 runCatching { audioManagerLocal?.mode = oldMode }
                 input.release()
                 output.release()
