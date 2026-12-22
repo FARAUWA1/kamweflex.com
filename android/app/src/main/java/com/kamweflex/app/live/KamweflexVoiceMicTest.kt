@@ -101,10 +101,10 @@ class KamweflexVoiceMicTest(context: Context, private val processor: KamweflexLi
             val floatBuffer = ByteBuffer.allocateDirect(chunkSamples * 4).order(ByteOrder.nativeOrder())
             val audioManagerLocal = audioManager
             val oldMode = audioManagerLocal?.mode ?: AudioManager.MODE_NORMAL
+            var communicationDeviceSelected = false
+            var bluetoothScoStarted = false
             try {
                 audioManagerLocal?.mode = AudioManager.MODE_IN_COMMUNICATION
-                var communicationDeviceSelected = false
-                var bluetoothScoStarted = false
                 // Prefer a Bluetooth hands-free route when Android exposes one. On newer
                 // Android versions this routes both the headset output and its microphone.
                 if (audioManagerLocal != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
