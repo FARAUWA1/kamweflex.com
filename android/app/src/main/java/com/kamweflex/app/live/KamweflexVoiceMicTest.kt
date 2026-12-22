@@ -138,6 +138,8 @@ class KamweflexVoiceMicTest(
 
         processor.initializeAudioProcessing(selectedRate, 1)
         update(reverb, delay, delayMs, tuneEnabled, tuneStrength, rootNote, majorScale, retune)
+        // Load the native DSP before the real-time capture loop starts.
+        if (tuneEnabled) processor.prepareAutoTuneEngine(1)
         recorder = activeInput
         player = activeOutput
         audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
