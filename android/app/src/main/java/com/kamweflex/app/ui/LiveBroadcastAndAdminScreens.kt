@@ -1051,7 +1051,7 @@ fun LiveTvScreen(
 
                             Text(
                                 text = "LIVE ${formatLiveClockLabel(elapsedSec)}",
-                                color = palette.danger,
+                                color = palette.textMuted,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 9.sp,
                                 maxLines = 1,
