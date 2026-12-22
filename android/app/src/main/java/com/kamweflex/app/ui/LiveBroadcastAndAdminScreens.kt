@@ -293,6 +293,8 @@ fun LiveTvScreen(
     val liveKitRemoteVideoTracks by vm.liveKitRemoteVideoTracks.collectAsState()
     val liveKitModeActive by vm.liveKitModeActive.collectAsState()
     val voicePitchState by vm.voicePitchState.collectAsState()
+    val voiceAutoTuneEngineReady by vm.voiceAutoTuneEngineReady.collectAsState()
+    val voiceAutoTuneEngineFailed by vm.voiceAutoTuneEngineFailed.collectAsState()
     val rtcPeerConnectionState by vm.rtcPeerConnectionState.collectAsState()
     val guestUseFrontCamera by vm.guestUseFrontCamera.collectAsState()
     val mediaPermissions = rememberLiveMediaPermissions { _, _ ->
@@ -363,6 +365,31 @@ fun LiveTvScreen(
                 )
                 startVoiceMicPreview()
             }
+        }
+    }
+
+    LaunchedEffect(voiceMicTestActive) {
+        if (voiceMicTestActive) {
+            while (true) {
+                delay(400)
+                if (!vm.isVoiceMicTestRunning()) {
+                    voiceMicTestActive = false
+                    vm.pushToast(
+                        "Microphone preview stopped unexpectedly. Check microphone access or audio routing.",
+                        ToastTone.WARNING
+                    )
+                    break
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(voiceAutoTuneEngineFailed) {
+        if (voiceAutoTuneEngineFailed) {
+            vm.pushToast(
+                "AutoTune audio engine could not load. Voice preview will remain uncorrected until this is fixed.",
+                ToastTone.WARNING
+            )
         }
     }
     val applyVoiceEffects = {
@@ -4576,6 +4603,16 @@ fun LiveTvScreen(
                             }
                         )
                     }
+                    Text(
+                        when {
+                            !voiceAutoTuneEnabled -> "AutoTune is OFF. Original microphone audio is used."
+                            voiceAutoTuneEngineReady -> "AutoTune engine ready · corrected pitch is being applied to the audio stream."
+                            voiceAutoTuneEngineFailed -> "AutoTune engine unavailable · microphone audio is not being pitch-corrected."
+                            else -> "Preparing AutoTune audio engine · start the mic test and sing a sustained note."
+                        },
+                        color = if (voiceAutoTuneEngineFailed) palette.danger else palette.textMuted,
+                        fontSize = 10.sp
+                    )
                     Text("Correction strength · " + (voiceAutoTuneStrength * 100).toInt() + "%", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     Slider(
                         value = voiceAutoTuneStrength,
