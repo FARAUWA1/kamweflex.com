@@ -842,13 +842,15 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
       const txPath = `${base}/transactions/${encodeURIComponent(txId)}`;
       const commentPath = `${roomPath}/comments/${encodeURIComponent(eventId)}`;
       const earningPath = `${roomPath}/earnings/${encodeURIComponent(recipientUid)}`;
-      const [senderDoc, recipientDoc, roomDoc, giftDoc, earningDoc, duplicateTx] = await Promise.all([
+      const invitePath = `${roomPath}/invites/${encodeURIComponent(caller.uid)}`;
+      const [senderDoc, recipientDoc, roomDoc, giftDoc, earningDoc, duplicateTx, inviteDoc] = await Promise.all([
         firestoreRequest(senderPath, token),
         firestoreRequest(recipientPath, token),
         firestoreRequest(roomPath, token),
         firestoreRequest(giftPath, token),
         firestoreRequest(earningPath, token).catch((error: any) => error?.status === 404 ? null : Promise.reject(error)),
-        firestoreRequest(txPath, token).catch((error: any) => error?.status === 404 ? null : Promise.reject(error))
+        firestoreRequest(txPath, token).catch((error: any) => error?.status === 404 ? null : Promise.reject(error)),
+        firestoreRequest(invitePath, token).catch((error: any) => error?.status === 404 ? null : Promise.reject(error))
       ]);
       if (duplicateTx) {
         return json({ ok: true, alreadyProcessed: true, transactionId: txId, commentId: eventId });
@@ -861,8 +863,16 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
       if (String(sender.status || "") !== "active" || String(recipient.status || "") !== "active") {
         return json({ ok: false, code: "ACCOUNT_INACTIVE", error: "The sender or gift recipient account is not active." }, 403);
       }
-      if (String(room.status || "") !== "live" || String(room.visibility || "public").toLowerCase() === "private" && String(room.artistId || "") !== caller.uid) {
+      if (String(room.status || "") !== "live") {
         return json({ ok: false, code: "ROOM_NOT_AVAILABLE", error: "This live room is not available for gifting." }, 409);
+      }
+      if (Array.isArray(room.blockedUserIds) && room.blockedUserIds.includes(caller.uid)) {
+        return json({ ok: false, code: "VIEWER_BLOCKED", error: "You cannot send gifts in this live room." }, 403);
+      }
+      if (String(room.visibility || "public").toLowerCase() === "private" &&
+          String(room.artistId || "") !== caller.uid &&
+          String(readFirestoreDocFields(inviteDoc?.fields).status || "") !== "accepted") {
+        return json({ ok: false, code: "PRIVATE_ROOM_INVITE_REQUIRED", error: "You need an accepted invitation to gift in this private room." }, 403);
       }
       if (gift.enabled === false) {
         return json({ ok: false, code: "GIFT_DISABLED", error: "This gift is currently unavailable." }, 409);
@@ -887,7 +897,7 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
       const nairaPerCoin = Math.max(0, Number(economy.nairaPerCoin || 0.01));
       const now = new Date().toISOString();
       const senderName = String(sender.stageName || sender.displayName || caller.email || "KamweFlex User").slice(0, 120);
-      const recipientName = String(body.recipientName || recipient.stageName || recipient.displayName || "KamweFlex Creator").slice(0, 120);
+      const recipientName = String(recipient.stageName || recipient.displayName || "KamweFlex Creator").slice(0, 120);
       const giftName = String(gift.name || "Gift").slice(0, 120);
       const giftEmoji = String(gift.iconEmoji || "🎁").slice(0, 16);
       const bodyText = isHostGift
