@@ -89,6 +89,7 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
     private var soundTouchQueueWrite = IntArray(0)
     private var soundTouchQueueCount = IntArray(0)
     private var soundTouchEnabledOnAudioThread = false
+    private var soundTouchInitializationFailed = false
 
     fun updateSettings(
         reverb: Float,
@@ -146,11 +147,13 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
         soundTouchQueueWrite = IntArray(0)
         soundTouchQueueCount = IntArray(0)
         soundTouchEnabledOnAudioThread = false
+        soundTouchInitializationFailed = false
         _autoTuneEngineReady.value = false
         _autoTuneEngineFailed.value = false
     }
 
     private fun ensureSoundTouchEngines(bands: Int, frames: Int): Boolean {
+        if (soundTouchInitializationFailed) return false
         if (soundTouchEngines.size == bands && soundTouchEngines.all { it != null }) {
             ensureSoundTouchBuffers(bands, frames)
             return true
@@ -163,6 +166,7 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
                 created.forEach { runCatching { it?.close() } }
                 _autoTuneEngineReady.value = false
                 _autoTuneEngineFailed.value = true
+                soundTouchInitializationFailed = true
                 return false
             }
             created[band] = engine
@@ -319,7 +323,9 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
         val soundTouchReady = if (tuneActive) {
             ensureSoundTouchEngines(bands, framesPerBand)
         } else {
-            if (soundTouchEngines.isNotEmpty() || soundTouchEnabledOnAudioThread) resetSoundTouchEngines()
+            if (soundTouchEngines.isNotEmpty() || soundTouchEnabledOnAudioThread ||
+                soundTouchInitializationFailed
+            ) resetSoundTouchEngines()
             false
         }
 
@@ -342,7 +348,14 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
             var write = writePositions[band]
             val bandStart = start + band * framesPerBand * 4
             val processed = if (tuneActive && soundTouchReady) {
-                processSoundTouchBand(band, framesPerBand, data, bandStart)
+                runCatching {
+                    processSoundTouchBand(band, framesPerBand, data, bandStart)
+                }.getOrElse {
+                    resetSoundTouchEngines()
+                    soundTouchInitializationFailed = true
+                    _autoTuneEngineFailed.value = true
+                    null
+                }
             } else null
 
             for (frame in 0 until framesPerBand) {
