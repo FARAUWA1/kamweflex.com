@@ -2353,6 +2353,7 @@ fun LiveTvScreen(
                                 )
                             }
                             Button(
+                                enabled = activeRoom == null || voiceMicTestActive,
                                 onClick = {
                                     if (voiceMicTestActive) {
                                         vm.stopVoiceMicTest()
@@ -2378,7 +2379,11 @@ fun LiveTvScreen(
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                             ) { Text(if (voiceMicTestActive) "Stop test" else "Start test", fontWeight = FontWeight.Bold, fontSize = 11.sp) }
                         }
-                        Text("Bluetooth headset audio is used when Android exposes it as a communication headset. Some headphones provide playback only; in that case use the phone microphone with the headset output.", color = palette.textMuted, fontSize = 10.sp)
+                        Text(
+                            if (activeRoom != null) "Your live microphone is already connected to the broadcast effects engine. Use a second phone as the audience monitor instead of opening a second microphone capture."
+                            else "Bluetooth headset audio is used when Android exposes it as a communication headset. Playback-only headphones can still be used with the phone microphone.",
+                            color = palette.textMuted, fontSize = 10.sp
+                        )
                         Text("Presets", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                         Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf(
@@ -4631,7 +4636,7 @@ fun LiveTvScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("Create a Live Room", color = palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
-                        IconButton(onClick = { showGoLiveModal = false; goLiveSubmitting = false }, modifier = Modifier.size(28.dp)) {
+                        IconButton(onClick = { vm.stopVoiceMicTest(); voiceMicTestActive = false; showGoLiveModal = false; goLiveSubmitting = false }, modifier = Modifier.size(28.dp)) {
                             Icon(Icons.Default.Close, contentDescription = "Close", tint = palette.textMuted)
                         }
                     }
@@ -4876,7 +4881,7 @@ fun LiveTvScreen(
                     }
 
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = { showGoLiveModal = false; goLiveSubmitting = false }) {
+                        TextButton(onClick = { vm.stopVoiceMicTest(); voiceMicTestActive = false; showGoLiveModal = false; goLiveSubmitting = false }) {
                             Text("Cancel", color = palette.textMuted)
                         }
                         Spacer(Modifier.width(8.dp))
