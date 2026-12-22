@@ -304,9 +304,11 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
                 read = (read + 1) % soundTouchQueues[band].size
                 queued--
             } else {
-                // SoundTouch has a short algorithmic warm-up. Keep frame count stable
-                // for WebRTC/LiveKit while its processed FIFO fills.
-                processed[frame] = 0f
+                // SoundTouch has algorithmic latency while its FIFO fills. A short
+                // dry pass-through is safer than inserting digital silence, which
+                // sounds like crackling or a broken audio stream on the first frames.
+                processed[frame] = data.getFloat(bandStart + frame * 4)
+                    .takeIf { it.isFinite() } ?: 0f
             }
         }
         soundTouchQueueRead[band] = read
@@ -329,9 +331,9 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
         val soundTouchReady = if (tuneActive) {
             ensureSoundTouchEngines(bands, framesPerBand)
         } else {
-            if (soundTouchEngines.isNotEmpty() || soundTouchEnabledOnAudioThread ||
-                soundTouchInitializationFailed
-            ) resetSoundTouchEngines()
+            // Keep native engines and their preallocated FIFOs alive when AutoTune is
+            // bypassed. Closing/recreating JNI engines on the real-time audio callback
+            // causes audible dropouts when users toggle effects during a live stream.
             false
         }
 
