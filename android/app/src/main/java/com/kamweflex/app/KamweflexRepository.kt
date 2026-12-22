@@ -3513,17 +3513,8 @@ class KamweflexRepository(
                 )
                 // Gift earnings are held against this live session. The secure Worker
                 // settlement step credits the recipient wallet only after the room ends.
-                val recipientUpdates = mutableMapOf<String, Any>(
-                    "totalGiftCoinsReceived" to FieldValue.increment(gift.priceCoins),
-                    "totalGiftsReceivedCount" to FieldValue.increment(1L),
-                    "lastGiftTxId" to txId,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                if (giftingRoomHost) {
-                    recipientUpdates["creatorGiftEarningsCoins"] = FieldValue.increment(netRecipientCoins)
-                }
-                tx.update(recipientRef, recipientUpdates)
                 val previousEarned = earningSnap.getDouble("earnedCoins") ?: earningSnap.getLong("earnedCoins")?.toDouble() ?: 0.0
+                val previousGrossGiftCoins = earningSnap.getDouble("grossGiftCoins") ?: earningSnap.getLong("grossGiftCoins")?.toDouble() ?: 0.0
                 val previousGiftCount = earningSnap.getLong("giftCount") ?: 0L
                 val earningPayload = mutableMapOf<String, Any>(
                     "id" to recipientUid,
@@ -3531,6 +3522,7 @@ class KamweflexRepository(
                     "recipientUid" to recipientUid,
                     "recipientName" to recipientName.take(120),
                     "earnedCoins" to (previousEarned + netRecipientCoins),
+                    "grossGiftCoins" to (previousGrossGiftCoins + gift.priceCoins),
                     "giftCount" to (previousGiftCount + 1L),
                     "settled" to false,
                     "lastGiftId" to cId,
@@ -3563,7 +3555,7 @@ class KamweflexRepository(
                         "type" to "tip",
                         "amountCoins" to gift.priceCoins,
                         "amountNaira" to (gift.priceCoins * econ.nairaPerCoin),
-                        "status" to "pending_live_settlement",
+                        "status" to "completed",
                         "reference" to "GIFT-${gift.id}-${broadcast.id}",
                         "recipientId" to recipientUid,
                         "giftId" to gift.id,
