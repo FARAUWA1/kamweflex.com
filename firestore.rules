@@ -518,24 +518,22 @@ service cloud.firestore {
     function isLiveGiftRecipientUpdate(userId) {
       let txId = incoming().get('lastGiftTxId', '');
       let txRef = /databases/$(database)/documents/transactions/$(txId);
-      let tx = getAfter(txRef).data;
-      let commentRef = /databases/$(database)/documents/liveBroadcasts/$(tx.broadcastId)/comments/$(tx.giftEventId);
-      let comment = getAfter(commentRef).data;
       return resource != null &&
         isNonEmptyId(txId) &&
         existsAfter(txRef) &&
-        tx.type == 'tip' &&
-        tx.status == 'pending_live_settlement' &&
-        tx.recipientId == userId &&
-        tx.userId != userId &&
-        existsAfter(commentRef) &&
-        comment.transactionId == txId &&
-        comment.recipientUid == userId &&
+        getAfter(txRef).data.type == 'tip' &&
+        getAfter(txRef).data.status == 'pending_live_settlement' &&
+        getAfter(txRef).data.recipientId == userId &&
+        getAfter(txRef).data.userId != userId &&
+        existsAfter(/databases/$(database)/documents/liveBroadcasts/$(getAfter(txRef).data.broadcastId)/comments/$(getAfter(txRef).data.giftEventId)) &&
+        getAfter(/databases/$(database)/documents/liveBroadcasts/$(getAfter(txRef).data.broadcastId)/comments/$(getAfter(txRef).data.giftEventId)).data.transactionId == txId &&
+        getAfter(/databases/$(database)/documents/liveBroadcasts/$(getAfter(txRef).data.broadcastId)/comments/$(getAfter(txRef).data.giftEventId)).data.recipientUid == userId &&
         incoming().kmCoins == existing().kmCoins &&
-        incoming().totalGiftCoinsReceived == existingOrZero(existing(), 'totalGiftCoinsReceived') + tx.amountCoins &&
+        incoming().totalGiftCoinsReceived == existingOrZero(existing(), 'totalGiftCoinsReceived') + getAfter(txRef).data.amountCoins &&
         incoming().totalGiftsReceivedCount == existingOrZero(existing(), 'totalGiftsReceivedCount') + 1 &&
         (!('creatorGiftEarningsCoins' in incoming()) ||
-          incoming().creatorGiftEarningsCoins == existingOrZero(existing(), 'creatorGiftEarningsCoins') + comment.recipientNetCoins) &&
+          incoming().creatorGiftEarningsCoins == existingOrZero(existing(), 'creatorGiftEarningsCoins') +
+            getAfter(/databases/$(database)/documents/liveBroadcasts/$(getAfter(txRef).data.broadcastId)/comments/$(getAfter(txRef).data.giftEventId)).data.recipientNetCoins) &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'totalGiftCoinsReceived', 'totalGiftsReceivedCount', 'creatorGiftEarningsCoins', 'lastGiftTxId', 'updatedAt'
         ]);
