@@ -38,10 +38,11 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
-          target: google_apis
+          target: default
           arch: x86_64
           profile: pixel_2
           disable-animations: true
-          boot-timeout: 900
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: cd android && ./gradlew :app:connectedDebugAndroidTest
+          disable-linux-hw-accel: true
+          boot-timeout: 600
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -memory 2048 -cores 2
+          script: cd android && ./gradlew :app:connectedDebugAndroidTest --no-daemon --stacktrace
