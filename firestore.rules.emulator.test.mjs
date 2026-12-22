@@ -771,7 +771,7 @@ test("authenticated user can create the admin 10K follower milestone alert", asy
 
 
 
-test("live gifts require an atomic wallet debit, matching transaction, gift comment and escrow earning", async () => {
+test("live gift wallet, ledger, comment and escrow writes are server-only", async () => {
   await testEnv.withSecurityRulesDisabled(async (context) => {
     const db = context.firestore();
     await setDoc(doc(db, "users/live_gift_sender"), {
@@ -804,10 +804,9 @@ test("live gifts require an atomic wallet debit, matching transaction, gift comm
     email: "sender@example.com", email_verified: true,
     firebase: { sign_in_provider: "password" },
   }).firestore();
-
   const batch = writeBatch(senderDb);
-  const txId = "tx_gift_live_1";
-  const giftEventId = "gift_live_1";
+  const txId = "tx_livegift_sender_request01";
+  const eventId = "gift_sender_request01";
   batch.update(doc(senderDb, "users/live_gift_sender"), {
     kmCoins: 490, lastWalletTxId: txId, updatedAt: serverTimestamp(),
   });
@@ -821,12 +820,12 @@ test("live gifts require an atomic wallet debit, matching transaction, gift comm
     type: "tip", amountCoins: 10, amountNaira: 0.1,
     status: "completed", reference: "GIFT-gift_heart-live_gift_room",
     recipientId: "live_gift_recipient", giftId: "gift_heart",
-    giftName: "Heart", giftEventId, broadcastId: "live_gift_room",
+    giftName: "Heart", giftEventId: eventId, broadcastId: "live_gift_room",
     commissionCoins: 2, netRecipientCoins: 8,
     createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
   });
-  batch.set(doc(senderDb, "liveBroadcasts/live_gift_room/comments", giftEventId), {
-    id: giftEventId, broadcastId: "live_gift_room",
+  batch.set(doc(senderDb, "liveBroadcasts/live_gift_room/comments", eventId), {
+    id: eventId, broadcastId: "live_gift_room",
     senderId: "live_gift_sender", senderName: "Gift Sender", senderRole: "listener",
     kind: "gift", body: "Sent a Heart", giftId: "gift_heart",
     giftName: "Heart", giftEmoji: "❤️", giftCoins: 10,
@@ -838,20 +837,12 @@ test("live gifts require an atomic wallet debit, matching transaction, gift comm
     id: "live_gift_recipient", broadcastId: "live_gift_room",
     recipientUid: "live_gift_recipient", recipientName: "Gift Recipient",
     earnedCoins: 8, grossGiftCoins: 10, giftCount: 1, settled: false,
-    lastGiftId: giftEventId, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    lastGiftId: eventId, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
   });
-  await assertSucceeds(batch.commit());
 
+  await assertFails(batch.commit());
   const senderAfter = await getDoc(doc(senderDb, "users/live_gift_sender"));
-  assert.equal(senderAfter.data().kmCoins, 490);
-
-  await assertFails(setDoc(doc(senderDb, "liveBroadcasts/live_gift_room/comments/fake_gift"), {
-    id: "fake_gift", broadcastId: "live_gift_room",
-    senderId: "live_gift_sender", senderName: "Gift Sender", senderRole: "listener",
-    kind: "gift", body: "Fake gift", giftId: "gift_heart",
-    giftName: "Heart", giftEmoji: "❤️", giftCoins: 10,
-    recipientNetCoins: 8, recipientUid: "live_gift_recipient",
-    recipientName: "Gift Recipient", createdAtMs: 1700000000002,
-    createdAt: serverTimestamp(),
-  }));
+  assert.equal(senderAfter.data().kmCoins, 500);
+  const giftTransaction = await getDoc(doc(senderDb, "transactions", txId));
+  assert.equal(giftTransaction.exists(), false);
 });
