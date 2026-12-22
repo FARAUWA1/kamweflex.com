@@ -8,12 +8,14 @@ on:
       - feat/kamweflex-live-room-integrated-release
       - integration/live-room-pro-upgrade
       - kamweflex/build-2-live-room-followup
+      - fix/live-firestore-battle-gifting-rules
   pull_request:
     branches:
       - main
       - fix/live-room-taps-public-stats-comments
       - fix/wp19-rear-camera-color-selection
       - fix/live-firestore-battle-gifting-rules
+      - recovery/build-804
   workflow_dispatch:
 
 permissions:
