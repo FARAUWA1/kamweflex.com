@@ -152,6 +152,12 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
         _autoTuneEngineFailed.value = false
     }
 
+    /** Prepare native pitch engines before microphone capture starts when possible. */
+    fun prepareAutoTuneEngine(bands: Int = 1): Boolean {
+        if (!autoTuneEnabled) return false
+        return ensureSoundTouchEngines(bands.coerceIn(1, 8), 960)
+    }
+
     private fun ensureSoundTouchEngines(bands: Int, frames: Int): Boolean {
         if (soundTouchInitializationFailed) return false
         if (soundTouchEngines.size == bands && soundTouchEngines.all { it != null }) {
