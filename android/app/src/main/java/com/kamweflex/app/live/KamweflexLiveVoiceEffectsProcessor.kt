@@ -335,7 +335,8 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
         if (framesPerBand <= 0) return
 
         val data = buffer.duplicate().order(ByteOrder.nativeOrder())
-        val tuneActive = autoTuneEnabled
+        // Voice-register shifting is independent of musical AutoTune correction.
+        val tuneActive = autoTuneEnabled || kotlin.math.abs(voicePitchShiftSemitones) > 0.01f
         val soundTouchReady = if (tuneActive) {
             ensureSoundTouchEngines(bands, framesPerBand)
         } else {
