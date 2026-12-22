@@ -818,7 +818,7 @@ test("live gifts require an atomic wallet debit, matching transaction, gift comm
   batch.update(doc(senderDb, "liveBroadcasts/live_gift_room"), {
     totalGiftsCoins: 10, giftsCount: 1, creatorEarnedCoins: 8,
     platformCommissionCoins: 2, lastGiftAtMs: 1700000000001,
-    updatedAt: serverTimestamp(),
+    lastGiftTransactionId: txId, updatedAt: serverTimestamp(),
   });
   batch.set(doc(senderDb, "transactions", txId), {
     id: txId, userId: "live_gift_sender", userName: "Gift Sender",
