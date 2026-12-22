@@ -811,10 +811,6 @@ test("live gifts require an atomic wallet debit, matching transaction, gift comm
   batch.update(doc(senderDb, "users/live_gift_sender"), {
     kmCoins: 490, lastWalletTxId: txId, updatedAt: serverTimestamp(),
   });
-  batch.update(doc(senderDb, "users/live_gift_recipient"), {
-    totalGiftCoinsReceived: 10, totalGiftsReceivedCount: 1,
-    creatorGiftEarningsCoins: 8, lastGiftTxId: txId, updatedAt: serverTimestamp(),
-  });
   batch.update(doc(senderDb, "liveBroadcasts/live_gift_room"), {
     totalGiftsCoins: 10, giftsCount: 1, creatorEarnedCoins: 8,
     platformCommissionCoins: 2, lastGiftAtMs: 1700000000001,
@@ -823,7 +819,7 @@ test("live gifts require an atomic wallet debit, matching transaction, gift comm
   batch.set(doc(senderDb, "transactions", txId), {
     id: txId, userId: "live_gift_sender", userName: "Gift Sender",
     type: "tip", amountCoins: 10, amountNaira: 0.1,
-    status: "pending_live_settlement", reference: "GIFT-gift_heart-live_gift_room",
+    status: "completed", reference: "GIFT-gift_heart-live_gift_room",
     recipientId: "live_gift_recipient", giftId: "gift_heart",
     giftName: "Heart", giftEventId, broadcastId: "live_gift_room",
     commissionCoins: 2, netRecipientCoins: 8,
@@ -841,15 +837,13 @@ test("live gifts require an atomic wallet debit, matching transaction, gift comm
   batch.set(doc(senderDb, "liveBroadcasts/live_gift_room/earnings/live_gift_recipient"), {
     id: "live_gift_recipient", broadcastId: "live_gift_room",
     recipientUid: "live_gift_recipient", recipientName: "Gift Recipient",
-    earnedCoins: 8, giftCount: 1, settled: false,
+    earnedCoins: 8, grossGiftCoins: 10, giftCount: 1, settled: false,
     lastGiftId: giftEventId, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
   });
   await assertSucceeds(batch.commit());
 
   const senderAfter = await getDoc(doc(senderDb, "users/live_gift_sender"));
-  const recipientAfter = await getDoc(doc(senderDb, "users/live_gift_recipient"));
   assert.equal(senderAfter.data().kmCoins, 490);
-  assert.equal(recipientAfter.data().totalGiftCoinsReceived, 10);
 
   await assertFails(setDoc(doc(senderDb, "liveBroadcasts/live_gift_room/comments/fake_gift"), {
     id: "fake_gift", broadcastId: "live_gift_room",
