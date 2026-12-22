@@ -40,6 +40,7 @@ put("liveBroadcasts/room_test",{status:"live",visibility:"public",artistId:"host
 put("liveBroadcasts/room_blocked",{status:"live",visibility:"public",artistId:"host_uid",blockedUserIds:["blocked_uid"],totalGiftsCoins:0,giftsCount:0});
 put("liveBroadcasts/room_race",{status:"live",visibility:"public",artistId:"host_uid",blockedUserIds:[],totalGiftsCoins:0,giftsCount:0});
 const originalFetch=globalThis.fetch;
+let raceSenderReads=0; let releaseRaceBarrier; const raceBarrier=new Promise(resolve=>{releaseRaceBarrier=resolve;});
 globalThis.fetch=async(input,init={})=>{
   const u=new URL(typeof input==="string"?input:input.url);
   if(u.hostname==="identitytoolkit.googleapis.com"){const uid=identities.get(JSON.parse(init.body||"{}").idToken);return uid?resp({users:[{localId:uid,email:uid+"@test",emailVerified:true}]}):err(401,"Invalid token");}
@@ -48,6 +49,7 @@ globalThis.fetch=async(input,init={})=>{
     if(u.pathname.endsWith("/documents:commit"))return commit(JSON.parse(init.body||"{}").writes||[]);
     const marker="/documents/",path=u.pathname.slice(u.pathname.indexOf(marker)+marker.length);
     if((init.method||"GET")==="GET" && path.includes("/")){
+      if(path==="users/race_uid"){raceSenderReads++;if(raceSenderReads===2)releaseRaceBarrier();await raceBarrier;}
       const found=docs.get(path); if(found)return resp(found);
       if(path.endsWith("/earnings")){const prefix=path+"/";return resp({documents:[...docs.entries()].filter(([k])=>k.startsWith(prefix)&&!k.slice(prefix.length).includes("/")).map(([,v])=>v)});}
       return err(404,"Document not found");
@@ -76,7 +78,7 @@ try{
  const a={broadcastId:"room_race",giftId:"gift_heart",recipientUid:"recipient_uid",requestId:"race_request_A1"};
  const b={...a,requestId:"race_request_B1"};
  const race=await Promise.all([call("/api/live/gifts/send","race-token",a),call("/api/live/gifts/send","race-token",b)]);
- assert(race.filter(x=>x.status===200&&x.body.ok).length===1,"concurrent stale-wallet writes were not serialized");
+ assert(race.filter(x=>x.status===200&&x.body.ok).length===1,"concurrent stale-wallet writes were not serialized: "+JSON.stringify(race));
  assert(get("users/race_uid","kmCoins")===90&&get("liveBroadcasts/room_race","giftsCount")===1,"concurrent gift caused duplicate debit or counter");
  const room=docs.get("liveBroadcasts/room_test");room.fields.status=enc("ended");room.updateTime=`rev-${++revision}`;
  const settled=await call("/api/live/settle-session-earnings","host-token",{broadcastId:"room_test"});
