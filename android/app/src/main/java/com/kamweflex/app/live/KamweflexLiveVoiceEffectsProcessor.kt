@@ -148,8 +148,14 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
         val frequency = tracker.estimateFrequency(analysisScratch)
         val detectedMidi = frequency?.let { tracker.frequencyToMidi(it) }
         val targetMidi = detectedMidi?.let { tracker.nearestScaleNote(it, scaleMask()) }
-        val targetShift = if (detectedMidi != null && targetMidi != null && autoTuneEnabled) {
-            ((targetMidi - detectedMidi).toFloat() * autoTuneStrength).coerceIn(-6f, 6f)
+        // Correct both semitone/key errors AND cents-level intonation errors.
+        // Rounding the detected pitch to a MIDI integer first would leave ordinary
+        // 10–40 cent singing drift untouched, which made AutoTune sound inactive.
+        val exactMidi = frequency?.let {
+            (69.0 + 12.0 * ln(it.toDouble() / 440.0) / ln(2.0)).toFloat()
+        }
+        val targetShift = if (exactMidi != null && targetMidi != null && autoTuneEnabled) {
+            ((targetMidi.toFloat() - exactMidi) * autoTuneStrength).coerceIn(-6f, 6f)
         } else {
             0f
         }
