@@ -358,13 +358,7 @@ fun LiveTvScreen(
         if (!mediaPermissions.hasAudio) {
             mediaPermissions.requestPermissions()
         } else {
-            mediaPermissions.requestBluetoothPermission { bluetoothGranted ->
-                if (!bluetoothGranted) vm.pushToast(
-                    "Bluetooth permission was not granted. The test will use the phone microphone and available speaker or wired audio.",
-                    ToastTone.INFO
-                )
-                startVoiceMicPreview()
-            }
+            startVoiceMicPreview()
         }
     }
 
