@@ -331,7 +331,7 @@ dependencies {
     implementation("io.getstream:stream-webrtc-android:1.3.10")
     implementation("io.livekit:livekit-android:2.23.5")
 
-    // SoundTouch real-time pitch shifter (pinned source commit; LGPL component).
+    // SoundTouch real-time pitch shifter (LGPL component).
     implementation("com.github.neboyang:VoiceChanger:2.1.0")
 
     // Shared Production Firebase (Auth, Named Firestore DB, Storage, FCM)
