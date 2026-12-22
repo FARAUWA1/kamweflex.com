@@ -1624,6 +1624,40 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(txId) && (resource == null || existing().userId == request.auth.uid || ('recipientId' in existing() && existing().recipientId == request.auth.uid) || isAdmin());
       allow list: if isSignedIn() && (existing().userId == request.auth.uid || ('recipientId' in existing() && existing().recipientId == request.auth.uid) || isSuperAdminEmail() || isInAdminAcl(existing()));
 
+      // Narrow atomic live-gift transaction path. The matching comment, broadcast
+      // aggregate, wallet debit and escrow earning are independently validated.
+      allow create: if isAuthenticatedAccount() && isValidId(txId) &&
+        incoming().keys().hasAll([
+          'id', 'userId', 'userName', 'type', 'amountCoins', 'amountNaira',
+          'status', 'reference', 'recipientId', 'giftId', 'giftName',
+          'giftEventId', 'broadcastId', 'commissionCoins', 'netRecipientCoins',
+          'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'id', 'userId', 'userName', 'type', 'amountCoins', 'amountNaira',
+          'status', 'reference', 'recipientId', 'giftId', 'giftName',
+          'giftEventId', 'broadcastId', 'commissionCoins', 'netRecipientCoins',
+          'createdAt', 'updatedAt'
+        ]) &&
+        incoming().id == txId &&
+        incoming().userId == request.auth.uid &&
+        incoming().userName is string && incoming().userName.size() >= 1 && incoming().userName.size() <= 140 &&
+        incoming().type == 'tip' && incoming().status == 'completed' &&
+        incoming().amountCoins is number && incoming().amountCoins > 0 && incoming().amountCoins <= 100000000 &&
+        incoming().amountNaira is number && incoming().amountNaira >= 0 && incoming().amountNaira <= 1000000000 &&
+        incoming().reference is string && incoming().reference.size() >= 1 && incoming().reference.size() <= 160 &&
+        isNonEmptyId(incoming().recipientId) && isNonEmptyId(incoming().giftId) &&
+        incoming().giftName is string && incoming().giftName.size() <= 120 &&
+        isNonEmptyId(incoming().giftEventId) && isNonEmptyId(incoming().broadcastId) &&
+        incoming().commissionCoins is number && incoming().commissionCoins >= 0 &&
+        incoming().netRecipientCoins is number && incoming().netRecipientCoins >= 0 &&
+        incoming().commissionCoins + incoming().netRecipientCoins == incoming().amountCoins &&
+        incoming().createdAt == request.time && hasServerUpdatedAt() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
+        asFloat(getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.kmCoins) <=
+          asFloat(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.kmCoins) - asFloat(incoming().amountCoins) + 0.01;
+
       allow create, update: if isAuthenticatedAccount() && isValidId(txId) && isValidTransaction(incoming()) && (
         (
           resource == null &&
@@ -2839,6 +2873,20 @@ service cloud.firestore {
       allow list: if
   resource.data.get('visibility', '') == 'public' &&
   resource.data.get('status', '') in ['live', 'ended'];
+
+      // Fast path for the host's atomic gift aggregate update; all gift fields
+      // are tied to the transaction and comment by isLiveGiftBroadcastUpdate().
+      allow update: if isAuthenticatedAccount() && isValidId(broadcastId) &&
+        resource != null &&
+        incoming().id == existing().id &&
+        incoming().artistId == existing().artistId &&
+        existing().artistId == request.auth.uid &&
+        hasUnchangedCreatedAt() && hasServerUpdatedAt() &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'totalGiftsCoins', 'platformCommissionCoins', 'creatorEarnedCoins',
+          'giftsCount', 'lastGiftAtMs', 'lastGiftTransactionId', 'updatedAt'
+        ]) &&
+        isLiveGiftBroadcastUpdate(broadcastId);
 
       allow create, update: if isAuthenticatedAccount() && isValidId(broadcastId) &&
         hasServerUpdatedAt() && (
