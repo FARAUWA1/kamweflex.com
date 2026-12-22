@@ -37,6 +37,8 @@ jobs:
         run: bun run build
       - name: Validate Worker bundle
         run: bunx --yes wrangler@4.171.1 deploy --dry-run
+      - name: Test authenticated live gifting and settlement
+        run: bun scripts/test-live-gift-worker.mjs
       - name: Run Worker locally
         run: |
           bunx --yes wrangler@4.171.1 dev --local --ip 127.0.0.1 --port 8787 --log-level error > /tmp/kamweflex-worker.log 2>&1 &
