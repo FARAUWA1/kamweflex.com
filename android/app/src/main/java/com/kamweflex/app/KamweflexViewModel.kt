@@ -77,6 +77,8 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     val voicePitchState = voiceEffectsProcessor.pitchState
+    val voiceAutoTuneEngineReady = voiceEffectsProcessor.autoTuneEngineReady
+    val voiceAutoTuneEngineFailed = voiceEffectsProcessor.autoTuneEngineFailed
     val rtcEglContext = liveRtcManager.eglContext
     val rtcLocalVideoTrack = liveRtcManager.localVideoTrack
     val rtcRemoteVideoTracks = liveRtcManager.remoteVideoTracks
