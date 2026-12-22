@@ -2770,7 +2770,7 @@ fun LiveTvScreen(
                                     }
                                     if (isHostOrAdmin || g.uid == currentUid) {
                                         IconButton(
-                                            enabled = g.uid == currentUid || g.cameraEnabled,
+                                            enabled = isHostOrAdmin || g.uid == currentUid,
                                             onClick = {
                                             if (g.uid == currentUid && !g.cameraEnabled && !mediaPermissions.hasCamera) {
                                                 mediaPermissions.requestPermissions()
@@ -2781,7 +2781,7 @@ fun LiveTvScreen(
                                             Icon(if (g.cameraEnabled) Icons.Default.Videocam else Icons.Default.VideocamOff, null, tint = if (g.cameraEnabled) palette.primaryAccent else palette.textMuted, modifier = Modifier.size(18.dp))
                                         }
                                         IconButton(
-                                            enabled = g.uid == currentUid || !g.micMuted,
+                                            enabled = isHostOrAdmin || g.uid == currentUid,
                                             onClick = {
                                                 if (g.uid == currentUid && g.micMuted && !mediaPermissions.hasAudio) {
                                                     mediaPermissions.requestPermissions()
