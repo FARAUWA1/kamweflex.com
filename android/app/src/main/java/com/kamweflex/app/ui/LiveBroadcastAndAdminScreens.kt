@@ -327,6 +327,14 @@ fun LiveTvScreen(
     var voiceAutoTuneRoot by remember { mutableIntStateOf(0) }
     var voiceAutoTuneMajor by remember { mutableStateOf(true) }
     var voiceMicTestActive by remember { mutableStateOf(false) }
+    var voiceStudioReturnToGoLive by remember { mutableStateOf(false) }
+    val closeVoiceStudio = {
+        showVoiceStudioModal = false
+        if (voiceStudioReturnToGoLive) {
+            voiceStudioReturnToGoLive = false
+            showGoLiveModal = true
+        }
+    }
     val applyVoiceEffects = {
         vm.setLiveVoiceEffects(
             voiceReverbMix, voiceDelayMix, voiceDelayMs,
@@ -2315,8 +2323,8 @@ fun LiveTvScreen(
             }
         }
 
-        if (showVoiceStudioModal && activeRoom != null) {
-            Dialog(onDismissRequest = { showVoiceStudioModal = false }) {
+        if (showVoiceStudioModal) {
+            Dialog(onDismissRequest = { closeVoiceStudio() }) {
                 Surface(
                     color = palette.surface,
                     shape = RoundedCornerShape(16.dp),
@@ -2325,11 +2333,52 @@ fun LiveTvScreen(
                     Column(modifier = Modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text("VOICE EFFECTS STUDIO", color = palette.primaryAccent, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
-                            IconButton(onClick = { showVoiceStudioModal = false }, modifier = Modifier.size(28.dp)) {
+                            IconButton(onClick = { closeVoiceStudio() }, modifier = Modifier.size(28.dp)) {
                                 Icon(Icons.Default.Close, contentDescription = "Close", tint = palette.textMuted)
                             }
                         }
-                        Text("Subtle live microphone ambience. Changes apply to the LiveKit microphone capture.", color = palette.textMuted, fontSize = 11.sp)
+                        Text("Your microphone is processed in real time. Preview privately before going live; the same voice settings are used by the live capture engine.", color = palette.textMuted, fontSize = 11.sp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                .background(palette.surfaceElevated).padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("REAL-TIME MICROPHONE TEST", color = palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp)
+                                Text(
+                                    if (voiceMicTestActive) "Listening and processing your microphone. Speak or sing to hear the effects."
+                                    else "Connect wired or Bluetooth headphones for a private, clearer test.",
+                                    color = palette.textMuted, fontSize = 10.sp
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    if (voiceMicTestActive) {
+                                        vm.stopVoiceMicTest()
+                                        voiceMicTestActive = false
+                                    } else if (!mediaPermissions.hasAudio) {
+                                        mediaPermissions.requestPermissions()
+                                    } else {
+                                        voiceMicTestActive = vm.startVoiceMicTest(
+                                            voiceReverbMix, voiceDelayMix, voiceDelayMs,
+                                            voiceAutoTuneEnabled, voiceAutoTuneStrength,
+                                            voiceAutoTuneRoot, voiceAutoTuneMajor, voiceAutoTuneRetune
+                                        )
+                                        if (!voiceMicTestActive) vm.pushToast(
+                                            "Could not start microphone test. Check microphone permission and your audio headset.",
+                                            ToastTone.WARNING
+                                        )
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (voiceMicTestActive) palette.danger else palette.primaryAccent,
+                                    contentColor = if (voiceMicTestActive) Color.White else Color.Black
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                            ) { Text(if (voiceMicTestActive) "Stop test" else "Start test", fontWeight = FontWeight.Bold, fontSize = 11.sp) }
+                        }
+                        Text("Bluetooth headset audio is used when Android exposes it as a communication headset. Some headphones provide playback only; in that case use the phone microphone with the headset output.", color = palette.textMuted, fontSize = 10.sp)
                         Text("Presets", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                         Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf(
@@ -2534,7 +2583,7 @@ fun LiveTvScreen(
                                 voiceDelayMs = 220
                                 applyVoiceEffects()
                             }) { Text("Reset", color = palette.secondaryAccent) }
-                            TextButton(onClick = { showVoiceStudioModal = false }) { Text("Done", color = palette.primaryAccent, fontWeight = FontWeight.Bold) }
+                            TextButton(onClick = { closeVoiceStudio() }) { Text(if (voiceStudioReturnToGoLive) "Back to Go Live" else "Done", color = palette.primaryAccent, fontWeight = FontWeight.Bold) }
                         }
                     }
                 }
@@ -4589,6 +4638,38 @@ fun LiveTvScreen(
 
                     Text("Set up your live room", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     Text("Your camera and microphone will be requested when you confirm Go Live. No camera preview runs during setup.", color = palette.textMuted, fontSize = 11.sp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                            .background(palette.surfaceElevated).padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("AutoTune", color = palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                            Text(if (voiceAutoTuneEnabled) "ON · pitch correction enabled for your live microphone" else "OFF · original microphone sound", color = palette.textMuted, fontSize = 10.sp)
+                        }
+                        Switch(
+                            checked = voiceAutoTuneEnabled,
+                            enabled = !goLiveSubmitting,
+                            onCheckedChange = { enabled ->
+                                voiceAutoTuneEnabled = enabled
+                                applyVoiceEffects()
+                            }
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            voiceStudioReturnToGoLive = true
+                            showGoLiveModal = false
+                            showVoiceStudioModal = true
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black)
+                    ) {
+                        Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(7.dp))
+                        Text("Open Voice Effects Studio", fontWeight = FontWeight.ExtraBold)
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                             .background(palette.surfaceElevated).padding(10.dp),
