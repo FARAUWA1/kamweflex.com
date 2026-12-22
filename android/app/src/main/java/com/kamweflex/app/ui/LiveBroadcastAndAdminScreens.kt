@@ -1,6 +1,7 @@
 package com.kamweflex.app.ui
 
 import android.content.Intent
+import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -359,7 +360,9 @@ fun LiveTvScreen(
         )
     }
     val requestVoiceMicPreview = {
-        if (!mediaPermissions.hasAudio) {
+        if (!mediaPermissions.hasAudio || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            // On Android 12+, request Bluetooth CONNECT alongside mic/camera access so
+            // Android can route Bluetooth headset microphones and playback correctly.
             voiceMicPreviewPermissionPending = true
             mediaPermissions.requestPermissions()
         } else {
