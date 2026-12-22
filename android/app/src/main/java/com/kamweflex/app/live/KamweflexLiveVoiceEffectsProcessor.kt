@@ -3,16 +3,12 @@ package com.kamweflex.app.live
 import io.livekit.android.audio.AudioProcessorInterface
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.floor
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.ln
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlin.math.min
-import kotlin.math.pow
 
 data class KamweflexVoicePitchState(
     val detectedNote: String = "—",
@@ -22,19 +18,37 @@ data class KamweflexVoicePitchState(
     val isDetecting: Boolean = false
 )
 
+/** Pure pitch-target calculation, including cents-level intonation correction. */
+internal fun calculateAutoTuneSemitoneShift(
+    frequencyHz: Float,
+    targetMidi: Int,
+    strength: Float
+): Float {
+    if (!frequencyHz.isFinite() || frequencyHz <= 0f) return 0f
+    val exactMidi = (69.0 + 12.0 * ln(frequencyHz.toDouble() / 440.0) / ln(2.0)).toFloat()
+    return ((targetMidi.toFloat() - exactMidi) * strength.coerceIn(0f, 1f))
+        .coerceIn(-6f, 6f)
+}
+
 /**
- * LiveKit capture-side ambience and real-time monophonic vocal pitch correction.
+ * Shared live voice processor. The pitch detector selects the nearest musical
+ * scale note, then SoundTouch performs the actual time-preserving pitch shift.
+ * The same processor instance is used by the private mic preview and the live
+ * publisher capture callback (LiveKit and the P2P WebRTC fallback).
  *
- * The processor receives planar Float32 split-band audio. Pitch is estimated from
- * the low band over a rolling window; the same smoothed correction ratio is applied
- * to each band with a dual-grain delay-line shifter to retain the split-band mix.
+ * AudioProcessorInterface supplies planar Float32 bands. SoundTouch consumes
+ * mono PCM16, so each band is converted and passed through its own native engine.
+ * A per-band FIFO preserves the fixed frame count expected by WebRTC/LiveKit.
  */
 class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
     private val _pitchState = MutableStateFlow(KamweflexVoicePitchState())
     val pitchState: StateFlow<KamweflexVoicePitchState> = _pitchState.asStateFlow()
+    private val _autoTuneEngineReady = MutableStateFlow(false)
+    val autoTuneEngineReady: StateFlow<Boolean> = _autoTuneEngineReady.asStateFlow()
     private val noteNames = arrayOf("C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B")
 
     private fun noteLabel(midi: Int): String = "${noteNames[midi.mod(12)]}${(midi / 12) - 1}"
+
     @Volatile var reverbMix: Float = 0.07f
         private set
     @Volatile var delayMix: Float = 0.0f
@@ -54,7 +68,6 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
     private var writePositions: IntArray = IntArray(8)
     private var delayCapacity: Int = 1
 
-    // Preallocated pitch analysis and granular pitch-shift state; no per-frame allocations.
     private val analysisWindowSize = 2048
     private val analysisRing = FloatArray(analysisWindowSize)
     private val analysisScratch = FloatArray(analysisWindowSize)
@@ -62,14 +75,18 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
     private var analysisCount = 0
     private var analysisTicks = 0
     private var pitchTracker: KamweflexPitchTracker? = null
-    private val shiftRingSize = 4096
-    private val shiftRings = Array(8) { FloatArray(shiftRingSize) }
-    private val shiftWrites = IntArray(8)
-    private var shiftSampleCounter = 0L
     @Volatile private var currentShiftSemitones = 0f
-    private val grainSize = 1024
-    private val grainHop = grainSize / 2
-    private val grainLatency = grainSize
+
+    // SoundTouch engines and fixed-frame FIFOs are created only when AutoTune is ON.
+    private var soundTouchEngines: Array<SoundTouchBridge?> = emptyArray()
+    private var soundTouchInputBuffers: Array<ShortArray> = emptyArray()
+    private var soundTouchOutputBuffers: Array<ShortArray> = emptyArray()
+    private var soundTouchProcessedBuffers: Array<FloatArray> = emptyArray()
+    private var soundTouchQueues: Array<ShortArray> = emptyArray()
+    private var soundTouchQueueRead = IntArray(0)
+    private var soundTouchQueueWrite = IntArray(0)
+    private var soundTouchQueueCount = IntArray(0)
+    private var soundTouchEnabledOnAudioThread = false
 
     fun updateSettings(
         reverb: Float,
@@ -95,23 +112,18 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
     }
 
     override fun getName(): String = "Kamweflex Live Voice Studio"
-
-    // Keep the processor active so the real-time pitch/key display updates even when
-    // correction and ambience are temporarily switched off.
     override fun isEnabled(): Boolean = true
 
     override fun initializeAudioProcessing(sampleRateHz: Int, numChannels: Int) {
+        resetSoundTouchEngines()
         this.sampleRateHz = sampleRateHz.coerceIn(8_000, 96_000)
         delayCapacity = max(2, (this.sampleRateHz * 0.65f).toInt())
         delayLines = Array(8) { FloatArray(delayCapacity) }
         writePositions = IntArray(8)
-        for (ring in shiftRings) ring.fill(0f)
-        shiftWrites.fill(0)
         analysisRing.fill(0f)
         analysisWrite = 0
         analysisCount = 0
         analysisTicks = 0
-        shiftSampleCounter = 0L
         currentShiftSemitones = 0f
         _pitchState.value = KamweflexVoicePitchState()
         pitchTracker = KamweflexPitchTracker(this.sampleRateHz)
@@ -119,6 +131,59 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
 
     override fun resetAudioProcessing(newRate: Int) {
         initializeAudioProcessing(newRate, 1)
+    }
+
+    private fun resetSoundTouchEngines() {
+        soundTouchEngines.forEach { engine -> runCatching { engine?.close() } }
+        soundTouchEngines = emptyArray()
+        soundTouchInputBuffers = emptyArray()
+        soundTouchOutputBuffers = emptyArray()
+        soundTouchProcessedBuffers = emptyArray()
+        soundTouchQueues = emptyArray()
+        soundTouchQueueRead = IntArray(0)
+        soundTouchQueueWrite = IntArray(0)
+        soundTouchQueueCount = IntArray(0)
+        soundTouchEnabledOnAudioThread = false
+        _autoTuneEngineReady.value = false
+    }
+
+    private fun ensureSoundTouchEngines(bands: Int, frames: Int): Boolean {
+        if (soundTouchEngines.size == bands && soundTouchEngines.all { it != null }) {
+            ensureSoundTouchBuffers(bands, frames)
+            return true
+        }
+        resetSoundTouchEngines()
+        val created = arrayOfNulls<SoundTouchBridge>(bands)
+        for (band in 0 until bands) {
+            val engine = runCatching { SoundTouchBridge(sampleRateHz) }.getOrNull()
+            if (engine == null) {
+                created.forEach { runCatching { it?.close() } }
+                _autoTuneEngineReady.value = false
+                return false
+            }
+            created[band] = engine
+        }
+        soundTouchEngines = created
+        ensureSoundTouchBuffers(bands, frames)
+        soundTouchEnabledOnAudioThread = true
+        _autoTuneEngineReady.value = true
+        return true
+    }
+
+    private fun ensureSoundTouchBuffers(bands: Int, frames: Int) {
+        val inputCapacity = max(2_048, frames)
+        val outputCapacity = max(8_192, frames * 4)
+        val needsResize = soundTouchInputBuffers.size != bands ||
+            soundTouchInputBuffers.firstOrNull()?.size?.let { it < inputCapacity } != false
+        if (!needsResize) return
+
+        soundTouchInputBuffers = Array(bands) { ShortArray(inputCapacity) }
+        soundTouchOutputBuffers = Array(bands) { ShortArray(outputCapacity) }
+        soundTouchProcessedBuffers = Array(bands) { FloatArray(inputCapacity) }
+        soundTouchQueues = Array(bands) { ShortArray(32_768) }
+        soundTouchQueueRead = IntArray(bands)
+        soundTouchQueueWrite = IntArray(bands)
+        soundTouchQueueCount = IntArray(bands)
     }
 
     private fun scaleMask(): Int {
@@ -148,20 +213,15 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
         val frequency = tracker.estimateFrequency(analysisScratch)
         val detectedMidi = frequency?.let { tracker.frequencyToMidi(it) }
         val targetMidi = detectedMidi?.let { tracker.nearestScaleNote(it, scaleMask()) }
-        // Correct both semitone/key errors AND cents-level intonation errors.
-        // Rounding the detected pitch to a MIDI integer first would leave ordinary
-        // 10–40 cent singing drift untouched, which made AutoTune sound inactive.
-        val exactMidi = frequency?.let {
-            (69.0 + 12.0 * ln(it.toDouble() / 440.0) / ln(2.0)).toFloat()
-        }
-        val targetShift = if (exactMidi != null && targetMidi != null && autoTuneEnabled) {
-            ((targetMidi.toFloat() - exactMidi) * autoTuneStrength).coerceIn(-6f, 6f)
-        } else {
-            0f
-        }
+        val targetShift = if (frequency != null && targetMidi != null && autoTuneEnabled) {
+            calculateAutoTuneSemitoneShift(frequency, targetMidi, autoTuneStrength)
+        } else 0f
+
         val centsOff = if (frequency != null && detectedMidi != null) {
-            ((12.0 * ln(frequency.toDouble() / 440.0) / ln(2.0) - (detectedMidi - 69)) * 100.0).toInt()
+            ((12.0 * ln(frequency.toDouble() / 440.0) / ln(2.0) -
+                (detectedMidi - 69)) * 100.0).toInt()
         } else 0
+
         _pitchState.value = if (detectedMidi != null && targetMidi != null && frequency != null) {
             KamweflexVoicePitchState(
                 detectedNote = noteLabel(detectedMidi),
@@ -173,38 +233,70 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
         } else {
             KamweflexVoicePitchState(isDetecting = false)
         }
-        // Higher retune speed follows the target more quickly; low values glide naturally.
+
         val smoothing = (0.08f + retuneSpeed * 0.72f).coerceIn(0.08f, 0.80f)
         currentShiftSemitones += (targetShift - currentShiftSemitones) * smoothing
     }
 
-    private fun readInterpolated(ring: FloatArray, position: Float): Float {
-        var p = position
-        while (p < 0f) p += shiftRingSize
-        while (p >= shiftRingSize) p -= shiftRingSize
-        val i0 = floor(p).toInt()
-        val i1 = (i0 + 1) % shiftRingSize
-        val fraction = p - i0
-        return ring[i0] + (ring[i1] - ring[i0]) * fraction
+    private fun pushProcessedSamples(band: Int, samples: ShortArray, count: Int) {
+        val queue = soundTouchQueues[band]
+        var read = soundTouchQueueRead[band]
+        var write = soundTouchQueueWrite[band]
+        var queued = soundTouchQueueCount[band]
+        for (i in 0 until count) {
+            if (queued >= queue.size) {
+                read = (read + 1) % queue.size
+                queued--
+            }
+            queue[write] = samples[i]
+            write = (write + 1) % queue.size
+            queued++
+        }
+        soundTouchQueueRead[band] = read
+        soundTouchQueueWrite[band] = write
+        soundTouchQueueCount[band] = queued
     }
 
-    private fun pitchShiftSample(band: Int, input: Float, ratio: Float, sampleCounter: Long): Float {
-        val ring = shiftRings[band]
-        var write = shiftWrites[band]
-        ring[write] = input
-        val phase = (sampleCounter % grainSize).toInt()
-        val phase2 = (phase + grainHop) % grainSize
-        val offset1 = (phase - grainHop) * (ratio - 1f)
-        val offset2 = (phase2 - grainHop) * (ratio - 1f)
-        val base = write - grainLatency.toFloat()
-        val sample1 = readInterpolated(ring, base + offset1)
-        val sample2 = readInterpolated(ring, base + offset2)
-        val blend = (0.5f - 0.5f * cos((2.0 * PI * phase / grainSize).toFloat())).coerceIn(0f, 1f)
-        val output = sample1 * blend + sample2 * (1f - blend)
-        write++
-        if (write >= shiftRingSize) write = 0
-        shiftWrites[band] = write
-        return output
+    private fun processSoundTouchBand(
+        band: Int,
+        frames: Int,
+        data: ByteBuffer,
+        bandStart: Int
+    ): FloatArray {
+        val engine = soundTouchEngines[band] ?: return soundTouchProcessedBuffers[band]
+        val input = soundTouchInputBuffers[band]
+        val output = soundTouchOutputBuffers[band]
+        val processed = soundTouchProcessedBuffers[band]
+
+        for (frame in 0 until frames) {
+            val sample = data.getFloat(bandStart + frame * 4).takeIf { it.isFinite() } ?: 0f
+            input[frame] = (sample * 32767f).toInt().coerceIn(-32768, 32767).toShort()
+        }
+
+        engine.setPitchSemiTones(currentShiftSemitones.coerceIn(-6f, 6f))
+        engine.putSamples(input, frames)
+        while (true) {
+            val received = engine.receiveSamples(output)
+            if (received <= 0) break
+            pushProcessedSamples(band, output, received)
+        }
+
+        var read = soundTouchQueueRead[band]
+        var queued = soundTouchQueueCount[band]
+        for (frame in 0 until frames) {
+            if (queued > 0) {
+                processed[frame] = soundTouchQueues[band][read] / 32768f
+                read = (read + 1) % soundTouchQueues[band].size
+                queued--
+            } else {
+                // SoundTouch has a short algorithmic warm-up. Keep frame count stable
+                // for WebRTC/LiveKit while its processed FIFO fills.
+                processed[frame] = 0f
+            }
+        }
+        soundTouchQueueRead[band] = read
+        soundTouchQueueCount[band] = queued
+        return processed
     }
 
     override fun processAudio(numBands: Int, numFrames: Int, buffer: ByteBuffer) {
@@ -218,6 +310,19 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
         if (framesPerBand <= 0) return
 
         val data = buffer.duplicate().order(ByteOrder.nativeOrder())
+        val tuneActive = autoTuneEnabled
+        val soundTouchReady = if (tuneActive) {
+            ensureSoundTouchEngines(bands, framesPerBand)
+        } else {
+            if (soundTouchEngines.isNotEmpty() || soundTouchEnabledOnAudioThread) resetSoundTouchEngines()
+            false
+        }
+
+        for (frame in 0 until framesPerBand) {
+            val firstBandInput = data.getFloat(start + frame * 4).takeIf { it.isFinite() } ?: 0f
+            updatePitchTarget(firstBandInput)
+        }
+
         val dryWetReverb = reverbMix
         val dryWetDelay = delayMix
         val delaySamples = (sampleRateHz * delayTimeMs / 1000).coerceIn(1, delayCapacity - 1)
@@ -227,22 +332,18 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
         val tap3 = (sampleRateHz * 0.061f).toInt().coerceIn(1, delayCapacity - 1)
         val tap4 = (sampleRateHz * 0.079f).toInt().coerceIn(1, delayCapacity - 1)
 
-        for (frame in 0 until framesPerBand) {
-            val firstBandInput = data.getFloat(start + frame * 4).takeIf { it.isFinite() } ?: 0f
-            updatePitchTarget(firstBandInput)
-        }
-        val ratio = if (autoTuneEnabled) {
-            2.0.pow((currentShiftSemitones / 12f).toDouble()).toFloat().coerceIn(0.7071f, 1.4142f)
-        } else 1f
-
         for (band in 0 until bands) {
             val line = delayLines[band]
             var write = writePositions[band]
             val bandStart = start + band * framesPerBand * 4
+            val processed = if (tuneActive && soundTouchReady) {
+                processSoundTouchBand(band, framesPerBand, data, bandStart)
+            } else null
+
             for (frame in 0 until framesPerBand) {
                 val offset = bandStart + frame * 4
                 val input = data.getFloat(offset).takeIf { it.isFinite() } ?: 0f
-                val tuned = if (autoTuneEnabled) pitchShiftSample(band, input, ratio, shiftSampleCounter + frame) else input
+                val tuned = if (processed != null) processed[frame] else input
                 val delayed = line[(write - delaySamples + delayCapacity) % delayCapacity]
                 val room = (
                     line[(write - tap1 + delayCapacity) % delayCapacity] +
@@ -262,6 +363,5 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
             }
             writePositions[band] = write
         }
-        if (autoTuneEnabled) shiftSampleCounter += framesPerBand
     }
 }
