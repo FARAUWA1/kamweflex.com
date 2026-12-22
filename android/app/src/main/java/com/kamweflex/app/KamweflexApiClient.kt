@@ -158,6 +158,23 @@ class KamweflexApiClient(
         }
     }
 
+    suspend fun sendLiveGift(
+        broadcastId: String,
+        giftId: String,
+        recipientUid: String,
+        recipientName: String,
+        requestId: String
+    ): JSONObject? = authorizedJsonPost(
+        "/api/live/gifts/send",
+        JSONObject().apply {
+            put("broadcastId", broadcastId)
+            put("giftId", giftId)
+            put("recipientUid", recipientUid)
+            put("recipientName", recipientName)
+            put("requestId", requestId)
+        }
+    )
+
     suspend fun notifyLiveBattleStarted(broadcastId: String, challengeId: String): Boolean {
         val resp = authorizedJsonPost(
             "/api/live-battle/notify-start",

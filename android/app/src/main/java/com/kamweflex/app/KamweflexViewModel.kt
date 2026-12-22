@@ -597,6 +597,14 @@ class KamweflexViewModel(application: Application) : AndroidViewModel(applicatio
         liveJoinedBroadcastId = broadcastId
         liveJoinedAtMs = System.currentTimeMillis()
         liveHeartbeatJob?.cancel()
+        // Publish audience presence immediately so Live Match and the host's
+        // participant picker do not wait for the first 20-second heartbeat.
+        val joiningRoom = liveBroadcasts.value.firstOrNull { it.id == broadcastId }
+        if (joiningRoom?.artistId != currentUser.value?.uid) {
+            viewModelScope.launch {
+                repository.joinLiveViewer(broadcastId, liveJoinedAtMs)
+            }
+        }
         liveHeartbeatJob = viewModelScope.launch {
             while (isActive) {
                 val room = liveBroadcasts.value.firstOrNull { it.id == broadcastId }

@@ -346,9 +346,14 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
             false
         }
 
-        for (frame in 0 until framesPerBand) {
-            val firstBandInput = data.getFloat(start + frame * 4).takeIf { it.isFinite() } ?: 0f
-            updatePitchTarget(firstBandInput)
+        // Pitch detection is only needed for AutoTune. Studio Vocal uses
+        // the lightweight reverb/delay path and skips the 2048-sample pitch
+        // analysis window entirely when AutoTune is off.
+        if (autoTuneEnabled) {
+            for (frame in 0 until framesPerBand) {
+                val firstBandInput = data.getFloat(start + frame * 4).takeIf { it.isFinite() } ?: 0f
+                updatePitchTarget(firstBandInput)
+            }
         }
 
         val dryWetReverb = reverbMix

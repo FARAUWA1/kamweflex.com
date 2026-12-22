@@ -2601,7 +2601,11 @@ class KamweflexRepository(
             .document(broadcastId)
             .collection("viewers")
             .limit(500)
-            .addSnapshotListener { snap, _ ->
+            .addSnapshotListener { snap, error ->
+                if (error != null) {
+                    KamweflexLogger.warn("Live viewer presence listener failed.", error)
+                    return@addSnapshotListener
+                }
                 if (snap == null) return@addSnapshotListener
                 val cutoff = System.currentTimeMillis() - LIVE_VIEWER_STALE_MS
                 _activeBroadcastViewers.value = snap.documents.mapNotNull { d ->
@@ -2806,11 +2810,14 @@ class KamweflexRepository(
         if (prof.avatarUrl.isNotBlank()) {
             payload["avatarUrl"] = prof.avatarUrl.take(500)
         }
-        runCatching {
+        try {
             db.collection("liveBroadcasts").document(broadcastId)
                 .collection("viewers").document(user.uid)
                 .set(payload, SetOptions.merge())
                 .await()
+        } catch (error: Exception) {
+            // Keep presence failures visible in diagnostics; do not interrupt the live room.
+            KamweflexLogger.warn("Live viewer presence write failed.", error)
         }
     }
 
@@ -3432,156 +3439,24 @@ class KamweflexRepository(
         if (recipientUid == user.uid) {
             return Result.failure(IllegalArgumentException("Pick another artist, guest, or fan to gift."))
         }
-        val recipientName = targetName?.trim()?.takeIf { it.isNotBlank() }
-            ?: broadcast.artistName.ifBlank { "Creator" }
-        val giftingRoomHost = recipientUid == broadcast.artistId
-        val econ = _coinEconomy.value
-        val netRecipientCoins = if (giftingRoomHost) {
-            gift.priceCoins * (econ.artistSharePercent / 100.0)
-        } else {
-            gift.priceCoins
-        }
-        val commissionCoins = (gift.priceCoins - netRecipientCoins).coerceAtLeast(0.0)
-        val nowMs = System.currentTimeMillis()
-        val txId = "tx_gift_${nowMs}_${user.uid.take(5)}"
-        val cId = "g_${nowMs}_${user.uid.take(6)}"
-        val safeRole = prof.role.takeIf { it in listOf("listener", "artist", "admin") } ?: "listener"
-        val giftCommentBody = if (giftingRoomHost) {
-            "Sent ${gift.iconEmoji} ${gift.name} (${gift.priceCoins.toInt()} KM Coins)"
-        } else {
-            "Gifted $recipientName ${gift.iconEmoji} ${gift.name} (${gift.priceCoins.toInt()} KM)"
-        }
-        val commentDoc = mutableMapOf<String, Any>(
-            "id" to cId,
-            "broadcastId" to broadcast.id,
-            "senderId" to user.uid,
-            "senderName" to prof.effectiveName.take(120),
-            "senderRole" to safeRole,
-            "kind" to "gift",
-            "body" to giftCommentBody.take(500),
-            "giftId" to gift.id,
-            "giftName" to gift.name,
-            "giftEmoji" to gift.iconEmoji,
-            "giftCoins" to gift.priceCoins,
-            "recipientNetCoins" to netRecipientCoins,
-            "recipientUid" to recipientUid,
-            "recipientName" to recipientName.take(120),
-            "createdAtMs" to nowMs,
-            "createdAt" to FieldValue.serverTimestamp()
-        )
-        if (prof.avatarUrl.isNotBlank()) {
-            commentDoc["senderAvatarUrl"] = prof.avatarUrl.take(500)
-        }
         return try {
-            val senderRef = db.collection("users").document(user.uid)
-            val recipientRef = db.collection("users").document(recipientUid)
-            val broadcastRef = db.collection("liveBroadcasts").document(broadcast.id)
-            val transactionRef = db.collection("transactions").document(txId)
-            val commentRef = broadcastRef.collection("comments").document(cId)
-            val earningRef = broadcastRef.collection("earnings").document(recipientUid)
-            db.runTransaction { tx ->
-                val senderSnap = tx.get(senderRef)
-                val recipientSnap = tx.get(recipientRef)
-                val broadcastSnap = tx.get(broadcastRef)
-                val earningSnap = tx.get(earningRef)
-                if (!senderSnap.exists()) throw IllegalStateException("Your wallet account could not be found.")
-                if (!recipientSnap.exists()) throw IllegalStateException("Gift recipient account could not be found.")
-                if (!broadcastSnap.exists() || broadcastSnap.getString("status") != "live") {
-                    throw IllegalStateException("This live room is no longer available.")
-                }
-                val liveBalance = senderSnap.getDouble("kmCoins")
-                    ?: senderSnap.getLong("kmCoins")?.toDouble() ?: 0.0
-                if (liveBalance < gift.priceCoins) {
-                    throw IllegalArgumentException("Insufficient KM Coins (${gift.priceCoins.toInt()} required).")
-                }
-
-                tx.update(
-                    senderRef,
-                    mapOf(
-                        "kmCoins" to FieldValue.increment(-gift.priceCoins),
-                        "lastWalletTxId" to txId,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-                // Gift earnings are held against this live session. The secure Worker
-                // settlement step credits the recipient wallet only after the room ends.
-                val recipientUpdates = mutableMapOf<String, Any>(
-                    "totalGiftCoinsReceived" to FieldValue.increment(gift.priceCoins),
-                    "totalGiftsReceivedCount" to FieldValue.increment(1L),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                if (giftingRoomHost) {
-                    recipientUpdates["creatorGiftEarningsCoins"] = FieldValue.increment(netRecipientCoins)
-                }
-                tx.update(recipientRef, recipientUpdates)
-                val previousEarned = earningSnap.getDouble("earnedCoins") ?: earningSnap.getLong("earnedCoins")?.toDouble() ?: 0.0
-                val previousGiftCount = earningSnap.getLong("giftCount") ?: 0L
-                val earningPayload = mutableMapOf<String, Any>(
-                    "id" to recipientUid,
-                    "broadcastId" to broadcast.id,
-                    "recipientUid" to recipientUid,
-                    "recipientName" to recipientName.take(120),
-                    "earnedCoins" to (previousEarned + netRecipientCoins),
-                    "giftCount" to (previousGiftCount + 1L),
-                    "settled" to false,
-                    "lastGiftId" to cId,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                if (earningSnap.exists()) {
-                    earningPayload["createdAt"] = earningSnap.get("createdAt") ?: FieldValue.serverTimestamp()
-                } else {
-                    earningPayload["createdAt"] = FieldValue.serverTimestamp()
-                }
-                tx.set(earningRef, earningPayload)
-                val broadcastUpdates = mutableMapOf<String, Any>(
-                    "totalGiftsCoins" to FieldValue.increment(gift.priceCoins),
-                    "giftsCount" to FieldValue.increment(1L),
-                    "lastGiftAtMs" to nowMs,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                if (giftingRoomHost) {
-                    broadcastUpdates["creatorEarnedCoins"] = FieldValue.increment(netRecipientCoins)
-                    broadcastUpdates["platformCommissionCoins"] = FieldValue.increment(commissionCoins)
-                }
-                tx.update(broadcastRef, broadcastUpdates)
-                tx.set(
-                    transactionRef,
-                    mapOf(
-                        "id" to txId,
-                        "userId" to user.uid,
-                        "userName" to prof.effectiveName.take(120),
-                        "type" to "tip",
-                        "amountCoins" to gift.priceCoins,
-                        "amountNaira" to (gift.priceCoins * econ.nairaPerCoin),
-                        "status" to "pending_live_settlement",
-                        "reference" to "GIFT-${gift.id}-${broadcast.id}",
-                        "recipientId" to recipientUid,
-                        "giftId" to gift.id,
-                        "giftName" to gift.name,
-                        "broadcastId" to broadcast.id,
-                        "commissionCoins" to commissionCoins,
-                        "netRecipientCoins" to netRecipientCoins,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-                tx.set(commentRef, commentDoc)
-                Unit
-            }.await()
-            scope.launch {
-                apiClient.publishLiveBroadcastComment(
-                    broadcast.id,
-                    cId,
-                    prof.effectiveName,
-                    prof.avatarUrl,
-                    safeRole,
-                    giftCommentBody,
-                    gift
-                )
+            val response = apiClient.sendLiveGift(
+                broadcastId = broadcast.id,
+                giftId = gift.id,
+                recipientUid = recipientUid,
+                recipientName = targetName?.trim().orEmpty(),
+                requestId = java.util.UUID.randomUUID().toString().replace("-", "")
+            )
+            if (response?.optBoolean("ok", false) == true) {
+                Result.success(Unit)
+            } else {
+                Result.failure(IllegalStateException(
+                    response?.optString("error")?.takeIf { it.isNotBlank() }
+                        ?: "The gift could not be completed. Please try again."
+                ))
             }
-            Result.success(Unit)
-        } catch (t: Throwable) {
-            Result.failure(t)
+        } catch (error: Exception) {
+            Result.failure(error)
         }
     }
 
@@ -3923,8 +3798,12 @@ class KamweflexRepository(
     ): Result<LiveMusicChallenge> {
         val user = auth.currentUser ?: return Result.failure(IllegalStateException("Sign in required."))
         val prof = _currentProfile.value ?: return Result.failure(IllegalStateException("Profile loading."))
-        if (contestants.size !in 0..10) {
-            return Result.failure(IllegalArgumentException("A battle can start with zero participants or up to 10 participants."))
+        if (contestants.size !in 2..10) {
+            return Result.failure(IllegalArgumentException("A battle requires at least two on-stage participants (maximum 10)."))
+        }
+        val onStageUids = _activeBroadcastGuests.value.filter { it.status == "on_stage" }.map { it.uid }.toSet()
+        if (contestants.map { it.first }.toSet().size != contestants.size || contestants.any { it.first.isBlank() || it.first == broadcast.artistId || it.first !in onStageUids }) {
+            return Result.failure(IllegalArgumentException("Select at least two different participants who are already on stage."))
         }
         if (prof.kmCoins < gift.priceCoins) {
             return Result.failure(IllegalArgumentException("You need ${gift.priceCoins.toInt()} KM Coins to back ${gift.name}."))

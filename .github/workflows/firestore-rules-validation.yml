@@ -4,6 +4,7 @@ on:
   pull_request:
     branches:
       - main
+      - recovery/build-804
       - fix/wp19-rear-camera-color-selection
       - fix/live-room-taps-public-stats-comments
     paths:

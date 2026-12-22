@@ -26,6 +26,23 @@ const firebaseStatus = await fetch(base + "/api/firebase/status");
 const firebaseStatusBody = await firebaseStatus.json();
 assert(firebaseStatus.status === 200 && firebaseStatusBody.hasServiceAccount === false, "Firebase service-account diagnostic must not claim a local secret exists.");
 
+const unauthenticatedLiveGift = await fetch(base + "/api/live/gifts/send", {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({
+    broadcastId: "test_broadcast",
+    giftId: "gift_heart",
+    recipientUid: "test_recipient",
+    requestId: "test_request_12345678"
+  }),
+});
+const unauthenticatedLiveGiftBody = await unauthenticatedLiveGift.json();
+assert(
+  unauthenticatedLiveGift.status === 401 &&
+    unauthenticatedLiveGiftBody.code === "UNAUTHORIZED",
+  "Live gifting must reject unauthenticated callers before reading or writing Firestore."
+);
+
 const unauthenticatedLiveSettlement = await fetch(base + "/api/live/settle-session-earnings", {
   method: "POST",
   headers: { "content-type": "application/json" },
