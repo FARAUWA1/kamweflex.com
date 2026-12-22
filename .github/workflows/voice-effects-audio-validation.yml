@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - fix/voice-studio-mic-autotune
+      - fix/live-room-audio-stage-match-effects
     paths:
       - "android/**"
       - ".github/workflows/voice-effects-audio-validation.yml"
