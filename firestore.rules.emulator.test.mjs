@@ -613,11 +613,13 @@ test("private Live invitation and recipient notification can be created atomical
 });
 
 
-test("live host can start a battle with zero contestants and publish the battle system comment", async () => {
+test("live battles reject zero or one contestant and require at least two contestants", async () => {
   await testEnv.withSecurityRulesDisabled(async (context) => {
     const db = context.firestore();
     await setDoc(doc(db, "users/live_battle_host"), {
-      uid: "live_battle_host", role: "artist", status: "active",
+      uid: "live_battle_host", displayName: "Battle Host", role: "artist",
+      status: "active", artistVerified: false, kmCoins: 500,
+      createdAt: new Date(), updatedAt: new Date(),
     });
     await setDoc(doc(db, "liveBroadcasts/live_battle_zero"), {
       id: "live_battle_zero",
@@ -629,7 +631,6 @@ test("live host can start a battle with zero contestants and publish the battle 
       status: "live",
       visibility: "public",
       viewerCount: 1,
-      legacyCloudSyncNotice: "metadata-from-older-web-client",
       startedAtMs: 1700000000000,
       lastHeartbeatMs: 1700000000000,
       createdAt: new Date(),
@@ -642,47 +643,57 @@ test("live host can start a battle with zero contestants and publish the battle 
     email_verified: true,
     firebase: { sign_in_provider: "password" },
   }).firestore();
-  const batch = writeBatch(hostDb);
-  batch.set(doc(hostDb, "liveBroadcasts/live_battle_zero/challenges/chal_zero"), {
-    id: "chal_zero",
-    broadcastId: "live_battle_zero",
-    creatorId: "live_battle_host",
-    creatorName: "Battle Host",
-    title: "Open Battle",
-    category: "Freestyle",
-    status: "active",
-    giftId: "gift_heart",
-    giftName: "Heart",
-    giftEmoji: "❤️",
-    prizeCoins: 10,
-    contestantUids: [],
-    contestantNames: [],
-    contestantVotes: {},
-    voterSelections: {},
-    durationSeconds: 180,
-    endsAtMs: 1700000180000,
-    entryMode: "free",
-    entryFeeCoins: 2,
-    createdAtMs: 1700000000000,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
+
+  const zeroBatch = writeBatch(hostDb);
+  zeroBatch.set(doc(hostDb, "liveBroadcasts/live_battle_zero/challenges/chal_zero"), {
+    id: "chal_zero", broadcastId: "live_battle_zero",
+    creatorId: "live_battle_host", creatorName: "Battle Host",
+    title: "Open Battle", category: "Freestyle", status: "active",
+    giftId: "gift_heart", giftName: "Heart", giftEmoji: "❤️", prizeCoins: 10,
+    contestantUids: [], contestantNames: [], contestantVotes: {}, voterSelections: {},
+    durationSeconds: 180, endsAtMs: 1700000180000, entryMode: "free", entryFeeCoins: 2,
+    createdAtMs: 1700000000000, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
   });
-  batch.update(doc(hostDb, "liveBroadcasts/live_battle_zero"), {
-    activeChallengeId: "chal_zero",
-    updatedAt: serverTimestamp(),
+  zeroBatch.update(doc(hostDb, "liveBroadcasts/live_battle_zero"), {
+    activeChallengeId: "chal_zero", updatedAt: serverTimestamp(),
   });
-  batch.set(doc(hostDb, "liveBroadcasts/live_battle_zero/comments/chmsg_zero"), {
-    id: "chmsg_zero",
-    broadcastId: "live_battle_zero",
-    senderId: "live_battle_host",
-    senderName: "Battle Host",
-    senderRole: "artist",
-    kind: "system",
-    body: "Battle started. Viewers can request to join.",
-    createdAtMs: 1700000000000,
-    createdAt: serverTimestamp(),
+  await assertFails(zeroBatch.commit());
+
+  const oneBatch = writeBatch(hostDb);
+  oneBatch.set(doc(hostDb, "liveBroadcasts/live_battle_zero/challenges/chal_one"), {
+    id: "chal_one", broadcastId: "live_battle_zero",
+    creatorId: "live_battle_host", creatorName: "Battle Host",
+    title: "Open Battle", category: "Freestyle", status: "active",
+    giftId: "gift_heart", giftName: "Heart", giftEmoji: "❤️", prizeCoins: 10,
+    contestantUids: ["contestant_one"], contestantNames: ["Contestant One"],
+    contestantVotes: { contestant_one: 0 }, voterSelections: {},
+    durationSeconds: 180, endsAtMs: 1700000180000, entryMode: "free", entryFeeCoins: 2,
+    createdAtMs: 1700000000000, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
   });
-  await assertSucceeds(batch.commit());
+  await assertFails(oneBatch.commit());
+
+  const validBatch = writeBatch(hostDb);
+  validBatch.set(doc(hostDb, "liveBroadcasts/live_battle_zero/challenges/chal_valid"), {
+    id: "chal_valid", broadcastId: "live_battle_zero",
+    creatorId: "live_battle_host", creatorName: "Battle Host",
+    title: "Open Battle", category: "Freestyle", status: "active",
+    giftId: "gift_heart", giftName: "Heart", giftEmoji: "❤️", prizeCoins: 10,
+    contestantUids: ["contestant_one", "contestant_two"],
+    contestantNames: ["Contestant One", "Contestant Two"],
+    contestantVotes: { contestant_one: 0, contestant_two: 0 }, voterSelections: {},
+    durationSeconds: 180, endsAtMs: 1700000180000, entryMode: "free", entryFeeCoins: 2,
+    createdAtMs: 1700000000000, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  });
+  validBatch.update(doc(hostDb, "liveBroadcasts/live_battle_zero"), {
+    activeChallengeId: "chal_valid", updatedAt: serverTimestamp(),
+  });
+  validBatch.set(doc(hostDb, "liveBroadcasts/live_battle_zero/comments/chmsg_valid"), {
+    id: "chmsg_valid", broadcastId: "live_battle_zero",
+    senderId: "live_battle_host", senderName: "Battle Host", senderRole: "artist",
+    kind: "system", body: "Battle started with two contestants.",
+    createdAtMs: 1700000000000, createdAt: serverTimestamp(),
+  });
+  await assertSucceeds(validBatch.commit());
 });
 
 test("viewer can privately message the host of a public live room", async () => {
@@ -760,95 +771,93 @@ test("authenticated user can create the admin 10K follower milestone alert", asy
 
 
 
-test("live gift earnings are escrowed only when backed by a matching gift comment", async () => {
+test("live gifts require an atomic wallet debit, matching transaction, gift comment and escrow earning", async () => {
   await testEnv.withSecurityRulesDisabled(async (context) => {
     const db = context.firestore();
     await setDoc(doc(db, "users/live_gift_sender"), {
-      uid: "live_gift_sender", role: "listener", status: "active", kmCoins: 500,
+      uid: "live_gift_sender", displayName: "Gift Sender", role: "listener",
+      status: "active", artistVerified: false, kmCoins: 500,
+      createdAt: new Date(), updatedAt: new Date(),
     });
     await setDoc(doc(db, "users/live_gift_recipient"), {
-      uid: "live_gift_recipient", role: "artist", status: "active", kmCoins: 0,
+      uid: "live_gift_recipient", displayName: "Gift Recipient", role: "artist",
+      status: "active", artistVerified: false, kmCoins: 0,
+      createdAt: new Date(), updatedAt: new Date(),
+    });
+    await setDoc(doc(db, "giftCatalog/gift_heart"), {
+      id: "gift_heart", name: "Heart", iconEmoji: "❤️", priceCoins: 10,
+      animationStyle: "floating_hearts", enabled: true,
+      createdAt: new Date(), updatedAt: new Date(),
     });
     await setDoc(doc(db, "liveBroadcasts/live_gift_room"), {
-      id: "live_gift_room",
-      roomId: "room_live_gift",
-      artistId: "live_gift_recipient",
-      artistName: "Gift Recipient",
-      title: "Gift Session",
-      category: "Music",
-      status: "live",
-      visibility: "public",
-      viewerCount: 2,
-      startedAtMs: 1700000000000,
-      lastHeartbeatMs: 1700000000000,
-      createdAt: new Date(),
-      updatedAt: new Date(),
+      id: "live_gift_room", roomId: "room_live_gift",
+      artistId: "live_gift_recipient", artistName: "Gift Recipient",
+      title: "Gift Session", category: "Music", status: "live",
+      visibility: "public", viewerCount: 2, peakViewerCount: 2,
+      totalGiftsCoins: 0, platformCommissionCoins: 0, creatorEarnedCoins: 0,
+      giftsCount: 0, totalLikes: 0, startedAtMs: 1700000000000,
+      lastHeartbeatMs: 1700000000000, createdAt: new Date(), updatedAt: new Date(),
     });
   });
+
   const senderDb = testEnv.authenticatedContext("live_gift_sender", {
-    email: "sender@example.com",
-    email_verified: true,
+    email: "sender@example.com", email_verified: true,
     firebase: { sign_in_provider: "password" },
   }).firestore();
 
-  const first = writeBatch(senderDb);
-  first.set(doc(senderDb, "liveBroadcasts/live_gift_room/comments/gift_1"), {
-    id: "gift_1",
-    broadcastId: "live_gift_room",
-    senderId: "live_gift_sender",
-    senderName: "Gift Sender",
-    senderRole: "listener",
-    kind: "gift",
-    body: "Sent a Heart",
-    giftId: "gift_heart",
-    giftName: "Heart",
-    giftEmoji: "❤️",
-    giftCoins: 10,
-    recipientNetCoins: 8,
-    recipientUid: "live_gift_recipient",
-    recipientName: "Gift Recipient",
-    createdAtMs: 1700000000001,
-    createdAt: serverTimestamp(),
+  const batch = writeBatch(senderDb);
+  const txId = "tx_gift_live_1";
+  const giftEventId = "gift_live_1";
+  batch.update(doc(senderDb, "users/live_gift_sender"), {
+    kmCoins: 490, lastWalletTxId: txId, updatedAt: serverTimestamp(),
   });
-  first.set(doc(senderDb, "liveBroadcasts/live_gift_room/earnings/live_gift_recipient"), {
-    id: "live_gift_recipient",
-    broadcastId: "live_gift_room",
-    recipientUid: "live_gift_recipient",
-    recipientName: "Gift Recipient",
-    earnedCoins: 8,
-    giftCount: 1,
-    settled: false,
-    lastGiftId: "gift_1",
-    createdAt: serverTimestamp(),
+  batch.update(doc(senderDb, "users/live_gift_recipient"), {
+    totalGiftCoinsReceived: 10, totalGiftsReceivedCount: 1,
+    creatorGiftEarningsCoins: 8, lastGiftTxId: txId, updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(senderDb, "liveBroadcasts/live_gift_room"), {
+    totalGiftsCoins: 10, giftsCount: 1, creatorEarnedCoins: 8,
+    platformCommissionCoins: 2, lastGiftAtMs: 1700000000001,
     updatedAt: serverTimestamp(),
   });
-  await assertSucceeds(first.commit());
+  batch.set(doc(senderDb, "transactions", txId), {
+    id: txId, userId: "live_gift_sender", userName: "Gift Sender",
+    type: "tip", amountCoins: 10, amountNaira: 0.1,
+    status: "pending_live_settlement", reference: "GIFT-gift_heart-live_gift_room",
+    recipientId: "live_gift_recipient", giftId: "gift_heart",
+    giftName: "Heart", giftEventId, broadcastId: "live_gift_room",
+    commissionCoins: 2, netRecipientCoins: 8,
+    createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(senderDb, "liveBroadcasts/live_gift_room/comments", giftEventId), {
+    id: giftEventId, broadcastId: "live_gift_room",
+    senderId: "live_gift_sender", senderName: "Gift Sender", senderRole: "listener",
+    kind: "gift", body: "Sent a Heart", giftId: "gift_heart",
+    giftName: "Heart", giftEmoji: "❤️", giftCoins: 10,
+    recipientNetCoins: 8, transactionId: txId,
+    recipientUid: "live_gift_recipient", recipientName: "Gift Recipient",
+    createdAtMs: 1700000000001, createdAt: serverTimestamp(),
+  });
+  batch.set(doc(senderDb, "liveBroadcasts/live_gift_room/earnings/live_gift_recipient"), {
+    id: "live_gift_recipient", broadcastId: "live_gift_room",
+    recipientUid: "live_gift_recipient", recipientName: "Gift Recipient",
+    earnedCoins: 8, giftCount: 1, settled: false,
+    lastGiftId: giftEventId, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  });
+  await assertSucceeds(batch.commit());
 
-  const second = writeBatch(senderDb);
-  second.set(doc(senderDb, "liveBroadcasts/live_gift_room/comments/gift_2"), {
-    id: "gift_2",
-    broadcastId: "live_gift_room",
-    senderId: "live_gift_sender",
-    senderName: "Gift Sender",
-    senderRole: "listener",
-    kind: "gift",
-    body: "Sent another Heart",
-    giftId: "gift_heart",
-    giftName: "Heart",
-    giftEmoji: "❤️",
-    giftCoins: 10,
-    recipientNetCoins: 8,
-    recipientUid: "live_gift_recipient",
-    recipientName: "Gift Recipient",
-    createdAtMs: 1700000000002,
+  const senderAfter = await getDoc(doc(senderDb, "users/live_gift_sender"));
+  const recipientAfter = await getDoc(doc(senderDb, "users/live_gift_recipient"));
+  assert.equal(senderAfter.data().kmCoins, 490);
+  assert.equal(recipientAfter.data().totalGiftCoinsReceived, 10);
+
+  await assertFails(setDoc(doc(senderDb, "liveBroadcasts/live_gift_room/comments/fake_gift"), {
+    id: "fake_gift", broadcastId: "live_gift_room",
+    senderId: "live_gift_sender", senderName: "Gift Sender", senderRole: "listener",
+    kind: "gift", body: "Fake gift", giftId: "gift_heart",
+    giftName: "Heart", giftEmoji: "❤️", giftCoins: 10,
+    recipientNetCoins: 8, recipientUid: "live_gift_recipient",
+    recipientName: "Gift Recipient", createdAtMs: 1700000000002,
     createdAt: serverTimestamp(),
-  });
-  second.update(doc(senderDb, "liveBroadcasts/live_gift_room/earnings/live_gift_recipient"), {
-    earnedCoins: 16,
-    giftCount: 2,
-    lastGiftId: "gift_2",
-    updatedAt: serverTimestamp(),
-  });
-  await assertSucceeds(second.commit());
+  }));
 });
-
