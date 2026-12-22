@@ -2600,7 +2600,7 @@ class KamweflexRepository(
         liveRoomViewersReg = db.collection("liveBroadcasts")
             .document(broadcastId)
             .collection("viewers")
-            .limit(80)
+            .limit(500)
             .addSnapshotListener { snap, _ ->
                 if (snap == null) return@addSnapshotListener
                 val cutoff = System.currentTimeMillis() - LIVE_VIEWER_STALE_MS
@@ -2676,7 +2676,7 @@ class KamweflexRepository(
         liveRoomGuestsReg = db.collection("liveBroadcasts")
             .document(broadcastId)
             .collection("guests")
-            .limit(100)
+            .limit(500)
             .addSnapshotListener { snap, _ ->
                 if (snap == null) return@addSnapshotListener
                 _activeBroadcastGuests.value = snap.documents.mapNotNull { d ->
@@ -2689,7 +2689,7 @@ class KamweflexRepository(
                         avatarUrl = resolveKamweflexUrl(d.getString("avatarUrl")),
                         role = d.getString("role") ?: "listener",
                         status = status,
-                        seatIndex = safeLong(d, "seatIndex", 1L).toInt().coerceIn(0, 1000),
+                        seatIndex = safeLong(d, "seatIndex", 1L).toInt().coerceAtLeast(0),
                         cameraEnabled = d.getBoolean("cameraEnabled") ?: true,
                         micMuted = d.getBoolean("micMuted") ?: false,
                         cheersCount = safeLong(d, "cheersCount", 0L),
@@ -3782,9 +3782,9 @@ class KamweflexRepository(
         val activeOnStage = _activeBroadcastGuests.value.filter { it.status == "on_stage" || it.status == "invited" }
         val existingGuest = activeOnStage.firstOrNull { it.uid == targetUid }
         val usedSeats = activeOnStage.map { it.seatIndex }.toSet()
-        val seatIndex = existingGuest?.seatIndex?.takeIf { it in 1..1000 }
-            ?: generateSequence(1) { it + 1 }.take(1000).firstOrNull { it !in usedSeats }
-            ?: 1000
+        // Allocate the first free positive seat without an arbitrary 1,000-seat ceiling.
+        val seatIndex = existingGuest?.seatIndex?.takeIf { it > 0 }
+            ?: generateSequence(1) { it + 1 }.first { it !in usedSeats }
         val nowMs = System.currentTimeMillis()
         val safeRole = targetRole.takeIf { it in listOf("listener", "artist", "admin") } ?: "listener"
 
@@ -3804,8 +3804,8 @@ class KamweflexRepository(
             "role" to safeRole,
             "status" to if (putDirectlyOnStage) "on_stage" else "invited",
             "seatIndex" to seatIndex,
-            "cameraEnabled" to !putDirectlyOnStage,
-            "micMuted" to putDirectlyOnStage,
+            "cameraEnabled" to putDirectlyOnStage,
+            "micMuted" to !putDirectlyOnStage,
             "cheersCount" to (existingGuest?.cheersCount ?: 0L),
             "joinedAtMs" to (existingGuest?.joinedAtMs?.takeIf { it > 0L } ?: nowMs),
             "updatedAt" to FieldValue.serverTimestamp()
@@ -3820,8 +3820,8 @@ class KamweflexRepository(
             role = safeRole,
             status = if (putDirectlyOnStage) "on_stage" else "invited",
             seatIndex = seatIndex,
-            cameraEnabled = !putDirectlyOnStage,
-            micMuted = putDirectlyOnStage,
+            cameraEnabled = putDirectlyOnStage,
+            micMuted = !putDirectlyOnStage,
             cheersCount = existingGuest?.cheersCount ?: 0L,
             joinedAtMs = existingGuest?.joinedAtMs?.takeIf { it > 0L } ?: nowMs
         )
