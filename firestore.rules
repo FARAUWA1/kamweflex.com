@@ -391,7 +391,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'id', 'roomId', 'artistId', 'artistName', 'artistAvatarUrl', 'broadcasterClientId',
           'title', 'category', 'description', 'status', 'viewerCount', 'peakViewerCount',
-          'totalGiftsCoins', 'platformCommissionCoins', 'creatorEarnedCoins', 'giftsCount', 'totalLikes', 'followersCount', 'lastGiftAtMs',
+          'totalGiftsCoins', 'platformCommissionCoins', 'creatorEarnedCoins', 'giftsCount', 'totalLikes', 'followersCount', 'lastGiftAtMs', 'lastGiftTransactionId',
           'pinnedCommentId', 'pinnedCommentText', 'pinnedCommentAuthor', 'mutedUserIds', 'blockedUserIds',
           'startedAtMs', 'endedAtMs', 'lastHeartbeatMs', 'hasVideo', 'hasAudio', 'endedReason',
           'durationSec', 'commentsCount', 'challengesCount', 'guestsCount', 'songRequestsCount',
@@ -428,6 +428,7 @@ service cloud.firestore {
         (!('nowPlayingPositionMs' in data) || (data.nowPlayingPositionMs is number && data.nowPlayingPositionMs >= 0 && data.nowPlayingPositionMs <= 21600000)) &&
         (!('nowPlayingPaused' in data) || data.nowPlayingPaused is bool) &&
         (!('activeChallengeId' in data) || data.activeChallengeId is string) &&
+        (!('lastGiftTransactionId' in data) || isNonEmptyId(data.lastGiftTransactionId)) &&
         (!('maxStageGuests' in data) || (data.maxStageGuests is number && data.maxStageGuests >= 1 && data.maxStageGuests <= 1000)) &&
         hasValidUidModerationList(data, 'mutedUserIds') &&
         hasValidUidModerationList(data, 'blockedUserIds') &&
@@ -454,7 +455,6 @@ service cloud.firestore {
     }
 
     function isValidLiveGiftTransaction(data, txId) {
-      let giftRef = /databases/$(database)/documents/giftCatalog/$(data.giftId);
       let commentRef = /databases/$(database)/documents/liveBroadcasts/$(data.broadcastId)/comments/$(data.giftEventId);
       return data.type == 'tip' &&
         data.status == 'pending_live_settlement' &&
@@ -462,9 +462,6 @@ service cloud.firestore {
         isNonEmptyId(data.giftId) &&
         isNonEmptyId(data.giftEventId) &&
         isNonEmptyId(data.recipientId) &&
-        exists(giftRef) &&
-        get(giftRef).data.enabled == true &&
-        get(giftRef).data.priceCoins == data.amountCoins &&
         existsAfter(commentRef) &&
         getAfter(commentRef).data.id == data.giftEventId &&
         getAfter(commentRef).data.transactionId == txId &&
@@ -537,6 +534,26 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly([
           'totalGiftCoinsReceived', 'totalGiftsReceivedCount', 'creatorGiftEarningsCoins', 'lastGiftTxId', 'updatedAt'
         ]);
+    }
+
+    function isLiveGiftBroadcastUpdate(broadcastId) {
+      let txId = incoming().get('lastGiftTransactionId', '');
+      let txRef = /databases/$(database)/documents/transactions/$(txId);
+      return isNonEmptyId(txId) &&
+        existsAfter(txRef) &&
+        getAfter(txRef).data.type == 'tip' &&
+        getAfter(txRef).data.status == 'pending_live_settlement' &&
+        getAfter(txRef).data.broadcastId == broadcastId &&
+        existsAfter(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)/comments/$(getAfter(txRef).data.giftEventId)) &&
+        getAfter(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)/comments/$(getAfter(txRef).data.giftEventId)).data.transactionId == txId &&
+        getAfter(/databases/$(database)/documents/liveBroadcasts/$(broadcastId)/comments/$(getAfter(txRef).data.giftEventId)).data.giftCoins == getAfter(txRef).data.amountCoins &&
+        incoming().totalGiftsCoins == existingOrZero(existing(), 'totalGiftsCoins') + getAfter(txRef).data.amountCoins &&
+        incoming().giftsCount == existingOrZero(existing(), 'giftsCount') + 1 &&
+        (getAfter(txRef).data.recipientId == existing().artistId
+          ? (incoming().creatorEarnedCoins == existingOrZero(existing(), 'creatorEarnedCoins') + getAfter(txRef).data.netRecipientCoins &&
+             incoming().platformCommissionCoins == existingOrZero(existing(), 'platformCommissionCoins') + getAfter(txRef).data.commissionCoins)
+          : (existingOrZero(incoming(), 'creatorEarnedCoins') == existingOrZero(existing(), 'creatorEarnedCoins') &&
+             existingOrZero(incoming(), 'platformCommissionCoins') == existingOrZero(existing(), 'platformCommissionCoins')));
     }
 
     function isValidLiveBroadcastComment(data) {
@@ -2878,7 +2895,10 @@ service cloud.firestore {
               // A host may update their own live room even when older website clients
               // left extra legacy metadata fields on the document. Identity and creation
               // time remain immutable; new broadcasts still pass the strict schema above.
-              isAdmin() || existing().artistId == request.auth.uid || (
+              isAdmin() || (existing().artistId == request.auth.uid && (
+                !incoming().diff(existing()).affectedKeys().hasAny(['totalGiftsCoins', 'platformCommissionCoins', 'creatorEarnedCoins', 'giftsCount', 'lastGiftAtMs', 'lastGiftTransactionId']) ||
+                isLiveGiftBroadcastUpdate(broadcastId)
+              )) || (
                 isValidLiveBroadcast(incoming()) &&
                 exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
                 get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active' &&
@@ -2888,8 +2908,9 @@ service cloud.firestore {
                 existingOrZero(incoming(), 'totalLikes') >= existingOrZero(existing(), 'totalLikes') &&
                 incoming().diff(existing()).affectedKeys().hasOnly([
                   'viewerCount', 'peakViewerCount', 'totalGiftsCoins', 'platformCommissionCoins',
-                  'creatorEarnedCoins', 'giftsCount', 'totalLikes', 'lastGiftAtMs', 'updatedAt'
-                ])
+                  'creatorEarnedCoins', 'giftsCount', 'totalLikes', 'lastGiftAtMs', 'lastGiftTransactionId', 'updatedAt'
+                ]) &&
+                (!incoming().diff(existing()).affectedKeys().hasAny(['totalGiftsCoins', 'platformCommissionCoins', 'creatorEarnedCoins', 'giftsCount', 'lastGiftAtMs', 'lastGiftTransactionId']) || isLiveGiftBroadcastUpdate(broadcastId))
               )
             )
           )
