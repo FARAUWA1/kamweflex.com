@@ -64,6 +64,7 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
     @Volatile private var autoTuneRoot: Int = 0
     @Volatile private var autoTuneMajor: Boolean = true
     @Volatile private var retuneSpeed: Float = 0.72f
+    @Volatile private var voicePitchShiftSemitones: Float = 0f
 
     @Volatile private var sampleRateHz: Int = 48_000
     private var delayLines: Array<FloatArray> = emptyArray()
@@ -100,7 +101,8 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
         tuneStrength: Float = 0.85f,
         rootNote: Int = 0,
         majorScale: Boolean = true,
-        retune: Float = 0.72f
+        retune: Float = 0.72f,
+        pitchShiftSemitones: Float = 0f
     ) {
         reverbMix = reverb.coerceIn(0f, 0.22f)
         delayMix = delay.coerceIn(0f, 0.30f)
@@ -111,6 +113,7 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
         autoTuneRoot = rootNote.coerceIn(0, 11)
         autoTuneMajor = majorScale
         retuneSpeed = retune.coerceIn(0.05f, 1f)
+        voicePitchShiftSemitones = pitchShiftSemitones.coerceIn(-12f, 12f)
         if (!tuneEnabled) currentShiftSemitones = 0f
     }
 
@@ -288,7 +291,9 @@ class KamweflexLiveVoiceEffectsProcessor : AudioProcessorInterface {
             input[frame] = (sample * 32767f).toInt().coerceIn(-32768, 32767).toShort()
         }
 
-        engine.setPitchSemiTones(currentShiftSemitones.coerceIn(-6f, 6f))
+        engine.setPitchSemiTones(
+            (currentShiftSemitones + voicePitchShiftSemitones).coerceIn(-18f, 18f)
+        )
         engine.putSamples(input, frames)
         while (true) {
             val received = engine.receiveSamples(output)
