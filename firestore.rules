@@ -1144,7 +1144,11 @@ service cloud.firestore {
       allow get: if isValidId(userId) && (resource == null || existing().status == 'active' || isOwner(userId) || isAdmin());
       allow list: if existing().status == 'active' || (isSignedIn() && existing().uid == request.auth.uid) || isSuperAdminEmail() || isInAdminAcl(existing());
 
-      // Fast-path the narrowly scoped owner wallet debit before the full profile validator.\n      // The original comprehensive rule below remains the fallback for every other update.\n      allow update: if isAuthenticatedAccount() && isValidId(userId) && isOwnerWalletSpendUpdate(userId);\n\n      allow create, update: if isAuthenticatedAccount() && isValidId(userId) && isValidUserPublicProfile(incoming()) && (
+      // Fast-path the narrowly scoped owner wallet debit before the full profile validator.
+      // The original comprehensive rule below remains the fallback for every other update.
+      allow update: if isAuthenticatedAccount() && isValidId(userId) && isOwnerWalletSpendUpdate(userId);
+
+      allow create, update: if isAuthenticatedAccount() && isValidId(userId) && isValidUserPublicProfile(incoming()) && (
         (
           resource == null &&
           incoming().uid == userId &&
