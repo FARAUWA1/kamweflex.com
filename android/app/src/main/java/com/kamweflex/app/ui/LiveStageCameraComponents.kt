@@ -99,8 +99,7 @@ fun shouldMirrorCameraPreview(useFrontCamera: Boolean, mirrorPreview: Boolean): 
 data class LiveMediaPermissionState(
     val hasCamera: Boolean,
     val hasAudio: Boolean,
-    val requestPermissions: () -> Unit,
-    val requestBluetoothPermission: (onResult: (Boolean) -> Unit) -> Unit
+    val requestPermissions: () -> Unit
 )
 
 @Composable
@@ -121,14 +120,6 @@ fun rememberLiveMediaPermissions(
                 PackageManager.PERMISSION_GRANTED
         )
     }
-    var hasBluetoothConnect by remember {
-        mutableStateOf(
-            Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
-                ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) ==
-                    PackageManager.PERMISSION_GRANTED
-        )
-    }
-    var bluetoothPermissionCallback by remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
@@ -137,22 +128,10 @@ fun rememberLiveMediaPermissions(
                     PackageManager.PERMISSION_GRANTED
                 hasAudio = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
                     PackageManager.PERMISSION_GRANTED
-                hasBluetoothConnect = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
-                    ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) ==
-                        PackageManager.PERMISSION_GRANTED
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    val bluetoothLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        hasBluetoothConnect = granted
-        val callback = bluetoothPermissionCallback
-        bluetoothPermissionCallback = null
-        callback?.invoke(granted)
     }
 
     val launcher = rememberLauncherForActivityResult(
@@ -167,7 +146,7 @@ fun rememberLiveMediaPermissions(
         onResult(hasCamera, hasAudio)
     }
 
-    return remember(hasCamera, hasAudio, hasBluetoothConnect, launcher, bluetoothLauncher) {
+    return remember(hasCamera, hasAudio, launcher) {
         LiveMediaPermissionState(
             hasCamera = hasCamera,
             hasAudio = hasAudio,
@@ -178,14 +157,6 @@ fun rememberLiveMediaPermissions(
                         Manifest.permission.RECORD_AUDIO
                     )
                 )
-            },
-            requestBluetoothPermission = { callback ->
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || hasBluetoothConnect) {
-                    callback(true)
-                } else {
-                    bluetoothPermissionCallback = callback
-                    bluetoothLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
-                }
             }
         )
     }
