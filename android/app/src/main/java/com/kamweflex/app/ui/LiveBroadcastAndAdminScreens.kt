@@ -340,6 +340,31 @@ fun LiveTvScreen(
             showGoLiveModal = true
         }
     }
+    val startVoiceMicPreview = {
+        val started = vm.startVoiceMicTest(
+            voiceReverbMix, voiceDelayMix, voiceDelayMs,
+            voiceAutoTuneEnabled, voiceAutoTuneStrength,
+            voiceAutoTuneRoot, voiceAutoTuneMajor, voiceAutoTuneRetune
+        )
+        voiceMicTestActive = started
+        if (!started) vm.pushToast(
+            "Could not start microphone test. Check microphone permission and audio output.",
+            ToastTone.WARNING
+        )
+    }
+    val requestVoiceMicPreview = {
+        if (!mediaPermissions.hasAudio) {
+            mediaPermissions.requestPermissions()
+        } else {
+            mediaPermissions.requestBluetoothPermission { bluetoothGranted ->
+                if (!bluetoothGranted) vm.pushToast(
+                    "Bluetooth permission was not granted. The test will use the phone microphone and available speaker or wired audio.",
+                    ToastTone.INFO
+                )
+                startVoiceMicPreview()
+            }
+        }
+    }
     val applyVoiceEffects = {
         vm.setLiveVoiceEffects(
             voiceReverbMix, voiceDelayMix, voiceDelayMs,
@@ -4373,7 +4398,7 @@ fun LiveTvScreen(
                             Text("REAL-TIME MICROPHONE TEST", color = palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp)
                             Text(
                                 if (voiceMicTestActive) "Listening and processing your microphone. Speak or sing to hear the effects."
-                                else "Connect wired or Bluetooth headphones for a private, clearer test.",
+                                else "Headphones are recommended. Without headphones, the phone microphone and echo-controlled speaker route are used.",
                                 color = palette.textMuted, fontSize = 10.sp
                             )
                         }
@@ -4383,18 +4408,8 @@ fun LiveTvScreen(
                                 if (voiceMicTestActive) {
                                     vm.stopVoiceMicTest()
                                     voiceMicTestActive = false
-                                } else if (!mediaPermissions.hasAudio) {
-                                    mediaPermissions.requestPermissions()
                                 } else {
-                                    voiceMicTestActive = vm.startVoiceMicTest(
-                                        voiceReverbMix, voiceDelayMix, voiceDelayMs,
-                                        voiceAutoTuneEnabled, voiceAutoTuneStrength,
-                                        voiceAutoTuneRoot, voiceAutoTuneMajor, voiceAutoTuneRetune
-                                    )
-                                    if (!voiceMicTestActive) vm.pushToast(
-                                        "Could not start microphone test. Check microphone permission and your audio headset.",
-                                        ToastTone.WARNING
-                                    )
+                                    requestVoiceMicPreview()
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(
@@ -4406,7 +4421,7 @@ fun LiveTvScreen(
                     }
                     Text(
                         if (activeRoom != null) "Your live microphone is already connected to the broadcast effects engine. Use a second phone as the audience monitor instead of opening a second microphone capture."
-                        else "Bluetooth headset audio is used when Android exposes it as a communication headset. Playback-only headphones can still be used with the phone microphone.",
+                        else "Bluetooth headset microphone and output are preferred when supported. Playback-only Bluetooth headphones use the phone microphone. Without headphones, echo cancellation helps reduce feedback.",
                         color = palette.textMuted, fontSize = 10.sp
                     )
                     Text("Presets", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
@@ -4704,18 +4719,7 @@ fun LiveTvScreen(
                         } else {
                             Button(
                                 onClick = {
-                                    if (!mediaPermissions.hasAudio) {
-                                        mediaPermissions.requestPermissions()
-                                    } else {
-                                        voiceMicTestActive = vm.startVoiceMicTest(
-                                            voiceReverbMix, voiceDelayMix, voiceDelayMs,
-                                            voiceAutoTuneEnabled, voiceAutoTuneStrength,
-                                            voiceAutoTuneRoot, voiceAutoTuneMajor, voiceAutoTuneRetune
-                                        )
-                                        if (!voiceMicTestActive) {
-                                            vm.pushToast("Could not start microphone test. Check microphone permission and audio output.", ToastTone.WARNING)
-                                        }
-                                    }
+                                    requestVoiceMicPreview()
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
