@@ -48,10 +48,11 @@ class KamweflexVoiceMicTest(
         tuneStrength: Float,
         rootNote: Int,
         majorScale: Boolean,
-        retune: Float
+        retune: Float,
+        pitchShiftSemitones: Float = 0f
     ): Boolean {
         if (running.get()) {
-            update(reverb, delay, delayMs, tuneEnabled, tuneStrength, rootNote, majorScale, retune)
+            update(reverb, delay, delayMs, tuneEnabled, tuneStrength, rootNote, majorScale, retune, pitchShiftSemitones)
             return true
         }
         if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) !=
@@ -137,7 +138,7 @@ class KamweflexVoiceMicTest(
         }
 
         processor.initializeAudioProcessing(selectedRate, 1)
-        update(reverb, delay, delayMs, tuneEnabled, tuneStrength, rootNote, majorScale, retune)
+        update(reverb, delay, delayMs, tuneEnabled, tuneStrength, rootNote, majorScale, retune, pitchShiftSemitones)
         // Load the native DSP before the real-time capture loop starts.
         if (tuneEnabled) processor.prepareAutoTuneEngine(1)
         recorder = activeInput
@@ -338,7 +339,8 @@ class KamweflexVoiceMicTest(
         tuneStrength: Float,
         rootNote: Int,
         majorScale: Boolean,
-        retune: Float
+        retune: Float,
+        pitchShiftSemitones: Float = 0f
     ) {
         processor.updateSettings(
             reverb = reverb,
@@ -348,7 +350,8 @@ class KamweflexVoiceMicTest(
             tuneStrength = tuneStrength,
             rootNote = rootNote,
             majorScale = majorScale,
-            retune = retune
+            retune = retune,
+            pitchShiftSemitones = pitchShiftSemitones
         )
     }
 
