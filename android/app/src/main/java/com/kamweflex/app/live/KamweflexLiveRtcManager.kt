@@ -1605,16 +1605,15 @@ class KamweflexLiveRtcManager(
                                 it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
                                 it.type == AudioDeviceInfo.TYPE_USB_HEADSET
                         }
-                        if (headset != null) {
-                            audioManager.setCommunicationDevice(headset)
-                            @Suppress("DEPRECATION")
-                            audioManager.isSpeakerphoneOn = false
-                        } else {
-                            // Playback-only Bluetooth/wired headphones keep the phone mic
-                            // but must not be overridden by the loudspeaker route.
-                            @Suppress("DEPRECATION")
-                            audioManager.isSpeakerphoneOn = !playbackHeadset
-                        }
+                        val communicationRouteSelected = if (headset != null) {
+                            runCatching { audioManager.setCommunicationDevice(headset) }.getOrDefault(false)
+                        } else false
+                        // Playback-only Bluetooth/wired headphones keep the phone mic
+                        // but must not be overridden by the loudspeaker route. If Android
+                        // rejects a headset communication route, fall back to speaker only
+                        // when no external playback device is present.
+                        @Suppress("DEPRECATION")
+                        audioManager.isSpeakerphoneOn = !communicationRouteSelected && !playbackHeadset
                     } else {
                         val outputDevices = runCatching {
                             audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()
