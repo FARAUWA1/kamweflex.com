@@ -10,7 +10,7 @@ on:
 
 jobs:
   voice-effects-emulator:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     timeout-minutes: 40
     steps:
       - name: Check out repository
