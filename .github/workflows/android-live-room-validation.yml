@@ -8,6 +8,8 @@ on:
       - fix/android-deposit-cross-device-current
       - fix/live-room-chat-minimize-timer-camera
       - fix/live-room-taps-public-stats-comments
+      - fix/voice-studio-mic-autotune
+      - fix/live-room-audio-stage-match-effects
       - feat/kamweflex-live-room-integrated-release
       - integration/live-room-pro-upgrade
       - kamweflex/build-2-live-room-followup
@@ -35,7 +37,7 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          packages: platform-tools platforms;android-35 build-tools;35.0.0
+          packages: platform-tools platforms;android-35 build-tools;35.0.0 cmake;3.22.1 ndk;27.0.12077973
           accept-android-sdk-licenses: true
       - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4

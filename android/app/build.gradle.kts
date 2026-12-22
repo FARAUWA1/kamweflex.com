@@ -331,6 +331,9 @@ dependencies {
     implementation("io.getstream:stream-webrtc-android:1.3.10")
     implementation("io.livekit:livekit-android:2.23.5")
 
+    // SoundTouch real-time pitch shifter (LGPL component).
+    implementation(project(":voicechanger"))
+
     // Shared Production Firebase (Auth, Named Firestore DB, Storage, FCM)
     implementation(platform("com.google.firebase:firebase-bom:33.5.1"))
     implementation("com.google.firebase:firebase-auth-ktx")
@@ -348,4 +351,7 @@ dependencies {
     // Unit Tests
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:core:1.6.1")
 }

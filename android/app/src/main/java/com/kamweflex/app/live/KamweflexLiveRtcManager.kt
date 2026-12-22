@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
@@ -116,6 +117,7 @@ class KamweflexLiveRtcManager(
     private var signalListener: ListenerRegistration? = null
     private var previousAudioMode: Int? = null
     private var previousSpeakerphone: Boolean? = null
+    private var previousCommunicationDeviceId: Int? = null
     private var audioFocusRequest: AudioFocusRequest? = null
 
     private var lkConnectJob: Job? = null
@@ -628,7 +630,8 @@ class KamweflexLiveRtcManager(
         autoTuneStrength: Float = 0.85f,
         autoTuneRoot: Int = 0,
         autoTuneMajor: Boolean = true,
-        retuneSpeed: Float = 0.72f
+        retuneSpeed: Float = 0.72f,
+        pitchShiftSemitones: Float = 0f
     ) {
         voiceEffectsProcessor.updateSettings(
             reverb = reverbMix,
@@ -638,7 +641,8 @@ class KamweflexLiveRtcManager(
             tuneStrength = autoTuneStrength,
             rootNote = autoTuneRoot,
             majorScale = autoTuneMajor,
-            retune = retuneSpeed
+            retune = retuneSpeed,
+            pitchShiftSemitones = pitchShiftSemitones
         )
         executor.execute {
             lkActiveRoom?.let { room ->
@@ -1579,8 +1583,51 @@ class KamweflexLiveRtcManager(
                         previousSpeakerphone = audioManager.isSpeakerphoneOn
                     }
                     audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
-                    @Suppress("DEPRECATION")
-                    audioManager.isSpeakerphoneOn = true
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        if (previousCommunicationDeviceId == null) {
+                            previousCommunicationDeviceId = audioManager.communicationDevice?.id
+                        }
+                        val communicationDevices = runCatching {
+                            audioManager.availableCommunicationDevices
+                        }.getOrDefault(emptyList())
+                        val headset = communicationDevices.firstOrNull {
+                            it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+                        } ?: communicationDevices.firstOrNull {
+                            it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                                it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+                        }
+                        val outputDevices = runCatching {
+                            audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()
+                        }.getOrDefault(emptyList())
+                        val playbackHeadset = outputDevices.any {
+                            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                                it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                                it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+                        }
+                        val communicationRouteSelected = if (headset != null) {
+                            runCatching { audioManager.setCommunicationDevice(headset) }.getOrDefault(false)
+                        } else false
+                        // Playback-only Bluetooth/wired headphones keep the phone mic
+                        // but must not be overridden by the loudspeaker route. If Android
+                        // rejects a headset communication route, fall back to speaker only
+                        // when no external playback device is present.
+                        @Suppress("DEPRECATION")
+                        audioManager.isSpeakerphoneOn = !communicationRouteSelected && !playbackHeadset
+                    } else {
+                        val outputDevices = runCatching {
+                            audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()
+                        }.getOrDefault(emptyList())
+                        val headsetConnected = outputDevices.any {
+                            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                                it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                                it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                                it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                        }
+                        @Suppress("DEPRECATION")
+                        audioManager.isSpeakerphoneOn = !headsetConnected
+                    }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                             .setAudioAttributes(
@@ -1599,6 +1646,17 @@ class KamweflexLiveRtcManager(
                             audioManager.abandonAudioFocusRequest(req)
                         }
                         audioFocusRequest = null
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        val previousDevice = previousCommunicationDeviceId?.let { previousId ->
+                            audioManager.availableCommunicationDevices.firstOrNull { it.id == previousId }
+                        }
+                        if (previousDevice != null) {
+                            audioManager.setCommunicationDevice(previousDevice)
+                        } else {
+                            audioManager.clearCommunicationDevice()
+                        }
+                        previousCommunicationDeviceId = null
                     }
                     previousAudioMode?.let { mode ->
                         audioManager.mode = mode

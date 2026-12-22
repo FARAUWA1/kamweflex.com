@@ -2,6 +2,7 @@ package com.kamweflex.app.live
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.PI
 import kotlin.math.sin
@@ -20,12 +21,20 @@ class KamweflexPitchTrackerTest {
 
     @Test fun snapsToNearestScalePitchClass() {
         val tracker = KamweflexPitchTracker(48_000)
-        // C major pitch classes: C, D, E, F, G, A, B.
         val cMajor = (1 shl 0) or (1 shl 2) or (1 shl 4) or (1 shl 5) or
             (1 shl 7) or (1 shl 9) or (1 shl 11)
-        // D (MIDI 62) is already in C major, so it must remain unchanged.
         assertEquals(62, tracker.nearestScaleNote(62, cMajor))
-        // C# (MIDI 61) is exactly between C and D; ties prefer the lower note.
         assertEquals(60, tracker.nearestScaleNote(61, cMajor))
+    }
+
+    @Test fun autotuneCorrectsCentsDriftInsideAnAllowedScaleNote() {
+        val shift = calculateAutoTuneSemitoneShift(
+            frequencyHz = 445f,
+            targetMidi = 69, // A4 in C major.
+            strength = 1f
+        )
+        assertTrue("A4 at 445 Hz should receive a real downward correction", shift < -0.15f)
+        assertTrue("Correction should be fractional, not only whole semitones", shift > -0.25f)
+        assertEquals(0f, calculateAutoTuneSemitoneShift(0f, 69, 1f), 0f)
     }
 }
