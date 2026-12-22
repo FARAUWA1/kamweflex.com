@@ -108,9 +108,11 @@ class KamweflexVoiceMicTest(context: Context, private val processor: KamweflexLi
                 // Prefer a Bluetooth hands-free route when Android exposes one. On newer
                 // Android versions this routes both the headset output and its microphone.
                 if (audioManagerLocal != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    val bluetoothHeadset = audioManagerLocal.availableCommunicationDevices.firstOrNull {
-                        it.type == AudioDeviceInfo.TYPE_BLE_HEADSET || it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
-                    }
+                    val bluetoothHeadset = runCatching {
+                        audioManagerLocal.availableCommunicationDevices.firstOrNull {
+                            it.type == AudioDeviceInfo.TYPE_BLE_HEADSET || it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+                        }
+                    }.getOrNull()
                     if (bluetoothHeadset != null) {
                         communicationDeviceSelected = audioManagerLocal.setCommunicationDevice(bluetoothHeadset)
                     }
@@ -125,8 +127,10 @@ class KamweflexVoiceMicTest(context: Context, private val processor: KamweflexLi
                 // Playback-only Bluetooth headphones (A2DP) can still be selected as
                 // output while the phone microphone remains the input source.
                 if (!communicationDeviceSelected && !bluetoothScoStarted) {
-                    val bluetoothOutput = audioManagerLocal?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-                        ?.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }
+                    val bluetoothOutput = runCatching {
+                        audioManagerLocal?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                            ?.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }
+                    }.getOrNull()
                     if (bluetoothOutput != null) runCatching { output.setPreferredDevice(bluetoothOutput) }
                 }
                 input.startRecording()
