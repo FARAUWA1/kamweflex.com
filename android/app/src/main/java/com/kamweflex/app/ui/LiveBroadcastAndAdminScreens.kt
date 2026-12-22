@@ -293,6 +293,8 @@ fun LiveTvScreen(
     val liveKitRemoteVideoTracks by vm.liveKitRemoteVideoTracks.collectAsState()
     val liveKitModeActive by vm.liveKitModeActive.collectAsState()
     val voicePitchState by vm.voicePitchState.collectAsState()
+    val voiceAutoTuneEngineReady by vm.voiceAutoTuneEngineReady.collectAsState()
+    val voiceAutoTuneEngineFailed by vm.voiceAutoTuneEngineFailed.collectAsState()
     val rtcPeerConnectionState by vm.rtcPeerConnectionState.collectAsState()
     val guestUseFrontCamera by vm.guestUseFrontCamera.collectAsState()
     val mediaPermissions = rememberLiveMediaPermissions { _, _ ->
@@ -314,7 +316,7 @@ fun LiveTvScreen(
     var showMusicDeckModal by remember(selectedBroadcastId) { mutableStateOf(false) }
     var showMoreActionsModal by remember(selectedBroadcastId) { mutableStateOf(false) }
     var showCameraToolsModal by remember(selectedBroadcastId) { mutableStateOf(false) }
-    var showVoiceStudioModal by remember(selectedBroadcastId) { mutableStateOf(false) }
+    var showVoiceStudioModal by remember { mutableStateOf(false) }
     var showGoLiveModal by remember { mutableStateOf(false) }
     var showHostMessageDialog by remember(selectedBroadcastId) { mutableStateOf(false) }
     var hostMessageDraft by remember(selectedBroadcastId) { mutableStateOf("") }
@@ -328,12 +330,69 @@ fun LiveTvScreen(
     var voiceAutoTuneRoot by remember { mutableIntStateOf(0) }
     var voiceAutoTuneMajor by remember { mutableStateOf(true) }
     var voiceMicTestActive by remember { mutableStateOf(false) }
+    var voiceMicPreviewPermissionPending by remember { mutableStateOf(false) }
     var voiceStudioReturnToGoLive by remember { mutableStateOf(false) }
     val closeVoiceStudio = {
+        if (voiceMicTestActive) {
+            vm.stopVoiceMicTest()
+            voiceMicTestActive = false
+        }
         showVoiceStudioModal = false
         if (voiceStudioReturnToGoLive) {
             voiceStudioReturnToGoLive = false
             showGoLiveModal = true
+        }
+    }
+    val startVoiceMicPreview = {
+        val started = vm.startVoiceMicTest(
+            voiceReverbMix, voiceDelayMix, voiceDelayMs,
+            voiceAutoTuneEnabled, voiceAutoTuneStrength,
+            voiceAutoTuneRoot, voiceAutoTuneMajor, voiceAutoTuneRetune
+        )
+        voiceMicTestActive = started
+        if (!started) vm.pushToast(
+            "Could not start microphone test. Check microphone permission and audio output.",
+            ToastTone.WARNING
+        )
+    }
+    val requestVoiceMicPreview = {
+        if (!mediaPermissions.hasAudio) {
+            voiceMicPreviewPermissionPending = true
+            mediaPermissions.requestPermissions()
+        } else {
+            startVoiceMicPreview()
+        }
+    }
+
+    LaunchedEffect(mediaPermissions.hasAudio, voiceMicPreviewPermissionPending) {
+        if (voiceMicPreviewPermissionPending && mediaPermissions.hasAudio) {
+            voiceMicPreviewPermissionPending = false
+            startVoiceMicPreview()
+        }
+    }
+
+    LaunchedEffect(voiceMicTestActive) {
+        if (voiceMicTestActive) {
+            while (true) {
+                delay(400)
+                if (!vm.isVoiceMicTestRunning()) {
+                    voiceMicTestActive = false
+                    vm.pushToast(
+                        "Microphone preview stopped unexpectedly. Check microphone access or audio routing.",
+                        ToastTone.WARNING
+                    )
+                    break
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(voiceAutoTuneEngineFailed) {
+        if (voiceAutoTuneEngineFailed) {
+            vm.pushToast(
+                "AutoTune audio engine could not load. Voice preview will remain uncorrected until this is fixed.",
+                ToastTone.WARNING
+            )
         }
     }
     val applyVoiceEffects = {
@@ -995,7 +1054,7 @@ fun LiveTvScreen(
 
                             Text(
                                 text = "LIVE ${formatLiveClockLabel(elapsedSec)}",
-                                color = palette.danger,
+                                color = palette.textMuted,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 9.sp,
                                 maxLines = 1,
@@ -2323,277 +2382,7 @@ fun LiveTvScreen(
             }
         }
 
-        if (showVoiceStudioModal) {
-            Dialog(onDismissRequest = { closeVoiceStudio() }) {
-                Surface(
-                    color = palette.surface,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth().border(1.dp, palette.border, RoundedCornerShape(16.dp))
-                ) {
-                    Column(modifier = Modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("VOICE EFFECTS STUDIO", color = palette.primaryAccent, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
-                            IconButton(onClick = { closeVoiceStudio() }, modifier = Modifier.size(28.dp)) {
-                                Icon(Icons.Default.Close, contentDescription = "Close", tint = palette.textMuted)
-                            }
-                        }
-                        Text("Your microphone is processed in real time. Preview privately before going live; the same voice settings are used by the live capture engine.", color = palette.textMuted, fontSize = 11.sp)
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                .background(palette.surfaceElevated).padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("REAL-TIME MICROPHONE TEST", color = palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp)
-                                Text(
-                                    if (voiceMicTestActive) "Listening and processing your microphone. Speak or sing to hear the effects."
-                                    else "Connect wired or Bluetooth headphones for a private, clearer test.",
-                                    color = palette.textMuted, fontSize = 10.sp
-                                )
-                            }
-                            Button(
-                                enabled = activeRoom == null || voiceMicTestActive,
-                                onClick = {
-                                    if (voiceMicTestActive) {
-                                        vm.stopVoiceMicTest()
-                                        voiceMicTestActive = false
-                                    } else if (!mediaPermissions.hasAudio) {
-                                        mediaPermissions.requestPermissions()
-                                    } else {
-                                        voiceMicTestActive = vm.startVoiceMicTest(
-                                            voiceReverbMix, voiceDelayMix, voiceDelayMs,
-                                            voiceAutoTuneEnabled, voiceAutoTuneStrength,
-                                            voiceAutoTuneRoot, voiceAutoTuneMajor, voiceAutoTuneRetune
-                                        )
-                                        if (!voiceMicTestActive) vm.pushToast(
-                                            "Could not start microphone test. Check microphone permission and your audio headset.",
-                                            ToastTone.WARNING
-                                        )
-                                    }
-                                },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (voiceMicTestActive) palette.danger else palette.primaryAccent,
-                                    contentColor = if (voiceMicTestActive) Color.White else Color.Black
-                                ),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                            ) { Text(if (voiceMicTestActive) "Stop test" else "Start test", fontWeight = FontWeight.Bold, fontSize = 11.sp) }
-                        }
-                        Text(
-                            if (activeRoom != null) "Your live microphone is already connected to the broadcast effects engine. Use a second phone as the audience monitor instead of opening a second microphone capture."
-                            else "Bluetooth headset audio is used when Android exposes it as a communication headset. Playback-only headphones can still be used with the phone microphone.",
-                            color = palette.textMuted, fontSize = 10.sp
-                        )
-                        Text("Presets", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(
-                                Triple("Clean", 0.02f, 0.0f) to 220,
-                                Triple("Subtle", 0.07f, 0.0f) to 220,
-                                Triple("Studio", 0.09f, 0.06f) to 160,
-                                Triple("Hall", 0.16f, 0.12f) to 320,
-                                Triple("Echo", 0.04f, 0.24f) to 420
-                            ).forEach { (preset, delayTime) ->
-                                val (name, reverb, delay) = preset
-                                val selected = voicePreset == name
-                                Box(
-                                    modifier = Modifier.clip(RoundedCornerShape(50))
-                                        .background(if (selected) palette.primaryAccent else palette.surfaceElevated)
-                                        .clickable {
-                                            voicePreset = name
-                                            voiceReverbMix = reverb
-                                            voiceDelayMix = delay
-                                            voiceDelayMs = delayTime
-                                            applyVoiceEffects()
-                                        }.padding(horizontal = 10.dp, vertical = 7.dp)
-                                ) { Text(name, color = if (selected) Color.Black else palette.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
-                            }
-                        }
-                        Text("Reverb · ${(voiceReverbMix * 100).toInt()}%", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        Slider(value = voiceReverbMix, onValueChange = {
-                            voiceReverbMix = it
-                            applyVoiceEffects()
-                        }, valueRange = 0f..0.22f)
-                        Text("Delay · ${(voiceDelayMix * 100).toInt()}%", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        Slider(value = voiceDelayMix, onValueChange = {
-                            voiceDelayMix = it
-                            applyVoiceEffects()
-                        }, valueRange = 0f..0.30f)
-                        Text("Delay time · ${voiceDelayMs} ms", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(120, 220, 320, 420).forEach { ms ->
-                                val selected = voiceDelayMs == ms
-                                Box(modifier = Modifier.clip(RoundedCornerShape(50)).background(if (selected) palette.primaryAccent else palette.surfaceElevated)
-                                    .clickable {
-                                        voiceDelayMs = ms
-                                        applyVoiceEffects()
-                                    }.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                                    Text("${ms}ms", color = if (selected) Color.Black else palette.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                        Divider(color = palette.border.copy(alpha = 0.7f))
-                        // Live tuner display: detected note and selected-scale correction target.
-                        Column(
-                            modifier = Modifier.fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(palette.surfaceElevated)
-                                .border(1.dp, palette.border.copy(alpha = 0.8f), RoundedCornerShape(14.dp))
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("REAL-TIME PITCH", color = palette.secondaryAccent, fontWeight = FontWeight.ExtraBold, fontSize = 10.sp)
-                                Text(
-                                    if (voicePitchState.isDetecting) "● TRACKING" else "○ WAITING FOR VOICE",
-                                    color = if (voicePitchState.isDetecting) palette.primaryAccent else palette.textMuted,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 9.sp
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("DETECTED NOTE", color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                                    Text(
-                                        voicePitchState.detectedNote,
-                                        color = if (voicePitchState.isDetecting) palette.primaryAccent else palette.textPrimary,
-                                        fontSize = 38.sp,
-                                        fontWeight = FontWeight.Black
-                                    )
-                                    Text(
-                                        voicePitchState.frequencyHz?.let { "${"%.1f".format(it)} Hz" } ?: "Sing into the mic",
-                                        color = palette.textMuted,
-                                        fontSize = 10.sp
-                                    )
-                                }
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text("CORRECTION TARGET", color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                                    Text(
-                                        if (voicePitchState.isDetecting) voicePitchState.targetNote else "—",
-                                        color = palette.secondaryAccent,
-                                        fontSize = 25.sp,
-                                        fontWeight = FontWeight.ExtraBold
-                                    )
-                                    Text(
-                                        if (voicePitchState.isDetecting) "${voicePitchState.centsOff} cents" else "No pitch yet",
-                                        color = palette.textMuted,
-                                        fontSize = 10.sp
-                                    )
-                                }
-                            }
-                            BoxWithConstraints(
-                                modifier = Modifier.fillMaxWidth().height(24.dp)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(palette.background.copy(alpha = 0.8f))
-                            ) {
-                                Box(
-                                    modifier = Modifier.align(Alignment.Center).fillMaxWidth(0.5f)
-                                        .height(3.dp).background(palette.border)
-                                )
-                                Box(
-                                    modifier = Modifier.align(Alignment.Center).width(2.dp)
-                                        .height(18.dp).background(palette.textMuted)
-                                )
-                                val markerPosition = (voicePitchState.centsOff.coerceIn(-50, 50) + 50) / 100f
-                                Box(
-                                    modifier = Modifier.align(Alignment.CenterStart)
-                                        .offset(x = maxWidth * markerPosition - 4.dp)
-                                        .size(width = 8.dp, height = 18.dp)
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(if (voicePitchState.isDetecting) palette.primaryAccent else palette.textMuted)
-                                )
-                            }
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("♭ FLAT", color = palette.textMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
-                                Text("IN TUNE", color = palette.primaryAccent, fontSize = 8.sp, fontWeight = FontWeight.Bold)
-                                Text("SHARP ♯", color = palette.textMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("AutoTune · Live pitch correction", color = palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
-                                Text(
-                                    if (voiceAutoTuneEnabled) "Pitch correction is active on your live microphone." else "Turn on to correct off-key singing in your live microphone.",
-                                    color = palette.textMuted, fontSize = 10.sp
-                                )
-                            }
-                            Switch(
-                                checked = voiceAutoTuneEnabled,
-                                onCheckedChange = { enabled ->
-                                    voiceAutoTuneEnabled = enabled
-                                    applyVoiceEffects()
-                                }
-                            )
-                        }
-                        Text("Correction strength · " + (voiceAutoTuneStrength * 100).toInt() + "%", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        Slider(
-                            value = voiceAutoTuneStrength,
-                            onValueChange = { voiceAutoTuneStrength = it; applyVoiceEffects() },
-                            valueRange = 0.1f..1f,
-                            enabled = voiceAutoTuneEnabled
-                        )
-                        Text("Retune speed · " + (voiceAutoTuneRetune * 100).toInt() + "%", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        Slider(
-                            value = voiceAutoTuneRetune,
-                            onValueChange = { voiceAutoTuneRetune = it; applyVoiceEffects() },
-                            valueRange = 0.05f..1f,
-                            enabled = voiceAutoTuneEnabled
-                        )
-                        Text("Musical key", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            listOf("C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B").forEachIndexed { index, note ->
-                                val selected = voiceAutoTuneRoot == index
-                                Box(
-                                    modifier = Modifier.clip(RoundedCornerShape(50))
-                                        .background(if (selected) palette.primaryAccent else palette.surfaceElevated)
-                                        .clickable { voiceAutoTuneRoot = index; applyVoiceEffects() }
-                                        .padding(horizontal = 9.dp, vertical = 7.dp)
-                                ) {
-                                    Text(note, color = if (selected) Color.Black else palette.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                            listOf(true to "Major", false to "Minor").forEach { (major, label) ->
-                                val selected = voiceAutoTuneMajor == major
-                                Box(
-                                    modifier = Modifier.clip(RoundedCornerShape(50))
-                                        .background(if (selected) palette.primaryAccent else palette.surfaceElevated)
-                                        .clickable { voiceAutoTuneMajor = major; applyVoiceEffects() }
-                                        .padding(horizontal = 12.dp, vertical = 7.dp)
-                                ) {
-                                    Text(label, color = if (selected) Color.Black else palette.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                        Text(
-                            "AutoTune uses a rolling vocal-pitch estimate and scale-aware correction. A short processing buffer is used to keep the correction stable.",
-                            color = palette.textMuted, fontSize = 10.sp
-                        )
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            TextButton(onClick = {
-                                voiceReverbMix = 0.07f
-                                voiceDelayMix = 0f
-                                voiceDelayMs = 220
-                                applyVoiceEffects()
-                            }) { Text("Reset", color = palette.secondaryAccent) }
-                            TextButton(onClick = { closeVoiceStudio() }) { Text(if (voiceStudioReturnToGoLive) "Back to Go Live" else "Done", color = palette.primaryAccent, fontWeight = FontWeight.Bold) }
-                        }
-                    }
-                }
-            }
-        }
+        
 
         // 1. TWO-WAY GIFT DRAWER (Fan -> Artist/Guest, Artist -> Fan/Guest)
         if (showGiftDrawer) {
@@ -4614,6 +4403,278 @@ fun LiveTvScreen(
         }
     }
 
+    if (showVoiceStudioModal) {
+        Dialog(onDismissRequest = { closeVoiceStudio() }) {
+            Surface(
+                color = palette.surface,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth().border(1.dp, palette.border, RoundedCornerShape(16.dp))
+            ) {
+                Column(modifier = Modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("VOICE EFFECTS STUDIO", color = palette.primaryAccent, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                        IconButton(onClick = { closeVoiceStudio() }, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = "Close", tint = palette.textMuted)
+                        }
+                    }
+                    Text("Your microphone is processed in real time. Preview privately before going live; the same voice settings are used by the live capture engine.", color = palette.textMuted, fontSize = 11.sp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                            .background(palette.surfaceElevated).padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("REAL-TIME MICROPHONE TEST", color = palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp)
+                            Text(
+                                if (voiceMicTestActive) "Listening and processing your microphone. Speak or sing to hear the effects."
+                                else "Headphones are recommended. Without headphones, the phone microphone and echo-controlled speaker route are used.",
+                                color = palette.textMuted, fontSize = 10.sp
+                            )
+                        }
+                        Button(
+                            enabled = activeRoom == null || voiceMicTestActive,
+                            onClick = {
+                                if (voiceMicTestActive) {
+                                    vm.stopVoiceMicTest()
+                                    voiceMicTestActive = false
+                                } else {
+                                    requestVoiceMicPreview()
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (voiceMicTestActive) palette.danger else palette.primaryAccent,
+                                contentColor = if (voiceMicTestActive) Color.White else Color.Black
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        ) { Text(if (voiceMicTestActive) "Stop test" else "Start test", fontWeight = FontWeight.Bold, fontSize = 11.sp) }
+                    }
+                    Text(
+                        if (activeRoom != null) "Your live microphone is already connected to the broadcast effects engine. Use a second phone as the audience monitor instead of opening a second microphone capture."
+                        else "Bluetooth headset microphone and output are preferred when supported. Playback-only Bluetooth headphones use the phone microphone. Without headphones, echo cancellation helps reduce feedback.",
+                        color = palette.textMuted, fontSize = 10.sp
+                    )
+                    Text("Presets", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            Triple("Clean", 0.02f, 0.0f) to 220,
+                            Triple("Subtle", 0.07f, 0.0f) to 220,
+                            Triple("Studio", 0.09f, 0.06f) to 160,
+                            Triple("Hall", 0.16f, 0.12f) to 320,
+                            Triple("Echo", 0.04f, 0.24f) to 420
+                        ).forEach { (preset, delayTime) ->
+                            val (name, reverb, delay) = preset
+                            val selected = voicePreset == name
+                            Box(
+                                modifier = Modifier.clip(RoundedCornerShape(50))
+                                    .background(if (selected) palette.primaryAccent else palette.surfaceElevated)
+                                    .clickable {
+                                        voicePreset = name
+                                        voiceReverbMix = reverb
+                                        voiceDelayMix = delay
+                                        voiceDelayMs = delayTime
+                                        applyVoiceEffects()
+                                    }.padding(horizontal = 10.dp, vertical = 7.dp)
+                            ) { Text(name, color = if (selected) Color.Black else palette.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+                        }
+                    }
+                    Text("Reverb · ${(voiceReverbMix * 100).toInt()}%", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Slider(value = voiceReverbMix, onValueChange = {
+                        voiceReverbMix = it
+                        applyVoiceEffects()
+                    }, valueRange = 0f..0.22f)
+                    Text("Delay · ${(voiceDelayMix * 100).toInt()}%", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Slider(value = voiceDelayMix, onValueChange = {
+                        voiceDelayMix = it
+                        applyVoiceEffects()
+                    }, valueRange = 0f..0.30f)
+                    Text("Delay time · ${voiceDelayMs} ms", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(120, 220, 320, 420).forEach { ms ->
+                            val selected = voiceDelayMs == ms
+                            Box(modifier = Modifier.clip(RoundedCornerShape(50)).background(if (selected) palette.primaryAccent else palette.surfaceElevated)
+                                .clickable {
+                                    voiceDelayMs = ms
+                                    applyVoiceEffects()
+                                }.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                                Text("${ms}ms", color = if (selected) Color.Black else palette.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    Divider(color = palette.border.copy(alpha = 0.7f))
+                    // Live tuner display: detected note and selected-scale correction target.
+                    Column(
+                        modifier = Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(palette.surfaceElevated)
+                            .border(1.dp, palette.border.copy(alpha = 0.8f), RoundedCornerShape(14.dp))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("REAL-TIME PITCH", color = palette.secondaryAccent, fontWeight = FontWeight.ExtraBold, fontSize = 10.sp)
+                            Text(
+                                if (voicePitchState.isDetecting) "● TRACKING" else "○ WAITING FOR VOICE",
+                                color = if (voicePitchState.isDetecting) palette.primaryAccent else palette.textMuted,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 9.sp
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("DETECTED NOTE", color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    voicePitchState.detectedNote,
+                                    color = if (voicePitchState.isDetecting) palette.primaryAccent else palette.textPrimary,
+                                    fontSize = 38.sp,
+                                    fontWeight = FontWeight.Black
+                                )
+                                Text(
+                                    voicePitchState.frequencyHz?.let { "${"%.1f".format(it)} Hz" } ?: "Sing into the mic",
+                                    color = palette.textMuted,
+                                    fontSize = 10.sp
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text("CORRECTION TARGET", color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    if (voicePitchState.isDetecting) voicePitchState.targetNote else "—",
+                                    color = palette.secondaryAccent,
+                                    fontSize = 25.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Text(
+                                    if (voicePitchState.isDetecting) "${voicePitchState.centsOff} cents" else "No pitch yet",
+                                    color = palette.textMuted,
+                                    fontSize = 10.sp
+                                )
+                            }
+                        }
+                        BoxWithConstraints(
+                            modifier = Modifier.fillMaxWidth().height(24.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(palette.background.copy(alpha = 0.8f))
+                        ) {
+                            Box(
+                                modifier = Modifier.align(Alignment.Center).fillMaxWidth(0.5f)
+                                    .height(3.dp).background(palette.border)
+                            )
+                            Box(
+                                modifier = Modifier.align(Alignment.Center).width(2.dp)
+                                    .height(18.dp).background(palette.textMuted)
+                            )
+                            val markerPosition = (voicePitchState.centsOff.coerceIn(-50, 50) + 50) / 100f
+                            Box(
+                                modifier = Modifier.align(Alignment.CenterStart)
+                                    .offset(x = maxWidth * markerPosition - 4.dp)
+                                    .size(width = 8.dp, height = 18.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(if (voicePitchState.isDetecting) palette.primaryAccent else palette.textMuted)
+                            )
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("♭ FLAT", color = palette.textMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                            Text("IN TUNE", color = palette.primaryAccent, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                            Text("SHARP ♯", color = palette.textMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("AutoTune · Live pitch correction", color = palette.textPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                            Text(
+                                if (voiceAutoTuneEnabled) "Pitch correction is active on your live microphone." else "Turn on to correct off-key singing in your live microphone.",
+                                color = palette.textMuted, fontSize = 10.sp
+                            )
+                        }
+                        Switch(
+                            checked = voiceAutoTuneEnabled,
+                            onCheckedChange = { enabled ->
+                                voiceAutoTuneEnabled = enabled
+                                applyVoiceEffects()
+                            }
+                        )
+                    }
+                    Text(
+                        when {
+                            !voiceAutoTuneEnabled -> "AutoTune is OFF. Original microphone audio is used."
+                            voiceAutoTuneEngineReady -> "AutoTune engine ready · corrected pitch is being applied to the audio stream."
+                            voiceAutoTuneEngineFailed -> "AutoTune engine unavailable · microphone audio is not being pitch-corrected."
+                            else -> "Preparing AutoTune audio engine · start the mic test and sing a sustained note."
+                        },
+                        color = if (voiceAutoTuneEngineFailed) palette.danger else palette.textMuted,
+                        fontSize = 10.sp
+                    )
+                    Text("Correction strength · " + (voiceAutoTuneStrength * 100).toInt() + "%", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Slider(
+                        value = voiceAutoTuneStrength,
+                        onValueChange = { voiceAutoTuneStrength = it; applyVoiceEffects() },
+                        valueRange = 0.1f..1f,
+                        enabled = voiceAutoTuneEnabled
+                    )
+                    Text("Retune speed · " + (voiceAutoTuneRetune * 100).toInt() + "%", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Slider(
+                        value = voiceAutoTuneRetune,
+                        onValueChange = { voiceAutoTuneRetune = it; applyVoiceEffects() },
+                        valueRange = 0.05f..1f,
+                        enabled = voiceAutoTuneEnabled
+                    )
+                    Text("Musical key", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        listOf("C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B").forEachIndexed { index, note ->
+                            val selected = voiceAutoTuneRoot == index
+                            Box(
+                                modifier = Modifier.clip(RoundedCornerShape(50))
+                                    .background(if (selected) palette.primaryAccent else palette.surfaceElevated)
+                                    .clickable { voiceAutoTuneRoot = index; applyVoiceEffects() }
+                                    .padding(horizontal = 9.dp, vertical = 7.dp)
+                            ) {
+                                Text(note, color = if (selected) Color.Black else palette.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        listOf(true to "Major", false to "Minor").forEach { (major, label) ->
+                            val selected = voiceAutoTuneMajor == major
+                            Box(
+                                modifier = Modifier.clip(RoundedCornerShape(50))
+                                    .background(if (selected) palette.primaryAccent else palette.surfaceElevated)
+                                    .clickable { voiceAutoTuneMajor = major; applyVoiceEffects() }
+                                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                            ) {
+                                Text(label, color = if (selected) Color.Black else palette.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    Text(
+                        "AutoTune uses a rolling vocal-pitch estimate and scale-aware correction. A short processing buffer is used to keep the correction stable.",
+                        color = palette.textMuted, fontSize = 10.sp
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = {
+                            voiceReverbMix = 0.07f
+                            voiceDelayMix = 0f
+                            voiceDelayMs = 220
+                            applyVoiceEffects()
+                        }) { Text("Reset", color = palette.secondaryAccent) }
+                        TextButton(onClick = { closeVoiceStudio() }) { Text(if (voiceStudioReturnToGoLive) "Back to Go Live" else "Done", color = palette.primaryAccent, fontWeight = FontWeight.Bold) }
+                    }
+                }
+            }
+        }
+        }
+
     if (showGoLiveModal) {
         Dialog(onDismissRequest = { vm.stopVoiceMicTest(); voiceMicTestActive = false; showGoLiveModal = false; goLiveSubmitting = false }) {
             Surface(
@@ -4698,18 +4759,7 @@ fun LiveTvScreen(
                         } else {
                             Button(
                                 onClick = {
-                                    if (!mediaPermissions.hasAudio) {
-                                        mediaPermissions.requestPermissions()
-                                    } else {
-                                        voiceMicTestActive = vm.startVoiceMicTest(
-                                            voiceReverbMix, voiceDelayMix, voiceDelayMs,
-                                            voiceAutoTuneEnabled, voiceAutoTuneStrength,
-                                            voiceAutoTuneRoot, voiceAutoTuneMajor, voiceAutoTuneRetune
-                                        )
-                                        if (!voiceMicTestActive) {
-                                            vm.pushToast("Could not start microphone test. Check microphone permission and audio output.", ToastTone.WARNING)
-                                        }
-                                    }
+                                    requestVoiceMicPreview()
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = palette.primaryAccent, contentColor = Color.Black),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)

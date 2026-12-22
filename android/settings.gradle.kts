@@ -16,11 +16,14 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         google()
+        // LiveKit's audio routing helper is still published through JitPack.
+        maven {
+            url = uri("https://jitpack.io")
+            content { includeGroup("com.github.davidliu") }
+        }
         mavenCentral()
-        // LiveKit's transitive audio-switch dependency is published through JitPack.
-        maven { url = uri("https://jitpack.io") }
     }
 }
 
 rootProject.name = "KamweflexAndroid"
-include(":app")
+include(":app", ":voicechanger")
