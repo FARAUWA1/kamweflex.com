@@ -52,4 +52,4 @@ jobs:
           disable-linux-hw-accel: false
           boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: cd android && ./gradlew :app:connectedDebugAndroidTest --no-daemon --stacktrace
+          script: gradle -p android :app:connectedDebugAndroidTest --no-daemon --stacktrace
