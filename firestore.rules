@@ -1153,7 +1153,7 @@ service cloud.firestore {
       // The original comprehensive rule below remains the fallback for every other update.
       allow update: if isAuthenticatedAccount() && isValidId(userId) && isOwnerWalletSpendUpdate(userId);
 
-      allow create, update: if isAuthenticatedAccount() && isValidId(userId) && isValidUserPublicProfile(incoming()) && (
+      allow create, update: if isAuthenticatedAccount() && isValidId(userId) && (resource == null || !isOwnerWalletSpendUpdate(userId)) && isValidUserPublicProfile(incoming()) && (
         (
           resource == null &&
           incoming().uid == userId &&
@@ -1220,16 +1220,8 @@ service cloud.firestore {
                   incoming().freePremiumUploadSlots == existing().freePremiumUploadSlots - 1 &&
                   incoming().diff(existing()).affectedKeys().hasOnly(['freePremiumUploadSlots', 'tracksCount', 'updatedAt'])
                 ) || (
-                  // Action 2: Owner wallet spend (Live Sync Room pass, Standard/Premium upload, Stream milestone, Paid download, or Gift) — strictly decreases balance
-                  isOwner(userId) &&
-                  existing().status == 'active' &&
-                  incoming().role == existing().role &&
-                  incoming().status == existing().status &&
-                  incoming().artistVerified == existing().artistVerified &&
-                  asFloat(incoming().kmCoins) >= 0.0 &&
-                  asFloat(incoming().kmCoins) < asFloat(existing().kmCoins) &&
-                  (!('nonWithdrawableCoins' in incoming()) || asFloat(incoming().nonWithdrawableCoins) <= asFloat('nonWithdrawableCoins' in existing() ? existing().nonWithdrawableCoins : 0.0) + 0.01) &&
-                  incoming().diff(existing()).affectedKeys().hasOnly(['kmCoins', 'nonWithdrawableCoins', 'lastWalletTxId', 'tracksCount', 'updatedAt'])
+                  // Owner wallet spends are handled only by the bounded fast-path allow above.
+                  false
                 ) || (
                   // Action 3: Non-owner, non-admin listener credits legitimate stream royalty (bounded <= 50 coins per stream)
                   !isOwner(userId) &&
@@ -1658,7 +1650,7 @@ service cloud.firestore {
         asFloat(getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.kmCoins) <=
           asFloat(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.kmCoins) - asFloat(incoming().amountCoins) + 0.01;
 
-      allow create, update: if isAuthenticatedAccount() && isValidId(txId) && isValidTransaction(incoming()) && (
+      allow create, update: if isAuthenticatedAccount() && isValidId(txId) && (resource != null || incoming().type != 'tip') && isValidTransaction(incoming()) && (
         (
           resource == null &&
           incoming().id == txId &&
@@ -2889,6 +2881,7 @@ service cloud.firestore {
         isLiveGiftBroadcastUpdate(broadcastId);
 
       allow create, update: if isAuthenticatedAccount() && isValidId(broadcastId) &&
+        !(resource != null && existing().artistId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasAny(['totalGiftsCoins', 'platformCommissionCoins', 'creatorEarnedCoins', 'giftsCount', 'lastGiftAtMs', 'lastGiftTransactionId'])) &&
         hasServerUpdatedAt() && (
           (
             resource == null &&
