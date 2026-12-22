@@ -2601,7 +2601,11 @@ class KamweflexRepository(
             .document(broadcastId)
             .collection("viewers")
             .limit(500)
-            .addSnapshotListener { snap, _ ->
+            .addSnapshotListener { snap, error ->
+                if (error != null) {
+                    KamweflexLogger.warn("Live viewer presence listener failed.", error)
+                    return@addSnapshotListener
+                }
                 if (snap == null) return@addSnapshotListener
                 val cutoff = System.currentTimeMillis() - LIVE_VIEWER_STALE_MS
                 _activeBroadcastViewers.value = snap.documents.mapNotNull { d ->
@@ -2806,11 +2810,14 @@ class KamweflexRepository(
         if (prof.avatarUrl.isNotBlank()) {
             payload["avatarUrl"] = prof.avatarUrl.take(500)
         }
-        runCatching {
+        try {
             db.collection("liveBroadcasts").document(broadcastId)
                 .collection("viewers").document(user.uid)
                 .set(payload, SetOptions.merge())
                 .await()
+        } catch (error: Exception) {
+            // Keep presence failures visible in diagnostics; do not interrupt the live room.
+            KamweflexLogger.warn("Live viewer presence write failed.", error)
         }
     }
 
