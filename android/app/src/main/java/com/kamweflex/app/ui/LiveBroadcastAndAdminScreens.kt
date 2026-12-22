@@ -307,6 +307,7 @@ fun LiveTvScreen(
     var categoryTab by remember { mutableStateOf("For You") }
     var commentDraft by remember(selectedBroadcastId) { mutableStateOf("") }
     var showGiftDrawer by remember(selectedBroadcastId) { mutableStateOf(false) }
+    var giftSending by remember(selectedBroadcastId) { mutableStateOf(false) }
     var selectedGiftCategory by remember { mutableStateOf("All") }
     var selectedGiftRecipientUid by remember(selectedBroadcastId) { mutableStateOf("") }
     var selectedGiftRecipientName by remember(selectedBroadcastId) { mutableStateOf("") }
@@ -2615,24 +2616,31 @@ fun LiveTvScreen(
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(palette.surfaceElevated)
-                                        .clickable {
+                                        .clickable(enabled = !giftSending) {
                                             if (effectiveTargetUid.isBlank()) {
                                                 vm.pushToast("Wait for a participant to gift.", ToastTone.WARNING)
                                                 return@clickable
                                             }
+                                            if (giftSending) return@clickable
+                                            giftSending = true
                                             vm.sendTwoWayLiveGift(
                                                 broadcast = activeRoom,
                                                 gift = gift,
                                                 recipientUid = effectiveTargetUid,
                                                 recipientName = effectiveTargetName
                                             ) { ok ->
+                                                giftSending = false
                                                 if (ok) showGiftDrawer = false
                                             }
                                         }
                                         .padding(horizontal = 5.dp, vertical = 7.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
-                                    Text(gift.iconEmoji, fontSize = 18.sp)
+                                    if (giftSending) {
+                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = palette.primaryAccent)
+                                    } else {
+                                        Text(gift.iconEmoji, fontSize = 18.sp)
+                                    }
                                     Spacer(Modifier.height(3.dp))
                                     Text(gift.name, color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1)
                                     Text("${gift.priceCoins.toInt()} KM", color = palette.secondaryAccent, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
