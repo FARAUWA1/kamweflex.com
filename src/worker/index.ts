@@ -813,6 +813,170 @@ async function handle(request: Request, env: Env, ctx?: { waitUntil?: (p: Promis
       ...(path === "/api/ping" ? { presence: { activeListeners: 0, syncParticipants: 0 } } : {}),
     });
   }
+  if (request.method === "POST" && path === "/api/live/gifts/send") {
+    const caller = await firebaseCaller(request, env);
+    if (!caller) return json({ ok: false, code: "UNAUTHORIZED", error: "Sign in to send gifts." }, 401);
+    const body = await request.json().catch(() => ({})) as Record<string, any>;
+    const broadcastId = String(body.broadcastId || "").trim();
+    const giftId = String(body.giftId || "").trim();
+    const recipientUid = String(body.recipientUid || "").trim();
+    const requestId = String(body.requestId || "").trim();
+    if (!/^[a-zA-Z0-9_-]{3,128}$/.test(broadcastId) ||
+        !/^[a-zA-Z0-9_-]{1,128}$/.test(giftId) ||
+        !/^[a-zA-Z0-9_-]{3,128}$/.test(recipientUid) ||
+        !/^[a-zA-Z0-9_-]{8,80}$/.test(requestId)) {
+      return json({ ok: false, code: "INVALID_GIFT_REQUEST", error: "Gift, room, recipient and request identifiers are required." }, 400);
+    }
+    if (recipientUid === caller.uid) {
+      return json({ ok: false, code: "SELF_GIFT", error: "You cannot gift yourself." }, 400);
+    }
+    try {
+      const { token } = await getGoogleAccessToken(env);
+      const base = firestoreBase(env);
+      const senderPath = `${base}/users/${encodeURIComponent(caller.uid)}`;
+      const recipientPath = `${base}/users/${encodeURIComponent(recipientUid)}`;
+      const roomPath = `${base}/liveBroadcasts/${encodeURIComponent(broadcastId)}`;
+      const giftPath = `${base}/giftCatalog/${encodeURIComponent(giftId)}`;
+      const eventId = `gift_${caller.uid.slice(0, 10)}_${requestId}`.slice(0, 120);
+      const txId = `tx_livegift_${caller.uid.slice(0, 10)}_${requestId}`.slice(0, 120);
+      const txPath = `${base}/transactions/${encodeURIComponent(txId)}`;
+      const commentPath = `${roomPath}/comments/${encodeURIComponent(eventId)}`;
+      const earningPath = `${roomPath}/earnings/${encodeURIComponent(recipientUid)}`;
+      const [senderDoc, recipientDoc, roomDoc, giftDoc, earningDoc, duplicateTx] = await Promise.all([
+        firestoreRequest(senderPath, token),
+        firestoreRequest(recipientPath, token),
+        firestoreRequest(roomPath, token),
+        firestoreRequest(giftPath, token),
+        firestoreRequest(earningPath, token).catch((error: any) => error?.status === 404 ? null : Promise.reject(error)),
+        firestoreRequest(txPath, token).catch((error: any) => error?.status === 404 ? null : Promise.reject(error))
+      ]);
+      if (duplicateTx) {
+        return json({ ok: true, alreadyProcessed: true, transactionId: txId, commentId: eventId });
+      }
+      const sender = readFirestoreDocFields(senderDoc.fields);
+      const recipient = readFirestoreDocFields(recipientDoc.fields);
+      const room = readFirestoreDocFields(roomDoc.fields);
+      const gift = readFirestoreDocFields(giftDoc.fields);
+      const earning = readFirestoreDocFields(earningDoc?.fields);
+      if (String(sender.status || "") !== "active" || String(recipient.status || "") !== "active") {
+        return json({ ok: false, code: "ACCOUNT_INACTIVE", error: "The sender or gift recipient account is not active." }, 403);
+      }
+      if (String(room.status || "") !== "live" || String(room.visibility || "public").toLowerCase() === "private" && String(room.artistId || "") !== caller.uid) {
+        return json({ ok: false, code: "ROOM_NOT_AVAILABLE", error: "This live room is not available for gifting." }, 409);
+      }
+      if (gift.enabled === false) {
+        return json({ ok: false, code: "GIFT_DISABLED", error: "This gift is currently unavailable." }, 409);
+      }
+      const amount = Number(gift.priceCoins || 0);
+      const balance = Number(sender.kmCoins || 0);
+      if (!Number.isFinite(amount) || amount <= 0 || amount > 100000000) {
+        return json({ ok: false, code: "INVALID_GIFT_PRICE", error: "This gift has an invalid coin price." }, 409);
+      }
+      if (!Number.isFinite(balance) || balance < amount) {
+        return json({ ok: false, code: "INSUFFICIENT_COINS", error: "You do not have enough KM Coins for this gift." }, 409);
+      }
+      const settingsDoc = await firestoreRequest(`${base}/settings/coin-economy`, token)
+        .catch((error: any) => error?.status === 404 ? null : Promise.reject(error));
+      const settingsFields = readFirestoreDocFields(settingsDoc?.fields);
+      const economy = settingsFields.payload && typeof settingsFields.payload === "object"
+        ? settingsFields.payload : settingsFields;
+      const sharePercent = Math.max(0, Math.min(100, Number(economy.artistSharePercent || 80)));
+      const isHostGift = recipientUid === String(room.artistId || "");
+      const netCoins = isHostGift ? Number((amount * sharePercent / 100).toFixed(2)) : amount;
+      const commissionCoins = Number((amount - netCoins).toFixed(2));
+      const nairaPerCoin = Math.max(0, Number(economy.nairaPerCoin || 0.01));
+      const now = new Date().toISOString();
+      const senderName = String(sender.stageName || sender.displayName || caller.email || "KamweFlex User").slice(0, 120);
+      const recipientName = String(body.recipientName || recipient.stageName || recipient.displayName || "KamweFlex Creator").slice(0, 120);
+      const giftName = String(gift.name || "Gift").slice(0, 120);
+      const giftEmoji = String(gift.iconEmoji || "🎁").slice(0, 16);
+      const bodyText = isHostGift
+        ? `Sent ${giftEmoji} ${giftName} (${amount} KM Coins)`
+        : `Gifted ${recipientName} ${giftEmoji} ${giftName} (${amount} KM)`;
+      const previousEarned = Number(earning.earnedCoins || 0);
+      const previousGross = Number(earning.grossGiftCoins || 0);
+      const previousCount = Math.max(0, Math.floor(Number(earning.giftCount || 0)));
+      const writes: any[] = [
+        {
+          update: { name: senderDoc.name, fields: firestoreFields({
+            kmCoins: Number((balance - amount).toFixed(2)),
+            lastWalletTxId: txId,
+            updatedAt: now
+          }) },
+          updateMask: { fieldPaths: ["kmCoins", "lastWalletTxId", "updatedAt"] },
+          currentDocument: { updateTime: senderDoc.updateTime }
+        },
+        {
+          update: { name: roomDoc.name, fields: firestoreFields({
+            totalGiftsCoins: Number((Number(room.totalGiftsCoins || 0) + amount).toFixed(2)),
+            giftsCount: Number(room.giftsCount || 0) + 1,
+            lastGiftAtMs: Date.now(),
+            lastGiftTransactionId: txId,
+            ...(isHostGift ? {
+              creatorEarnedCoins: Number((Number(room.creatorEarnedCoins || 0) + netCoins).toFixed(2)),
+              platformCommissionCoins: Number((Number(room.platformCommissionCoins || 0) + commissionCoins).toFixed(2))
+            } : {}),
+            updatedAt: now
+          }) },
+          updateMask: { fieldPaths: ["totalGiftsCoins", "giftsCount", "lastGiftAtMs", "lastGiftTransactionId", "updatedAt", ...(isHostGift ? ["creatorEarnedCoins", "platformCommissionCoins"] : [])] },
+          currentDocument: { updateTime: roomDoc.updateTime }
+        },
+        {
+          update: { name: txPath, fields: firestoreFields({
+            id: txId, userId: caller.uid, userName: senderName, type: "tip",
+            amountCoins: amount, amountNaira: amount * nairaPerCoin, status: "completed",
+            reference: `GIFT-${giftId}-${broadcastId}`, recipientId: recipientUid,
+            giftId, giftName, giftEventId: eventId, broadcastId,
+            commissionCoins, netRecipientCoins: netCoins, createdAt: now, updatedAt: now
+          }) },
+          currentDocument: { exists: false }
+        },
+        {
+          update: { name: commentPath, fields: firestoreFields({
+            id: eventId, broadcastId, senderId: caller.uid, senderName,
+            senderRole: String(sender.role || "listener"), kind: "gift", body: bodyText,
+            giftId, giftName, giftEmoji, giftCoins: amount, recipientNetCoins: netCoins,
+            transactionId: txId, recipientUid, recipientName, createdAtMs: Date.now(),
+            createdAt: now, ...(sender.avatarUrl ? { senderAvatarUrl: String(sender.avatarUrl).slice(0, 500) } : {})
+          }) },
+          currentDocument: { exists: false }
+        }
+      ];
+      const nextEarning = {
+        id: recipientUid, broadcastId, recipientUid, recipientName,
+        earnedCoins: Number((previousEarned + netCoins).toFixed(2)),
+        grossGiftCoins: Number((previousGross + amount).toFixed(2)),
+        giftCount: previousCount + 1, settled: false, lastGiftId: eventId,
+        createdAt: earningDoc ? (earning.createdAt || now) : now, updatedAt: now
+      };
+      if (earningDoc) {
+        writes.push({
+          update: { name: earningDoc.name, fields: firestoreFields(nextEarning) },
+          updateMask: { fieldPaths: Object.keys(nextEarning) },
+          currentDocument: { updateTime: earningDoc.updateTime }
+        });
+      } else {
+        writes.push({
+          update: { name: earningPath, fields: firestoreFields(nextEarning) },
+          currentDocument: { exists: false }
+        });
+      }
+      await firestoreRequest(`${base}:commit`, token, {
+        method: "POST",
+        body: JSON.stringify({ writes })
+      });
+      return json({ ok: true, transactionId: txId, commentId: eventId, amountCoins: amount, recipientNetCoins: netCoins });
+    } catch (error: any) {
+      const status = Number(error?.status || 0);
+      return json({
+        ok: false,
+        code: status === 409 ? "GIFT_CONFLICT" : "LIVE_GIFT_FAILED",
+        error: status === 409 ? "The gift state changed. Refresh and try again." : "The gift could not be completed. Please try again.",
+        detail: String(error?.body?.error?.message || error?.message || "Unknown Firestore error").slice(0, 240)
+      }, status === 409 ? 409 : 503);
+    }
+  }
+
   if (request.method === "POST" && path === "/api/live/settle-session-earnings") {
     const caller = await firebaseCaller(request, env);
     if (!caller) return json({ ok: false, code: "UNAUTHORIZED", error: "Authentication required." }, 401);
